@@ -165,15 +165,15 @@ struct Settings {
     // standing for it (pathtext::customCommand).
     QString fileManagerOpenCommand;
     QString fileManagerRevealCommand;
-    bool explorerMenu = true; // "用 Win顺 搜索此处" in Explorer's right-click menu (shellmenu::)
-    bool explorerPinPicture = true; // "贴到屏幕（Win顺）" on pictures in Explorer's right-click menu (shellmenu::applyPinPicture)
+    bool explorerMenu = false; // "用 Win顺 搜索此处" in Explorer's right-click menu (shellmenu::)
+    bool explorerPinPicture = false; // "贴到屏幕（Win顺）" on pictures in Explorer's right-click menu (shellmenu::applyPinPicture)
     // winshun:// links (GitHub #358) open Win顺 with a search typed, or its settings (shellmenu::applyUriProtocol).
     bool uriProtocol = true;
     // Typing in a File Explorer folder window searches there with Win顺
     // (TypeToSearch), in place of Explorer's own jump to a name by its first
     // letters, as Listary does: on for new installs (GitHub #372); an ini
     // from before without the key keeps it off, so an upgrade changes nothing.
-    bool explorerTyping = true;
+    bool explorerTyping = false;
     bool opusTyping = false; // opt in per manager: typing in an Opus file display (GitHub #82)
     bool oneCommanderTyping = false; // ... in a OneCommander file list
     // Win顺 answers where programs look for Everything (GitHub #40: Directory
@@ -200,7 +200,7 @@ struct Settings {
     QString folderMenu = QStringLiteral("auto");
     bool folderMenuDouble = true; // open it with a double click of the left button on blank space (#196; before, always)
     bool folderMenuMiddle = false; // also open it with the middle button on blank space (#137)
-    bool folderMenuExplorer = true; // in File Explorer's folders
+    bool folderMenuExplorer = false; // in File Explorer's folders
     bool folderMenuDesktop = true; // on the desktop
     // Which groups the menu lists (GitHub #51). All on is what it always
     // did; at least one stays on (the editor refuses the last one's untick,
@@ -327,7 +327,7 @@ struct Settings {
     // start there; the grip still moves the window, a pinned box says so by
     // a key at its right, the settings open by Ctrl+, or the tray.
     bool searchLogo = true;
-    bool favoritesOnStart = true; // show favorites before typing; keywords always work (#135)
+    bool favoritesOnStart = false; // show favorites before typing; keywords always work (#135)
     // Those favorites as a grid of icons over the rows, their names under
     // them (feedback 2026-11-12/15); off: rows like the rest.
     bool favoriteTiles = false;
@@ -523,12 +523,12 @@ struct Settings {
     QString uiStyle = QStringLiteral("fluent"); // fluent | brand | tactile | liquid: 界面风格 (Theme.style, themes/)
 
     // [Update]
-    bool autoUpdate = true; // look for new versions of Win顺 now and then, and remind (see Updater)
+    bool autoUpdate = false; // look for new versions of Win顺 now and then, and remind (see Updater)
     // Plugin updates that ask for nothing new put in place by themselves, and
     // taken along when Win顺 updates (PluginUpdates). Unset: as autoUpdate,
     // which covered both before 0.56.0.
-    bool pluginAutoUpdate = true;
-    bool usageReport = true; // once a day, this computer counted as a user (Updater::setReporting)
+    bool pluginAutoUpdate = false;
+    bool usageReport = false; // once a day, this computer counted as a user (Updater::setReporting)
 
     // [Backup]
     QString backupFolder; // where the settings are backed up (see Backup); empty: not
