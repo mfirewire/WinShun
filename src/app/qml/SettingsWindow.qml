@@ -36,8 +36,7 @@ Window {
         { id: "integration", title: qsTr("系统整合"), glyph: "ph:app-window", group: true }, // file managers, the folder menu, file dialogs
         { id: "clipboard", title: qsTr("剪贴板"), glyph: "\uE77F" }, // Paste
         { id: "plugins", title: qsTr("插件"), glyph: "" }, // Puzzle
-        { id: "health", title: qsTr("运行状况"), glyph: "\uE9D9", group: true }, // Diagnostic: pulse
-        { id: "gleaning", title: Gleaning.title, gleaning: true } // the author's works, set apart at the bottom of the list
+        { id: "health", title: qsTr("运行状况"), glyph: "\uE9D9", group: true } // Diagnostic: pulse
     ]
     // Other names of each page, for the search; ";" between them. A word
     // here brings up the whole page, so never one of its options' words.
@@ -50,8 +49,7 @@ Window {
         qsTr("集成;系统;integration"),
         qsTr("剪切板;粘贴板;复制;粘贴;clipboard"),
         qsTr("扩展;脚本;PowerShell;Python;内置功能;模块;网页搜索;搜索引擎;网址;web;plugin;extension;module"),
-        qsTr("资源;性能;走势;图表;进程;health;performance"),
-        ""
+        qsTr("资源;性能;走势;图表;进程;health;performance")
     ]
     // The tabs of the pages too long for one screen, each a few sections
     // (SettingsSection.tab); [] for a page without tabs.
@@ -64,7 +62,6 @@ Window {
         [qsTr("文件管理器"), qsTr("文件夹菜单"), qsTr("对话框")],
         [qsTr("记录"), qsTr("快捷键", "settings tab"), qsTr("保留")],
         window.editor.plugins.developerMode ? [qsTr("已安装"), qsTr("开发者")] : [qsTr("已安装")], // 开发者: in developer mode only
-        [],
         []
     ]
     readonly property int keysListTab: 1 // 快捷键 › 按键一览
@@ -143,7 +140,6 @@ Window {
     readonly property int clipboardPage: pageIndex("clipboard")
     readonly property int pluginsPage: pageIndex("plugins") // 插件: 已安装 (PluginsSection), 插件库 (PluginGallerySection), 开发者 (PluginDevSection)
     readonly property int healthPage: pageIndex("health") // 运行状况 (HealthPage)
-    readonly property int gleaningPage: pageIndex("gleaning")
     readonly property int advancedPage: generalPage // compatibility for preview clients: where the updates are
     readonly property int webPage: pluginsPage // compatibility for preview clients
     readonly property string tapKey: editor.doubleTapKey === "alt" ? "Alt" : editor.doubleTapKey === "shift" ? "Shift" : "Ctrl" // the key tapped twice to open Win顺
@@ -184,7 +180,7 @@ Window {
     }
     // On the 拾穗计划 page the whole window, sidebar included, is a warm scene.
     // Not while searching: the results are on the usual page.
-    readonly property bool warm: currentPage === gleaningPage && !searching
+    readonly property bool warm: false // 拾穗计划 page: not in this branch
     readonly property bool searching: settingsSearch.active
     readonly property bool modalOpen: updateDialog.open || readmeDialog.open || notesDialog.open
                                       || pluginDialog.open || donateDialog.open || webDialog.active
@@ -302,7 +298,6 @@ Window {
         fadeOut.stop()
         snapshot.source = ""
         navFlick.contentY = 0
-        gleaningView.contentY = 0
     }
 
     // App::showSettings, after the first frame of each opening: what may have
@@ -589,7 +584,7 @@ Window {
     Component.onCompleted: window.frame.browserNavigation = true
 
     function currentScrollY() {
-        return currentPage === gleaningPage && !searching ? gleaningView.contentY : flick.contentY
+        return flick.contentY
     }
 
     function activePluginDetailId() {
@@ -711,8 +706,7 @@ Window {
             const index = pageIndex(entry.pageId)
             if (index < 0)
                 return
-            if (index !== gleaningPage)
-                loadPage(index)
+            loadPage(index)
             lastTabs[currentPage] = currentTab
             currentPage = index
             const maxTab = Math.max(0, (pageTabs[index]?.length ?? 0) - 1)
@@ -727,16 +721,10 @@ Window {
                         section.expandedIds = []
                 }
             }
-            if (index === gleaningPage) {
-                gleaningView.cancelFlick()
-                const maxGY = Math.max(0, gleaningView.contentHeight - gleaningView.height)
-                gleaningView.contentY = Math.max(0, Math.min(maxGY, entry.scrollY ?? 0))
-            } else {
-                flick.stopScrolling()
-                layoutNow()
-                const maxY = Math.max(0, flick.contentHeight - flick.height)
-                flick.contentY = Math.max(0, Math.min(maxY, entry.scrollY ?? 0))
-            }
+            flick.stopScrolling()
+            layoutNow()
+            const maxY = Math.max(0, flick.contentHeight - flick.height)
+            flick.contentY = Math.max(0, Math.min(maxY, entry.scrollY ?? 0))
             const item = navItemAt(currentPage)
             if (item)
                 revealNavItem(item)
@@ -837,23 +825,18 @@ Window {
             return
         clearFocus()
         closePopups()
-        const wasLoaded = target.page === gleaningPage || pageItem(target.page) !== null
+        const wasLoaded = pageItem(target.page) !== null
         if (target.page === currentPage)
             showTab(target.tab)
         else
             showPage(target.page, target.tab)
         if (direction < 0) {
             // Crossing upward past the top lands at the bottom of the previous view.
-            if (currentPage === gleaningPage) {
-                gleaningView.cancelFlick()
-                gleaningView.contentY = Math.max(0, gleaningView.contentHeight - gleaningView.height)
-            } else {
-                flick.stopScrolling()
-                layoutNow()
-                flick.contentY = Math.max(0, flick.contentHeight - flick.height)
-                if (!wasLoaded)
-                    scrollToBottomAfterFrame = true
-            }
+            flick.stopScrolling()
+            layoutNow()
+            flick.contentY = Math.max(0, flick.contentHeight - flick.height)
+            if (!wasLoaded)
+                scrollToBottomAfterFrame = true
             navHistory.updateScroll(currentScrollY())
         }
         const item = navItemAt(currentPage)
@@ -879,8 +862,7 @@ Window {
             else if (!wasSearching)
                 navHistory.updateScroll(currentScrollY())
         }
-        if (index !== gleaningPage)
-            loadPage(index) // made now if it is not yet: in this frame, not after it
+        loadPage(index) // made now if it is not yet: in this frame, not after it
         if (searching) {
             leavingSearch = true
             searchBox.clear()
@@ -890,13 +872,8 @@ Window {
         currentPage = index
         // A tab that has gone since (大小上限 with content search off): the first.
         currentTab = Math.min(tab ?? lastTabs[index] ?? 0, Math.max(0, (pageTabs[index]?.length ?? 0) - 1))
-        if (index === gleaningPage) {
-            gleaningView.cancelFlick()
-            gleaningView.contentY = 0
-        } else {
-            flick.stopScrolling()
-            flick.contentY = 0
-        }
+        flick.stopScrolling()
+        flick.contentY = 0
         recordPlace(0)
         if (visible && !navHistory.restoring)
             edgeGate.noteSwitched(0)
@@ -908,7 +885,7 @@ Window {
     // is made right after, instead of nothing moving until it is there.
     function navigate(index: int): void {
         navPrefetch.stop()
-        if (index === gleaningPage || searching || pageItem(index) !== null) {
+        if (searching || pageItem(index) !== null) {
             showPage(index)
             return
         }
@@ -1033,13 +1010,8 @@ Window {
         flick.stopScrolling()
         currentPage = before.page
         currentTab = before.tab
-        if (currentPage === gleaningPage) {
-            gleaningView.cancelFlick()
-            gleaningView.contentY = Math.max(0, Math.min(gleaningView.contentHeight - gleaningView.height, before.y))
-        } else {
-            layoutNow()
-            flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, before.y))
-        }
+        layoutNow()
+        flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, before.y))
         edgeGate.noteSwitched(0)
     }
 
@@ -1475,7 +1447,7 @@ Window {
         enabled: window.scrollToBottomAfterFrame
         function onFrameSwapped() {
             window.scrollToBottomAfterFrame = false
-            if (!window.searching && window.currentPage !== window.gleaningPage) {
+            if (!window.searching) {
                 flick.stopScrolling()
                 flick.contentY = Math.max(0, flick.contentHeight - flick.height)
                 navHistory.updateScroll(flick.contentY)
@@ -1550,7 +1522,7 @@ Window {
     }
 
     function navItemAt(index) {
-        return index === gleaningPage ? gleaningNav : navItems.itemAt(index)?.item ?? null
+        return navItems.itemAt(index)?.item ?? null
     }
 
     // Theme and language change everything at once; the old look fades out
@@ -1571,8 +1543,7 @@ Window {
         if (visible) {
             // Emitted before the native window shows (QWindow::setVisible): the
             // page on show is there for the first frame, laid out at the final size.
-            if (currentPage !== gleaningPage)
-                loadPage(currentPage)
+            loadPage(currentPage)
             if (navHistory.count === 0)
                 navHistory.reset(pages[currentPage].id, currentTab, activePluginDetailId(), "", currentScrollY())
             edgeGate.noteSwitched(0)
@@ -1584,13 +1555,6 @@ Window {
         }
     }
 
-    GleaningBackdrop { // under the title bar too: the sky reaches the top of the window
-        anchors.fill: parent
-        visible: window.warm
-        // Painted on the CPU: only while someone is looking at it.
-        running: window.visible && window.active && window.visibility !== Window.Minimized && SystemTheme.animations
-        leadingInset: nav.width
-    }
 
     Binding { // suspends the global hotkey and hands the recorder the keyboard (see ShortcutCapture)
         target: window.editor
@@ -1662,21 +1626,13 @@ Window {
         ]
         tools: Row { // 捐赠, and the × that asks to move it to the 拾穗计划 page (GitHub #402)
             objectName: "titleDonateButton"
-            visible: Gleaning.donateUrl.length > 0 && !window.editor.donateOnGleaningPage
+            visible: Gleaning.donateUrl.length > 0
             spacing: 2
 
             DonateButton {
                 anchors.verticalCenter: parent.verticalCenter
                 dpr: window.dpr
                 onClicked: window.editor.openUrl(Gleaning.donateUrl)
-            }
-            DonateSideKey {
-                objectName: "titleDonateTuck"
-                anchors.verticalCenter: parent.verticalCenter
-                iconName: "x"
-                tip: qsTr("挪到%1页").arg(Gleaning.title)
-                dpr: window.dpr
-                onClicked: donateDialog.ask()
             }
         }
     }
@@ -1929,7 +1885,7 @@ Window {
 
                     Repeater {
                         id: navItems
-                        model: window.pages.slice(0, window.gleaningPage)
+                        model: window.pages
                         // The first of a group (pages' `group`) a little apart from the one above.
                         delegate: Item {
                             id: navSlot
@@ -1939,7 +1895,7 @@ Window {
                             readonly property alias item: slotItem
 
                             width: navList.width
-                            // All twelve fit the window's first height (720) unscrolled, gaps included.
+                            // All nine fit the window's first height (720) unscrolled, gaps included.
                             height: slotItem.height + (modelData.group === true ? 6 : 0)
 
                             NavItem {
@@ -1949,17 +1905,6 @@ Window {
                                 modelData: navSlot.modelData
                             }
                         }
-                    }
-
-                    Item { // sets 拾穗计划 apart from the settings, a little more than a group
-                        width: 1
-                        height: 8
-                    }
-
-                    NavItem {
-                        id: gleaningNav
-                        index: window.gleaningPage
-                        modelData: window.pages[window.gleaningPage]
                     }
                 }
             }
@@ -2024,38 +1969,6 @@ Window {
             color: Theme.faint
             font.pixelSize: Theme.fontCaption
             wrapMode: Text.Wrap
-        }
-    }
-
-    GleaningPage {
-        id: gleaningView
-        visible: window.warm
-        Accessible.role: Accessible.Pane // hidden: one element skipped whole (see nav)
-        Accessible.name: Gleaning.title
-        anchors.left: nav.right
-        anchors.right: parent.right
-        anchors.top: titleBar.bottom
-        anchors.bottom: parent.bottom
-        editor: window.editor
-        updater: window.updater
-        edgePullY: window.warm ? window.edgePullY : 0
-        onContentYChanged: {
-            if (gleaningWheelScroll.writing || !visible)
-                return
-            const maxY = Math.max(0, contentHeight - height)
-            if (maxY > 0.5 && (contentY <= 0.5 || contentY >= maxY - 0.5))
-                edgeGate.noteBoundaryReached()
-            else
-                edgeGate.cancel()
-        }
-        ListWheelScroll {
-            id: gleaningWheelScroll
-            view: gleaningView
-            animate: SystemTheme.animations
-            consumeWheel: (dir) => edgeGate.shouldConsumeWheel(dir)
-            onRunningChanged: if (running) edgeGate.cancel()
-            onBoundaryReached: edgeGate.noteBoundaryReached()
-            onOverscrolled: (dir, delta) => edgeGate.overscroll(dir, delta)
         }
     }
 
