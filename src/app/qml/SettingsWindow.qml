@@ -37,7 +37,6 @@ Window {
         { id: "favorites", title: qsTr("收藏夹"), glyph: "\uE734" }, // FavoriteStar
         { id: "clipboard", title: qsTr("剪贴板"), glyph: "\uE77F" }, // Paste
         { id: "plugins", title: qsTr("插件"), glyph: "" }, // Puzzle
-        { id: "ai", title: qsTr("AI 助手"), glyph: "" }, // Robot
         { id: "health", title: qsTr("运行状况"), glyph: "\uE9D9", group: true }, // Diagnostic: pulse
         { id: "gleaning", title: Gleaning.title, gleaning: true } // the author's works, set apart at the bottom of the list
     ]
@@ -53,7 +52,6 @@ Window {
         qsTr("快捷访问;常去;quick access"),
         qsTr("剪切板;粘贴板;复制;粘贴;clipboard"),
         qsTr("扩展;脚本;PowerShell;Python;内置功能;模块;网页搜索;搜索引擎;网址;web;plugin;extension;module"),
-        qsTr("MCP;人工智能;大模型;Claude;Cursor;ai"),
         qsTr("资源;性能;走势;图表;进程;health;performance"),
         ""
     ]
@@ -69,7 +67,6 @@ Window {
         [],
         [qsTr("记录"), qsTr("快捷键", "settings tab"), qsTr("保留")],
         window.editor.plugins.developerMode ? [qsTr("已安装"), qsTr("插件库"), qsTr("开发者")] : [qsTr("已安装"), qsTr("插件库")], // 开发者: in developer mode only
-        window.editor.mcp ? [qsTr("权限"), qsTr("连接客户端"), qsTr("隐私与记录")] : [], // the others: nothing while off
         [],
         []
     ]
@@ -148,7 +145,6 @@ Window {
     readonly property int favoritesPage: pageIndex("favorites") // 收藏夹 (FavoritesSection)
     readonly property int clipboardPage: pageIndex("clipboard")
     readonly property int pluginsPage: pageIndex("plugins") // 插件: 已安装 (PluginsSection), 插件库 (PluginGallerySection), 开发者 (PluginDevSection)
-    readonly property int aiPage: pageIndex("ai") // AI 助手: the MCP server and the command line (AiAccessSection, AiCommandLineSection, AiClientsSection, AiPrivacySection)
     readonly property int healthPage: pageIndex("health") // 运行状况 (HealthPage)
     readonly property int gleaningPage: pageIndex("gleaning")
     readonly property int advancedPage: generalPage // compatibility for preview clients: where the updates are
@@ -335,7 +331,7 @@ Window {
     // turn (fillNow).
     property bool allPagesLoaded: false
     readonly property list<PageSlot> pageSlots: [generalSlot, keysSlot, appearanceSlot, scopeSlot, resultsSlot, integrationSlot,
-        favoritesSlot, clipboardSlot, pluginsSlot, aiSlot, healthSlot] // in the order of `pages`
+        favoritesSlot, clipboardSlot, pluginsSlot, healthSlot] // in the order of `pages`
     // 按键一览's sections made so far (its Repeater's model, one element each).
     ListModel { id: shortcutModel }
     function makeShortcuts(count: int): void {
@@ -9097,45 +9093,6 @@ Window {
                 plugins: window.editor.plugins
             }
             // </page plugins>
-                } }
-            }
-
-            PageSlot {
-                id: aiSlot
-                index: window.aiPage
-                content: Component { SettingsPage {
-                    host: settingsContext
-                    parts: ({ cliRow: aiCommandLineSection.cliRow })
-            // <page ai>
-            AiAccessSection {
-                page: window.aiPage
-                width: parent.width
-                editor: window.editor
-                lockedElsewhere: aiPrivacySection.lockedRows
-            }
-
-            AiCommandLineSection {
-                id: aiCommandLineSection
-                page: window.aiPage
-                width: parent.width
-                editor: window.editor
-            }
-
-            AiClientsSection {
-                page: window.aiPage
-                tab: 1
-                width: parent.width
-                editor: window.editor
-            }
-
-            AiPrivacySection {
-                id: aiPrivacySection
-                page: window.aiPage
-                tab: 2
-                width: parent.width
-                editor: window.editor
-            }
-            // </page ai>
                 } }
             }
 

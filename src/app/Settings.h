@@ -173,7 +173,7 @@ struct Settings {
     // (TypeToSearch), in place of Explorer's own jump to a name by its first
     // letters, as Listary does: on for new installs (GitHub #372); an ini
     // from before without the key keeps it off, so an upgrade changes nothing.
-    bool explorerTyping = false;
+    bool explorerTyping = true;
     bool opusTyping = false; // opt in per manager: typing in an Opus file display (GitHub #82)
     bool oneCommanderTyping = false; // ... in a OneCommander file list
     // Win顺 answers where programs look for Everything (GitHub #40: Directory
