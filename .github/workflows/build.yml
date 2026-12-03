@@ -1,0 +1,55 @@
+name: Windows build
+
+# Builds the lean branch on GitHub's Windows runner: MSVC 2022 and the Windows
+# SDK are part of the image, Qt comes from aqtinstall, and the project's own
+# scripts/build.ps1 configures, builds and deploys dist\WinShun.
+on:
+  workflow_dispatch:
+  push:
+    branches: [lean]
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install Qt
+        id: qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: win64_msvc2022_64
+          modules: 'qtdeclarative qtsvg qttools'
+          cache: true
+
+      - name: Build and deploy
+        shell: pwsh
+        run: >
+          ./scripts/build.ps1 -Config Release -QtDir $env:QT_ROOT_DIR -Deploy
+          -CMakeArgs '-DWINSHUN_BUILD_TESTS=OFF'
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $zip = "WinShun-lean-${{ github.run_number }}.zip"
+          Compress-Archive -Path dist/WinShun -DestinationPath $zip -CompressionLevel Optimal
+          $size = [math]::Round((Get-Item $zip).Length / 1MB, 1)
+          "portable zip: $zip, $size MB" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WinShun-lean
+          path: WinShun-lean-*.zip
+          if-no-files-found: error
+          retention-days: 14

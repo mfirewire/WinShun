@@ -22,7 +22,10 @@ param(
     # Only the tests a change touches, as a ctest -R regex ('tst_capture|tst_clipimage');
     # none run without it, a release included.
     [string] $Tests,
-    [switch] $IncludeOcr # full offline deployment; the standard package downloads enhanced OCR on demand
+    [switch] $IncludeOcr, # full offline deployment; the standard package downloads enhanced OCR on demand
+    # Extra -D options for the configure step, e.g. '-DWINSHUN_BUILD_TESTS=OFF'
+    # in CI, where building the tests is the bulk of the time.
+    [string[]] $CMakeArgs = @()
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -70,7 +73,7 @@ function Assert-DeploymentTarget {
 if ($Deploy) { Assert-DeploymentTarget }
 Push-Location $root
 try {
-    cmake --preset $preset -B $binary
+    cmake --preset $preset -B $binary @CMakeArgs
     if ($LASTEXITCODE) { throw 'configure failed' }
     cmake --build $binary --config $Config
     if ($LASTEXITCODE) { throw 'build failed' }
