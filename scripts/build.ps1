@@ -107,6 +107,11 @@ try {
         # No library-plugins folder in this branch: archive, localsend and
         # capture are staged into plugins\ with the rest of the bundle
         # (CMakeLists.txt), so there is nothing to install from a gallery.
+        # A data\ folder beside the exe makes the copy portable
+        # (Settings::portableFolder): everything lives here, and it starts with
+        # the settings this branch ships (packaging/portable/WinShun.ini).
+        New-Item -ItemType Directory -Force "$dist\data\WinShun" | Out-Null
+        Copy-Item "$root\packaging\portable\WinShun.ini" "$dist\data\WinShun\WinShun.ini"
         # Documents are read by WinShunExtract.exe (src/extract), PDFs with
         # PDFium; their licenses go along.
         Copy-Item "$binary\WinShunExtract.exe", "$binary\pdfium.dll" $dist

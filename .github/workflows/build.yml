@@ -93,6 +93,11 @@ jobs:
       - name: Package
         shell: pwsh
         run: |
+          # The portable profile has to be in the zip, or a fresh copy lands in
+          # %LOCALAPPDATA% with defaults.
+          if (-not (Test-Path 'dist/WinShun/data/WinShun/WinShun.ini')) {
+            throw 'dist/WinShun/data/WinShun/WinShun.ini is missing'
+          }
           $zip = "WinShun-lean-${{ github.run_number }}.zip"
           Compress-Archive -Path dist/WinShun -DestinationPath $zip -CompressionLevel Optimal
           $size = [math]::Round((Get-Item $zip).Length / 1MB, 1)
