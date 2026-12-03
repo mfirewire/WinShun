@@ -119,7 +119,6 @@
 #include "SwitchPlugin.h"
 #include "platform/TypeToSearch.h"
 #include "platform/FolderViewHit.h"
-#include "platform/SelectionMark.h"
 #include "platform/TaskbarSearch.h"
 #include "platform/TextCaret.h"
 #include "platform/VolumeNotifier.h"
@@ -527,9 +526,7 @@ App::~App()
     m_switches.reset();
     m_switchPlugin.reset();
     cancelTypingSelection();
-    hideSelectionMark();
     m_typingWorker.reset();
-    m_selectionMark.reset();
     if (m_launcherFrontHook)
         ::UnhookWinEvent(m_launcherFrontHook);
     g_launcherApp = nullptr; // a change of the front queued already finds no one
@@ -901,7 +898,6 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     connect(m_launcher.get(), &Launcher::escaped, this, [this] {
         m_pendingSettings.reset();
         cancelTypingSelection();
-        hideSelectionMark();
         const HWND back = std::exchange(m_typingOrigin, {}).root;
         if (back && ::IsWindow(back) && m_window && m_window->isActive())
             ::SetForegroundWindow(back);
@@ -920,10 +916,8 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     connect(&m_typingSelectionTimer, &QTimer::timeout, this, [this] {
         const auto* row = m_launcher->results()->at(m_launcher->currentRow());
         if (!row || row->isApp() || row->elsewhere || !m_typingOrigin.tab || m_typingOrigin.in != TypingIn::Explorer
-            || !launcherShown()) {
-            hideSelectionMark(); // no file of that folder: what Explorer has selected is not the row's
+            || !launcherShown())
             return;
-        }
         const auto origin = m_typingOrigin;
         const auto stop = m_typingSelection.get_token();
         const HWND window = reinterpret_cast<HWND>(m_window->winId());
@@ -931,28 +925,14 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
             return !stop.stop_requested() && ::GetForegroundWindow() == window && ::IsWindowVisible(window)
                 && ::IsWindow(origin.tab) && ::GetAncestor(origin.tab, GA_ROOT) == origin.root;
         };
-        if (!current()) {
-            hideSelectionMark();
+        if (!current())
             return;
-        }
         if (!m_typingWorker)
             m_typingWorker = std::make_unique<ComWorker>();
-        m_typingWorker->post([this, origin, path = row->path.toStdWString(), current, stop] {
-            const bool selected = filemanager::selectInExplorer(origin.tab, origin.folder.toStdWString(), path, current);
-            // Where it is shown, to frame it there (GitHub #548).
-            const auto bounds = selected && current() ? folderview::explorerSelectedItem(origin.root, origin.tab) : std::nullopt;
-            QMetaObject::invokeMethod(this, [this, stop, selected, bounds] {
-                if (stop.stop_requested())
-                    return; // another row since: its answer places the frame
-                if (selected)
-                    placeSelectionMark(bounds);
-                else
-                    hideSelectionMark();
-            }, Qt::QueuedConnection);
+        m_typingWorker->post([origin, path = row->path.toStdWString(), current] {
+            filemanager::selectInExplorer(origin.tab, origin.folder.toStdWString(), path, current);
         });
     });
-    m_selectionMarkTimer.setInterval(250ms);
-    connect(&m_selectionMarkTimer, &QTimer::timeout, this, &App::followSelectionMark);
     connect(m_launcher.get(), &Launcher::pinnedChanged, this, &App::launcherPinnedChanged);
     connect(m_launcher.get(), &Launcher::pinRequested, this,
         [this](const QString& path, bool screenshot) { pictureAction(u"pin"_s, 0, path, screenshot); });
@@ -4663,53 +4643,6 @@ void App::followTypingSelection()
         m_typingSelectionTimer.start();
 }
 
-void App::placeSelectionMark(const std::optional<RECT>& bounds)
-{
-    // Above the window typed in as a whole: Clover's, which holds Explorer's in a tab.
-    const HWND over = m_typingOrigin.root && ::IsWindow(m_typingOrigin.root) ? ::GetAncestor(m_typingOrigin.root, GA_ROOT) : nullptr;
-    if (!over || !m_typingOrigin.tab || m_typingOrigin.in != TypingIn::Explorer || !launcherShown()) {
-        hideSelectionMark();
-        return;
-    }
-    if (!m_selectionMark)
-        m_selectionMark = std::make_unique<win::SelectionMark>();
-    // Scrolled out of sight: hidden until it is back (the timer goes on).
-    if (bounds)
-        m_selectionMark->show(*bounds, over);
-    else
-        m_selectionMark->hide();
-    if (!m_selectionMarkTimer.isActive())
-        m_selectionMarkTimer.start();
-}
-
-void App::followSelectionMark()
-{
-    const TypingOrigin origin = m_typingOrigin;
-    if (!origin.tab || origin.in != TypingIn::Explorer || !launcherShown() || !m_typingWorker) {
-        hideSelectionMark();
-        return;
-    }
-    // Not while a menu of the launcher's is open, nor twice at once.
-    if (m_selectionMarkAsked || !m_window || ::GetForegroundWindow() != reinterpret_cast<HWND>(m_window->winId()))
-        return;
-    m_selectionMarkAsked = true;
-    m_typingWorker->post([this, origin, stop = m_typingSelection.get_token()] {
-        const auto bounds = stop.stop_requested() ? std::nullopt : folderview::explorerSelectedItem(origin.root, origin.tab);
-        QMetaObject::invokeMethod(this, [this, stop, bounds] {
-            m_selectionMarkAsked = false;
-            if (!stop.stop_requested() && m_selectionMarkTimer.isActive())
-                placeSelectionMark(bounds);
-        }, Qt::QueuedConnection);
-    });
-}
-
-void App::hideSelectionMark()
-{
-    m_selectionMarkTimer.stop();
-    if (m_selectionMark)
-        m_selectionMark->hide();
-}
-
 bool App::revealInTypingTab(const QString& path)
 {
     // Opus and OneCommander keep the originating pane. Explorer follows the
@@ -4723,7 +4656,6 @@ bool App::revealInTypingTab(const QString& path)
 bool App::openInTypingTab(const QString& folder, const QString& select)
 {
     cancelTypingSelection();
-    hideSelectionMark();
     const TypingOrigin from = std::exchange(m_typingOrigin, {});
     if (!from.tab)
         return false;
@@ -7304,7 +7236,6 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
     }
     m_launcher->setFolderSearch(avoid && (inside || !::IsRectEmpty(&orInto)));
     cancelTypingSelection();
-    hideSelectionMark();
     m_typingOrigin = {}; // opened anew: set again by typingFolderKnown when that is why
     if (!query.isEmpty())
         m_launcher->setTypingFolder({}); // a path given ("search here") is searched alone, as typed (GitHub #110)
@@ -8750,7 +8681,6 @@ void App::launcherLostFront()
         if (m_pinnedStacking.lostFront(PinnedStacking::Clock::now()))
             applyLauncherPin(); // not to what it opened: a click elsewhere
         cancelTypingSelection();
-        hideSelectionMark();
         m_typingOrigin = {}; // used elsewhere now: a folder opened later is not for that tab
         m_boxPressGrace.stop();
         // A press on Win顺's box took the focus: that press hides it
@@ -9131,7 +9061,6 @@ void App::logLauncherLostFront(HWND front)
 void App::hideLauncher()
 {
     cancelTypingSelection();
-    hideSelectionMark();
     m_typingOrigin = {}; // whatever opened it, that opening is over
     stopLauncherRouting(); // the keys are the window's in front again
     if (!m_window || !m_window->isVisible() || m_launcherClosing)
