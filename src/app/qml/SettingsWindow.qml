@@ -33,7 +33,7 @@ Window {
         { id: "appearance", title: qsTr("外观"), glyph: "\uE771" }, // Personalize
         { id: "scope", title: qsTr("搜索范围"), glyph: "", group: true }, // Folder
         { id: "results", title: qsTr("结果列表"), glyph: "\uE8FD" }, // BulletedList
-        { id: "integration", title: qsTr("系统整合"), glyph: "ph:app-window", group: true }, // the taskbar, file managers, file dialogs
+        { id: "integration", title: qsTr("系统整合"), glyph: "ph:app-window", group: true }, // file managers, the folder menu, file dialogs
         { id: "clipboard", title: qsTr("剪贴板"), glyph: "\uE77F" }, // Paste
         { id: "plugins", title: qsTr("插件"), glyph: "" }, // Puzzle
         { id: "health", title: qsTr("运行状况"), glyph: "\uE9D9", group: true }, // Diagnostic: pulse
@@ -61,7 +61,7 @@ Window {
         [],
         [qsTr("文件夹"), qsTr("名称和类型"), qsTr("磁盘"), qsTr("网络与 WSL"), qsTr("文件内容"), qsTr("应用", "settings tab")],
         [qsTr("排序"), qsTr("显示与预览"), qsTr("操作习惯"), qsTr("类型与筛选")],
-        [qsTr("任务栏"), qsTr("文件管理器"), qsTr("文件夹菜单"), qsTr("对话框")],
+        [qsTr("文件管理器"), qsTr("文件夹菜单"), qsTr("对话框")],
         [qsTr("记录"), qsTr("快捷键", "settings tab"), qsTr("保留")],
         window.editor.plugins.developerMode ? [qsTr("已安装"), qsTr("开发者")] : [qsTr("已安装")], // 开发者: in developer mode only
         [],
@@ -138,7 +138,7 @@ Window {
     readonly property int appearancePage: pageIndex("appearance")
     readonly property int scopePage: pageIndex("scope") // 搜索范围, file contents too
     readonly property int resultsPage: pageIndex("results") // 结果列表, the usage history too
-    readonly property int integrationPage: pageIndex("integration") // 系统整合: the taskbar, file managers, folder menu, file dialogs
+    readonly property int integrationPage: pageIndex("integration") // 系统整合: file managers, folder menu, file dialogs
     readonly property int favoritesPage: pageIndex("favorites") // 收藏夹 (FavoritesSection)
     readonly property int clipboardPage: pageIndex("clipboard")
     readonly property int pluginsPage: pageIndex("plugins") // 插件: 已安装 (PluginsSection), 插件库 (PluginGallerySection), 开发者 (PluginDevSection)
@@ -3346,17 +3346,6 @@ Window {
                     targetPart: "folderMenuHotkeyRow"
                 }
 
-                SettingsLinkRow {
-                    objectName: "keysWinSLink"
-                    iconName: "magnifying-glass"
-                    title: qsTr("用 Win+S 打开 Win顺")
-                    description: window.editor.taskbarWinS
-                                 ? qsTr("已开启 · 用 Win+S 代替 Windows 自带搜索")
-                                 : qsTr("未开启 · 也可在开始菜单里直接打字搜索")
-                    destination: qsTr("系统整合 › 任务栏")
-                    targetPage: "integration"
-                    targetPart: "taskbarWinSRow"
-                }
             }
 
             Repeater { // 按键一览: the shortcuts, a section for each group of them
@@ -6542,7 +6531,6 @@ Window {
                 content: Component { SettingsPage {
                     host: settingsContext
                     parts: ({
-                        taskbarWinSRow: taskbarWinSRow,
                         explorerTypingRow: explorerTypingRow,
                         opusTypingRow: opusTypingRow,
                         oneCommanderTypingRow: oneCommanderTypingRow,
@@ -6550,14 +6538,11 @@ Window {
                         folderMenuGroupsRow: folderMenuGroupsRow,
                         folderMenuFavoriteKindsRow: folderMenuFavoriteKindsRow,
                         folderMenuHotkeyRow: folderMenuHotkeyRow,
-                        dialogBarRow: dialogBarRow,
-                        trayLeftActionRow: trayLeftActionRow,
-                        trayMiddleActionRow: trayMiddleActionRow
+                        dialogBarRow: dialogBarRow
                     })
                     recordingHotkey: folderMenuHotkeyRecorder.recording
                     onResetForReopen: {
                         folderMenuHotkeyRecorder.stop()
-                        taskbarButtonRow.chosen = -1
                         opusMenuRow.confirming = false
                         opusMenuRow.copied = false
                     }
@@ -6565,336 +6550,6 @@ Window {
             SettingsSection {
                 page: window.integrationPage
                 tab: 0
-                width: parent.width
-                title: qsTr("任务栏入口")
-                glyph: "\uE75B"
-                note: qsTr("任务栏搜索框可单独使用，也可与 Windows 搜索并存。")
-
-                SettingRow {
-                    id: taskbarButtonRow
-                    unlocks: window.editor.searchBoxCanChooseSide ? [taskbarStyleRow, taskbarSideRow] : [taskbarStyleRow]
-
-                    property bool missing: false // no WinShunSearch.exe next to Win顺
-                    // The tab last clicked here, while Windows does not show it
-                    // yet: the button's pinning asked for (1), or off with the
-                    // button still pinned (2). Win顺 can ask Windows to pin its
-                    // button; unpinning is left to the user.
-                    property int chosen: -1
-                    readonly property bool boxes: window.editor.searchBoxSupported // Windows 10 (1809+) and 11; else the button alone
-                    readonly property bool boxOn: window.editor.taskbarSearchBox
-                    readonly property bool pinned: window.editor.taskbarButtonPinned
-                    // 0 the box, 1 the pinned button, 2 neither.
-                    readonly property int way: boxOn ? 0 : chosen === 2 ? 2 : pinned || chosen === 1 ? 1 : 2
-                    // The box can't be put on this taskbar: the pinned button instead.
-                    readonly property bool unreadable: boxes && boxOn && window.editor.searchBoxHidden === "unreadable"
-                    // Pinned, but the box or nothing chosen: only the user can take it off.
-                    readonly property bool unpinNeeded: boxes && pinned && !unreadable && way !== 1
-
-                    // Clicked again, 固定图标 asks again (its prompt turned down or missed).
-                    function choose(index) {
-                        chosen = index
-                        window.editor.taskbarSearchBox = index === 0
-                        if (index === 1 && !pinned)
-                            missing = !window.editor.pinTaskbarButton()
-                    }
-
-                    title: boxes ? qsTr("任务栏上的 Win顺") : qsTr("把 Win顺 按钮固定到任务栏")
-                    keywords: qsTr("固定;任务栏;按钮;图标;搜索框;取消固定;pin;taskbar").split(";")
-                    description: {
-                        if (!boxes || way === 1)
-                            return pinned ? qsTr("已固定，点它就能打开 Win顺")
-                                 : boxes ? qsTr("在 Windows 的提示里选“是”；没看到提示，再点一次“固定图标”")
-                                 : qsTr("点“固定”后选“是”；打开的若是文件夹，右键其中的图标选“固定到任务栏”")
-                        if (way === 2)
-                            return qsTr("任务栏上不放 Win顺，用快捷键打开")
-                        switch (window.editor.searchBoxHidden) {
-                        case "":
-                            if (window.editor.searchBoxForm === "box")
-                                return taskbarSideRow.shown && window.editor.taskbarSearchBoxSide === "tray"
-                                    ? qsTr("已放到托盘图标左边，点它直接打字")
-                                    : qsTr("已放到任务栏上，点它直接打字")
-                            return taskbarSideRow.shown && window.editor.taskbarSearchBoxSide === "tray"
-                                ? qsTr("已放到托盘图标左边，点它打开搜索")
-                                : qsTr("已放到任务栏上，点它打开搜索")
-                        case "noroom":
-                            return qsTr("任务栏太挤，放不下：取消固定几个图标，或改用“固定图标”")
-                        case "unreadable":
-                            return pinned ? qsTr("这个任务栏放不了搜索框；Win顺 的图标已固定，可改选“固定图标”")
-                                          : qsTr("这个任务栏读不到图标，放不了搜索框；可以改用“固定图标”（原因在 WinShun.log）")
-                        case "notaskbar":
-                            return qsTr("没找到任务栏；重启资源管理器后会再放")
-                        case "offscreen":
-                            return qsTr("任务栏收起来了，显示出来时就会放上")
-                        case "vertical":
-                            return qsTr("任务栏在屏幕侧边，放不下搜索框")
-                        default:
-                            return qsTr("正在放到任务栏上…")
-                        }
-                    }
-                    bodyShown: unpinNeeded || (missing && !pinned && (!boxes || way === 1))
-                    ScopeTabs {
-                        visible: taskbarButtonRow.boxes
-                        labels: [qsTr("搜索框"), qsTr("固定图标"), qsTr("关闭")]
-                        current: taskbarButtonRow.way
-                        onActivated: (index) => taskbarButtonRow.choose(index)
-                    }
-                    FlatButton {
-                        dpr: window.dpr
-                        visible: !taskbarButtonRow.boxes && !taskbarButtonRow.pinned
-                        text: qsTr("固定")
-                        glyph: "" // Pin
-                        onClicked: taskbarButtonRow.missing = !window.editor.pinTaskbarButton()
-                    }
-
-                    body: Text {
-                        width: parent.width
-                        text: taskbarButtonRow.unpinNeeded
-                              ? qsTr("Win顺 的图标还固定在任务栏上，Win顺 取消不了：右键那个图标，选“从任务栏取消固定”")
-                              : qsTr("没找到 WinShunSearch.exe，重新安装 Win顺 就有了")
-                        color: taskbarButtonRow.unpinNeeded ? Theme.subtext : Theme.danger
-                        font.pixelSize: Theme.fontCaption
-                        wrapMode: Text.Wrap
-                    }
-                }
-
-                SettingRow {
-                    id: taskbarStyleRow
-                    sub: true
-                    // Under 搜索框 chosen above: how wide it may be, as
-                    // Windows' own search has it (Settings › Taskbar ›
-                    // Search). Narrower ones still where that does not fit.
-                    readonly property var styles: ["box", "label", "icon"]
-                    readonly property int chosenRank: Math.max(0, styles.indexOf(window.editor.taskbarSearchBoxStyle))
-                    readonly property int actualRank: styles.indexOf(window.editor.searchBoxForm)
-                    readonly property bool narrowed: window.editor.searchBoxShown && actualRank > chosenRank
-                    shown: taskbarButtonRow.boxes && taskbarButtonRow.boxOn
-                    title: qsTr("搜索框样式")
-                    keywords: qsTr("样式;仅图标;只显示图标;图标和标签;标签;放大镜;按钮;搜索框;icon;label").split(";")
-                    description: {
-                        if (narrowed) {
-                            const shownName = window.editor.searchBoxForm === "icon" ? qsTr("仅图标") : qsTr("图标和标签")
-                            return taskbarSideRow.shown && window.editor.taskbarSearchBoxSide === "tray"
-                                ? qsTr("当前托盘旁空隙不够，已自动收窄为“%1”；可改选“自动”位置或减少任务栏图标").arg(shownName)
-                                : qsTr("当前任务栏空隙不够，已自动收窄为“%1”；减少几个任务栏图标后会自动展开").arg(shownName)
-                        }
-                        return window.editor.taskbarSearchBoxStyle === "icon"
-                               ? qsTr("一个搜索图标，像任务栏上的按钮")
-                               : window.editor.taskbarSearchBoxStyle === "label"
-                                 ? qsTr("图标加“搜索”两个字，点它打开搜索")
-                                 : qsTr("点它直接打字；任务栏挤时自动变窄")
-                    }
-
-                    ScopeTabs {
-                        dpr: window.dpr
-                        labels: [qsTr("搜索框"), qsTr("图标和标签"), qsTr("仅图标")]
-                        current: taskbarStyleRow.chosenRank
-                        onActivated: (index) => window.editor.taskbarSearchBoxStyle = taskbarStyleRow.styles[index]
-                    }
-                }
-
-                SettingRow {
-                    id: taskbarSideRow
-                    sub: true
-                    // Which end of the taskbar (GitHub #271): Windows lays
-                    // its icons out centred or at the left, and 自动 keeps
-                    // out of their way; 托盘旁 for a pointer that lives at
-                    // that end, with centred icons too. Hidden on native
-                    // Windows 10 where icons are always at the left.
-                    shown: taskbarStyleRow.shown && window.editor.searchBoxCanChooseSide
-                    title: qsTr("搜索框位置")
-                    keywords: qsTr("位置;停靠;左侧;最左;托盘;右侧;居中;任务栏对齐;position;tray").split(";")
-                    description: window.editor.taskbarSearchBoxSide === "tray"
-                                 ? qsTr("始终在托盘图标左边，任务栏图标居中时也是")
-                                 : qsTr("任务栏图标居中时在任务栏最左边，靠左时在托盘图标左边")
-
-                    ScopeTabs {
-                        dpr: window.dpr
-                        readonly property var sides: ["auto", "tray"]
-                        labels: [qsTr("自动"), qsTr("托盘旁")]
-                        current: Math.max(0, sides.indexOf(window.editor.taskbarSearchBoxSide))
-                        onActivated: (index) => window.editor.taskbarSearchBoxSide = sides[index]
-                    }
-                }
-
-                SettingRow {
-                    title: qsTr("隐藏任务栏上的 Windows 搜索")
-                    keywords: qsTr("隐藏;任务栏;搜索框;taskbar").split(";")
-                    description: window.editor.windowsTaskbarSearchInSettings
-                                 ? (window.editor.windowsSearchShown
-                                    ? qsTr("可在任务栏设置里把“搜索”选成“隐藏”")
-                                    : qsTr("已隐藏；可在任务栏设置中恢复"))
-                                 : (window.editor.windowsSearchShown
-                                    ? qsTr("右键任务栏空白处，在“搜索”里选“隐藏”")
-                                    : qsTr("已隐藏；右键任务栏空白处，在“搜索”里可恢复"))
-
-                    FlatButton {
-                        dpr: window.dpr
-                        visible: window.editor.windowsTaskbarSearchInSettings
-                        text: qsTr("打开任务栏设置")
-                        onClicked: window.editor.openUrl("ms-settings:taskbar")
-                    }
-                }
-            }
-
-            SettingsSection {
-                page: window.integrationPage
-                tab: 0
-                width: parent.width
-                title: qsTr("系统搜索接管")
-                glyph: "\uE721"
-
-                SettingRow {
-                    id: taskbarWinSRow
-                    title: qsTr("用 Win+S 打开 Win顺")
-                    keywords: qsTr("Win+S;Windows 搜索;截图;Win+Shift+S").split(";")
-                    description: qsTr("切换时资源管理器会重启，打开的文件夹窗口会关闭")
-
-                    ToggleSwitch {
-                        dpr: window.dpr
-                        checked: window.editor.taskbarWinS
-                        onToggled: (on) => {
-                            // Explorer takes the change when it starts again: at once.
-                            window.editor.taskbarWinS = on
-                            if (window.editor.canRestartExplorer)
-                                window.editor.restartExplorer()
-                        }
-                    }
-
-                    body: Column {
-                        readonly property string winS: window.editor.winSState
-                        readonly property bool restartable: (winS === "waiting" || winS === "releasing")
-                                                            && window.editor.canRestartExplorer
-
-                        visible: winSStatus.text.length > 0
-                        width: parent.width
-                        spacing: 10
-
-                        Text {
-                            id: winSStatus
-                            width: parent.width
-                            text: {
-                                switch (window.editor.winSState) {
-                                case "waiting": return qsTr("资源管理器重启后生效，下次登录 Windows 时也会自动生效")
-                                case "releasing": return qsTr("资源管理器重启后，Win+S 和 Win+Shift+S 回到 Windows 自带的")
-                                case "failed": return window.editor.taskbarWinS
-                                                      ? qsTr("没能修改 Windows 的设置，Win+S 仍是 Windows 搜索")
-                                                      : qsTr("没能修改 Windows 的设置，Win+S 和 Win+Shift+S 仍被禁用")
-                                case "blocked": return qsTr("Windows 的 Win+S 和 Win+Shift+S 仍被禁用（可能是旧版 Win顺 或其他软件设置的）")
-                                default: return ""
-                                }
-                            }
-                            color: window.editor.winSState === "failed" ? Theme.danger : Theme.text
-                            font.pixelSize: Theme.fontCaption
-                            wrapMode: Text.Wrap
-                        }
-                        FlatButton {
-                            dpr: window.dpr
-                            visible: window.editor.winSState === "blocked"
-                                     || (window.editor.winSState === "failed" && !window.editor.taskbarWinS)
-                            text: qsTr("还给 Windows")
-                            onClicked: window.editor.giveBackToWindows("S")
-                        }
-                        FlatButton {
-                            dpr: window.dpr
-                            visible: parent.restartable
-                            text: qsTr("现在重启资源管理器")
-                            glyph: "" // Sync
-                            onClicked: window.editor.restartExplorer()
-                        }
-                    }
-                }
-
-                SettingRow {
-                    title: qsTr("在开始菜单里打字，也用 Win顺 搜索")
-                    keywords: qsTr("开始菜单;打字;Win;start menu").split(";")
-                    description: qsTr("想用 Windows 自带的搜索时，先按一下左 Alt 再打字")
-
-                    ToggleSwitch {
-                        dpr: window.dpr
-                        checked: window.editor.taskbarStartTyping
-                        onToggled: (on) => window.editor.taskbarStartTyping = on
-                    }
-                }
-            }
-
-            SettingsSection {
-                page: window.integrationPage
-                tab: 0
-                width: parent.width
-                title: qsTr("托盘图标")
-                glyph: "ph:cursor-click"
-                note: qsTr("右键托盘图标始终打开托盘菜单；可为左键和中键分别指定快捷动作。")
-
-                SettingRow {
-                    id: trayLeftActionRow
-                    title: qsTr("左键单击托盘图标")
-                    keywords: qsTr("托盘;通知区域;左键;单击;点击;图标;tray;left click").split(";")
-                    description: qsTr("默认打开搜索框；也可设为完整搜索面板、剪贴板、设置或已启用插件的动作")
-
-                    ChoiceBox {
-                        id: trayLeftActionPicker
-                        objectName: "trayLeftActionPicker"
-                        implicitWidth: 260
-                        implicitHeight: 36
-                        model: window.editor.trayLeftActions
-                        textRole: "text"
-                        valueRole: "value"
-                        currentIndex: window.editor.trayLeftActions.findIndex(action => action.value === window.editor.trayLeftAction)
-                        onActivated: window.editor.trayLeftAction = currentValue
-                        Accessible.name: qsTr("左键单击托盘图标")
-                        dpr: window.dpr
-                        leftPadding: 12
-                        contentItem: Text {
-                            text: trayLeftActionPicker.displayText
-                            font: trayLeftActionPicker.font
-                            color: trayLeftActionPicker.palette.buttonText
-                            verticalAlignment: Text.AlignVCenter
-                            elide: Text.ElideRight
-                        }
-                        Connections {
-                            target: trayLeftActionPicker.popup
-                            function onOpened() { window.frame.addPopup(trayLeftActionPicker.popup.background) }
-                        }
-                    }
-                }
-
-                SettingRow {
-                    id: trayMiddleActionRow
-                    title: qsTr("中键单击托盘图标")
-                    keywords: qsTr("托盘;通知区域;中键;滚轮;单击;点击;设置;截图历史;tray;middle click").split(";")
-                    description: qsTr("默认直接打开设置；安装截图插件后也可选打开截图历史或触发插件动作")
-
-                    ChoiceBox {
-                        id: trayMiddleActionPicker
-                        objectName: "trayMiddleActionPicker"
-                        implicitWidth: 260
-                        implicitHeight: 36
-                        model: window.editor.trayMiddleActions
-                        textRole: "text"
-                        valueRole: "value"
-                        currentIndex: window.editor.trayMiddleActions.findIndex(action => action.value === window.editor.trayMiddleAction)
-                        onActivated: window.editor.trayMiddleAction = currentValue
-                        Accessible.name: qsTr("中键单击托盘图标")
-                        dpr: window.dpr
-                        leftPadding: 12
-                        contentItem: Text {
-                            text: trayMiddleActionPicker.displayText
-                            font: trayMiddleActionPicker.font
-                            color: trayMiddleActionPicker.palette.buttonText
-                            verticalAlignment: Text.AlignVCenter
-                            elide: Text.ElideRight
-                        }
-                        Connections {
-                            target: trayMiddleActionPicker.popup
-                            function onOpened() { window.frame.addPopup(trayMiddleActionPicker.popup.background) }
-                        }
-                    }
-                }
-            }
-
-            SettingsSection {
-                page: window.integrationPage
-                tab: 1
                 width: parent.width
                 title: qsTr("文件管理器整合")
                 glyph: "\uEC50"
@@ -7161,7 +6816,7 @@ Window {
 
             SettingsSection {
                 page: window.integrationPage
-                tab: 2
+                tab: 1
                 width: parent.width
                 title: qsTr("文件夹快捷菜单")
                 glyph: "\uE8B7"
@@ -7573,7 +7228,7 @@ Window {
 
             SettingsSection {
                 page: window.integrationPage
-                tab: 3
+                tab: 2
                 width: parent.width
                 title: qsTr("对话框联动")
                 glyph: "\uE8E5"
