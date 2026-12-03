@@ -82,8 +82,18 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "build.ps1 exited $LASTEXITCODE" }
           } catch {
             # The run's own log needs a signed-in account to read; a check-run
-            # annotation does not, so the tail goes there as well.
-            $tail = if (Test-Path build.log) { (Get-Content build.log -Tail 60) -join "`n" } else { $_ | Out-String }
+            # annotation does not. The compiler's lines say more than the tail:
+            # a configure log can easily be the last sixty lines.
+            $tail = ""
+            if (Test-Path build.log) {
+                $hits = Select-String -Path build.log -Pattern 'error C\d{4}|error LNK|FAILED:|fatal error|CMake Error' -ErrorAction SilentlyContinue |
+                    Select-Object -First 40
+                $tail = ($hits | ForEach-Object { "L$($_.LineNumber): $($_.Line)" }) -join "`n"
+                if (-not $tail) { $tail = (Get-Content build.log -Tail 40) -join "`n" }
+            } else {
+                $tail = $_ | Out-String
+            }
+            if ($tail.Length -gt 12000) { $tail = $tail.Substring($tail.Length - 12000) }
             $escaped = $tail.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
             Write-Output "::error title=build failed::$escaped"
             $_ | Out-String | Tee-Object -FilePath build.log -Append
