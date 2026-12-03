@@ -24,28 +24,42 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Install Qt
-        id: qt
-        uses: jurplel/install-qt-action@v4
+      # The action ships its own aqt, but the runner's default Python is 3.15
+      # and aqt 3.x fails there ("python.exe failed with exit code 1", no more);
+      # 3.12 is what aqt is tested against.
+      - uses: actions/setup-python@v5
         with:
-          # 6.12 is what the project recommends and is built against; 6.8 failed
-          # on `folder + u"\\*"` in src/core/AppCatalog.cpp (no QString/char16_t
-          # operator+ there). The base package carries qtbase, qtdeclarative,
-          # qtsvg, qttools and qttranslations; naming them under `modules` asks
-          # aqt for addons that do not exist and fails the step.
-          version: '6.12.1'
-          arch: win64_msvc2022_64
-          cache: true
+          python-version: '3.12'
+
+      - name: Install Qt 6.12.1
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          try {
+            python -m pip install --quiet --disable-pip-version-check aqtinstall
+            if ($LASTEXITCODE -ne 0) { throw "pip install aqtinstall exited $LASTEXITCODE" }
+            # 6.12 is what the project recommends and builds against; 6.8 lacks
+            # QString + QStringView, added in 6.9, and src/core/AppCatalog.cpp
+            # does folder + u"\\*" under QT_NO_CAST_FROM_ASCII.
+            python -m aqt install-qt windows desktop 6.12.1 win64_msvc2022_64 -O C:\Qt 2>&1 | Tee-Object -FilePath qt.log
+            if ($LASTEXITCODE -ne 0) { throw "aqt exited $LASTEXITCODE" }
+            "QTDIR=C:\Qt\6.12.1\msvc2022_64" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          } catch {
+            $tail = if (Test-Path qt.log) { (Get-Content qt.log -Tail 40) -join "`n" } else { $_ | Out-String }
+            $escaped = $tail.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error title=Qt install failed::$escaped"
+            exit 1
+          }
 
       - name: Build and deploy
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
           try {
-            ./scripts/build.ps1 -Config Release -QtDir $env:QT_ROOT_DIR -Deploy -CMakeArgs '-DWINSHUN_BUILD_TESTS=OFF' 2>&1 | Tee-Object -FilePath build.log
+            ./scripts/build.ps1 -Config Release -QtDir $env:QTDIR -Deploy -CMakeArgs '-DWINSHUN_BUILD_TESTS=OFF' 2>&1 | Tee-Object -FilePath build.log
             if ($LASTEXITCODE -ne 0) { throw "build.ps1 exited $LASTEXITCODE" }
           } catch {
-            # The run's log needs a signed-in account to read; a check-run
+            # The run's own log needs a signed-in account to read; a check-run
             # annotation does not, so the tail goes there as well.
             $tail = if (Test-Path build.log) { (Get-Content build.log -Tail 60) -join "`n" } else { $_ | Out-String }
             $escaped = $tail.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
@@ -76,6 +90,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: build-log
-          path: build.log
+          path: |
+            build.log
+            qt.log
           if-no-files-found: ignore
           retention-days: 7
