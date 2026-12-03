@@ -43,6 +43,11 @@ jobs:
             ./scripts/build.ps1 -Config Release -QtDir $env:QT_ROOT_DIR -Deploy -CMakeArgs '-DWINSHUN_BUILD_TESTS=OFF' 2>&1 | Tee-Object -FilePath build.log
             if ($LASTEXITCODE -ne 0) { throw "build.ps1 exited $LASTEXITCODE" }
           } catch {
+            # The run's log needs a signed-in account to read; a check-run
+            # annotation does not, so the tail goes there as well.
+            $tail = if (Test-Path build.log) { (Get-Content build.log -Tail 60) -join "`n" } else { $_ | Out-String }
+            $escaped = $tail.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error title=build failed::$escaped"
             $_ | Out-String | Tee-Object -FilePath build.log -Append
             exit 1
           }
