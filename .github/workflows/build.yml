@@ -54,8 +54,18 @@ jobs:
                 & "${env:ProgramFiles}\7-Zip\7z.exe" x -y "-oC:\Qt" $file | Out-Null
                 if ($LASTEXITCODE -ne 0) { throw "7z failed on $archive" }
             }
-            $qtdir = 'C:\Qt\6.12.1\msvc2022_64'
-            if (-not (Test-Path "$qtdir\bin\qmake.exe")) { throw "Qt not laid out as expected under C:\Qt" }
+            # The archives' root has moved between releases (6.12 keeps
+            # <version>/msvc2022_64); find qmake instead of assuming it, and
+            # leave the tree in the annotation when it is not there at all.
+            $qmake = Get-ChildItem 'C:\Qt' -Recurse -Filter qmake.exe -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+            if (-not $qmake) {
+                $tree = Get-ChildItem 'C:\Qt' -Recurse -Depth 3 -ErrorAction SilentlyContinue |
+                    Select-Object -First 40 -ExpandProperty FullName
+                throw "no qmake.exe under C:\Qt. First entries:`n$($tree -join "`n")"
+            }
+            $qtdir = Split-Path (Split-Path $qmake.FullName -Parent) -Parent
+            Write-Host "Qt: $qtdir"
             "QTDIR=$qtdir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           } catch {
             $escaped = ($_ | Out-String).Trim().Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
