@@ -183,7 +183,7 @@ Window {
     readonly property bool warm: false // 拾穗计划 page: not in this branch
     readonly property bool searching: settingsSearch.active
     readonly property bool modalOpen: updateDialog.open || readmeDialog.open || notesDialog.open
-                                      || pluginDialog.open || donateDialog.open || webDialog.active
+                                      || pluginDialog.open || webDialog.active
     readonly property bool pluginDetailActive: !searching && currentPage === pluginsPage
                                                && currentTab === 0 && (pluginsSlot.item?.parts.pluginsSection.detailOpen ?? false)
     readonly property bool canNavigateBack: navHistory.canBack || searching
@@ -266,7 +266,6 @@ Window {
         notesDialog.close()
         if (pluginDialog.open)
             pluginDialog.reject()
-        donateDialog.close()
         webEditing = -2
         webReturnFocus = null
         closePopups()
@@ -406,7 +405,7 @@ Window {
     function pageItem(index: int): SettingsPage {
         return index >= 0 && index < pageSlots.length ? pageSlots[index].item : null
     }
-    // The page, made now if it is not yet; null for 拾穗计划 (GleaningPage), no slot.
+    // The page, made now if it is not yet.
     function loadPage(index: int): SettingsPage {
         if (index < 0 || index >= pageSlots.length)
             return null
@@ -638,8 +637,6 @@ Window {
         const index = pageIndex(entry.pageId ?? "")
         if (index < 0)
             return { iconName: "", glyph: "" }
-        if (pages[index].gleaning === true)
-            return { iconName: "sparkle", glyph: "" }
         return { iconName: "", glyph: pages[index].glyph ?? "" }
     }
 
@@ -1548,8 +1545,6 @@ Window {
                 navHistory.reset(pages[currentPage].id, currentTab, activePluginDetailId(), "", currentScrollY())
             edgeGate.noteSwitched(0)
             now = new Date()
-            if (warm)
-                AuthorClock.play()
         } else {
             resetForReopen()
         }
@@ -1624,17 +1619,6 @@ Window {
                 onMenuRequested: window.openHistoryMenu(forwardButton, navHistory.forwardEntries)
             }
         ]
-        tools: Row { // 捐赠, and the × that asks to move it to the 拾穗计划 page (GitHub #402)
-            objectName: "titleDonateButton"
-            visible: Gleaning.donateUrl.length > 0
-            spacing: 2
-
-            DonateButton {
-                anchors.verticalCenter: parent.verticalCenter
-                dpr: window.dpr
-                onClicked: window.editor.openUrl(Gleaning.donateUrl)
-            }
-        }
     }
 
     HoverTip { // shared gliding tooltip for the title bar's Back / Forward keys
@@ -1683,7 +1667,6 @@ Window {
             readonly property bool selected: index === window.navPage && !window.searching
             // While searching: its options on show.
             readonly property int found: window.searching ? settingsSearch.counts[index] ?? 0 : -1
-            readonly property bool gleaning: modelData.gleaning === true
             // 插件: how many plugins have a newer version waiting (not while searching, which shows the counts)
             readonly property int updates: index === window.pluginsPage && !window.searching ? window.editor.plugins.gallery.updateCount : 0
             readonly property color foreground: window.warm ? (selected ? Theme.accentText : WarmPalette.ink)
@@ -1735,28 +1718,11 @@ Window {
             }
 
             Glyph {
-                visible: !navItem.gleaning
-                x: 15 // its centre on the author's mark's below (24)
+                x: 15
                 anchors.verticalCenter: parent.verticalCenter
                 glyph: navItem.modelData.glyph ?? ""
                 size: 18
                 color: navItem.foreground
-            }
-            Loader { // 拾穗计划: the author's mark, which plays when the page opens
-                active: navItem.gleaning
-                x: 13
-                width: 22
-                height: 22
-                anchors.verticalCenter: parent.verticalCenter
-                sourceComponent: Item {
-                    AuthorMark {
-                        anchors.centerIn: parent
-                        width: parent.width * (48 + 2 * margin) / 48
-                        height: width
-                        time: AuthorClock.elapsed
-                        startInk: WarmPalette.ink
-                    }
-                }
             }
             Text {
                 x: 48
@@ -8700,17 +8666,6 @@ Window {
         anchors.fill: parent
         plugins: window.editor.plugins
         Component.onCompleted: window.frame.addPopup(pluginDialog)
-    }
-
-    DonateMoveDialog { // before the 捐赠 button goes to the 拾穗计划 page (GitHub #402)
-        id: donateDialog
-        z: 1
-        Accessible.role: Accessible.Dialog
-        anchors.fill: parent
-        onDonate: window.editor.openUrl(Gleaning.donateUrl)
-        onVisitSite: window.editor.openUrl(Gleaning.siteUrl)
-        onConfirmed: window.editor.donateOnGleaningPage = true
-        Component.onCompleted: window.frame.addPopup(donateDialog)
     }
 
     Image { // the window as it looked before a theme or language change, fading out (see changeAppearance)

@@ -416,10 +416,6 @@ struct Settings {
         return std::ranges::find(kSettingsEdgeScrollModes, mode) != std::end(kSettingsEdgeScrollModes);
     }
     QString settingsEdgeScroll = QStringLiteral("standard");
-    // The settings window's 捐赠 button stands on the 拾穗计划 page instead of
-    // in its title bar: moved there by the × beside it, after a word from the
-    // author (DonateMoveDialog), put back by the arrow beside it there (GitHub #402).
-    bool donateOnGleaningPage = false;
     // A tip comes up on the icon or button the mouse rests on: the kinds of
     // file, the +, the row's buttons (HoverTip, SystemTheme::hoverTips), the
     // full path on a folder menu's row (MenuPathTip, GitHub #413); off, only

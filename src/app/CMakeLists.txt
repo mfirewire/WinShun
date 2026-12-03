@@ -273,9 +273,6 @@ set(qml_files
     qml/TitleBar.qml
     qml/TitleNavButton.qml
     qml/EdgeScrollHint.qml
-    qml/DonateButton.qml
-    qml/DonateMoveDialog.qml
-    qml/DonateSideKey.qml
     qml/SettingsSection.qml
     qml/SettingsContext.qml
     qml/SettingsPage.qml
@@ -310,13 +307,7 @@ set(qml_files
     qml/KeyCap.qml
     qml/Chip.qml
     qml/HotkeyRecorder.qml
-    qml/Gleaning.qml
     qml/WarmPalette.qml
-    qml/AuthorClock.qml
-    qml/AuthorAvatar.qml
-    qml/GleaningBackdrop.qml
-    qml/GleaningPage.qml
-    qml/QqGroupCard.qml
     qml/AiAccessSection.qml
     qml/AiClientsSection.qml
     qml/AiCommandLineSection.qml
@@ -348,7 +339,7 @@ set(qml_files
     qml/SettingsConfirm.qml
     qml/SettingsNotice.qml
 )
-set_source_files_properties(qml/Theme.qml qml/Gleaning.qml qml/WarmPalette.qml qml/AuthorClock.qml qml/SearchKeys.qml qml/Shortcuts.qml
+set_source_files_properties(qml/Theme.qml qml/WarmPalette.qml qml/SearchKeys.qml qml/Shortcuts.qml
     qml/SearchSyntax.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 # Serve every QML file from the module root (":/qt/qml/WinShun/Main.qml").
 foreach(file IN LISTS qml_files)
@@ -373,21 +364,6 @@ foreach(file IN LISTS theme_images)
     set_source_files_properties("${file}" PROPERTIES QT_RESOURCE_ALIAS "${alias}")
 endforeach()
 
-# Pictures of the 拾穗计划 page, and the sound its avatar plays when pressed,
-# at ":/qt/qml/WinShun/gleaning/".
-set(gleaning_images
-    ${PROJECT_SOURCE_DIR}/resources/gleaning/avatar.png
-    ${PROJECT_SOURCE_DIR}/resources/gleaning/winshun.png
-    ${PROJECT_SOURCE_DIR}/resources/gleaning/macshun.png
-    ${PROJECT_SOURCE_DIR}/resources/gleaning/ghxi.png
-    ${PROJECT_SOURCE_DIR}/resources/gleaning/qq-group.svg
-    ${PROJECT_SOURCE_DIR}/resources/gleaning/ikun.mp3
-)
-foreach(file IN LISTS gleaning_images)
-    get_filename_component(name "${file}" NAME)
-    set_source_files_properties("${file}" PROPERTIES QT_RESOURCE_ALIAS "gleaning/${name}")
-endforeach()
-
 # With a shared Qt, QML plugins load at run time, so the import scan is only
 # needed for static Qt. Skipping it also avoids a qmlimportscanner bug with
 # non-ASCII source paths (such as this project's folder name). Qt 6.12 scans
@@ -404,10 +380,9 @@ qt_add_qml_module(WinShun
     ${qml_import_scan}
     NO_GENERATE_EXTRA_QMLDIRS
     QML_FILES ${qml_files} ${theme_qml}
-    RESOURCES ${gleaning_images} ${theme_images}
+    RESOURCES ${theme_images}
     SOURCES
         ../core/KeepAwakeText.h
-        AuthorMark.cpp AuthorMark.h
         BoxSide.h
         CliSetup.cpp CliSetup.h
         ClipImage.cpp ClipImage.h
@@ -435,7 +410,6 @@ qt_add_qml_module(WinShun
         HostedExplorer.cpp HostedExplorer.h # 360文件夹's folder, told by what it shows
         DropPie.cpp DropPie.h # the favorite folders round the pointer while dragging files (DropPieWindow.qml)
         DropPieText.cpp DropPieText.h
-        GleaningScene.cpp GleaningScene.h
         HotkeyRule.h
         IconBadge.cpp IconBadge.h
         Launcher.cpp Launcher.h LauncherNavigation.h

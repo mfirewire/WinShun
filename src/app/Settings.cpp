@@ -1241,7 +1241,6 @@ void Settings::load()
     settingsEdgeScroll = readOrDefault(s, u"Appearance/SettingsEdgeScroll"_s, d.settingsEdgeScroll).trimmed().toLower();
     if (!isSettingsEdgeScrollMode(settingsEdgeScroll))
         settingsEdgeScroll = d.settingsEdgeScroll;
-    donateOnGleaningPage = readOrDefault(s, u"Appearance/DonateOnGleaningPage"_s, d.donateOnGleaningPage);
     hoverTips = readOrDefault(s, u"Appearance/HoverTips"_s, d.hoverTips);
     hoverTipsInterface = readOrDefault(s, u"Appearance/HoverTipsInterface"_s, d.hoverTipsInterface);
     hoverTipsActions = readOrDefault(s, u"Appearance/HoverTipsActions"_s, d.hoverTipsActions);
@@ -1764,7 +1763,6 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Appearance/SearchShadow"_s, searchShadow);
     s.setValue(u"Appearance/RememberWindowSize"_s, rememberWindowSize);
     s.setValue(u"Appearance/SettingsEdgeScroll"_s, settingsEdgeScroll);
-    s.setValue(u"Appearance/DonateOnGleaningPage"_s, donateOnGleaningPage);
     s.setValue(u"Appearance/HoverTips"_s, hoverTips);
     s.setValue(u"Appearance/HoverTipsInterface"_s, hoverTipsInterface);
     s.setValue(u"Appearance/HoverTipsActions"_s, hoverTipsActions);

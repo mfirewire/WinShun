@@ -239,7 +239,6 @@ bool checkSettingsMotion(App& app, const QStringList& args, const QDir& output)
             pump(25);
         };
         const auto flickMid = [&] { return js(w, u"flick.mapToItem(null, flick.width / 2, flick.height / 2)"_s).toPointF(); };
-        const auto gleanMid = [&] { return js(w, u"gleaningView.mapToItem(null, gleaningView.width / 2, gleaningView.height / 2)"_s).toPointF(); };
         const auto saveShot = [&](const QString& name) {
             pump(180);
             const QImage img = w->grabWindow();
@@ -406,27 +405,6 @@ bool checkSettingsMotion(App& app, const QStringList& args, const QDir& output)
             u"settingsEdgeScroll=off prevents overscroll arming and switching"_s);
         js(w, u"editor.settingsEdgeScroll = 'standard'"_s);
         pump(100);
-
-        // Warm scene (拾穗计划): health -> gleaning -> overscroll up back to health.
-        js(w, u"showPage('health', 0)"_s);
-        // Wait for HealthPage's first 1 s reading so its contentHeight has settled before pinning to bottom.
-        pump(1150);
-        js(w, u"flick.stopScrolling(); layoutNow(); flick.contentY = Math.max(0, flick.contentHeight - flick.height)"_s);
-        pump(420);
-        deliberateOverscroll(flickMid(), -120);
-        check(pageId() == u"gleaning"_s && js(w, u"warm"_s).toBool(), u"overscroll down from health enters gleaning"_s);
-        pump(500);
-        sendWheelAt(gleanMid(), 120);
-        pump(160);
-        sendWheelAt(gleanMid(), 120);
-        pump(40);
-        check(pageId() == u"gleaning"_s && js(w, u"edgeGate.armed && edgeGate.direction === -1"_s).toBool(),
-            u"overscroll up on gleaning arms warm docked edge cue"_s);
-        saveShot(u"nav-edge-hint-warm.png"_s);
-        pump(140);
-        sendWheelAt(gleanMid(), 120);
-        pump(120);
-        check(pageId() == u"health"_s && !js(w, u"warm"_s).toBool(), u"deliberate overscroll up on gleaning returns to health"_s);
 
         // Close and reopen: history resets cleanly.
         w->close();
@@ -827,13 +805,11 @@ bool checkSettingsMotion(App& app, const QStringList& args, const QDir& output)
         pressed.append(u"health"_s);
     }
     for (const QString& id : ids) {
-        if (id == u"plugins" || id == u"gleaning" || pressed.contains(id))
+        if (id == u"plugins" || pressed.contains(id))
             continue;
         measure(u"page → %1 (first)"_s.arg(id), page(id, 0), 500);
     }
     for (const QString& id : ids) {
-        if (id == u"gleaning")
-            continue;
         measure(u"page → %1"_s.arg(id), page(id, 0), 500);
         const int tabs = js(w, u"pageTabs[currentPage].length"_s).toInt();
         for (int t = 1; t < tabs; ++t)

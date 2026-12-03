@@ -3355,8 +3355,6 @@ int runSettings(const QStringList& args)
         return finish(window, checkDialogRuleSettings(window, editor, out, valueAfter(args, u"--fixture")));
     if (args.contains(u"--optimization-settings"_s))
         return finish(window, checkOptimizationSettings(window, editor, out));
-    if (args.contains(u"--donate-place"_s)) // the 捐赠 button to the 拾穗计划 page and back (GitHub #402)
-        return finish(window, checkDonatePlace(window, editor, out));
     if (args.contains(u"--update-failed"_s)) // the update dialog after a failed install
         return finish(window, checkUpdateFailed(window, updater, out));
 
@@ -3365,21 +3363,13 @@ int runSettings(const QStringList& args)
     const QVariantList pages = window->property("pages").toList();
     const QVariantList keywords = window->property("pageKeywords").toList();
     const QVariantList tabs = window->property("pageTabs").toList();
-    const int gleaningPage = window->property("gleaningPage").toInt();
-    const int aiPage = window->property("aiPage").toInt();
     const int pluginsPage = window->property("pluginsPage").toInt();
-    const int favoritesPage = window->property("favoritesPage").toInt();
+    const int favoritesPage = -1; // no 收藏夹 page in this branch; its previews below are skipped
     say(u"pages %1, pageKeywords %2, pageTabs %3"_s.arg(pages.size()).arg(keywords.size()).arg(tabs.size()));
     if (pages.size() != keywords.size() || pages.size() != tabs.size())
         qWarning("preview: pages, pageKeywords and pageTabs differ in length");
-    if (pages.value(aiPage).toMap().value(u"title"_s).toString() != QCoreApplication::translate("SettingsWindow", "AI 助手"))
-        qWarning("preview: aiPage is not the AI 助手 page");
     if (pages.value(pluginsPage).toMap().value(u"title"_s).toString() != QCoreApplication::translate("SettingsWindow", "插件"))
         qWarning("preview: pluginsPage is not the 插件 page");
-    if (pages.value(favoritesPage).toMap().value(u"title"_s).toString() != QCoreApplication::translate("SettingsWindow", "收藏夹"))
-        qWarning("preview: favoritesPage is not the 收藏夹 page");
-    if (!pages.value(gleaningPage).toMap().value(u"gleaning"_s).toBool() || gleaningPage != pages.size() - 1)
-        qWarning("preview: gleaningPage is not the last page, or not marked gleaning");
 
     QObject* flick = named(window, "flick");
     QObject* searchBox = named(window, "searchBox");
@@ -5221,14 +5211,10 @@ int runSettings(const QStringList& args)
             window->setHeight(baseHeight);
             settle(window, 3);
             int height = baseHeight;
-            if (page != gleaningPage) { // the warm page is one screen of its own
-                const int needed = static_cast<int>(std::ceil(flick->property("contentHeight").toReal() + flick->property("y").toReal()));
-                height = std::max(baseHeight, needed);
-                window->setHeight(height);
-                settle(window, 3);
-            } else {
-                pump(3600); // the avatar's greeting (AuthorClock) has played out
-            }
+            const int needed = static_cast<int>(std::ceil(flick->property("contentHeight").toReal() + flick->property("y").toReal()));
+            height = std::max(baseHeight, needed);
+            window->setHeight(height);
+            settle(window, 3);
             pump(400); // the sliding marker, the asynchronous icons
             const QString file = out.filePath(u"p%1-t%2.png"_s.arg(page, 2, 10, u'0').arg(tab));
             say(u"page %1 tab %2 (%3): window %4x%5 asked %6, current %7/%8, content %9"_s.arg(page).arg(tab).arg(title)
@@ -5315,8 +5301,9 @@ int runSettings(const QStringList& args)
         }
     }
 
-    // A favorite's form open, as the launcher's 编辑收藏 opens it.
-    if (!onePage) {
+    // A favorite's form open, as the launcher's 编辑收藏 opens it. The page is
+    // not in this branch: skip it.
+    if (!onePage && favoritesPage >= 0) {
         QMetaObject::invokeMethod(window, "showFavoritesPage", Q_ARG(QVariant, QVariant(favorites.items().constFirst().path)));
         window->setHeight(baseHeight);
         settle(window, 3);
