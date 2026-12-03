@@ -16,7 +16,10 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Qml Quick Sql Svg Network LinguistTools)
 qt_standard_project_setup(REQUIRES 6.8)
 
-option(WINSHUN_BUILD_TESTS "Build unit tests" ON)
+# The tests build against every plugin's libraries (wsshunsync, wsdevtools,
+# wsocrsearch, wslocalmodel), so they need all the options below on; the lean
+# set keeps them off. Turn the plugins on as well when turning this on.
+option(WINSHUN_BUILD_TESTS "Build unit tests (needs every plugin built)" OFF)
 option(WINSHUN_ASAN "Build with AddressSanitizer (MSVC), for the tests" OFF)
 
 include(cmake/Download.cmake)
@@ -58,175 +61,212 @@ foreach(zstd_target zstd_decompress zstd_full)
     target_compile_definitions(${zstd_target} PRIVATE ZSTD_DISABLE_ASM)
 endforeach()
 
+# ---- the plugins this build has ----
+# Upstream builds all twenty. This branch keeps the five that are used; the
+# rest are not configured, built or packaged at all, which also takes most of
+# the build time. Each is still its own option, so bringing one back is a line.
+option(WINSHUN_PLUGIN_ARCHIVE   "Archive search (winshun.archive)" ON)
+option(WINSHUN_PLUGIN_CAPTURE   "Screenshots and recording (winshun.capture)" ON)
+option(WINSHUN_PLUGIN_LOCALSEND "LocalSend transfers (winshun.localsend)" ON)
+option(WINSHUN_PLUGIN_SWITCHES  "System switches (winshun.switches)" ON)
+option(WINSHUN_PLUGIN_TOOLS     "Calculator, units, hashes (winshun.tools)" ON)
+option(WINSHUN_PLUGIN_BOOKMARKS "Browser bookmarks (winshun.bookmarks)" OFF)
+option(WINSHUN_PLUGIN_BREAK     "Break reminders (winshun.break)" OFF)
+option(WINSHUN_PLUGIN_CLOUDBACKUP "Cloud backup (winshun.cloudbackup)" OFF)
+option(WINSHUN_PLUGIN_DEVTOOLS  "Developer tools (winshun.devtools)" OFF)
+option(WINSHUN_PLUGIN_EXPANDER  "Text expansion (winshun.expander)" OFF)
+option(WINSHUN_PLUGIN_EXPLORER_TABS "Explorer tabs (winshun.explorer-tabs)" OFF)
+option(WINSHUN_PLUGIN_GESTURES  "Mouse gestures (winshun.gestures)" OFF)
+option(WINSHUN_PLUGIN_KILL      "End processes (winshun.kill)" OFF)
+option(WINSHUN_PLUGIN_LOCALMODEL "Local models (winshun.localmodel)" OFF)
+option(WINSHUN_PLUGIN_OCR_SEARCH "Text in pictures (winshun.ocr-search)" OFF)
+option(WINSHUN_PLUGIN_SEMANTIC  "Meaning search (winshun.semantic)" OFF)
+option(WINSHUN_PLUGIN_SYNC      "Clipboard sync (winshun.sync)" OFF)
+option(WINSHUN_PLUGIN_TOPMOST   "Always on top (winshun.topmost)" OFF)
+option(WINSHUN_PLUGIN_TRANSLATE "Translation (winshun.translate)" OFF)
+option(WINSHUN_PLUGIN_WEB       "Web search (winshun.web)" OFF)
+
 add_subdirectory(src/extract)
 add_subdirectory(src/core)
 add_subdirectory(src/mcp)
 add_subdirectory(src/plugin)
 add_subdirectory(src/cli) # ws.exe; sets WS_CLI_SOURCES for tst_cli
-add_subdirectory(src/tools-plugin)
-add_subdirectory(src/kill-plugin)
-add_subdirectory(src/semantic-plugin)
-add_subdirectory(src/localsend-plugin)
-add_subdirectory(src/sync-plugin)
-add_subdirectory(src/break-plugin)
-add_subdirectory(src/explorer-tabs-plugin)
-add_subdirectory(src/gestures-plugin)
-add_subdirectory(src/expander-plugin)
-add_subdirectory(src/topmost-plugin)
-add_subdirectory(src/archive-plugin)
-add_subdirectory(src/switches-plugin)
-add_subdirectory(src/bookmarks-plugin)
-add_subdirectory(src/translate-plugin)
-add_subdirectory(src/localmodel-plugin) # sets WS_LLAMA_FILES: llama.cpp's runtime for the package
-add_subdirectory(src/cloudbackup-plugin)
+if(WINSHUN_PLUGIN_TOOLS)
+    add_subdirectory(src/tools-plugin)
+endif()
+if(WINSHUN_PLUGIN_KILL)
+    add_subdirectory(src/kill-plugin)
+endif()
+if(WINSHUN_PLUGIN_SEMANTIC)
+    add_subdirectory(src/semantic-plugin)
+endif()
+if(WINSHUN_PLUGIN_LOCALSEND)
+    add_subdirectory(src/localsend-plugin)
+endif()
+if(WINSHUN_PLUGIN_SYNC)
+    add_subdirectory(src/sync-plugin)
+endif()
+if(WINSHUN_PLUGIN_BREAK)
+    add_subdirectory(src/break-plugin)
+endif()
+if(WINSHUN_PLUGIN_EXPLORER_TABS)
+    add_subdirectory(src/explorer-tabs-plugin)
+endif()
+if(WINSHUN_PLUGIN_GESTURES)
+    add_subdirectory(src/gestures-plugin)
+endif()
+if(WINSHUN_PLUGIN_EXPANDER)
+    add_subdirectory(src/expander-plugin)
+endif()
+if(WINSHUN_PLUGIN_TOPMOST)
+    add_subdirectory(src/topmost-plugin)
+endif()
+if(WINSHUN_PLUGIN_ARCHIVE)
+    add_subdirectory(src/archive-plugin)
+endif()
+if(WINSHUN_PLUGIN_SWITCHES)
+    add_subdirectory(src/switches-plugin)
+endif()
+if(WINSHUN_PLUGIN_BOOKMARKS)
+    add_subdirectory(src/bookmarks-plugin)
+endif()
+if(WINSHUN_PLUGIN_TRANSLATE)
+    add_subdirectory(src/translate-plugin)
+endif()
+if(WINSHUN_PLUGIN_LOCALMODEL)
+    add_subdirectory(src/localmodel-plugin) # sets WS_LLAMA_FILES: llama.cpp's runtime for the package
+endif()
+if(WINSHUN_PLUGIN_CLOUDBACKUP)
+    add_subdirectory(src/cloudbackup-plugin)
+endif()
 add_subdirectory(src/capture)
-add_subdirectory(src/capture-plugin)
-add_subdirectory(src/ocr-search-plugin)
-add_subdirectory(src/devtools-plugin)
+if(WINSHUN_PLUGIN_CAPTURE)
+    add_subdirectory(src/capture-plugin)
+endif()
+if(WINSHUN_PLUGIN_OCR_SEARCH)
+    add_subdirectory(src/ocr-search-plugin)
+endif()
+if(WINSHUN_PLUGIN_DEVTOOLS)
+    add_subdirectory(src/devtools-plugin)
+endif()
 add_subdirectory(src/app)
 add_subdirectory(src/stub)
 add_subdirectory(src/service)
 add_subdirectory(src/updater)
 
-# The plugins that come with Win顺 (plugins/, docs/plugins.md), staged next
-# to the build's WinShun.exe the way the installer lays them out: each
-# folder as it is in the source tree, its program copied in
-# (WinShunTools.exe into winshun.tools, WinShunKill.exe into winshun.kill). The app reads <exe dir>\
-# plugins as the bundled folder; wsbench --plugin and the tests use these
-# staged copies; build.ps1 -Deploy takes the folder into dist\.
+# ---- what comes with the build ----
+# Staged next to the build's WinShun.exe the way the installer lays it out:
+# each plugin's folder as it is in the source tree, its program (and DLL,
+# licenses) copied in. The app reads <exe dir>\plugins as the bundled folder;
+# wsbench --plugin and the tests use these staged copies; build.ps1 -Deploy
+# takes the folder into dist\.
+#
+# The library plugins (the ones upstream leaves for 设置 › 插件 › 插件库) are
+# not built at all here: the five above come with the build, so archive,
+# localsend and capture are here rather than in library-plugins\.
 set(bundled_plugins_dir "${CMAKE_BINARY_DIR}/plugins")
-add_custom_target(bundled_plugins ALL
-    # Emptied first: a plugin no longer bundled must not linger in an old build folder (GitHub #138).
+add_custom_target(bundled_clean
     COMMAND ${CMAKE_COMMAND} -E rm -rf "${bundled_plugins_dir}"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/plugins" "${bundled_plugins_dir}"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinShunTools>" "${bundled_plugins_dir}/winshun.tools/WinShunTools.exe"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinShunKill>" "${bundled_plugins_dir}/winshun.kill/WinShunKill.exe"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/src/switches-plugin/package" "${bundled_plugins_dir}/winshun.switches"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinShunSwitches>" "${bundled_plugins_dir}/winshun.switches/WinShunSwitches.exe"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinShunSwitchesApp>" "${bundled_plugins_dir}/winshun.switches/WinShunSwitchesApp.dll"
-    DEPENDS WinShunTools WinShunKill WinShunSwitches WinShunSwitchesApp
-    COMMENT "Staging the bundled plugins into ${bundled_plugins_dir}"
-    VERBATIM)
-install(DIRECTORY "${bundled_plugins_dir}/" DESTINATION plugins)
+    COMMENT "Clearing ${bundled_plugins_dir}")
+add_custom_target(bundled_plugins ALL)
+add_dependencies(bundled_plugins bundled_clean)
 
-# The official plugins that do not come with Win顺 (GitHub #138): installed
-# from the plugin library (设置 → 插件 → 插件库) by who wants them. Each is
-# staged as its package will hold it -- the files of src/<name>/package and
-# its program -- in library-plugins/<id>; release.ps1 zips each folder into
-# <id>-<version>.wsplugin for the library, wsbench --semantic reads them there.
-# The screenshot's folder also comes with Win顺 (library-plugins\winshun.capture
-# beside WinShun.exe): the first-run guide installs it from there, with no
-# network (Onboarding::copyOfCapture); the library updates it from then on.
-set(library_plugins_dir "${CMAKE_BINARY_DIR}/library-plugins")
-file(READ "${PROJECT_SOURCE_DIR}/src/web-plugin/package/plugin.json" web_plugin_manifest)
-string(JSON web_plugin_manifest SET "${web_plugin_manifest}" minWinShun "\"${PROJECT_VERSION}\"")
-file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/generated/web-plugin.json" CONTENT "${web_plugin_manifest}\n")
-# Content providers (commands[].contentSearch) are not in 0.17.0: like
-# winshun.web, the OCR plugin needs at least the version it is built with.
-set(ocr_plugin_source "${PROJECT_SOURCE_DIR}/src/ocr-search-plugin/package/plugin.json")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ocr_plugin_source}")
-file(READ "${ocr_plugin_source}" ocr_plugin_manifest)
-string(JSON ocr_plugin_manifest SET "${ocr_plugin_manifest}" minWinShun "\"${PROJECT_VERSION}\"")
-set(OCR_PLUGIN_MANIFEST "${CMAKE_BINARY_DIR}/generated/ocr-search-plugin.json")
-file(GENERATE OUTPUT "${OCR_PLUGIN_MANIFEST}" CONTENT "${ocr_plugin_manifest}\n")
-# The permission `elevated` is not in 0.18.0 (a host that does not know it
-# turns the whole plugin down): Explorer tabs, too, needs at least the version
-# it is built with; the release bumps that version before building it.
-set(tabs_plugin_source "${PROJECT_SOURCE_DIR}/src/explorer-tabs-plugin/package/plugin.json")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${tabs_plugin_source}")
-file(READ "${tabs_plugin_source}" tabs_plugin_manifest)
-string(JSON tabs_plugin_manifest SET "${tabs_plugin_manifest}" minWinShun "\"${PROJECT_VERSION}\"")
-set(TABS_PLUGIN_MANIFEST "${CMAKE_BINARY_DIR}/generated/explorer-tabs-plugin.json")
-file(GENERATE OUTPUT "${TABS_PLUGIN_MANIFEST}" CONTENT "${tabs_plugin_manifest}\n")
-# The developer tools' window is Qt Quick on Win顺's own Qt: built against
-# this version's, it needs at least this version of Win顺.
-set(devtools_plugin_source "${PROJECT_SOURCE_DIR}/src/devtools-plugin/package/plugin.json")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${devtools_plugin_source}")
-file(READ "${devtools_plugin_source}" devtools_plugin_manifest)
-string(JSON devtools_plugin_manifest SET "${devtools_plugin_manifest}" minWinShun "\"${PROJECT_VERSION}\"")
-set(DEVTOOLS_PLUGIN_MANIFEST "${CMAKE_BINARY_DIR}/generated/devtools-plugin.json")
-file(GENERATE OUTPUT "${DEVTOOLS_PLUGIN_MANIFEST}" CONTENT "${devtools_plugin_manifest}\n")
-# list_files (the plugins' tool the archive search lists the archives with)
-# is not in 0.46.0: it needs at least the version it is built with.
-set(archive_plugin_source "${PROJECT_SOURCE_DIR}/src/archive-plugin/package/plugin.json")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${archive_plugin_source}")
-file(READ "${archive_plugin_source}" archive_plugin_manifest)
-string(JSON archive_plugin_manifest SET "${archive_plugin_manifest}" minWinShun "\"${PROJECT_VERSION}\"")
-set(ARCHIVE_PLUGIN_MANIFEST "${CMAKE_BINARY_DIR}/generated/archive-plugin.json")
-file(GENERATE OUTPUT "${ARCHIVE_PLUGIN_MANIFEST}" CONTENT "${archive_plugin_manifest}\n")
-list(GET WS_LIBARCHIVE_LICENSES 0 archive_license_libarchive)
-list(GET WS_LIBARCHIVE_LICENSES 1 archive_license_xz)
-list(GET WS_LIBARCHIVE_LICENSES 2 archive_license_zlib)
-add_custom_target(library_plugins ALL
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/src/web-plugin/package" "${library_plugins_dir}/winshun.web"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_BINARY_DIR}/generated/web-plugin.json" "${library_plugins_dir}/winshun.web/plugin.json"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/src/ocr-search-plugin/package" "${library_plugins_dir}/winshun.ocr-search"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OCR_PLUGIN_MANIFEST}" "${library_plugins_dir}/winshun.ocr-search/plugin.json"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinShunOcrSearch>" "${library_plugins_dir}/winshun.ocr-search/WinShunOcrSearch.exe"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinShunOcrSearchApp>" "${library_plugins_dir}/winshun.ocr-search/WinShunOcrSearchApp.dll"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_SOURCE_DIR}/third_party/miniz/LICENSE" "${library_plugins_dir}/winshun.ocr-search/licenses/miniz.txt"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_SOURCE_DIR}/third_party/opencc/LICENSE" "${library_plugins_dir}/winshun.ocr-search/licenses/opencc.txt"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/src/devtools-plugin/package" "${library_plugins_dir}/winshun.devtools"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${DEVTOOLS_PLUGIN_MANIFEST}" "${library_plugins_dir}/winshun.devtools/plugin.json"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinShunDevTools>" "${library_plugins_dir}/winshun.devtools/WinShunDevTools.exe"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinShunDevToolsApp>" "${library_plugins_dir}/winshun.devtools/WinShunDevToolsApp.dll"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/src/semantic-plugin/package" "${library_plugins_dir}/winshun.semantic"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinShunSemantic>" "${library_plugins_dir}/winshun.semantic/WinShunSemantic.exe"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/src/localsend-plugin/package" "${library_plugins_dir}/winshun.localsend"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinShunLocalSend>" "${library_plugins_dir}/winshun.localsend/WinShunLocalSend.exe"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/src/sync-plugin/package" "${library_plugins_dir}/winshun.sync"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinShunSync>" "${library_plugins_dir}/winshun.sync/WinShunSync.exe"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/src/break-plugin/package" "${library_plugins_dir}/winshun.break"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinShunBreak>" "${library_plugins_dir}/winshun.break/WinShunBreak.exe"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/src/explorer-tabs-plugin/package" "${library_plugins_dir}/winshun.explorer-tabs"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${TABS_PLUGIN_MANIFEST}" "${library_plugins_dir}/winshun.explorer-tabs/plugin.json"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinShunExplorerTabs>" "${library_plugins_dir}/winshun.explorer-tabs/WinShunExplorerTabs.exe"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/src/gestures-plugin/package" "${library_plugins_dir}/winshun.gestures"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinShunGestures>" "${library_plugins_dir}/winshun.gestures/WinShunGestures.exe"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinShunGesturesEditor>" "${library_plugins_dir}/winshun.gestures/WinShunGesturesEditor.dll"
-    # The Phosphor icons embedded in WinShunGestures.exe (icons/PhosphorGestures.ttf, a subset).
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_SOURCE_DIR}/third_party/phosphor/LICENSE" "${library_plugins_dir}/winshun.gestures/licenses/phosphor.txt"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/src/expander-plugin/package" "${library_plugins_dir}/winshun.expander"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinShunExpander>" "${library_plugins_dir}/winshun.expander/WinShunExpander.exe"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/src/topmost-plugin/package" "${library_plugins_dir}/winshun.topmost"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinShunTopmost>" "${library_plugins_dir}/winshun.topmost/WinShunTopmost.exe"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/src/archive-plugin/package" "${library_plugins_dir}/winshun.archive"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ARCHIVE_PLUGIN_MANIFEST}" "${library_plugins_dir}/winshun.archive/plugin.json"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinShunArchive>" "${library_plugins_dir}/winshun.archive/WinShunArchive.exe"
-    # What is linked into WinShunArchive.exe (cmake/Libarchive.cmake).
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${archive_license_libarchive}" "${library_plugins_dir}/winshun.archive/licenses/libarchive.txt"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${archive_license_xz}" "${library_plugins_dir}/winshun.archive/licenses/xz.txt"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${archive_license_zlib}" "${library_plugins_dir}/winshun.archive/licenses/zlib.txt"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/src/bookmarks-plugin/package" "${library_plugins_dir}/winshun.bookmarks"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinShunBookmarks>" "${library_plugins_dir}/winshun.bookmarks/WinShunBookmarks.exe"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/src/translate-plugin/package" "${library_plugins_dir}/winshun.translate"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinShunTranslate>" "${library_plugins_dir}/winshun.translate/WinShunTranslate.exe"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/src/localmodel-plugin/package" "${library_plugins_dir}/winshun.localmodel"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinShunLocalModel>" "${library_plugins_dir}/winshun.localmodel/WinShunLocalModel.exe"
-    # llama.cpp's llama-server with its DLLs and the C++ runtime they use (src/localmodel-plugin/CMakeLists.txt).
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${library_plugins_dir}/winshun.localmodel/llama"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${WS_LLAMA_FILES} "${library_plugins_dir}/winshun.localmodel/llama/"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_SOURCE_DIR}/third_party/llama.cpp/LICENSE" "${library_plugins_dir}/winshun.localmodel/licenses/llama.cpp.txt"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${WS_LLAMA_LICENSE_OPENMP}" "${library_plugins_dir}/winshun.localmodel/licenses/llvm-openmp.txt"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/src/cloudbackup-plugin/package" "${library_plugins_dir}/winshun.cloudbackup"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinShunCloudBackup>" "${library_plugins_dir}/winshun.cloudbackup/WinShunCloudBackup.exe"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/src/capture-plugin/package" "${library_plugins_dir}/winshun.capture"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinShunCapture>" "${library_plugins_dir}/winshun.capture/WinShunCapture.exe"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinShunCaptureApp>" "${library_plugins_dir}/winshun.capture/WinShunCaptureApp.dll"
-    # What is compiled into WinShunCaptureApp.dll; Qt, ONNX Runtime and the OCR models are Win顺's.
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_SOURCE_DIR}/third_party/zxing-cpp/LICENSE" "${library_plugins_dir}/winshun.capture/licenses/zxing-cpp.txt"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_SOURCE_DIR}/third_party/miniz/LICENSE" "${library_plugins_dir}/winshun.capture/licenses/miniz.txt"
-    # 公式识别 draws formulas with MicroTeX and the Latin Modern Math font's outlines.
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_SOURCE_DIR}/third_party/microtex/LICENSE" "${library_plugins_dir}/winshun.capture/licenses/microtex.txt"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_SOURCE_DIR}/third_party/microtex/res/GUST-FONT-LICENSE.txt" "${library_plugins_dir}/winshun.capture/licenses/latinmodern-math.txt"
-    # The table model of 复制为表格 (src/capture-plugin/CMakeLists.txt), PaddleOCR's.
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${WS_TABLE_MODEL}" "${library_plugins_dir}/winshun.capture/table/slanet-plus.onnx"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_SOURCE_DIR}/third_party/ppocr/LICENSE" "${library_plugins_dir}/winshun.capture/licenses/paddleocr.txt"
-    DEPENDS WinShunSemantic WinShunLocalSend WinShunSync WinShunBreak WinShunExplorerTabs WinShunGestures WinShunGesturesEditor WinShunExpander WinShunTopmost WinShunArchive WinShunBookmarks WinShunTranslate WinShunLocalModel WinShunCloudBackup WinShunCapture WinShunCaptureApp WinShunOcrSearch WinShunOcrSearchApp
-        WinShunDevTools WinShunDevToolsApp
-    COMMENT "Staging the library plugins into ${library_plugins_dir}"
-    VERBATIM)
-install(DIRECTORY "${library_plugins_dir}/winshun.capture" DESTINATION library-plugins)
+if(WINSHUN_PLUGIN_TOOLS)
+    add_custom_target(bundled_tools
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${PROJECT_SOURCE_DIR}/plugins/winshun.tools" "${bundled_plugins_dir}/winshun.tools"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:WinShunTools>" "${bundled_plugins_dir}/winshun.tools/WinShunTools.exe"
+        DEPENDS WinShunTools bundled_clean
+        COMMENT "Staging winshun.tools"
+        VERBATIM)
+    add_dependencies(bundled_plugins bundled_tools)
+endif()
+
+if(WINSHUN_PLUGIN_SWITCHES)
+    add_custom_target(bundled_switches
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${PROJECT_SOURCE_DIR}/src/switches-plugin/package" "${bundled_plugins_dir}/winshun.switches"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:WinShunSwitches>" "${bundled_plugins_dir}/winshun.switches/WinShunSwitches.exe"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:WinShunSwitchesApp>" "${bundled_plugins_dir}/winshun.switches/WinShunSwitchesApp.dll"
+        DEPENDS WinShunSwitches WinShunSwitchesApp bundled_clean
+        COMMENT "Staging winshun.switches"
+        VERBATIM)
+    add_dependencies(bundled_plugins bundled_switches)
+endif()
+
+if(WINSHUN_PLUGIN_LOCALSEND)
+    add_custom_target(bundled_localsend
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${PROJECT_SOURCE_DIR}/src/localsend-plugin/package" "${bundled_plugins_dir}/winshun.localsend"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:WinShunLocalSend>" "${bundled_plugins_dir}/winshun.localsend/WinShunLocalSend.exe"
+        DEPENDS WinShunLocalSend bundled_clean
+        COMMENT "Staging winshun.localsend"
+        VERBATIM)
+    add_dependencies(bundled_plugins bundled_localsend)
+endif()
+
+if(WINSHUN_PLUGIN_ARCHIVE)
+    # list_files (the plugin's tool the archive search lists with) is not in
+    # older hosts: the manifest names at least the version it is built with.
+    set(archive_plugin_source "${PROJECT_SOURCE_DIR}/src/archive-plugin/package/plugin.json")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${archive_plugin_source}")
+    file(READ "${archive_plugin_source}" archive_plugin_manifest)
+    string(JSON archive_plugin_manifest SET "${archive_plugin_manifest}" minWinShun "\"${PROJECT_VERSION}\"")
+    set(ARCHIVE_PLUGIN_MANIFEST "${CMAKE_BINARY_DIR}/generated/archive-plugin.json")
+    file(GENERATE OUTPUT "${ARCHIVE_PLUGIN_MANIFEST}" CONTENT "${archive_plugin_manifest}\n")
+    list(GET WS_LIBARCHIVE_LICENSES 0 archive_license_libarchive)
+    list(GET WS_LIBARCHIVE_LICENSES 1 archive_license_xz)
+    list(GET WS_LIBARCHIVE_LICENSES 2 archive_license_zlib)
+    add_custom_target(bundled_archive
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${PROJECT_SOURCE_DIR}/src/archive-plugin/package" "${bundled_plugins_dir}/winshun.archive"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${ARCHIVE_PLUGIN_MANIFEST}" "${bundled_plugins_dir}/winshun.archive/plugin.json"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:WinShunArchive>" "${bundled_plugins_dir}/winshun.archive/WinShunArchive.exe"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${archive_license_libarchive}" "${bundled_plugins_dir}/winshun.archive/licenses/libarchive.txt"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${archive_license_xz}" "${bundled_plugins_dir}/winshun.archive/licenses/xz.txt"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${archive_license_zlib}" "${bundled_plugins_dir}/winshun.archive/licenses/zlib.txt"
+        DEPENDS WinShunArchive bundled_clean
+        COMMENT "Staging winshun.archive"
+        VERBATIM)
+    add_dependencies(bundled_plugins bundled_archive)
+endif()
+
+if(WINSHUN_PLUGIN_CAPTURE)
+    add_custom_target(bundled_capture
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${PROJECT_SOURCE_DIR}/src/capture-plugin/package" "${bundled_plugins_dir}/winshun.capture"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:WinShunCapture>" "${bundled_plugins_dir}/winshun.capture/WinShunCapture.exe"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:WinShunCaptureApp>" "${bundled_plugins_dir}/winshun.capture/WinShunCaptureApp.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${PROJECT_SOURCE_DIR}/third_party/zxing-cpp/LICENSE" "${bundled_plugins_dir}/winshun.capture/licenses/zxing-cpp.txt"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${PROJECT_SOURCE_DIR}/third_party/miniz/LICENSE" "${bundled_plugins_dir}/winshun.capture/licenses/miniz.txt"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${PROJECT_SOURCE_DIR}/third_party/microtex/LICENSE" "${bundled_plugins_dir}/winshun.capture/licenses/microtex.txt"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${PROJECT_SOURCE_DIR}/third_party/microtex/res/GUST-FONT-LICENSE.txt" "${bundled_plugins_dir}/winshun.capture/licenses/latinmodern-math.txt"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${WS_TABLE_MODEL}" "${bundled_plugins_dir}/winshun.capture/table/slanet-plus.onnx"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${PROJECT_SOURCE_DIR}/third_party/ppocr/LICENSE" "${bundled_plugins_dir}/winshun.capture/licenses/paddleocr.txt"
+        DEPENDS WinShunCapture WinShunCaptureApp bundled_clean
+        COMMENT "Staging winshun.capture"
+        VERBATIM)
+    add_dependencies(bundled_plugins bundled_capture)
+endif()
+
+install(DIRECTORY "${bundled_plugins_dir}/" DESTINATION plugins)
 
 # Developer tool: index memory and search timings on the real snapshot.
 qt_add_executable(wsbench tools/wsbench.cpp src/app/Settings.cpp src/app/platform/IniStore.cpp
@@ -239,7 +279,7 @@ qt_add_executable(wsbench tools/wsbench.cpp src/app/Settings.cpp src/app/platfor
 target_include_directories(wsbench PRIVATE src/app src/app/platform ${PROJECT_SOURCE_DIR}/src/switches-plugin) # Settings: the user's crawl rules for --sync
 target_link_libraries(wsbench PRIVATE wscore wsextract wsmcp wsplugin wscapture Qt6::Gui Qt6::Svg psapi winhttp advapi32 wsonnx
     windowsapp iphlpapi) # wsmcp: --mcp-host; wsplugin: --plugin; wscapture: --scroll-replay; advapi32: --open-probe; windowsapp, iphlpapi: --switches (the radios)
-add_dependencies(wsbench WinShunPluginHost bundled_plugins library_plugins) # --plugin starts it from next to wsbench; the bundled and library plugins next to it too
+add_dependencies(wsbench WinShunPluginHost bundled_plugins) # --plugin starts it from next to wsbench, with the bundled plugins beside it
 set_target_properties(wsbench PROPERTIES WIN32_EXECUTABLE OFF)
 
 # Plugin system, stage 0 (tools/plugin-probe.cpp): starts itself every way a
