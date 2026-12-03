@@ -1,8 +1,8 @@
 name: Windows build
 
 # Builds the lean branch on GitHub's Windows runner: MSVC 2022 and the Windows
-# SDK are part of the image, Qt comes from aqtinstall, and the project's own
-# scripts/build.ps1 configures, builds and deploys dist\WinShun.
+# SDK are part of the image, Qt is unpacked from the official archives, and the
+# project's own scripts/build.ps1 configures, builds and deploys dist\WinShun.
 on:
   workflow_dispatch:
   push:
@@ -24,29 +24,41 @@ jobs:
         with:
           fetch-depth: 1
 
-      # The action ships its own aqt, but the runner's default Python is 3.15
-      # and aqt 3.x fails there ("python.exe failed with exit code 1", no more);
-      # 3.12 is what aqt is tested against.
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
+      # Qt 6.12.1 from the official 7z archives. aqt 3.3.0 cannot read the
+      # per-architecture layout Qt moved to with 6.11 (it looks for
+      # qt6_6121/qt6_6121/Updates.xml, which is a 404), and 6.12 is what the
+      # project recommends: QString + QStringView, which src/core/AppCatalog.cpp
+      # needs under QT_NO_CAST_FROM_ASCII, arrived in 6.9.
       - name: Install Qt 6.12.1
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
+          $ProgressPreference = 'SilentlyContinue'
           try {
-            python -m pip install --quiet --disable-pip-version-check aqtinstall
-            if ($LASTEXITCODE -ne 0) { throw "pip install aqtinstall exited $LASTEXITCODE" }
-            # 6.12 is what the project recommends and builds against; 6.8 lacks
-            # QString + QStringView, added in 6.9, and src/core/AppCatalog.cpp
-            # does folder + u"\\*" under QT_NO_CAST_FROM_ASCII.
-            python -m aqt install-qt windows desktop 6.12.1 win64_msvc2022_64 -O C:\Qt 2>&1 | Tee-Object -FilePath qt.log
-            if ($LASTEXITCODE -ne 0) { throw "aqt exited $LASTEXITCODE" }
-            "QTDIR=C:\Qt\6.12.1\msvc2022_64" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            $base = 'https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64'
+            $pkg = "$base/qt.qt6.6121.win64_msvc2022_64"
+            $work = Join-Path $env:RUNNER_TEMP 'qt'
+            New-Item -ItemType Directory -Force $work, 'C:\Qt' | Out-Null
+            Invoke-WebRequest "$base/Updates.xml" -OutFile "$work/Updates.xml"
+            [xml] $updates = Get-Content "$work/Updates.xml"
+            $package = $updates.Updates.PackageUpdate | Where-Object Name -eq 'qt.qt6.6121.win64_msvc2022_64'
+            if (-not $package) { throw 'no qt.qt6.6121.win64_msvc2022_64 in Updates.xml' }
+            $version = $package.Version
+            $archives = $package.DownloadableArchives.Split(',') |
+                ForEach-Object { $_.Trim() } |
+                Where-Object { $_ -match '^(qtbase|qtsvg|qtdeclarative|qttools)-' }
+            foreach ($archive in $archives) {
+                Write-Host "downloading $archive"
+                $file = Join-Path $work $archive
+                Invoke-WebRequest "$pkg/$version$archive" -OutFile $file
+                & "${env:ProgramFiles}\7-Zip\7z.exe" x -y "-oC:\Qt" $file | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw "7z failed on $archive" }
+            }
+            $qtdir = 'C:\Qt\6.12.1\msvc2022_64'
+            if (-not (Test-Path "$qtdir\bin\qmake.exe")) { throw "Qt not laid out as expected under C:\Qt" }
+            "QTDIR=$qtdir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           } catch {
-            $tail = if (Test-Path qt.log) { (Get-Content qt.log -Tail 40) -join "`n" } else { $_ | Out-String }
-            $escaped = $tail.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            $escaped = ($_ | Out-String).Trim().Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
             Write-Output "::error title=Qt install failed::$escaped"
             exit 1
           }
@@ -90,8 +102,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: build-log
-          path: |
-            build.log
-            qt.log
+          path: build.log
           if-no-files-found: ignore
           retention-days: 7
