@@ -28,16 +28,24 @@ jobs:
         id: qt
         uses: jurplel/install-qt-action@v4
         with:
+          # The base package already carries qtbase, qtdeclarative (Qml/Quick),
+          # qtsvg, qttools (LinguistTools) and qttranslations; naming them under
+          # `modules` asks aqt for addons that do not exist and fails the step.
           version: '6.8.3'
           arch: win64_msvc2022_64
-          modules: 'qtdeclarative qtsvg qttools'
           cache: true
 
       - name: Build and deploy
         shell: pwsh
-        run: >
-          ./scripts/build.ps1 -Config Release -QtDir $env:QT_ROOT_DIR -Deploy
-          -CMakeArgs '-DWINSHUN_BUILD_TESTS=OFF'
+        run: |
+          $ErrorActionPreference = 'Continue'
+          try {
+            ./scripts/build.ps1 -Config Release -QtDir $env:QT_ROOT_DIR -Deploy -CMakeArgs '-DWINSHUN_BUILD_TESTS=OFF' 2>&1 | Tee-Object -FilePath build.log
+            if ($LASTEXITCODE -ne 0) { throw "build.ps1 exited $LASTEXITCODE" }
+          } catch {
+            $_ | Out-String | Tee-Object -FilePath build.log -Append
+            exit 1
+          }
 
       - name: Package
         shell: pwsh
@@ -53,3 +61,14 @@ jobs:
           path: WinShun-lean-*.zip
           if-no-files-found: error
           retention-days: 14
+
+      # The run's own log needs a signed-in account to read; an artifact does
+      # not, so a failing step still leaves its reason here.
+      - name: Keep the build log when something fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
+          retention-days: 7
