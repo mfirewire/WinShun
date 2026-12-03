@@ -34,7 +34,6 @@ Window {
         { id: "scope", title: qsTr("搜索范围"), glyph: "", group: true }, // Folder
         { id: "results", title: qsTr("结果列表"), glyph: "\uE8FD" }, // BulletedList
         { id: "integration", title: qsTr("系统整合"), glyph: "ph:app-window", group: true }, // the taskbar, file managers, file dialogs
-        { id: "favorites", title: qsTr("收藏夹"), glyph: "\uE734" }, // FavoriteStar
         { id: "clipboard", title: qsTr("剪贴板"), glyph: "\uE77F" }, // Paste
         { id: "plugins", title: qsTr("插件"), glyph: "" }, // Puzzle
         { id: "health", title: qsTr("运行状况"), glyph: "\uE9D9", group: true }, // Diagnostic: pulse
@@ -49,7 +48,6 @@ Window {
         qsTr("搜索位置;磁盘;scope"),
         qsTr("搜索结果;结果;列表;results"),
         qsTr("集成;系统;integration"),
-        qsTr("快捷访问;常去;quick access"),
         qsTr("剪切板;粘贴板;复制;粘贴;clipboard"),
         qsTr("扩展;脚本;PowerShell;Python;内置功能;模块;网页搜索;搜索引擎;网址;web;plugin;extension;module"),
         qsTr("资源;性能;走势;图表;进程;health;performance"),
@@ -64,9 +62,8 @@ Window {
         [qsTr("文件夹"), qsTr("名称和类型"), qsTr("磁盘"), qsTr("网络与 WSL"), qsTr("文件内容"), qsTr("应用", "settings tab")],
         [qsTr("排序"), qsTr("显示与预览"), qsTr("操作习惯"), qsTr("类型与筛选")],
         [qsTr("任务栏"), qsTr("文件管理器"), qsTr("文件夹菜单"), qsTr("对话框")],
-        [],
         [qsTr("记录"), qsTr("快捷键", "settings tab"), qsTr("保留")],
-        window.editor.plugins.developerMode ? [qsTr("已安装"), qsTr("插件库"), qsTr("开发者")] : [qsTr("已安装"), qsTr("插件库")], // 开发者: in developer mode only
+        window.editor.plugins.developerMode ? [qsTr("已安装"), qsTr("开发者")] : [qsTr("已安装")], // 开发者: in developer mode only
         [],
         []
     ]
@@ -158,10 +155,7 @@ Window {
     }
     function closeWebForm() {
         webEditing = -2
-        const parts = pageItem(pluginsPage)?.parts
-        const card = currentTab === 1
-            ? parts?.pluginGallerySection?.cardOf("winshun.web")
-            : parts?.pluginsSection?.cardOf("winshun.web") // the form opens from either 插件 tab
+        const card = pageItem(pluginsPage)?.parts.pluginsSection?.cardOf("winshun.web")
         const button = webReturnFocus || card?.webOptions?.addButton
         if (button && button.visible)
             button.forceActiveFocus()
@@ -195,8 +189,7 @@ Window {
     readonly property bool modalOpen: updateDialog.open || readmeDialog.open || notesDialog.open
                                       || pluginDialog.open || donateDialog.open || webDialog.active
     readonly property bool pluginDetailActive: !searching && currentPage === pluginsPage
-                                               && ((currentTab === 0 && (pluginsSlot.item?.parts.pluginsSection.detailOpen ?? false))
-                                                   || (currentTab === 1 && (pluginsSlot.item?.parts.pluginGallerySection.detailOpen ?? false)))
+                                               && currentTab === 0 && (pluginsSlot.item?.parts.pluginsSection.detailOpen ?? false)
     readonly property bool canNavigateBack: navHistory.canBack || searching
     readonly property bool canNavigateForward: navHistory.canForward
     readonly property string backTargetLabel: searching ? placeLabel(navHistory.currentEntry)
@@ -331,7 +324,7 @@ Window {
     // turn (fillNow).
     property bool allPagesLoaded: false
     readonly property list<PageSlot> pageSlots: [generalSlot, keysSlot, appearanceSlot, scopeSlot, resultsSlot, integrationSlot,
-        favoritesSlot, clipboardSlot, pluginsSlot, healthSlot] // in the order of `pages`
+        clipboardSlot, pluginsSlot, healthSlot] // in the order of `pages`
     // 按键一览's sections made so far (its Repeater's model, one element each).
     ListModel { id: shortcutModel }
     function makeShortcuts(count: int): void {
@@ -606,10 +599,6 @@ Window {
             const section = pageItem(pluginsPage)?.parts.pluginsSection
             return section && section.detailOpen && section.expandedIds.length > 0 ? section.expandedIds[0] : ""
         }
-        if (currentTab === 1) {
-            const section = pageItem(pluginsPage)?.parts.pluginGallerySection
-            return section && section.detailOpen ? section.detailPluginId : ""
-        }
         return ""
     }
 
@@ -736,15 +725,6 @@ Window {
                         section.open(targetPlugin)
                     else
                         section.expandedIds = []
-                }
-            } else if (index === pluginsPage && currentTab === 1) {
-                const section = pageItem(pluginsPage)?.parts.pluginGallerySection
-                if (section) {
-                    const targetPlugin = entry.pluginId ?? ""
-                    if (targetPlugin.length > 0 && window.editor.plugins.hasPlugin(targetPlugin))
-                        section.open(targetPlugin)
-                    else
-                        section.closeDetail()
                 }
             }
             if (index === gleaningPage) {
@@ -1389,7 +1369,9 @@ Window {
             }
         })
     }
-    function showFavoritesPage(path) { // App::showFavoriteSettings: that favorite's form open
+    function showFavoritesPage(path) { // App::showFavoriteSettings: no 收藏夹 page in this branch
+        if (favoritesPage < 0)
+            return
         showPage(favoritesPage)
         part(favoritesPage, "favoritesSection").edit(path)
     }
@@ -1464,17 +1446,17 @@ Window {
         layoutNow()
         Qt.callLater(() => flick.contentY = Math.max(0, Math.min(savedY, flick.contentHeight - flick.height)))
     }
+    // No 插件库 tab in this branch: both land on 已安装, where the rest of the
+    // plugin settings are.
     function showPluginLibrary(pluginId) {
-        pageItem(pluginsPage)?.parts.pluginGallerySection?.closeDetail()
         window.editor.plugins.gallery.updatesOnly = false
         window.editor.plugins.gallery.filter = pluginId
-        showPage(pluginsPage, 1)
+        showPage(pluginsPage)
     }
     function showPluginUpdates() {
-        pageItem(pluginsPage)?.parts.pluginGallerySection?.closeDetail()
         window.editor.plugins.gallery.filter = ""
         window.editor.plugins.gallery.updatesOnly = true
-        showPage(pluginsPage, 1)
+        showPage(pluginsPage)
     }
     property string revealAfterFrame
     property Item scrollAfterFrame: null // showPlace
@@ -1528,9 +1510,7 @@ Window {
             if (window.searching)
                 return
             // The page on show: made already.
-            if (window.currentPage === window.favoritesPage) {
-                window.part(window.favoritesPage, "favoritesSection").favorites.addPaths(urls)
-            } else if (window.currentPage === window.pluginsPage) {
+            if (window.currentPage === window.pluginsPage) {
                 const pluginsSection = window.part(window.pluginsPage, "pluginsSection")
                 for (const url of urls)
                     pluginsSection.plugins.install(String(url))
@@ -1617,7 +1597,7 @@ Window {
         property: "recordingHotkey"
         value: (keysSlot.item?.recordingHotkey ?? false) || (resultsSlot.item?.recordingHotkey ?? false)
                || (integrationSlot.item?.recordingHotkey ?? false) || (clipboardSlot.item?.recordingHotkey ?? false)
-               || (favoritesSlot.item?.recordingHotkey ?? false) || window.editor.plugins.recordingHotkey
+               || window.editor.plugins.recordingHotkey
     }
     Binding { // the plugin cards read their processes' memory only while on show
         target: window.editor.plugins
@@ -7298,15 +7278,6 @@ Window {
                     description: qsTr("至少保留一项；未勾选的类型不再出现，应用也可在菜单里直接展开或折叠")
                     keywords: qsTr("文件夹菜单;收藏夹;收藏;类型;隐藏;过滤;文件夹;文件;应用;系统设置;自定义命令;插件功能;折叠;展开;favorites;apps;plugins;hide;fold;collapse").split(";")
 
-                    FlatButton {
-                        objectName: "folderMenuManageFavoritesButton"
-                        dpr: window.dpr
-                        flat: true
-                        text: qsTr("管理收藏夹")
-                        trailingGlyph: "\uE76C"
-                        onClicked: window.showPage(window.favoritesPage)
-                    }
-
                     body: Flow {
                         objectName: "folderMenuFavoriteKindChoices"
                         width: parent.width
@@ -7802,29 +7773,6 @@ Window {
                 }
             }
             // </page integration>
-                } }
-            }
-
-            PageSlot {
-                id: favoritesSlot
-                index: window.favoritesPage
-                content: Component { SettingsPage {
-                    host: settingsContext
-                    parts: ({ favoritesSection: favoritesSection, dropPieRow: favoritesSection.dropPieRow })
-                    recordingHotkey: favoritesSection.recordingKeys // a favorite shortcut's keys
-            // <page favorites>
-            FavoritesSection {
-                id: favoritesSection
-                page: window.favoritesPage
-                width: parent.width
-                favorites: window.editor.favorites
-                editor: window.editor
-                onRevealChoices: (choices) => {
-                    window.layoutNow()
-                    window.revealRow(choices)
-                }
-            }
-            // </page favorites>
                 } }
             }
 
@@ -9041,10 +8989,9 @@ Window {
                 index: window.pluginsPage
                 content: Component { SettingsPage {
                     host: settingsContext
-                    parts: ({ pluginsSection: pluginsSection, pluginGallerySection: pluginGallerySection, pluginDevSection: pluginDevSection })
+                    parts: ({ pluginsSection: pluginsSection, pluginDevSection: pluginDevSection })
                     onResetForReopen: {
                         pluginsSection.resetForReopen()
-                        pluginGallerySection.resetForReopen()
                         pluginDevSection.resetForReopen()
                     }
             // <page plugins>
@@ -9058,10 +9005,7 @@ Window {
                 lockedElsewhere: pluginDevSection.lockedRows
                 onDetailToggled: (open) => window.pluginDetailToggled(open, 0)
                 onSettingRequested: (which) => {
-                    if (which === "dropPie")
-                        window.showPart(window.favoritesPage, "dropPieRow")
-                    else
-                        window.showPart(window.integrationPage, which === "folderMenu" ? "folderMenuRow"
+                    window.showPart(window.integrationPage, which === "folderMenu" ? "folderMenuRow"
                                         : which === "dialogBar" ? "dialogBarRow"
                                         : which === "opusTyping" ? "opusTypingRow"
                                         : which === "oneCommanderTyping" ? "oneCommanderTypingRow"
@@ -9069,26 +9013,10 @@ Window {
                 }
             }
 
-            PluginGallerySection {
-                id: pluginGallerySection
-                page: window.pluginsPage
-                tab: 1
-                width: parent.width
-                plugins: window.editor.plugins
-                editor: window.editor
-                onEditWebShortcut: (index, button) => window.editWebShortcut(index, button)
-                onDetailToggled: (open) => window.pluginDetailToggled(open, 1)
-                onShowProxySettings: window.goTo(window.part(window.generalPage, "proxyRow"))
-                onShowDeveloper: {
-                    window.editor.plugins.developerMode = true
-                    window.showTab(2)
-                }
-            }
-
             PluginDevSection {
                 id: pluginDevSection
                 page: window.pluginsPage
-                tab: 2
+                tab: 1
                 width: parent.width
                 plugins: window.editor.plugins
             }
