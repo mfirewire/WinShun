@@ -1559,7 +1559,7 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
                                  : tr("复制过的文字、图片和文件都能找回来。点这里打开它。"),
             [this] { showClipboardSettings(); });
     } else if (m_settings.onboardingCapturePending && !fromOnboarding) {
-        m_messages->showNotification(tr("截图尚未启用"), tr("点这里在插件库中继续安装并确认权限。"),
+        m_messages->showNotification(tr("截图尚未启用"), tr("点这里继续安装并确认权限。"),
             [this] { showPluginSettings(u"winshun.capture"_s); });
     } else if (!m_indexFolderProblem.isEmpty()) {
         m_messages->showNotification(tr("索引位置"), m_indexFolderProblem);
@@ -2809,7 +2809,7 @@ void App::pressFavoriteKeys(const QString& command, const QString& name, HWND ta
     if (const std::optional<keychord::Chord> chord = keychord::ofCommand(command))
         m_keyPresser->press(*chord, target, name);
     else // written by a newer Win顺, or by hand
-        m_messages->showNotification(tr("没有按下“%1”").arg(name), tr("这个快捷键读不了，请在“设置 › 收藏夹”里重新录制。"));
+        m_messages->showNotification(tr("没有按下“%1”").arg(name), tr("这个快捷键读不了，请重新录制一次。"));
 }
 
 QString App::picturePlugin(const QString& verb) const
@@ -6694,7 +6694,7 @@ void App::runTrayAction(const QString& action, std::uint64_t pressedAt)
     }
     if (!invokePluginAction(action)) {
         m_messages->showNotification(tr("托盘图标动作暂不可用"),
-            tr("请启用对应插件，并在“系统整合 › 任务栏”中重新选择托盘点击操作。"));
+            tr("请启用对应插件后再试。"));
     }
 }
 
@@ -10784,7 +10784,7 @@ void App::installMovedPlugins()
     QStringList names;
     for (const QString& id : ids)
         names.push_back(moved::name(id));
-    setPluginRecoveryState(tr("正在从插件库恢复 %1。原来的设置和数据会保留。").arg(names.join(u"、"_s)), true);
+    setPluginRecoveryState(tr("正在恢复 %1。原来的设置和数据会保留。").arg(names.join(u"、"_s)), true);
     qInfo().noquote() << "Plugins moved to the library, installing:" << ids.join(u", "_s);
     QStringList claimed; // not changed from the background meanwhile
     if (m_pluginUpdates) {
@@ -10817,7 +10817,7 @@ void App::installMovedPlugins()
             self->applyPlugins(); // its settings
             self->m_pluginHost->preload();
             if (failed.isEmpty())
-                self->m_messages->showNotification(tr("插件已从插件库装好"),
+                self->m_messages->showNotification(tr("插件已装好"),
                     tr("%1 不再随 Win顺 自带，已经从插件库为你装上，设置照旧。").arg(installed.join(u"、"_s)));
         }
         self->setPluginRecoveryState(failed.isEmpty() ? QString()

@@ -223,45 +223,6 @@ std::vector<Entry> buildCatalog()
         {{u"close"_s, u"closes the window"_s, QT_TRANSLATE_NOOP("AiSettings", "关闭 Win顺")},
             {u"panel"_s, u"expands the window to the search panel"_s, QT_TRANSLATE_NOOP("AiSettings", "展开为搜索面板")}}));
 
-    // ---- 系统整合: 任务栏 ----
-    add(boolean({"Taskbar/SearchBox", QT_TRANSLATE_NOOP("AiSettings", "在任务栏使用 Win顺"), "taskbar", 0,
-                    "Shows Win顺's own search box on the taskbar (Windows 10 1809+ and Windows 11), alongside or in the place of Windows' search."},
-        &Settings::taskbarSearchBox));
-    add(choice({"Taskbar/SearchBoxStyle", QT_TRANSLATE_NOOP("AiSettings", "搜索框样式"), "taskbar", 0,
-                   "The widest form the taskbar search box takes."},
-        &Settings::taskbarSearchBoxStyle,
-        {{u"box"_s, u"a search box you can type in"_s, QT_TRANSLATE_NOOP("AiSettings", "搜索框")},
-            {u"label"_s, u"an icon with the word 搜索"_s, QT_TRANSLATE_NOOP("AiSettings", "图标和标签")},
-            {u"icon"_s, u"a search icon only, like a taskbar button"_s, QT_TRANSLATE_NOOP("AiSettings", "仅图标")}}));
-    add(choice({"Taskbar/SearchBoxSide", QT_TRANSLATE_NOOP("AiSettings", "搜索框位置"), "taskbar", 0,
-                   "Which end of the taskbar the search box goes to."},
-        &Settings::taskbarSearchBoxSide,
-        {{u"auto"_s, u"the taskbar's left end while its icons are centred, beside the tray while they are at the left"_s,
-             QT_TRANSLATE_NOOP("AiSettings", "自动")},
-            {u"tray"_s, u"always beside the tray, also with centred icons"_s, QT_TRANSLATE_NOOP("AiSettings", "托盘旁")}}));
-    add(boolean({"Taskbar/WinS", QT_TRANSLATE_NOOP("AiSettings", "用 Win+S 打开 Win顺"), "taskbar", 0,
-                    "Win+S opens Win顺 over the taskbar instead of Windows' search. Takes effect when File Explorer restarts."},
-        &Settings::taskbarWinS, Effect::ExplorerRestart));
-    add(boolean({"Taskbar/StartMenuTyping", QT_TRANSLATE_NOOP("AiSettings", "在开始菜单里打字，也用 Win顺 搜索"), "taskbar", 0,
-                    "Typing in the Start menu searches with Win顺 instead of Windows."},
-        &Settings::taskbarStartTyping));
-    const std::vector<Choice> trayChoices {
-        {u"launcher"_s, u"opens or toggles the search box"_s, QT_TRANSLATE_NOOP("AiSettings", "打开搜索框")},
-        {u"panel"_s, u"opens or toggles the full search panel"_s, QT_TRANSLATE_NOOP("AiSettings", "打开完整搜索面板")},
-        {u"clipboard"_s, u"opens or toggles the clipboard history"_s, QT_TRANSLATE_NOOP("AiSettings", "打开剪贴板")},
-        {u"settings"_s, u"opens Win顺's settings window"_s, QT_TRANSLATE_NOOP("AiSettings", "打开设置")},
-        {u"screenshots"_s, u"opens screenshot history in the launcher (requires the screenshot plugin)"_s,
-            QT_TRANSLATE_NOOP("AiSettings", "打开截图历史")},
-        {u"pause_clipboard"_s, u"pauses or resumes clipboard history recording"_s,
-            QT_TRANSLATE_NOOP("AiSettings", "暂停 / 恢复记录剪贴板")},
-        {u"none"_s, u"does nothing"_s, QT_TRANSLATE_NOOP("AiSettings", "无操作")}};
-    add(choice({"Taskbar/TrayLeftAction", QT_TRANSLATE_NOOP("AiSettings", "左键单击托盘图标"), "taskbar", 0,
-                   "What a left click on Win顺's notification-area icon does."},
-        &Settings::trayLeftAction, trayChoices));
-    add(choice({"Taskbar/TrayMiddleAction", QT_TRANSLATE_NOOP("AiSettings", "中键单击托盘图标"), "taskbar", 0,
-                   "What a middle click on Win顺's notification-area icon does."},
-        &Settings::trayMiddleAction, trayChoices));
-
     // ---- 系统整合: 文件管理器、资源管理器、对话框 ----
     {
         Entry& e = add(choice({"Launcher/FileManager", QT_TRANSLATE_NOOP("AiSettings", "用哪个文件管理器打开文件夹"), "files_and_dialogs", 1,
@@ -1883,9 +1844,7 @@ const std::vector<Section>& sections()
         {u"scope"_s, QT_TRANSLATE_NOOP("AiSettings", "搜索范围"), u"scope"_s},
         {u"content"_s, QT_TRANSLATE_NOOP("AiSettings", "文件内容搜索"), u"scope"_s},
         {u"results"_s, QT_TRANSLATE_NOOP("AiSettings", "结果列表"), u"results"_s},
-        {u"taskbar"_s, QT_TRANSLATE_NOOP("AiSettings", "任务栏"), u"integration"_s},
         {u"files_and_dialogs"_s, QT_TRANSLATE_NOOP("AiSettings", "文件管理器与对话框"), u"integration"_s},
-        {u"favorites"_s, QT_TRANSLATE_NOOP("AiSettings", "收藏夹"), u"favorites"_s},
         {u"clipboard"_s, QT_TRANSLATE_NOOP("AiSettings", "剪贴板"), u"clipboard"_s},
         {u"web"_s, QT_TRANSLATE_NOOP("AiSettings", "网页搜索"), u"plugins"_s},
         {u"paste_file"_s, QT_TRANSLATE_NOOP("AiSettings", "粘贴为文件"), u"plugins"_s},

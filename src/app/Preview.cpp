@@ -410,7 +410,6 @@ int runPlugins(const QStringList& args)
     const bool allow = args.contains(u"--dialog-allow"_s); // the 更新并允许 question instead
     const bool aside = args.contains(u"--dialog-aside"_s); // the question over a folder that is no plugin (GitHub #253)
     const bool manyLogs = args.contains(u"--log-many"_s); // the developer log with lines from more plugins than fit a row of tabs (GitHub #256)
-    const bool updatesOnly = args.contains(u"--updates"_s); // the 插件库 tab as the badge leads to it
 
     say(u"starting (dark %1, dialog %2)"_s.arg(dark).arg(dialog));
     QQmlApplicationEngine engine;
@@ -619,8 +618,6 @@ int runPlugins(const QStringList& args)
     } else {
         editor->plugins()->loadPreview(args.contains(u"--elevated"_s), manyLogs ? 8 : 2, args.contains(u"--host-normal"_s)); // the `elevated` shield and the restart note
     }
-    if (updatesOnly)
-        editor->plugins()->gallery()->setUpdatesOnly(true);
     say(u"loading the page"_s);
 
     QQmlComponent component(&engine, u"WinShun"_s, u"PluginsPreview"_s);
@@ -824,50 +821,6 @@ int runPlugins(const QStringList& args)
     // tip would name where it leads; it is faint until the pointer is on it.
     // Found by name: the tree (--tree) stops a level above it. The pointer is
     // put over one and never pressed: pressed, it opens the browser.
-    bool homepages = true;
-    if (args.contains(u"--homepage-check"_s)) {
-        const QStringList ids {u"lingcore.translate"_s, u"lingcore.kill"_s, u"lingcore.todo"_s, u"lingcore.clock"_s,
-            u"winshun.bookmarks"_s, u"lingcore.clips"_s, u"lingcore.weather"_s, u"lingcore.timer"_s, u"lingcore.notes"_s};
-        // PluginGallery::loadPreview gives the first none, the second one that is not an address of the web.
-        const QStringList without {u"lingcore.clips"_s, u"lingcore.timer"_s};
-        QStringList wrong;
-        for (const QString& id : ids) {
-            QQuickItem* button = visualNamed(window->contentItem(), u"pluginHomepage-"_s + id);
-            if (!button)
-                wrong.append(id + u": no button"_s);
-            else if (button->isVisible() != !without.contains(id))
-                wrong.append(id + (button->isVisible() ? u": shown without an address"_s : u": not shown"_s));
-        }
-        QQuickItem* button = visualNamed(window->contentItem(), u"pluginHomepage-winshun.bookmarks"_s);
-        QString host;
-        qreal faint = -1;
-        qreal lit = -1;
-        QString surfaceHovered = u"not found"_s;
-        if (button) {
-            for (QQuickItem* item = button; item && host.isEmpty(); item = item->parentItem())
-                host = item->property("homepageHost").toString();
-            faint = button->opacity();
-            const QPointF at = button->mapToScene(QPointF(button->width() / 2, button->height() / 2));
-            QMouseEvent move(QEvent::MouseMove, at, window->mapToGlobal(at), Qt::NoButton, {}, {});
-            QCoreApplication::sendEvent(window, &move);
-            pump(100);
-            lit = button->opacity();
-            // Told, not judged: whether the button's own surface took the
-            // pointer too (its fill under the pointer is the style's to draw).
-            for (QQuickItem* child : button->childItems()) {
-                if (QString::fromLatin1(child->metaObject()->className()).startsWith(u"Hook"))
-                    surfaceHovered = child->property("hovered").toBool() ? u"yes"_s : u"no"_s;
-            }
-        }
-        homepages = wrong.isEmpty() && host == u"github.com" && qAbs(faint - 0.55) < 0.01 && qAbs(lit - 1) < 0.01;
-        say(u"#248 主页: %1 of %2 entries as they should be%3; the tip's host '%4'; opacity %5, with the pointer on it %6: %7"_s
-                .arg(ids.size() - wrong.size()).arg(ids.size())
-                .arg(wrong.isEmpty() ? QString() : u" ("_s + wrong.join(u"; "_s) + u')')
-                .arg(host).arg(faint).arg(lit).arg(homepages ? u"passed"_s : u"FAILED"_s));
-        say(u"#248 主页: the button's own surface hovered under that pointer: %1"_s.arg(surfaceHovered));
-        if (!homepages)
-            qWarning("plugin homepage check failed");
-    }
     // --keyword-check (GitHub #282): typed into the card's own box and left,
     // as a user does; each time the box, 默认, the note under the box, the
     // INI and the catalog's index are read.
@@ -1383,7 +1336,7 @@ int runPlugins(const QStringList& args)
         writeTree(window, out + u".tree.txt"_s);
     const bool saved = saveGrab(window, out);
     say(u"dpr %1"_s.arg(window->devicePixelRatio()));
-    return finish(window, saved && homepages && keywords && sliders);
+    return finish(window, saved && keywords && sliders);
 }
 
 // ---- --preview-settings -----------------------------------------------------------------
@@ -3112,7 +3065,6 @@ int runSettings(const QStringList& args)
 
     if (args.contains(u"--navigation-settings"_s))
         return finish(window, checkNavigationSettings(window, editor, out));
-    editor->plugins()->loadPreview(); // a plugin::Host would start WinShunPluginHost.exe: made-up cards instead
     if (args.contains(u"--double-tap-settings"_s))
         return finish(window, checkDoubleTapSettings(window, editor, out));
     if (args.contains(u"--search-experience-settings"_s))

@@ -2635,45 +2635,6 @@
     </message>
 </context>
 <context>
-    <name>Gleaning</name>
-    <message>
-        <source>麦田</source>
-        <translation>Wheat Field</translation>
-    </message>
-    <message>
-        <source>拾穗计划</source>
-        <translation>Gleaning</translation>
-    </message>
-    <message>
-        <source>努力，奋斗</source>
-        <translation>Work hard, keep striving</translation>
-    </message>
-    <message>
-        <source>果核剥壳</source>
-        <translation>Guohe</translation>
-    </message>
-    <message>
-        <source>互联网的净土</source>
-        <translation>A clean corner of the internet</translation>
-    </message>
-    <message>
-        <source>Win顺</source>
-        <translation>WinShun</translation>
-    </message>
-    <message>
-        <source>让 Windows 用起来更顺手</source>
-        <translation>Makes Windows smoother to use</translation>
-    </message>
-    <message>
-        <source>Mac顺</source>
-        <translation>MacShun</translation>
-    </message>
-    <message>
-        <source>把 Windows 的顺手带到 Mac</source>
-        <translation>Windows ease, now on the Mac</translation>
-    </message>
-</context>
-<context>
     <name>HealthPage</name>
     <message>
         <source>%1 MB</source>

@@ -158,16 +158,6 @@ SettingsSection {
 
         FlatButton {
             dpr: pluginsSection.dpr
-            objectName: "viewPluginUpdates"
-            text: qsTr("查看")
-            onClicked: {
-                pluginsSection.plugins.gallery.filter = ""
-                pluginsSection.plugins.gallery.updatesOnly = true
-                pluginsSection.column.openPage(pluginsSection.page, 1) // 插件库
-            }
-        }
-        FlatButton {
-            dpr: pluginsSection.dpr
             objectName: "updateAllFromNotice"
             visible: pluginsSection.plugins.gallery.updatableCount > 0 || pluginsSection.plugins.gallery.updatingAll
             highlighted: true
@@ -469,14 +459,11 @@ SettingsSection {
                 entries: [
                     { text: qsTr("插件文件夹"), glyph: "" }, // Folder
                     { text: qsTr("压缩包（.zip / .wsplugin）"), glyph: "" }, // ZipFolder
-                    { text: qsTr("从插件库挑选"), glyph: "" }, // Shop
                     { text: qsTr("打开插件所在的文件夹"), glyph: "" } // FolderOpen
                 ]
                 onActivated: (index) => {
-                    if (index === 3)
+                    if (index === 2)
                         pluginsSection.plugins.openUserDir()
-                    else if (index === 2)
-                        pluginsSection.column.openPage(pluginsSection.page, 1)
                     else if (index === 1)
                         pluginsSection.plugins.installFromArchive()
                     else

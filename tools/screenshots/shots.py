@@ -83,7 +83,6 @@ PAGES = (
     ("10-dialog", "L-dialog", "打开、保存时[直接搜]", "对话框下面多一个搜索框，不用一层层点文件夹"),
     ("11-clipboard", "L-clipboard", "剪贴板图片，[保留原格式]", "PNG、JPEG、GIF · 动图可播放和暂停"),
     ("12-clipocr", "L-clipocr", "图片里的字，[也能搜]", "复制过的截图，搜“西南”就找到；在本机识别，不联网"),
-    ("14-ai", "X-ai2", "让 AI [帮你找文件]", "Claude、Cursor、VS Code 一键连上，只读、按你的权限"),
     ("15-settings", "L-setsearch", "设置[一搜就到]", "打 kjj 就找到“快捷键”，开关直接点"),
     ("16-dark", "D-clipboard", "深色模式，[一样好看]", "跟随系统切换浅色、深色，Win11 云母效果", "silk"),
 )

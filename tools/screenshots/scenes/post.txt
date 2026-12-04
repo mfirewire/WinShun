@@ -100,8 +100,8 @@ matte L-clipocr winshun
 clickfg 400 170
 sleep 300
 
-# The settings: as they open, then searched (Ctrl+F, kjj: 快捷键), then the
-# AI page's clients; closed with Alt+F4.
+# The settings: as they open, then searched (Ctrl+F, kjj: 快捷键); closed
+# with Alt+F4.
 settings
 sleep 1200
 matte L-settings
@@ -112,9 +112,7 @@ sleep 1500
 matte L-setsearch
 chord 12 73
 sleep 500
-settings ai,1
 sleep 1500
-matte X-ai2
 chord 12 73
 sleep 500
 
