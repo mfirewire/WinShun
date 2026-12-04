@@ -1001,7 +1001,6 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
             m_settingsEditor->setSettings(m_settings);
     });
     connect(m_launcher.get(), &Launcher::quickFilterSettingsRequested, this, &App::showQuickFilterSettings);
-    connect(m_launcher.get(), &Launcher::favoriteSettingsRequested, this, &App::showFavoriteSettings);
     connect(m_launcher.get(), &Launcher::pluginSettingsRequested, this, &App::showPluginSettings);
     connect(m_launcher.get(), &Launcher::elevatedRestartRequested, this, [this] { restart({}, Elevation::Elevated); });
     // The 内容 strip's switch: as the settings' 建立内容索引 (built or cleared a second later).
@@ -5588,16 +5587,6 @@ void App::showQuickFilterSettings(const QString& draft)
 {
     showSettings([draft](QQuickWindow* window) {
         QMetaObject::invokeMethod(window, "showQuickFiltersPage", Q_ARG(QVariant, QVariant(draft)));
-    });
-}
-
-void App::showFavoriteSettings(const QString& path)
-{
-    const QString group = path.isEmpty() && m_launcher ? m_launcher->favoriteGroup() : QString();
-    showSettings([this, path, group](QQuickWindow* window) {
-        if (m_settingsEditor && !group.isEmpty() && group != kUngroupedFavoriteFilter)
-            m_settingsEditor->favorites()->setSelectedGroup(group);
-        QMetaObject::invokeMethod(window, "showFavoritesPage", Q_ARG(QVariant, QVariant(path)));
     });
 }
 

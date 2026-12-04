@@ -6181,16 +6181,6 @@ bool Launcher::clearContentWords()
     return true;
 }
 
-void Launcher::editFolderChips()
-{
-    emit favoriteSettingsRequested(QString());
-}
-
-void Launcher::openFavoritesSettings()
-{
-    emit favoriteSettingsRequested(QString());
-}
-
 void Launcher::dismiss()
 {
     disarmPower();
@@ -6811,7 +6801,7 @@ void Launcher::perform(const SearchResult& result, Action action, bool fileCheck
         emit webSettingsRequested();
         return;
     }
-    if (action == AddFavorite || action == RemoveFavorite || action == FavoriteFolder || action == EditFavorite) {
+    if (action == AddFavorite || action == RemoveFavorite || action == FavoriteFolder) {
         performFavorite(r, action);
         return;
     }
@@ -7019,7 +7009,6 @@ void Launcher::perform(const SearchResult& result, Action action, bool fileCheck
         break;
     }
     case FavoriteFolder:
-    case EditFavorite:
     case SystemMenu:
     case Rename:
     case SetAlias:
@@ -7079,7 +7068,6 @@ void Launcher::performApp(const SearchResult& app, Action action, bool fromSearc
     case AddFavorite:
     case RemoveFavorite:
     case FavoriteFolder:
-    case EditFavorite:
     case OpenTerminal:
     case OpenTerminalAdmin:
         break;
@@ -7178,7 +7166,6 @@ void Launcher::performPlace(const SearchResult& place, Action action, bool fromS
     case AddFavorite:
     case RemoveFavorite:
     case FavoriteFolder:
-    case EditFavorite:
     case OpenTerminal:
     case OpenTerminalAdmin:
     case SwitchOn:
@@ -7351,7 +7338,6 @@ void Launcher::performWeb(const SearchResult& web, Action action)
     case AddFavorite:
     case RemoveFavorite:
     case FavoriteFolder:
-    case EditFavorite:
     case OpenTerminal:
     case OpenTerminalAdmin:
         break;
@@ -7395,9 +7381,6 @@ void Launcher::performFavorite(const SearchResult& result, Action action)
             flash(tr("“%1”已在收藏夹里").arg(f.name));
         break;
     }
-    case EditFavorite:
-        emit favoriteSettingsRequested(result.path);
-        break;
     default:
         break;
     }
@@ -8090,7 +8073,6 @@ QVariantList Launcher::menuItems(int row) const
         items.append(separator);
         if (m_favorites->contains(r->path)) {
             items.append(entry(RemoveFavorite, tr("从收藏夹移除"), QString(), u"\uE8D9"_s)); // Unfavorite
-            items.append(entry(EditFavorite, tr("编辑收藏（名称、关键词）…"), QString(), u"\uE70F"_s)); // Edit
         } else {
             items.append(entry(AddFavorite, tr("加入收藏夹"), QString(), u"\uE734"_s)); // FavoriteStar
         }

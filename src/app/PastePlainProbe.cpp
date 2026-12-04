@@ -1767,21 +1767,17 @@ bool checkFavoriteTiles(App& app, const QStringList& args, const QDir& output)
     app.showLauncher(QString());
     QQuickItem* tiles = nullptr;
     QQuickItem* more = nullptr;
-    QQuickItem* addButton = nullptr;
     const bool up = waitFor([&] {
         tiles = window ? window->findChild<QQuickItem*>(u"favoriteTiles"_s) : nullptr; // a Window root: its items are its children
         more = tiles ? tiles->findChild<QQuickItem*>(u"favoriteTilesMore"_s) : nullptr;
-        addButton = tiles ? tiles->findChild<QQuickItem*>(u"favoriteTilesAddButton"_s) : nullptr;
-        return window && window->isVisible() && tiles && more && addButton && tiles->property("count").toInt() == kTileFavorites;
+        return window && window->isVisible() && tiles && more && tiles->property("count").toInt() == kTileFavorites;
     }, 8000);
     report.insert(u"window_shown"_s, window && window->isVisible());
     report.insert(u"tiles_found"_s, tiles != nullptr);
     report.insert(u"caption_found"_s, more != nullptr);
-    report.insert(u"add_button_found"_s, addButton != nullptr && addButton->isVisible());
     report.insert(u"tile_rows"_s, launcher.tileRows());
     report.insert(u"tiles_count"_s, tiles ? tiles->property("count").toInt() : -1);
     check(up, "the launcher did not show the favorites as tiles");
-    check(addButton && addButton->isVisible(), "the favorite tiles header add button is missing");
     const auto state = [&](const QString& name) {
         pump(400); // the window settles at its new height
         const QRect work = window->screen() ? window->screen()->availableGeometry() : QRect();

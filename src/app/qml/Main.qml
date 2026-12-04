@@ -1742,7 +1742,6 @@ Window {
             onMenuRequested: (index, globalPos, modifiers) => window.rowMenuRequested(index, globalPos, modifiers)
             onPreviewRequested: (index) => window.rowPreviewRequested(index)
             onHoverMoved: (index, globalPos) => window.rowHoverMoved(index, globalPos)
-            onAddRequested: window.launcher.openFavoritesSettings()
         }
 
         Item { // nothing typed, list mode: single-level favorite group pills (hidden when no groups exist)
@@ -1763,56 +1762,12 @@ Window {
                 objectName: "favoriteListGroupStrip"
                 x: 16
                 y: 2
-                width: Math.max(0, listGroupAddButton.x - 8 - x)
+                width: Math.max(0, parent.width - 16 - x)
                 height: Theme.labelRowHeight
                 groups: window.launcher.favoriteGroups
                 current: window.launcher.favoriteGroup
                 dpr: window.dpr
                 onSelected: (groupId) => window.launcher.favoriteGroup = groupId
-            }
-            Item {
-                id: listGroupAddButton
-                objectName: "favoriteListAddButton"
-                anchors.right: parent.right
-                anchors.rightMargin: 16
-                y: Theme.snap(2 + (Theme.labelRowHeight - height) / 2, window.dpr)
-                width: 24
-                height: Math.min(24, Theme.labelRowHeight)
-                Accessible.role: Accessible.Button
-                Accessible.name: qsTr("添加或管理收藏")
-                Accessible.onPressAction: window.launcher.openFavoritesSettings()
-
-                Hook {
-                    id: listGroupAddKey
-                    anchors.fill: parent
-                    part: Theme.keySurface
-                    hovered: listGroupAddArea.containsMouse
-                    pressed: listGroupAddArea.pressed
-                    flat: true
-                    corner: Theme.chipRadius
-                    role: "toolbar"
-                    dpr: window.dpr
-                }
-                Glyph {
-                    anchors.centerIn: parent
-                    anchors.verticalCenterOffset: listGroupAddKey.out("contentOffsetY", 0)
-                    inkScale: listGroupAddKey.out("contentScale", 1)
-                    glyph: "ph:plus"
-                    size: 14
-                    color: listGroupAddKey.out("foreground", listGroupAddArea.containsMouse ? Theme.text : Theme.faint)
-                }
-                MouseArea {
-                    id: listGroupAddArea
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: window.launcher.openFavoritesSettings()
-                }
-                HoverTip {
-                    target: listGroupAddArea.containsMouse ? listGroupAddButton : null
-                    dpr: window.dpr
-                    text: qsTr("添加或管理收藏")
-                }
             }
         }
 

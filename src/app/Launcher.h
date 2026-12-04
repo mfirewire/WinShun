@@ -351,7 +351,6 @@ public:
     Q_ENUM(AppsView)
     // Alternate: Shift+Enter, a plugin row's third action (Open elsewhere).
     // FavoriteFolder: the folder a file is in into the favorites.
-    // EditFavorite: the settings' 收藏夹 page, at the row's favorite.
     // OpenTerminal / OpenTerminalAdmin: the terminal chosen (setTerminal) in a
     // folder, or in the folder a file is in (as administrator for OpenTerminalAdmin, GitHub #425).
     // PluginAction + n: the nth of a plugin row's actions (its context menu).
@@ -371,7 +370,6 @@ public:
         AddFavorite,
         RemoveFavorite,
         FavoriteFolder,
-        EditFavorite,
         OpenTerminal,
         OpenTerminalAdmin,
         SearchInFolder, // 内容 in a folder's row (the strip shows it chosen)
@@ -935,8 +933,6 @@ public:
     Q_INVOKABLE void chooseFolderChip(const QString& key);
     // Ctrl+Tab in 内容: the next folder chip (or the one before), round; nothing with none to go to.
     Q_INVOKABLE void cycleFolderChip(int delta);
-    Q_INVOKABLE void editFolderChips(); // the strip's +: the favorites, where the folders come from
-    Q_INVOKABLE void openFavoritesSettings(); // FavoriteTiles' +: opens Settings › 收藏夹
     // Esc in 内容 with a folder chosen: the words go, the folder stays
     // (true); nothing to clear: false, and Esc closes the window.
     Q_INVOKABLE bool clearContentWords();
@@ -1108,7 +1104,6 @@ signals:
     void quickFiltersChanged();
     void quickFilterSettingsRequested(const QString& draft); // ... at the quick filters, `draft` as a new one's query
     void fileChoiceChanged();
-    void favoriteSettingsRequested(const QString& path); // ... on its 收藏夹 page, at this favorite
     void favoritesChanged();
     void favoriteGroupsChanged();
     void favoriteGroupChanged();
@@ -1315,7 +1310,7 @@ private:
     void switchKeyHints(const SearchResult& row, QString& enter, QString& secondKeys, QString& second) const;
     QString switchAlready(const SearchResult& row, const SwitchIntent& resolved) const; // "蓝牙已经是关的"
     void performWeb(const SearchResult& web, Action action);
-    void performFavorite(const SearchResult& result, Action action); // AddFavorite … EditFavorite
+    void performFavorite(const SearchResult& result, Action action); // AddFavorite, RemoveFavorite, FavoriteFolder
     // Files on servers looked up off the UI thread: what of each (share::Reach).
     using ServerFound = QHash<QString, share::Reach>;
     // `found`: files on SMB and WebDAV servers among them looked up off the

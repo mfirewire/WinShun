@@ -701,14 +701,14 @@ Item {
     Item { // the kinds and their extensions, in the settings
         id: edit
 
-        readonly property string tip: strip.folders ? qsTr("收藏常搜的文件夹，它们会出现在这里") : qsTr("添加或修改类型")
+        readonly property string tip: qsTr("添加或修改类型")
         readonly property bool tipWanted: editArea.containsMouse
 
         x: view.x + view.width + 4
         y: view.y + row.y
         width: strip.apps ? 0 : Theme.typeChipHeight // nothing to add to the apps' three
         height: Theme.typeChipHeight
-        visible: !strip.apps
+        visible: !strip.apps && !strip.folders
         opacity: view.opacity
         Accessible.role: Accessible.Button
         Accessible.name: tip
@@ -739,7 +739,7 @@ Item {
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onClicked: strip.folders ? strip.launcher.editFolderChips() : strip.launcher.editFileTypes()
+            onClicked: strip.launcher.editFileTypes()
         }
     }
 

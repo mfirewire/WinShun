@@ -1338,7 +1338,7 @@ Window {
             }
         })
     }
-    function showFavoritesPage(path) { // App::showFavoriteSettings: no 收藏夹 page in this branch
+    function showFavoritesPage(path) { // the preview's; no 收藏夹 page in this branch
         if (favoritesPage < 0)
             return
         showPage(favoritesPage)

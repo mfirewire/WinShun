@@ -31,8 +31,6 @@ Item {
     signal menuRequested(int index, point globalPos, int modifiers)
     signal previewRequested(int index)
     signal hoverMoved(int index, point globalPos)
-    signal addRequested()
-
     // Tiles, icons and words on multiples of 4 logical pixels: whole device
     // pixels at 125-200 % (as the 应用 grid's). Taller at larger UI sizes so
     // the caption never crowds the current tile's accent pill.
@@ -124,7 +122,7 @@ Item {
         visible: block.hasGroups
         x: 16
         y: 0
-        width: Math.max(0, (moreLabel.visible ? moreLabel.x - 8 : addButton.x - 8) - x)
+        width: Math.max(0, (moreLabel.visible ? moreLabel.x - 8 : parent.width - 16) - x)
         height: Theme.labelRowHeight
         groups: block.launcher.favoriteGroups
         current: block.launcher.favoriteGroup
@@ -138,8 +136,8 @@ Item {
     Text { // some on lines out of view: how many, and how to get to them
         id: moreLabel
         objectName: "favoriteTilesMore"
-        anchors.right: addButton.left
-        anchors.rightMargin: 8
+        anchors.right: parent.right
+        anchors.rightMargin: 16
         height: Theme.labelRowHeight
         verticalAlignment: Text.AlignVCenter
         visible: block.outOfView > 0
@@ -148,51 +146,6 @@ Item {
         color: Theme.faint
         font.pixelSize: Theme.uiCaption
     }
-    Item { // quick entry to Settings › 收藏夹 to add apps, files or folders
-        id: addButton
-        objectName: "favoriteTilesAddButton"
-        anchors.right: parent.right
-        anchors.rightMargin: 16
-        y: Theme.snap((Theme.labelRowHeight - height) / 2, block.dpr)
-        width: 24
-        height: Math.min(24, Theme.labelRowHeight)
-        Accessible.role: Accessible.Button
-        Accessible.name: qsTr("添加或管理收藏")
-        Accessible.onPressAction: block.addRequested()
-
-        Hook {
-            id: addKey
-            anchors.fill: parent
-            part: Theme.keySurface
-            hovered: addArea.containsMouse
-            pressed: addArea.pressed
-            flat: true
-            corner: Theme.chipRadius
-            role: "toolbar"
-            dpr: block.dpr
-        }
-        Glyph {
-            anchors.centerIn: parent
-            anchors.verticalCenterOffset: addKey.out("contentOffsetY", 0)
-            inkScale: addKey.out("contentScale", 1)
-            glyph: "ph:plus"
-            size: 14
-            color: addKey.out("foreground", addArea.containsMouse ? Theme.text : Theme.faint)
-        }
-        MouseArea {
-            id: addArea
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: block.addRequested()
-        }
-        HoverTip {
-            target: addArea.containsMouse ? addButton : null
-            dpr: block.dpr
-            text: qsTr("添加或管理收藏")
-        }
-    }
-
     Timer { // while dragging a tile near the top or bottom edge, scroll one line at a time
         id: dragScrollTimer
         interval: 260
@@ -222,7 +175,7 @@ Item {
             anchors.centerIn: parent
             width: parent.width - 40
             horizontalAlignment: Text.AlignHCenter
-            text: qsTr("这个分组还没有收藏，可拖动图标到分组名，或点右侧 + 添加")
+            text: qsTr("这个分组还没有收藏，可拖动图标到分组名")
             textFormat: Text.PlainText
             color: Theme.faint
             font.pixelSize: Theme.uiCaption
