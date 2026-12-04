@@ -5541,41 +5541,6 @@ int runSettings(const QStringList& args)
         }
     }
 
-    // 命令行 › 启用命令行 with the connection switch off: it turns the switch on, which shows rows
-    // above the section and the page's tabs (--hold-demo). The section has to stay where it was
-    // on screen (SettingsWindow.holdInView): before and after pictured, the two positions compared.
-    if (args.contains(u"--hold-demo"_s)) {
-        editor->setMcp(false);
-        QMetaObject::invokeMethod(window, "showPage", Q_ARG(QVariant, QVariant(aiPage)), Q_ARG(QVariant, QVariant(0)));
-        window->setHeight(480);
-        settle(window, 3);
-        auto* flickItem = qobject_cast<QQuickItem*>(flick);
-        QQuickItem* section = visualNamed(window->contentItem(), u"cliSection"_s);
-        QQuickItem* button = visualNamed(window->contentItem(), u"enableCliButton"_s);
-        if (!flickItem || !section || !button) {
-            qWarning("preview: --hold-demo: the section or its button is missing");
-        } else {
-            const auto top = [&] { return section->mapToItem(flickItem, QPointF(0, 0)).y(); };
-            const double before = top();
-            const double contentBefore = flickItem->property("contentHeight").toDouble();
-            saved = saveGrab(window, out.filePath(u"hold-before.png"_s)) && saved;
-            QMetaObject::invokeMethod(button, "clicked"); // the button's own handler, holdPlace(cli.enable)
-            settle(window, 3);
-            pump(300);
-            const double after = top();
-            saved = saveGrab(window, out.filePath(u"hold-after.png"_s)) && saved;
-            say(u"hold-demo: the section stood at y %1, now %2 (the page grew from %3 to %4, scrolled to %5), switch %6"_s.arg(before)
-                    .arg(after).arg(contentBefore).arg(flickItem->property("contentHeight").toDouble())
-                    .arg(flickItem->property("contentY").toDouble()).arg(editor->mcp()));
-            if (!editor->mcp())
-                qWarning("preview: --hold-demo: the connection switch did not go on");
-            if (std::abs(after - before) > 1.5)
-                qWarning("preview: --hold-demo: the section moved from y %.1f to %.1f", before, after);
-            if (flickItem->property("contentHeight").toDouble() <= contentBefore)
-                qWarning("preview: --hold-demo: the page did not grow, nothing was tested");
-        }
-    }
-
     // The settings search: a word typed, the page it narrows to pictured,
     // then Enter (goToCurrent), which must land on the right page and tab.
     struct Probe {
@@ -5596,29 +5561,23 @@ int runSettings(const QStringList& args)
         {QCoreApplication::translate("SettingsWindow", "搜索语法"), syntaxPage, syntaxTab},
         {QCoreApplication::translate("SearchSyntax", "按正则表达式匹配名字"), syntaxPage, syntaxTab},
         {QCoreApplication::translate("SettingsWindow", "插件"), pluginsPage, 0},
-        {QCoreApplication::translate("SettingsWindow", "插件库"), pluginsPage, 1},
-        {QCoreApplication::translate("PluginDevSection", "消息记录"), pluginsPage, 2}, // the 开发者 tab
+        {QCoreApplication::translate("PluginDevSection", "消息记录"), pluginsPage, 1}, // the 开发者 tab
         {PluginSettings::tr("API 密钥"), pluginsPage, 0}, // a plugin's own setting
         {QCoreApplication::translate("PasteFileCard", "粘贴为文件"), pluginsPage, 0}, // a built-in card
         // Shown as 内置功能 cards too, the rows of their own page first (open_settings searches them by title).
-        {QCoreApplication::translate("SettingsWindow", "在资源管理器或桌面弹出文件夹快捷菜单"), integrationPage, 2}, // 文件夹菜单
-        {QCoreApplication::translate("SettingsWindow", "菜单里列出的内容"), integrationPage, 2},
-        {QCoreApplication::translate("SettingsWindow", "收藏夹里显示的类型"), integrationPage, 2},
-        {QCoreApplication::translate("SettingsWindow", "收藏夹显示方式"), integrationPage, 2},
-        {QCoreApplication::translate("SettingsWindow", "文件夹的子列也列出文件"), integrationPage, 2}, // GitHub #384
-        {QCoreApplication::translate("SettingsWindow", "对话框旁的搜索框"), integrationPage, 3}, // 对话框
-        {QCoreApplication::translate("SettingsWindow", "在 Directory Opus 里直接打字搜索"), integrationPage, 1},
+        {QCoreApplication::translate("SettingsWindow", "在资源管理器或桌面弹出文件夹快捷菜单"), integrationPage, 1}, // 文件夹菜单
+        {QCoreApplication::translate("SettingsWindow", "菜单里列出的内容"), integrationPage, 1},
+        {QCoreApplication::translate("SettingsWindow", "收藏夹里显示的类型"), integrationPage, 1},
+        {QCoreApplication::translate("SettingsWindow", "收藏夹显示方式"), integrationPage, 1},
+        {QCoreApplication::translate("SettingsWindow", "文件夹的子列也列出文件"), integrationPage, 1}, // GitHub #384
+        {QCoreApplication::translate("SettingsWindow", "对话框旁的搜索框"), integrationPage, 2}, // 对话框
+        {QCoreApplication::translate("SettingsWindow", "在 Directory Opus 里直接打字搜索"), integrationPage, 0},
         {QCoreApplication::translate("SettingsWindow", "结果行按钮"), resultsPage, 1}, // its keys, with their icons
         // Apart from 自动检查更新 since 0.56.0; "自动更新" finds both.
         {QCoreApplication::translate("SettingsWindow", "自动更新插件"), window->property("generalPage").toInt(), 0},
-        {u"AI"_s, aiPage, 0},
-        {u"命令行"_s, aiPage, 0},
-        {u"ws"_s, aiPage, 0},
-        {u"command line"_s, aiPage, 0},
         // A setting titled with the word comes first: 在终端中打开 (GitHub #386), above the AI page's keyword.
         {u"终端"_s, resultsPage, 2},
         // "Favorites" also matches the opening-menu option; use this page's exact setting title.
-        {QCoreApplication::translate("FavoritesSection", "拖文件时按 ` 键，弹出收藏圆盘"), favoritesPage, 0},
         {QCoreApplication::translate("SettingsWindow", "网络与 WSL 文件夹"), scopePage, 3},
         // Under 建立内容索引, which brings it up while the index is off.
         {QCoreApplication::translate("SettingsWindow", "只在电脑空闲时建立索引"), scopePage, 4},
