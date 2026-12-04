@@ -407,7 +407,6 @@ int runPlugins(const QStringList& args)
     const QString out = valueAfter(args, kFlag);
     const bool dark = args.contains(u"--dark"_s);
     const bool dialog = args.contains(u"--dialog"_s);
-    const bool aiPage = valueAfter(args, u"--page") == u"ai"; // the AI 助手 page instead (its plugin switches)
     const bool allow = args.contains(u"--dialog-allow"_s); // the 更新并允许 question instead
     const bool aside = args.contains(u"--dialog-aside"_s); // the question over a folder that is no plugin (GitHub #253)
     const bool manyLogs = args.contains(u"--log-many"_s); // the developer log with lines from more plugins than fit a row of tabs (GitHub #256)
@@ -417,10 +416,6 @@ int runPlugins(const QStringList& args)
     QQmlApplicationEngine engine;
     engine.addImageProvider(u"fileicon"_s, new FileIconProvider);
     Settings settings = Settings::defaults();
-    if (aiPage) { // every row on show: the switches above the plugins' ones on
-        settings.mcp = true;
-        settings.mcpPlugins = true;
-    }
     // --keyword-check (GitHub #282): a real catalog over one plugin that
     // starts nothing (its command opens an address), in the preview's own
     // profile, so that what is typed in a card's keyword box is followed to
@@ -626,8 +621,6 @@ int runPlugins(const QStringList& args)
     }
     if (updatesOnly)
         editor->plugins()->gallery()->setUpdatesOnly(true);
-    if (aiPage)
-        editor->setMcpStatus(u"已连接：Claude Desktop（12 次调用）"_s);
     say(u"loading the page"_s);
 
     QQmlComponent component(&engine, u"WinShun"_s, u"PluginsPreview"_s);
@@ -637,7 +630,6 @@ int runPlugins(const QStringList& args)
         {u"dialogShown"_s, dialog},
         {u"allowShown"_s, allow},
         {u"asideShown"_s, aside},
-        {u"aiPage"_s, aiPage},
         {u"opened"_s, args.contains(u"--open"_s)},
     });
     auto* window = qobject_cast<QQuickWindow*>(object);
@@ -750,130 +742,7 @@ int runPlugins(const QStringList& args)
         }
         return finish(window, ok);
     }
-    // --gallery-check: the 插件库's kinds and 排序, driven by mouse and keys as
-    // a user does. A kind's chip lists that kind alone (in the order chosen),
-    // 全部 all again; 排序, its box opened and a choice clicked, then a key,
-    // orders the tiles anew without making them again, and is kept in the
-    // settings; a counted tile says about how many installed it. The pictures:
-    // <out> (as it opens), <out>-kind.png, <out>-updated.png.
-    if (args.contains(u"--gallery-check"_s)) {
-        PluginGallery* gallery = editor->plugins()->gallery();
-        bool ok = true;
-        const auto check = [&](bool good, const QString& what) {
-            say((good ? u"ok: "_s : u"FAILED: "_s) + what);
-            ok = ok && good;
-        };
-        const auto press = [&](QQuickItem* item) {
-            const QPointF at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2));
-            QMouseEvent down(QEvent::MouseButtonPress, at, window->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton, {});
-            QCoreApplication::sendEvent(window, &down);
-            QMouseEvent up(QEvent::MouseButtonRelease, at, window->mapToGlobal(at), Qt::LeftButton, {}, {});
-            QCoreApplication::sendEvent(window, &up);
-            pump(200);
-            settle(window);
-        };
-        const auto key = [&](Qt::Key k) {
-            QKeyEvent down(QEvent::KeyPress, k, Qt::NoModifier);
-            QCoreApplication::sendEvent(window, &down);
-            QKeyEvent up(QEvent::KeyRelease, k, Qt::NoModifier);
-            QCoreApplication::sendEvent(window, &up);
-            pump(200);
-            settle(window);
-        };
-        const auto named = [&](const QString& name) { return visualNamed(window->contentItem(), name); };
-        // Every tile, and those on show in the order they are seen: down the rows, each from the left.
-        const auto allTiles = [&] {
-            std::vector<QQuickItem*> found;
-            const std::function<void(QQuickItem*)> walk = [&](QQuickItem* item) {
-                if (QString::fromLatin1(item->metaObject()->className()).startsWith(u"PluginGalleryEntry"))
-                    found.push_back(item);
-                else
-                    for (QQuickItem* child : item->childItems())
-                        walk(child);
-            };
-            walk(window->contentItem());
-            return found;
-        };
-        const auto shownIds = [&] {
-            std::vector<QQuickItem*> shown;
-            for (QQuickItem* tile : allTiles()) {
-                if (tile->isVisible())
-                    shown.push_back(tile);
-            }
-            std::ranges::sort(shown, [](QQuickItem* a, QQuickItem* b) {
-                const QPointF pa = a->mapToScene({}), pb = b->mapToScene({});
-                return pa.y() != pb.y() ? pa.y() < pb.y() : pa.x() < pb.x();
-            });
-            QStringList ids;
-            for (QQuickItem* tile : shown)
-                ids.push_back(tile->property("pluginId").toString().section(u'.', 1));
-            return ids;
-        };
-        const auto expect = [&](const QStringList& wanted, const QString& what) {
-            const QStringList seen = shownIds();
-            check(seen == wanted, u"%1: %2"_s.arg(what, seen.join(u' ')));
-        };
-        const QString base = out.endsWith(u".png"_s, Qt::CaseInsensitive) ? out.chopped(4) : out;
 
-        check(gallery->order() == u"installs"_s, u"the most installed first by default"_s);
-        expect({u"translate"_s, u"kill"_s, u"todo"_s, u"clock"_s, u"bookmarks"_s, u"clips"_s, u"weather"_s, u"timer"_s, u"notes"_s},
-            u"tiles by installs"_s);
-        QQuickItem* count = named(u"pluginInstalls-lingcore.translate"_s);
-        check(count && count->isVisible() && count->property("text").toString().contains(u"2,315"_s),
-            u"a tile's count: %1"_s.arg(count ? count->property("text").toString() : u"none"_s));
-        check(saveGrab(window, out), u"grab %1"_s.arg(out));
-
-        QQuickItem* productivity = named(u"galleryCategory-productivity"_s);
-        check(productivity != nullptr, u"the 效率 chip"_s);
-        if (productivity)
-            press(productivity);
-        check(gallery->category() == u"productivity"_s && gallery->shownCount() == 4, u"效率 chosen: %1 listed"_s.arg(gallery->shownCount()));
-        expect({u"todo"_s, u"clock"_s, u"timer"_s, u"notes"_s}, u"效率's tiles"_s);
-        check(saveGrab(window, base + u"-kind.png"_s), u"grab of a kind"_s);
-        if (QQuickItem* other = named(u"galleryCategory-other"_s))
-            press(other);
-        expect({u"weather"_s}, u"其他: of no kind"_s);
-        if (QQuickItem* all = named(u"galleryCategory-all"_s))
-            press(all);
-        check(gallery->category().isEmpty() && gallery->shownCount() == gallery->count(), u"全部 lists all again"_s);
-
-        const std::vector<QQuickItem*> before = allTiles();
-        QQuickItem* sort = named(u"gallerySort"_s);
-        check(sort != nullptr, u"the 排序 box"_s);
-        if (sort) {
-            press(sort);
-            QObject* popup = sort->property("popup").value<QObject*>();
-            check(popup && popup->property("visible").toBool(), u"排序 opens its choices"_s);
-            QQuickItem* choice = nullptr;
-            const std::function<void(QQuickItem*)> find = [&](QQuickItem* item) {
-                if (!choice && item->isVisible() && item->property("text").toString() == u"最近更新"_s
-                    && QString::fromLatin1(item->metaObject()->className()).contains(u"ItemDelegate"))
-                    choice = item;
-                for (QQuickItem* child : item->childItems())
-                    find(child);
-            };
-            find(window->contentItem());
-            check(choice != nullptr, u"最近更新 among them"_s);
-            if (choice)
-                press(choice);
-            check(gallery->order() == u"updated"_s && editor->plugins()->galleryOrder() == u"updated"_s,
-                u"最近更新 chosen and kept: %1"_s.arg(editor->plugins()->galleryOrder()));
-            expect({u"translate"_s, u"todo"_s, u"bookmarks"_s, u"weather"_s, u"notes"_s, u"kill"_s, u"clock"_s, u"clips"_s, u"timer"_s},
-                u"tiles by update"_s);
-            check(saveGrab(window, base + u"-updated.png"_s), u"grab by update"_s);
-            sort->forceActiveFocus();
-            key(Qt::Key_Up); // the choice above: 最新上架
-            check(gallery->order() == u"newest"_s, u"Up chooses 最新上架: %1"_s.arg(gallery->order()));
-            expect({u"notes"_s, u"timer"_s, u"weather"_s, u"clips"_s, u"bookmarks"_s, u"clock"_s, u"todo"_s, u"kill"_s, u"translate"_s},
-                u"tiles by listing"_s);
-        }
-        std::vector<QQuickItem*> after = allTiles();
-        std::vector<QQuickItem*> was = before;
-        std::ranges::sort(was);
-        std::ranges::sort(after);
-        check(!was.empty() && was == after, u"the same %1 tiles, reordered in place"_s.arg(after.size()));
-        return finish(window, ok);
-    }
     // A menu open (DropMenu): 添加插件's ("add"), or the "…" of the first card
     // ("card"), whose entries run over the cards below it. Each lives on the
     // window's content item (the cards' are not QObject children of the
@@ -2728,8 +2597,7 @@ int runSettings(const QStringList& args)
         }
     }
     editor->plugins()->setLocale(u"zh"_s);
-    if (!args.contains(u"--plugin-gallery-settings"_s))
-        editor->plugins()->loadPreview(); // a plugin::Host would start WinShunPluginHost.exe: made-up cards instead
+    editor->plugins()->loadPreview(); // a plugin::Host would start WinShunPluginHost.exe: made-up cards instead
     editor->setMcpStatus(u"已连接：Claude Desktop（12 次调用）"_s);
     if (!args.contains(u"--no-cli-tally"_s)) // (the row's text before any run)
         editor->setCliTally(u"38 次调用，最近 14:32（search_files）"_s);
@@ -3244,10 +3112,7 @@ int runSettings(const QStringList& args)
 
     if (args.contains(u"--navigation-settings"_s))
         return finish(window, checkNavigationSettings(window, editor, out));
-    if (args.contains(u"--plugin-review-settings"_s))
-        return finish(window, checkPluginReviewSettings(window, editor, out));
-    if (args.contains(u"--plugin-gallery-settings"_s))
-        return finish(window, checkPluginGallerySettings(window, editor, out));
+    editor->plugins()->loadPreview(); // a plugin::Host would start WinShunPluginHost.exe: made-up cards instead
     if (args.contains(u"--double-tap-settings"_s))
         return finish(window, checkDoubleTapSettings(window, editor, out));
     if (args.contains(u"--search-experience-settings"_s))
@@ -21914,7 +21779,7 @@ int run(const QStringList& args)
             QDir(profile).removeRecursively();
     });
     if (valueAfter(args, runtimeMode ? kRuntimeFlag : resultsMode ? kResultsFlag : cardsMode ? kAiCardsFlag : pluginUiMode ? kPluginUiFlag : settingsMode ? kSettingsFlag : kFlag).isEmpty()) {
-        std::fprintf(stderr, "usage: WinShun --preview-plugins <file.png> [--dark] [--scale 1.5] [--dialog | --dialog-allow | --dialog-aside] [--updates] [--log-many] [--page ai] [--elevated] [--open] [--gallery-check]\n"
+        std::fprintf(stderr, "usage: WinShun --preview-plugins <file.png> [--dark] [--scale 1.5] [--dialog | --dialog-allow | --dialog-aside] [--updates] [--log-many] [--elevated] [--open]\n"
                              "       WinShun --preview-settings <folder> [--dark] [--scale 1.5] [--tree] [--edges] [--renderer d3d11] [--builtins] [--open]\n");
         return 2;
     }

@@ -8,7 +8,7 @@ import WinShun
 // grid and of the other rows, with 全部插件 to go back; while the settings
 // are searched, the cards one under another as before. How to add one (a folder or
 // an archive picked, or dropped on the page; or the 插件库 tab,
-// PluginGallerySection), where they are, and the switch of developer
+// where they are, and the switch of developer
 // mode, whose rows are on the 开发者 tab (PluginDevSection, which
 // `lockedElsewhere` comes from). What the view-model says of the last
 // install or removal shows over the cards.
@@ -495,7 +495,7 @@ SettingsSection {
                 text: qsTr("全部插件")
                 onClicked: pluginsSection.expandedIds = []
             },
-            InputBox { // as the 插件库's (PluginGallerySection)
+            InputBox { // as the gallery's used to be
                 objectName: "installedPluginFilter"
                 visible: pluginsSection.filterShown && !pluginsSection.detailOpen
                 width: Math.min(parent.width, 320)

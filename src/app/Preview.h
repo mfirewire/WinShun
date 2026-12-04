@@ -4,9 +4,9 @@
 // their layout in both themes and scalings without touching the Win顺 that
 // is running. Modes:
 //
-//   WinShun.exe --preview-plugins <file.png> [--dark] [--scale 1.5] [--dialog] [--page ai]
+//   WinShun.exe --preview-plugins <file.png> [--dark] [--scale 1.5] [--dialog]
 //     The 插件 page on its own (PluginsPreview.qml) over made-up plugins
-//     (PluginSettings::loadPreview), or the AI 助手 page.
+//     (PluginSettings::loadPreview).
 //     --menu card --pointer-check checks pointer hit/highlight alignment
 //     through repeated menu-row changes, including first/last-row jumps.
 //     --homepage-check checks the library entries' 主页 (GitHub #248): there

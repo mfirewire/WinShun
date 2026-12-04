@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import WinShun
 
-// The 插件 page on its own (or, with `aiPage`, the AI 助手 page), for the
+// The 插件 page on its own, for the
 // offscreen rendering Preview.cpp does (--preview-plugins): the sections
 // (its three tabs one under another) in a column shaped like the settings
 // window's page column (what SettingsSection reads from its parent), over
@@ -16,7 +16,6 @@ Window {
     property bool dialogShown: false
     property bool allowShown: false // 更新并允许
     property bool asideShown: false // a folder of the id's name that is no plugin (GitHub #253)
-    property bool aiPage: false
     property bool opened: false // two plugins opened (--open): their cards in place of the tiles
 
     width: 900
@@ -34,7 +33,7 @@ Window {
         readonly property SettingsSearch search: settingsSearch
         readonly property int currentPage: 0
         readonly property int currentTab: 0
-        readonly property var pages: [{ title: preview.aiPage ? qsTr("AI 助手") : qsTr("插件"), glyph: preview.aiPage ? "" : "" }]
+        readonly property var pages: [{ title: qsTr("插件"), glyph: "" }]
         readonly property var pageKeywords: [""]
         function openPage(index, tab) {}
 
@@ -44,39 +43,24 @@ Window {
         spacing: 20
 
         Text {
-            text: preview.aiPage ? qsTr("AI 助手") : qsTr("插件")
+            text: qsTr("插件")
             color: Theme.text
             font.pixelSize: Theme.fontDisplay
             font.weight: Theme.fontStrong
         }
 
-        AiAccessSection {
-            page: 0
-            width: parent.width
-            visible: preview.aiPage
-            editor: preview.editor
-        }
 
         PluginsSection {
             id: pluginsSection
             page: 0
             width: parent.width
-            visible: !preview.aiPage
             plugins: preview.plugins
         }
 
-        PluginGallerySection {
-            page: 0
-            width: parent.width
-            visible: !preview.aiPage
-            plugins: preview.plugins
-            editor: preview.editor
-        }
 
         PluginDevSection {
             page: 0
             width: parent.width
-            visible: !preview.aiPage
             plugins: preview.plugins
         }
     }
@@ -90,11 +74,11 @@ Window {
     }
 
     Component.onCompleted: {
-        if (preview.opened && !preview.aiPage) {
+        if (preview.opened) {
             pluginsSection.expandAt(1) // one card unfolded, its permissions with it
             pluginsSection.expandAt(4) // ... and the strict-sandbox one: its first permission wraps
         }
-        if (preview.allowShown && !preview.aiPage) {
+        if (preview.allowShown) {
             dialog.ask("install", {
                 id: "lingcore.kill", name: qsTr("结束进程"), installedVersion: "1.1.0", newVersion: "1.2.0",
                 downgrade: false, same: false, allow: true, more: true, newNames: ["processes"],
@@ -105,14 +89,14 @@ Window {
                 ]
             })
         }
-        if (preview.asideShown && !preview.aiPage) {
+        if (preview.asideShown) {
             dialog.ask("install", {
                 id: "ra9fael.findmouse", name: qsTr("晃动找鼠标"), newVersion: "0.2.0", newInstall: true,
                 foreignFolder: "C:\\Users\\me\\AppData\\Local\\WinShun\\plugins\\ra9fael.findmouse",
                 asideName: "ra9fael.findmouse.old-20261108-183000"
             })
         }
-        if (preview.dialogShown && !preview.aiPage) {
+        if (preview.dialogShown) {
             dialog.ask("permissions", {
                 id: "lingcore.kill", name: qsTr("结束进程"), version: "1.2.0", author: "LingCore",
                 homepage: "https://github.com/LingCore/WinShun", source: qsTr("你的插件文件夹"),

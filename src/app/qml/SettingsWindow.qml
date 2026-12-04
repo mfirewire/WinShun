@@ -137,7 +137,7 @@ Window {
     readonly property int resultsPage: pageIndex("results") // 结果列表, the usage history too
     readonly property int integrationPage: pageIndex("integration") // 系统整合: file managers, folder menu, file dialogs
     readonly property int clipboardPage: pageIndex("clipboard")
-    readonly property int pluginsPage: pageIndex("plugins") // 插件: 已安装 (PluginsSection), 插件库 (PluginGallerySection), 开发者 (PluginDevSection)
+    readonly property int pluginsPage: pageIndex("plugins") // 插件: 已安装 (PluginsSection), 开发者 (PluginDevSection)
     readonly property int healthPage: pageIndex("health") // 运行状况 (HealthPage)
     readonly property int advancedPage: generalPage // compatibility for preview clients: where the updates are
     readonly property int webPage: pluginsPage // compatibility for preview clients
@@ -1562,7 +1562,7 @@ Window {
         value: window.visible && !window.searching && window.currentPage === window.pluginsPage && window.currentTab === 1
     }
     Timer { // the 插件库's entries made from the kept list while 已安装 is looked at, a few at a time between
-        // frames (PluginGallerySection): the first click on its tab held the window some 150 ms making them all,
+        // frames: a first click on a tab used to hold the window some 150 ms making them all,
         // its line not moving meanwhile. After the page's own motion; once a run; nothing fetched (that waits for the tab).
         interval: 300
         running: window.visible && !window.searching && window.currentPage === window.pluginsPage && window.currentTab === 0

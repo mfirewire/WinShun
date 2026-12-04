@@ -574,7 +574,7 @@ bool checkSettingsMotion(App& app, const QStringList& args, const QDir& output)
     };
 
     // The 插件库's entries are made from 已安装 a moment after it shows, a few
-    // at a time between frames (SettingsWindow, PluginGallerySection): how
+    // at a time between frames (SettingsWindow): how
     // long that held the GUI thread. --gallery-early: its tab shown while they
     // are being made, as a quick click does; all of them must be there then.
     const auto entriesMade = [&] {
@@ -781,12 +781,12 @@ bool checkSettingsMotion(App& app, const QStringList& args, const QDir& output)
         const QPointF away = js(w, u"flick.mapToItem(null, flick.width / 2, flick.height / 2)"_s).toPointF();
         mouse(QEvent::MouseMove, away);
 
-        // ↓ from 运行状况's neighbour above (AI 助手) onto 运行状况, not made yet:
+        // ↓ from 运行状况's neighbour above (插件) onto 运行状况, not made yet:
         // the choice and the keyboard there at once, the page after.
         pump(250);
-        const int ai = js(w, u"pageIndex('ai')"_s).toInt();
+        const int above = js(w, u"pageIndex('plugins')"_s).toInt();
         const int health = js(w, u"pageIndex('health')"_s).toInt();
-        js(w, u"navItemAt(%1).forceActiveFocus()"_s.arg(ai));
+        js(w, u"navItemAt(%1).forceActiveFocus()"_s.arg(above));
         const bool healthMade = js(w, u"pageSlots[%1].item !== null"_s.arg(health)).toBool();
         QKeyEvent down(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier);
         QCoreApplication::sendEvent(w, &down);

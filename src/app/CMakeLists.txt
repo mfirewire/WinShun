@@ -305,7 +305,6 @@ set(qml_files
     qml/Chip.qml
     qml/HotkeyRecorder.qml
     qml/WarmPalette.qml
-    qml/AiAccessSection.qml
     qml/UserAppsSection.qml
     qml/PluginsSection.qml
     qml/OcrPackageRow.qml
@@ -318,8 +317,6 @@ set(qml_files
     qml/Tag.qml
     qml/PluginDevSection.qml
     qml/PluginDialog.qml
-    qml/PluginGallerySection.qml
-    qml/PluginGalleryEntry.qml
     qml/PluginsPreview.qml
     qml/PluginUiWindow.qml
     qml/PluginUiSlot.qml

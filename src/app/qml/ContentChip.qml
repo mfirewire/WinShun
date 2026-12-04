@@ -3,7 +3,7 @@ import QtQuick.Controls.Basic
 import WinShun
 
 // A chip to pick, on the style's chipSurface (role "filter"): a file's
-// matches (ContentMatchesView), a kind of plugin (PluginGallerySection).
+// matches (ContentMatchesView).
 Button {
     id: chip
     property real maximumWidth: 280
