@@ -5,14 +5,14 @@ import WinShun
 // Settings → AI 助手 › 权限: what AI clients may do through Win顺 (the MCP
 // server, src/mcp): the switch, opening things, the clipboard history, the
 // plugins. The folders they never see and the log of their calls are on the
-// 隐私与记录 tab (AiPrivacySection).
+// 隐私与记录 tab, whose rows this section also holds.
 SettingsSection {
     id: aiSection
 
     title: qsTr("MCP 与命令行访问权限")
     glyph: "\uE8D7"
     required property SettingsEditor editor
-    // Rows on other tabs shown only while AI may connect (AiPrivacySection.lockedRows).
+    // Rows on other tabs shown only while AI may connect.
     property var lockedElsewhere: []
 
     note: qsTr("Claude、Cursor、VS Code 等 AI 助手通过 MCP（Model Context Protocol）连接 Win顺，就能搜文件名、文件里的文字和最近改过的文件：和你在搜索框里一样快，拼音也行。能运行命令的 AI 助手和你自己也可以在终端里用命令行 ws。默认只读，不改动任何文件。")

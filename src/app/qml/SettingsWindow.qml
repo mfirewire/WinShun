@@ -136,7 +136,7 @@ Window {
     readonly property int scopePage: pageIndex("scope") // 搜索范围, file contents too
     readonly property int resultsPage: pageIndex("results") // 结果列表, the usage history too
     readonly property int integrationPage: pageIndex("integration") // 系统整合: file managers, folder menu, file dialogs
-    readonly property int favoritesPage: pageIndex("favorites") // 收藏夹 (FavoritesSection)
+    readonly property int favoritesPage: pageIndex("favorites") // -1: no 收藏夹 page in this branch
     readonly property int clipboardPage: pageIndex("clipboard")
     readonly property int pluginsPage: pageIndex("plugins") // 插件: 已安装 (PluginsSection), 插件库 (PluginGallerySection), 开发者 (PluginDevSection)
     readonly property int healthPage: pageIndex("health") // 运行状况 (HealthPage)

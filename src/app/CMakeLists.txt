@@ -293,13 +293,10 @@ set(qml_files
     qml/InputBox.qml
     qml/WebSearchOptions.qml
     qml/WebShortcutForm.qml
-    qml/FavoritesSection.qml
-    qml/FavoriteForm.qml
     qml/ShareCard.qml
     qml/ShareScanControls.qml
     qml/CenteredNumber.qml
     qml/RowHintSlot.qml
-    qml/IconNumber.qml
     qml/NumberHints.qml
     qml/RowAnnouncer.qml
     qml/ShownRows.qml
@@ -309,9 +306,6 @@ set(qml_files
     qml/HotkeyRecorder.qml
     qml/WarmPalette.qml
     qml/AiAccessSection.qml
-    qml/AiClientsSection.qml
-    qml/AiCommandLineSection.qml
-    qml/AiPrivacySection.qml
     qml/UserAppsSection.qml
     qml/PluginsSection.qml
     qml/OcrPackageRow.qml

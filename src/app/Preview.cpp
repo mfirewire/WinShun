@@ -5022,8 +5022,12 @@ int runSettings(const QStringList& args)
         window->resize(920, 1080);
         settle(window, 4);
         QQuickItem* section = visualNamed(window->contentItem(), u"favoritesSection"_s);
-        QQuickItem* groupBar = section ? visualNamed(section, u"favoriteGroupBar"_s) : nullptr;
-        check(section && groupBar && groupBar->isVisible(), "group bar visible in settings");
+        if (!section) { // no 收藏夹 page in this branch: the section is not made at all
+            qWarning("preview: --favorite-groups: no 收藏夹 page to look at");
+            return finish(window, false);
+        }
+        QQuickItem* groupBar = visualNamed(section, u"favoriteGroupBar"_s);
+        check(groupBar && groupBar->isVisible(), "group bar visible in settings");
         if (groupBar && flick) {
             const qreal top = groupBar->mapToItem(flick->property("contentItem").value<QQuickItem*>(), QPointF()).y();
             flick->setProperty("contentY", std::max(0.0, top - 160));

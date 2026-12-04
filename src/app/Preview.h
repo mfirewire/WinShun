@@ -54,7 +54,7 @@
 //   WinShun.exe --preview-results <folder> [--dark] [--scale 1.5] [--size compact|standard|roomy]
 //     The real result model and rows over made-up folders, with D3D11 native
 //     text; hint modes and local Qt modifier events. --rows-source <folder>
-//     compares a saved ResultRow.qml and IconNumber.qml from before an edit;
+//     compares a saved ResultRow.qml from before an edit;
 //     --picked shoots rows 2 and 5 picked (the highlight of rows not current).
 //     --file-metadata --gallery-image <demo.png> also exports the production
 //     search panel and resized clipboard with demo entries for screenshots.
