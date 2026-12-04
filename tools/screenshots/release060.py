@@ -23,7 +23,6 @@ import shots
 
 
 HOST_RUNS = (
-    ("favorites", "--preview-settings", ["--favorite-apps-picker"]),
     ("clipkeys", "--preview-settings", ["--page", "7"]),
     ("pluginui", "--preview-plugin-ui", []),
     ("service", "--preview-settings", ["--service-blocked"]),
@@ -35,7 +34,6 @@ CAPTURE_RUNS = (
 
 # (shot_name, relative_raw_path, optional_crop_box (left, top, right, bottom))
 SOURCES = {
-    "favorite-apps-picker": ("L-favorite-apps-picker", "host/favorites/favorite-apps-picker.png", None),
     "clipboard-panel-keys": ("L-clipboard-panel-keys", "host/clipkeys/p07-t1.png", (485, 2245, 1805, 3655)),
     "plugin-host-ui": ("L-plugin-host-ui", "host/pluginui/tool-split.png", None),
     "index-service-status": ("L-index-service-status", "host/service/service-portable-stopped.png", None),
@@ -43,7 +41,6 @@ SOURCES = {
 }
 
 POSTERS = (
-    ("favorite-apps-picker", "L-favorite-apps-picker", "收藏夹，[按搜索挑应用]", "拼音缩写批量勾选 · 便携软件直接加入"),
     ("clipboard-panel-keys", "L-clipboard-panel-keys", "剪贴板按键，[全部可自定义]", "钉住、预览、贴图、编辑等快捷键自由改"),
     ("plugin-host-ui", "L-plugin-host-ui", "插件原生界面，[零 SDK 直出]", "由主程序直接渲染 · 自动匹配主题与浅深色"),
     ("index-service-status", "L-index-service-status", "索引服务状态，[随时一目了然]", "实时显示运行状况 · 异常时一键安装或恢复"),

@@ -175,7 +175,7 @@ Item {
             anchors.centerIn: parent
             width: parent.width - 40
             horizontalAlignment: Text.AlignHCenter
-            text: qsTr("这个分组还没有收藏，可拖动图标到分组名")
+            text: qsTr("这个分组还没有收藏；切到「全部」，把图标拖到分组名上")
             textFormat: Text.PlainText
             color: Theme.faint
             font.pixelSize: Theme.uiCaption

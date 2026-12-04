@@ -1903,96 +1903,6 @@ bool previewWebForms(QQuickWindow* window, SettingsEditor* editor, const QDir& o
     return saved;
 }
 
-bool previewCommandIcons(QQuickWindow* window, SettingsEditor* editor, Favorites& favorites, QObject* section, const QDir& out)
-{
-    const auto check = [](bool condition, const char* message) {
-        if (!condition)
-            qWarning("command icons: %s", message);
-        return condition;
-    };
-    const auto form = [&] { return visualNamed(qobject_cast<QQuickItem*>(section), u"favoriteForm"_s); };
-    const auto load = [&](const QString& path) {
-        QPointer<QObject> current = form();
-        if (!current)
-            return false;
-        current->setProperty("iconRequest", editor->favorites()->loadCommandIcon(path));
-        QElapsedTimer wait;
-        wait.start();
-        while (current && current->property("iconLoading").toBool() && wait.elapsed() < 5000)
-            pump(10);
-        return check(current && !current->property("iconLoading").toBool(), "icon worker did not finish");
-    };
-    QTemporaryDir pictures;
-    const QString path = pictures.filePath(u"icon.svg"_s);
-    QFile svg(path);
-    if (!check(svg.open(QIODevice::WriteOnly), "cannot write the SVG fixture"))
-        return false;
-    svg.write("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>"
-              "<rect x='8' y='8' width='48' height='48' rx='10' fill='#1268b9'/>"
-              "<path d='M22 17h20v30H22z' fill='white'/></svg>");
-    svg.close();
-    if (!load(path) || !check(form()->property("error").toString().isEmpty(), "valid SVG was rejected"))
-        return false;
-    const QString icon = form()->property("iconData").toString();
-    check(!favoriteIconPng(icon).isEmpty(), "SVG was not normalized to a bounded PNG");
-    check(favorites.items().size() == 4, "picking an icon saved the draft");
-    QFile::remove(path); // the draft must already own the picture
-    settle(window, 3);
-    if (auto* flick = named(window, "flick"))
-        flick->setProperty("contentY", std::max(0.0, flick->property("contentHeight").toDouble() - flick->property("height").toDouble()));
-    settle(window, 3);
-    auto* preview = form()->findChild<QQuickItem*>(u"favoriteIconPreview"_s);
-    check(preview && preview->property("status").toInt() == 1 && preview->property("implicitWidth").toReal() > 0,
-        "custom preview did not load after its original file was deleted");
-    bool saved = saveGrab(window, out.filePath(u"command-custom-icon.png"_s));
-    QMetaObject::invokeMethod(form(), "save");
-    if (!check(favorites.items().size() == 5 && favorites.items().constLast().icon == icon, "form did not save the icon"))
-        return false;
-    const Favorite command = favorites.items().constLast();
-    const auto exported = readFavoritesFile(writeFavoritesFile(favorites.items()));
-    check(exported && exported->favorites.constLast().icon == icon, "export lost the custom icon");
-
-    SearchResult row;
-    row.path = command.path;
-    row.app = AppKind::Tool;
-    row.target = command.command;
-    row.workingDirectory = command.workingDirectory;
-    row.icon = command.icon;
-    ResultModel results;
-    results.assign({row}, {});
-    check(results.data(results.index(0), ResultModel::IconRole).toString()
-            == editor->favorites()->items().constLast().toMap().value(u"icon"_s).toString(),
-        "search results and settings disagree on the command icon");
-
-    const auto reopen = [&] {
-        QMetaObject::invokeMethod(window, "showFavoritesPage", Q_ARG(QVariant, QVariant(command.path)));
-        settle(window, 3);
-        return check(form() && form()->property("iconData").toString() == icon, "editing did not restore the saved icon");
-    };
-    if (!reopen())
-        return false;
-    // A failed import preserves the previous custom picture and reports why.
-    if (!load(pictures.filePath(u"missing.png"_s)))
-        return false;
-    check(!form()->property("error").toString().isEmpty() && form()->property("iconData").toString() == icon,
-        "failed selection discarded the current icon or hid the error");
-    auto* reset = form()->findChild<QObject*>(u"favoriteResetIcon"_s);
-    if (!check(reset, "reset button is missing"))
-        return false;
-    QMetaObject::invokeMethod(reset, "clicked");
-    check(form()->property("iconData").toString().isEmpty(), "reset did not select automatic extraction");
-    QMetaObject::invokeMethod(form(), "finished");
-    check(favorites.items().constLast().icon == icon, "cancelling reset changed the saved icon");
-    if (!reopen())
-        return false;
-    reset = form()->findChild<QObject*>(u"favoriteResetIcon"_s);
-    QMetaObject::invokeMethod(reset, "clicked");
-    QMetaObject::invokeMethod(form(), "save");
-    check(favorites.items().constLast().icon.isEmpty(), "saving reset kept the custom icon");
-    favorites.remove(command.path);
-    say(u"command icons: real form, asynchronous SVG load, source deletion, search model, export, reopen, cancel and reset checked"_s);
-    return saved;
-}
 
 // ---- --preview-settings --lazy-pages ------------------------------------------------------
 // The settings window makes a page when first needed (SettingsWindow.loadPage,
@@ -2004,8 +1914,9 @@ bool previewCommandIcons(QQuickWindow* window, SettingsEditor* editor, Favorites
 // The ids of SettingsWindow.pageSlots' PageSlots, in the order of the pages (the
 // page's index in `pages` is its place here); the last, 运行状况's, is not counted.
 constexpr const char* kSlotIds[] = {"generalSlot", "keysSlot", "appearanceSlot", "scopeSlot", "resultsSlot", "integrationSlot",
-    "favoritesSlot", "clipboardSlot", "pluginsSlot", "aiSlot", "healthSlot"};
-constexpr int kSettingsPages = 10; // the slots counted: all but healthSlot
+    "clipboardSlot", "pluginsSlot", "healthSlot"};
+// The slots counted: all but healthSlot.
+constexpr int kSettingsPages = static_cast<int>(sizeof(kSlotIds) / sizeof(kSlotIds[0])) - 1;
 
 QList<int> madePages(QQuickWindow* window)
 {
@@ -2054,7 +1965,7 @@ qint64 longestBlock(int ms, const std::function<bool()>& until, qint64* took = n
 QVariant evaluateIn(QQuickWindow* window, const QString& expression); // below
 
 bool previewLazyPages(QQuickWindow* window, const std::function<QQuickWindow*()>& make, QQmlEngine* engine,
-    const QString& favoritePath, const QDir& out)
+    const QDir& out)
 {
     Q_UNUSED(out);
     bool ok = true;
@@ -2165,7 +2076,6 @@ bool previewLazyPages(QQuickWindow* window, const std::function<QQuickWindow*()>
     // The ways in from elsewhere, each on a window made anew. Called as App
     // calls them (before the window is shown), they make only their own page.
     const int clipboardPage = window->property("clipboardPage").toInt();
-    const int favoritesPage = window->property("favoritesPage").toInt();
     const int pluginsPage = window->property("pluginsPage").toInt();
     const int keysPage = window->property("keysPage").toInt();
     const int keysListTab = window->property("keysListTab").toInt();
@@ -2195,7 +2105,6 @@ bool previewLazyPages(QQuickWindow* window, const std::function<QQuickWindow*()>
         {u"showShortcutsPage"_s, call("showShortcutsPage"), keysPage, keysListTab, {keysPage}},
         {u"showWebPage"_s, call("showWebPage"), pluginsPage, -1, {pluginsPage}},
         {u"showFileTypesPage"_s, call("showFileTypesPage"), resultsPage, 3, {resultsPage}},
-        {u"showFavoritesPage"_s, call("showFavoritesPage", {favoritePath}), favoritesPage, 0, {favoritesPage}},
         {u"showPluginUpdates"_s, call("showPluginUpdates"), pluginsPage, 1, {pluginsPage}},
         {u"showPlace indexAccess"_s, call("showPlace", {u"indexAccess"_s}), scopePage, -1, {scopePage}},
         {u"showPlace results,2 (--settings-at)"_s, call("showPlace", {u"results,2"_s}), resultsPage, 2, {resultsPage}},
@@ -2950,8 +2859,6 @@ int runSettings(const QStringList& args)
     editor->setWindow(window);
     QTimer watchdog;
     armWatchdog(watchdog, 600);
-    if ((args.contains(u"--command-form"_s) || args.contains(u"--keys-form"_s)) && args.contains(u"--compact"_s))
-        window->resize(760, 420);
     if (const int width = valueAfter(args, u"--width").toInt(); width >= window->minimumWidth()) // narrower than usual, down to the window's least
         window->resize(width, window->height());
     showOffScreen(window);
@@ -2975,7 +2882,7 @@ int runSettings(const QStringList& args)
                 editor->setWindow(made);
             return made;
         };
-        const bool ok = previewLazyPages(window, make, &engine, favorites.items().constFirst().path, out);
+        const bool ok = previewLazyPages(window, make, &engine, out);
         editor->setWindow(window);
         return finish(window, ok);
     }
@@ -3364,7 +3271,6 @@ int runSettings(const QStringList& args)
     const QVariantList keywords = window->property("pageKeywords").toList();
     const QVariantList tabs = window->property("pageTabs").toList();
     const int pluginsPage = window->property("pluginsPage").toInt();
-    const int favoritesPage = -1; // no 收藏夹 page in this branch; its previews below are skipped
     say(u"pages %1, pageKeywords %2, pageTabs %3"_s.arg(pages.size()).arg(keywords.size()).arg(tabs.size()));
     if (pages.size() != keywords.size() || pages.size() != tabs.size())
         qWarning("preview: pages, pageKeywords and pageTabs differ in length");
@@ -4608,471 +4514,6 @@ int runSettings(const QStringList& args)
         return finish(window, ok);
     }
 
-    // GitHub #397: 收藏夹's column headers clicked as its user does: by name,
-    // the other way, by date (the disk asked off the GUI thread), by size,
-    // the third click back to the order of before, 恢复默认 too; each
-    // pictured (--favorites-sort, with --dark / --scale as ever).
-    if (args.contains(u"--favorites-sort"_s)) {
-        bool ok = true;
-        bool saved = true;
-        const auto check = [&](bool okay, const QString& what) {
-            if (!okay)
-                qWarning("favorites sort: %s", qUtf8Printable(what));
-            ok = okay && ok;
-            return okay;
-        };
-        // Files and a folder of known dates and sizes, beside the demo ones.
-        const QDir demo(favoritesDir.path());
-        const QDateTime now = QDateTime::currentDateTime();
-        struct Made {
-            QString name;
-            qint64 bytes;
-            int daysAgo;
-        };
-        for (const Made& m : {Made {u"季度报告 10.docx"_s, 48 << 10, 2}, Made {u"季度报告 2.docx"_s, 1200 << 10, 40},
-                 Made {u"Photos.zip"_s, 3 << 20, 9}, Made {u"notes.txt"_s, 900, 1}}) {
-            QFile file(demo.filePath(m.name));
-            if (!file.open(QIODevice::WriteOnly) || file.write(QByteArray(m.bytes, 'x')) != m.bytes)
-                return finish(window, check(false, u"demo file not written"_s));
-            file.setFileTime(now.addDays(-m.daysAgo), QFileDevice::FileModificationTime);
-            file.close();
-            favorites.add({Favorite::Kind::File, QDir::toNativeSeparators(file.fileName()), {}, {}});
-        }
-        demo.mkpath(u"项目资料"_s);
-        favorites.add({Favorite::Kind::Folder, QDir::toNativeSeparators(demo.filePath(u"项目资料"_s)), {}, u"xmzl"_s});
-        QStringList manual;
-        for (const Favorite& f : favorites.items())
-            manual.append(f.path);
-        const auto names = [&] {
-            QStringList out;
-            for (const Favorite& f : favorites.items())
-                out.append(f.name);
-            return out.join(u" | "_s);
-        };
-        const auto inOrder = [&](const QStringList& expected) {
-            QStringList paths;
-            for (const Favorite& f : favorites.items())
-                paths.append(f.path);
-            return paths == expected;
-        };
-
-        QMetaObject::invokeMethod(window, "showFavoritesPage", Q_ARG(QVariant, QVariant(QString())));
-        window->resize(920, 1080);
-        settle(window, 3);
-        pump(400); // the disks asked (lookForMissing)
-        QQuickItem* section = visualNamed(window->contentItem(), u"favoritesSection"_s);
-        const auto header = [&](const QString& key) { return section ? visualNamed(section, u"sortColumn-"_s + key) : nullptr; };
-        QQuickItem* restore = section ? visualNamed(section, u"restoreOrderButton"_s) : nullptr;
-        if (!check(section && header(u"name"_s) && header(u"modified"_s) && header(u"type"_s) && header(u"size"_s) && restore,
-                u"the headers or 恢复默认 missing"_s))
-            return finish(window, false);
-        // Down to the headers, a little room above them.
-        const qreal top = header(u"name"_s)->mapToItem(flick->property("contentItem").value<QQuickItem*>(), QPointF()).y();
-        flick->setProperty("contentY", std::max(0.0, top - 140));
-        settle(window, 3);
-        check(!restore->isVisible(), u"恢复默认 shown with nothing to go back to"_s);
-        saved = saveGrab(window, out.filePath(u"favorites-sort-0-manual.png"_s)) && saved;
-
-        const auto click = [&](QQuickItem* item) {
-            const QPointF at = item->mapToScene({item->width() / 2, item->height() / 2});
-            QMouseEvent press(QEvent::MouseButtonPress, at, window->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton, {});
-            QCoreApplication::sendEvent(window, &press);
-            QMouseEvent release(QEvent::MouseButtonRelease, at, window->mapToGlobal(at), Qt::LeftButton, {}, {});
-            QCoreApplication::sendEvent(window, &release);
-        };
-        // Clicked, then waited for (by date or size: once the disk has said).
-        const auto sortedBy = [&](const QString& key, FavoriteSort sort, bool descending, const QString& picture) {
-            click(header(key));
-            QElapsedTimer waited;
-            waited.start();
-            while ((favorites.sort() != sort || favorites.sortDescending() != descending) && waited.elapsed() < 5000)
-                pump(50);
-            settle(window, 3);
-            const bool there = check(favorites.sort() == sort && favorites.sortDescending() == descending,
-                u"%1 clicked: not sorted so (%2)"_s.arg(key, names()));
-            check(header(key)->property("active").toBool(), key + u" header shows no caret"_s);
-            check(restore->isVisible(), u"恢复默认 hidden while sorted"_s);
-            saved = saveGrab(window, out.filePath(picture)) && saved;
-            say(u"%1%2: %3"_s.arg(key, descending ? u" ↓"_s : u" ↑"_s, names()));
-            return there;
-        };
-        sortedBy(u"name"_s, FavoriteSort::Name, false, u"favorites-sort-1-name.png"_s);
-        check(favorites.items().constFirst().name == u"notes.txt"_s, u"by name: notes.txt not first (%1)"_s.arg(names()));
-        sortedBy(u"name"_s, FavoriteSort::Name, true, u"favorites-sort-2-name-down.png"_s);
-        sortedBy(u"modified"_s, FavoriteSort::Modified, true, u"favorites-sort-3-modified.png"_s);
-        // The newest first: notes.txt (a day) or a folder made just now; the command and the gone one last.
-        check(favorites.items().constLast().kind == Favorite::Kind::Command || !QFileInfo::exists(favorites.items().constLast().path),
-            u"by date: one with no date not last (%1)"_s.arg(names()));
-        sortedBy(u"type"_s, FavoriteSort::Type, false, u"favorites-sort-4-type.png"_s);
-        check(favorites.items().constFirst().kind == Favorite::Kind::Folder && favorites.items().constLast().kind == Favorite::Kind::Command,
-            u"by type: not folders first and commands last (%1)"_s.arg(names()));
-        sortedBy(u"size"_s, FavoriteSort::Size, true, u"favorites-sort-5-size.png"_s);
-        check(QFileInfo(favorites.items().constFirst().path).fileName() == u"WinShun.exe"_s
-                || QFileInfo(favorites.items().constFirst().path).fileName() == u"Photos.zip"_s,
-            u"by size: not the largest first (%1)"_s.arg(names()));
-        sortedBy(u"size"_s, FavoriteSort::Size, false, u"favorites-sort-6-size-up.png"_s);
-        click(header(u"size"_s)); // the third time: as before
-        pump(100);
-        settle(window, 3);
-        check(favorites.sort() == FavoriteSort::None && !favorites.hasManualOrder() && inOrder(manual),
-            u"the third click did not bring back the order of before (%1)"_s.arg(names()));
-        check(!restore->isVisible(), u"恢复默认 still shown"_s);
-        saved = saveGrab(window, out.filePath(u"favorites-sort-7-back.png"_s)) && saved;
-        // 恢复默认 after a sort and a move by hand.
-        sortedBy(u"type"_s, FavoriteSort::Type, false, u"favorites-sort-8-type.png"_s);
-        favorites.move(0, 2);
-        settle(window, 3);
-        check(!header(u"type"_s)->property("active").toBool() && restore->isVisible(), u"a move by hand: caret kept or 恢复默认 gone"_s);
-        click(restore);
-        pump(100);
-        settle(window, 3);
-        check(favorites.sort() == FavoriteSort::None && !favorites.hasManualOrder() && inOrder(manual),
-            u"恢复默认 did not bring back the order of before (%1)"_s.arg(names()));
-        saved = saveGrab(window, out.filePath(u"favorites-sort-9-restored.png"_s)) && saved;
-        say(u"favorites sort: %1"_s.arg(ok && saved ? u"all checks passed"_s : u"FAILED"_s));
-        return finish(window, ok && saved);
-    }
-
-    if (contentFolders) {
-        window->resize(QSize(920, 720));
-        QMetaObject::invokeMethod(window, "showPage", Q_ARG(QVariant, window->property("scopePage")), Q_ARG(QVariant, QVariant(4)));
-        settle(window, 3);
-        const auto named = [&](const QString& name) { return visualNamed(window->contentItem(), name); };
-        auto* row = named(u"contentFoldersRow"_s);
-        bool okay = row && row->isVisible() && row->property("bodyShown").toBool()
-            && named(u"removeContentFolder-0"_s) && named(u"removeContentFolder-1"_s);
-        okay = saveGrab(window, out.filePath(u"content-folders.png"_s)) && okay;
-        for (int remaining = 1; remaining >= 0; --remaining) {
-            if (auto* button = named(u"removeContentFolder-0"_s)) {
-                okay = QMetaObject::invokeMethod(button, "clicked") && okay;
-                settle(window, 3);
-                okay = editor->contentFolders().size() == remaining && okay;
-            } else {
-                okay = false;
-            }
-        }
-        okay = row && !row->property("bodyShown").toBool() && okay;
-        okay = saveGrab(window, out.filePath(u"content-folders-empty.png"_s)) && okay;
-        say(u"local content folders: %1"_s.arg(okay ? u"all checks passed"_s : u"FAILED"_s));
-        return finish(window, okay);
-    }
-
-    if (args.contains(u"--favorite-system-locations"_s)) {
-        window->resize(QSize(920, 720));
-        QMetaObject::invokeMethod(window, "showPage", Q_ARG(QVariant, QVariant(favoritesPage)), Q_ARG(QVariant, QVariant(0)));
-        settle(window, 3);
-        SystemCatalog places;
-        const auto catalog = std::make_shared<const PlaceList>(loadPlaces({}));
-        places.setPlaces(catalog);
-        editor->favorites()->setCatalogs(nullptr, &places);
-        const auto named = [&](const QString& name) { return visualNamed(window->contentItem(), name); };
-        const auto click = [&](const QString& name) {
-            auto* button = named(name);
-            return button && button->isVisible() && button->isEnabled() && QMetaObject::invokeMethod(button, "clicked");
-        };
-        const auto check = [](bool okay, const char* why) {
-            if (!okay)
-                qWarning("favorite system locations: %s", why);
-            return okay;
-        };
-        const QString toggle = u"addFavoriteSystemLocation"_s;
-        const QString first = u"winshun/this-pc"_s;
-        const QString second = u"winshun/recycle-bin"_s;
-        const QString prefix = u"favoriteSystemLocation-"_s;
-        const qsizetype before = favorites.items().size();
-        bool okay = check(click(toggle), "could not open the chooser");
-        settle(window, 3);
-        const auto inView = [&](const QString& key) {
-            auto* button = named(prefix + key);
-            if (!button)
-                return false;
-            const QRectF rect = button->mapRectToScene(QRectF(QPointF(), button->size()));
-            return rect.top() >= 0 && rect.bottom() <= window->height();
-        };
-        okay = check(inView(first) && inView(second), "the choices did not scroll fully into view") && okay;
-        okay = saveGrab(window, out.filePath(u"favorite-system-locations.png"_s)) && okay;
-        for (const QString& key : {first, second}) {
-            okay = check(click(prefix + key), "could not choose a system location") && okay;
-            settle(window, 3);
-            const qsizetype at = favorites.indexOf(placePath(key));
-            const auto* button = named(prefix + key);
-            okay = check(at >= 0 && favorites.items()[at].kind == Favorite::Kind::Place && button && !button->isEnabled(),
-                "the location was not saved as a system favorite or still allows duplicates") && okay;
-        }
-
-        editor->favorites()->addSystemLocation(first);
-        editor->favorites()->addSystemLocation(u"winshun/startup-folder"_s);
-        okay = check(favorites.items().size() == before + 2, "a duplicate or unsupported place was added") && okay;
-        okay = saveGrab(window, out.filePath(u"favorite-system-locations-added.png"_s)) && okay;
-        {
-            Favorites reloaded(favoritesDir.filePath(u"favorites.json"_s));
-            reloaded.load();
-            FolderMenu menu(nullptr, &reloaded);
-            menu.setCatalogs(nullptr, &places);
-            menu.setGroups(true, false, false);
-            menu.setInlineCounts(FolderMenu::kInlineAll, 0, 0);
-            menu.previewMenu();
-            for (const QString& key : {first, second}) {
-                const qsizetype at = reloaded.indexOf(placePath(key));
-                const auto place = std::ranges::find(*catalog, key, &PlaceInfo::key);
-                okay = check(at >= 0 && place != catalog->end(), "the saved favorite or its system catalog target is missing") && okay;
-                if (at < 0 || place == catalog->end())
-                    continue;
-                const QString name = reloaded.items()[at].name;
-                const auto findRow = [&](const QVariantList& rows) {
-                    return std::ranges::any_of(rows, [&](const QVariant& value) {
-                        const auto row = value.toMap();
-                        return row.value(u"text"_s).toString() == name && row.value(u"tooltip"_s).toString() == place->command;
-                    });
-                };
-                okay = check(findRow(menu.entries()), "the folder menu did not list the saved favorite and its target") && okay;
-                PIDLIST_ABSOLUTE parsed = nullptr;
-                const HRESULT result = ::SHParseDisplayName(reinterpret_cast<LPCWSTR>(place->command.utf16()), nullptr, &parsed, 0, nullptr);
-                okay = check(SUCCEEDED(result) && parsed, "Windows did not resolve the shell location") && okay;
-                ::CoTaskMemFree(parsed);
-                menu.setFavoriteKinds({true, true, true, false, true});
-                menu.previewMenu();
-                okay = check(!findRow(menu.entries()), "the folder menu ignored its system locations filter") && okay;
-                menu.setFavoriteKinds({});
-                menu.previewMenu();
-            }
-        }
-        editor->favorites()->remove(static_cast<int>(favorites.indexOf(placePath(first))));
-        settle(window, 3);
-        auto* released = named(prefix + first);
-        okay = check(released && released->isEnabled(), "a removed location did not become available again") && okay;
-        okay = check(click(toggle), "could not close the chooser") && okay;
-        say(u"favorite system locations: %1"_s.arg(okay ? u"all checks passed"_s : u"FAILED"_s));
-        return finish(window, okay);
-    }
-
-    if (args.contains(u"--favorite-apps-picker"_s)) {
-        window->resize(QSize(920, 720));
-        QMetaObject::invokeMethod(window, "showPage", Q_ARG(QVariant, QVariant(favoritesPage)), Q_ARG(QVariant, QVariant(0)));
-        settle(window, 3);
-        const QString portableExe = QDir::toNativeSeparators(favoritesDir.filePath(u"WindTerm.exe"_s));
-        const QString extraExe = QDir::toNativeSeparators(favoritesDir.filePath(u"QuickNote.exe"_s));
-        const QString plainTxt = QDir::toNativeSeparators(favoritesDir.filePath(u"notes.txt"_s));
-        for (const QString& p : {portableExe, extraExe, plainTxt}) {
-            QFile f(p);
-            if (!f.open(QIODevice::WriteOnly) || f.write("MZ") != 2) {
-                qWarning("preview: could not seed program fixture %ls", qUtf16Printable(p));
-                return finish(window, false);
-            }
-        }
-        AppCatalog apps;
-        auto list = std::make_shared<AppList>();
-        AppInfo vscode;
-        vscode.name = u"Visual Studio Code"_s;
-        vscode.id = u"Microsoft.VSCode"_s;
-        vscode.target = u"C:\\Program Files\\Microsoft VS Code\\Code.exe"_s;
-        vscode.kind = AppKind::Desktop;
-        vscode.elevatable = true;
-        vscode.prepare();
-        list->push_back(vscode);
-
-        AppInfo calc;
-        calc.name = u"计算器"_s;
-        calc.id = u"Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"_s;
-        calc.kind = AppKind::Store;
-        calc.prepare();
-        list->push_back(calc);
-
-        AppInfo portableApp = programApp(portableExe);
-        portableApp.giveName(u"终端工具"_s);
-        list->push_back(portableApp);
-
-        AppInfo aux;
-        aux.name = u"Uninstall Example"_s;
-        aux.id = u"Example.Uninstall"_s;
-        aux.auxiliary = true;
-        aux.prepare();
-        list->push_back(aux);
-        apps.setApps(list);
-        editor->favorites()->setCatalogs(&apps, nullptr);
-        settle(window, 3);
-
-        const auto named = [&](const QString& name) { return visualNamed(window->contentItem(), name); };
-        const auto click = [&](const QString& name) {
-            auto* button = named(name);
-            return button && button->isVisible() && button->isEnabled() && QMetaObject::invokeMethod(button, "clicked");
-        };
-        bool okay = true;
-        const auto check = [&](bool condition, const char* problem) {
-            if (!condition)
-                qWarning("preview: favorite apps picker: %s", problem);
-            return condition;
-        };
-        const qsizetype before = favorites.items().size();
-        const QString toggle = u"addFavoriteApps"_s;
-        okay = check(editor->favorites()->availableAppCount() == 3, "auxiliary apps should be excluded from count") && okay;
-        okay = check(click(toggle), "could not open the app picker") && okay;
-        settle(window, 4);
-        auto* picker = named(u"favoriteAppPicker"_s);
-        okay = check(picker && picker->isVisible(), "app picker did not open") && okay;
-        if (picker) {
-            const QRectF rect = picker->mapRectToScene(QRectF(QPointF(), picker->size()));
-            okay = check(rect.top() >= 0 && rect.bottom() <= window->height(), "app picker did not scroll into view") && okay;
-        }
-        okay = saveGrab(window, out.filePath(u"favorite-apps-picker.png"_s)) && okay;
-
-        // Filter by pinyin ("jsq" -> 计算器) and add it.
-        auto* filter = named(u"favoriteAppFilter"_s);
-        okay = check(filter != nullptr, "filter box missing") && okay;
-        if (filter) {
-            filter->setProperty("text", u"jsq"_s);
-            settle(window, 3);
-            const QVariantList filtered = editor->favorites()->filterApps(u"jsq"_s);
-            okay = check(filtered.size() == 1 && filtered.first().toMap().value(u"path"_s).toString() == calc.launchPath(),
-                "pinyin filter did not narrow to Calculator") && okay;
-            okay = check(click(u"favoriteAppToggle-0"_s), "could not add filtered app") && okay;
-            settle(window, 3);
-            const qsizetype at = favorites.indexOf(calc.launchPath());
-            okay = check(at >= 0 && favorites.items()[at].kind == Favorite::Kind::App,
-                "Store app was not added as Favorite::Kind::App") && okay;
-            filter->setProperty("text", QString());
-            settle(window, 3);
-        }
-
-        // Toggle portable app and verify it is kept as Kind::App with file path and repickable metadata.
-        okay = check(editor->favorites()->toggleApp(portableApp.launchPath()), "could not add portable app") && okay;
-        settle(window, 3);
-        const qsizetype portAt = favorites.indexOf(portableApp.launchPath());
-        okay = check(portAt >= 0 && favorites.items()[portAt].isPortableApp(),
-            "portable app was not saved as portable Kind::App") && okay;
-        okay = check(editor->favorites()->addAppProgram(extraExe), "could not add standalone exe as app") && okay;
-        okay = check(!editor->favorites()->addAppProgram(plainTxt), "non-program file was accepted as app") && okay;
-        settle(window, 3);
-        okay = check(favorites.items().size() == before + 3, "unexpected favorites count after adding apps") && okay;
-        okay = saveGrab(window, out.filePath(u"favorite-apps-picker-added.png"_s)) && okay;
-
-        // Reload from disk and confirm FolderMenu lists installed and portable apps under its apps filter.
-        {
-            Favorites reloaded(favoritesDir.filePath(u"favorites.json"_s));
-            reloaded.load();
-            okay = check(reloaded.indexOf(calc.launchPath()) >= 0 && reloaded.indexOf(portableApp.launchPath()) >= 0
-                    && reloaded.indexOf(extraExe) >= 0,
-                "reloaded favorites lost added apps") && okay;
-            FolderMenu menu(nullptr, &reloaded);
-            menu.setCatalogs(&apps, nullptr);
-            menu.setGroups(true, false, false);
-            menu.setInlineCounts(FolderMenu::kInlineAll, 0, 0);
-            menu.previewMenu();
-            const auto hasText = [&](const QString& text) {
-                return std::ranges::any_of(menu.entries(), [&](const QVariant& v) {
-                    return v.toMap().value(u"text"_s).toString() == text;
-                });
-            };
-            okay = check(hasText(u"计算器"_s) && hasText(u"终端工具"_s) && hasText(u"QuickNote"_s),
-                "folder menu did not list added installed and portable apps") && okay;
-            menu.setFavoriteKinds({true, true, false, true, true}); // apps off
-            menu.previewMenu();
-            okay = check(!hasText(u"计算器"_s) && !hasText(u"终端工具"_s) && !hasText(u"QuickNote"_s),
-                "folder menu did not filter portable apps under apps kind") && okay;
-        }
-
-        // Toggle off removes cleanly.
-        okay = check(!editor->favorites()->toggleApp(portableApp.launchPath()), "second toggle did not remove portable app") && okay;
-        settle(window, 3);
-        okay = check(favorites.indexOf(portableApp.launchPath()) < 0, "portable app still present after toggle off") && okay;
-        okay = check(click(toggle), "could not close app picker") && okay;
-        settle(window, 2);
-        say(u"favorite apps picker: %1"_s.arg(okay ? u"all checks passed"_s : u"FAILED"_s));
-        return finish(window, okay);
-    }
-
-    if (args.contains(u"--favorite-groups"_s)) {
-        bool okay = true;
-        const auto check = [&](bool condition, const char* why) {
-            if (!condition) {
-                qWarning("preview: favorite groups: %s", why);
-                okay = false;
-            }
-            return condition;
-        };
-        QTemporaryDir sampleDir;
-        const QString workDir = QDir::toNativeSeparators(sampleDir.filePath(u"项目资料"_s));
-        const QString docFile = QDir::toNativeSeparators(sampleDir.filePath(u"季度规划.txt"_s));
-        const QString toolDir = QDir::toNativeSeparators(sampleDir.filePath(u"脚本工具"_s));
-        const QString plainDir = QDir::toNativeSeparators(sampleDir.filePath(u"日常下载"_s));
-        const QString extraDir = QDir::toNativeSeparators(sampleDir.filePath(u"新增项目"_s));
-        QDir().mkpath(workDir);
-        QDir().mkpath(toolDir);
-        QDir().mkpath(plainDir);
-        QDir().mkpath(extraDir);
-        if (QFile f(docFile); f.open(QIODevice::WriteOnly))
-            f.write("plan");
-
-        const QString workId = favorites.addGroup(u"工作"_s);
-        const QString toolsId = favorites.addGroup(u"常用工具"_s);
-        const QString studyId = favorites.addGroup(u"学习"_s);
-        check(!workId.isEmpty() && !toolsId.isEmpty() && !studyId.isEmpty(), "initial groups created");
-        Favorite f1 = favoriteForPath(workDir, true);
-        f1.keyword = u"xm"_s;
-        f1.group = workId;
-        Favorite f2 = favoriteForPath(docFile, false);
-        f2.group = workId;
-        Favorite f3 = favoriteForPath(toolDir, true);
-        f3.keyword = u"gj"_s;
-        f3.group = toolsId;
-        Favorite f4 = favoriteForPath(plainDir, true);
-        favorites.addAll({f1, f2, f3, f4});
-
-        QMetaObject::invokeMethod(window, "showFavoritesPage", Q_ARG(QVariant, QVariant(QString())));
-        window->resize(920, 1080);
-        settle(window, 4);
-        QQuickItem* section = visualNamed(window->contentItem(), u"favoritesSection"_s);
-        if (!section) { // no 收藏夹 page in this branch: the section is not made at all
-            qWarning("preview: --favorite-groups: no 收藏夹 page to look at");
-            return finish(window, false);
-        }
-        QQuickItem* groupBar = visualNamed(section, u"favoriteGroupBar"_s);
-        check(groupBar && groupBar->isVisible(), "group bar visible in settings");
-        if (groupBar && flick) {
-            const qreal top = groupBar->mapToItem(flick->property("contentItem").value<QQuickItem*>(), QPointF()).y();
-            flick->setProperty("contentY", std::max(0.0, top - 160));
-            settle(window, 3);
-        }
-        okay = saveGrab(window, out.filePath(u"settings-groups-all.png"_s)) && okay;
-
-        // Select "工作": shows management bar and filters list; contextual add joins "工作".
-        editor->favorites()->setSelectedGroup(workId);
-        settle(window, 3);
-        QQuickItem* manageRow = section ? visualNamed(section, u"favoriteGroupManageRow"_s) : nullptr;
-        check(manageRow && manageRow->isVisible() && editor->favorites()->visibleItems().size() == 2,
-            "selected group filters list and shows management bar");
-        editor->favorites()->addPaths({extraDir});
-        settle(window, 3);
-        const qsizetype extraAt = favorites.indexOf(extraDir);
-        check(extraAt >= 0 && favorites.items()[extraAt].group == workId && editor->favorites()->visibleItems().size() == 3,
-            "contextual add assigns item to active group");
-        okay = saveGrab(window, out.filePath(u"settings-groups-work.png"_s)) && okay;
-
-        // Edit form shows group selector with current group selected.
-        section->setProperty("editing", static_cast<int>(favorites.indexOf(workDir)));
-        settle(window, 3);
-        QQuickItem* choice = section ? visualNamed(section, u"favoriteGroupChoice"_s) : nullptr;
-        check(choice && choice->isVisible() && choice->property("currentIndex").toInt() == 1,
-            "edit form selects item's current group");
-        okay = saveGrab(window, out.filePath(u"settings-groups-form.png"_s)) && okay;
-        section->setProperty("editing", -1);
-        settle(window, 2);
-
-        // Rename, reorder and delete group without losing any items.
-        check(editor->favorites()->renameGroup(studyId, u"阅读"_s).isEmpty(), "rename group succeeds");
-        check(editor->favorites()->moveGroup(2, 0), "move group succeeds");
-        check(favorites.groups().first().id == studyId && favorites.groups().first().name == u"阅读"_s,
-            "group order and name persisted");
-        const qsizetype itemsBeforeDelete = favorites.items().size();
-        editor->favorites()->removeGroup(workId);
-        settle(window, 2);
-        check(favorites.items().size() == itemsBeforeDelete && favorites.indexOfGroup(workId) < 0
-                && favorites.items()[favorites.indexOf(workDir)].group.isEmpty(),
-            "deleting group preserves items as ungrouped");
-        say(u"settings favorite groups: %1"_s.arg(okay ? u"all checks passed"_s : u"FAILED"_s));
-        return finish(window, okay);
-    }
-
     // Every page, every tab: the window as tall as the page, so the
     // picture has all of it.
     bool saved = true;
@@ -5183,8 +4624,6 @@ int runSettings(const QStringList& args)
         return finish(window, result, editor);
     }
     for (int page = 0; page < pages.size(); ++page) {
-        if (args.contains(u"--command-form"_s) || args.contains(u"--keys-form"_s))
-            break;
         if (onePage && page != wantedPage)
             continue;
         const QVariantList pageTabs = tabs.value(page).toList();
@@ -5199,18 +4638,6 @@ int runSettings(const QStringList& args)
                     paste->setProperty("expanded", true);
                 else
                     qWarning("preview: no 粘贴为文件 card on the 插件 page");
-            }
-            // --favorites-by name|modified|type|size: 收藏夹 pictured sorted, its caret on (GitHub #397);
-            // back to the order of before once grabbed, for the checks after the pages.
-            const QString favoritesBy = page == favoritesPage ? valueAfter(args, u"--favorites-by") : QString();
-            if (!favoritesBy.isEmpty()) {
-                editor->favorites()->sortBy(favoritesBy);
-                QElapsedTimer waited;
-                waited.start();
-                while (favorites.sort() == FavoriteSort::None && waited.elapsed() < 5000)
-                    pump(50);
-                if (favorites.sort() == FavoriteSort::None)
-                    qWarning("preview: --favorites-by %s did not sort the favorites", qUtf8Printable(favoritesBy));
             }
             window->setHeight(baseHeight);
             settle(window, 3);
@@ -5231,8 +4658,6 @@ int runSettings(const QStringList& args)
             if (tree)
                 writeTree(window, file + u".tree.txt"_s);
             saved = saveGrab(window, file) && saved;
-            if (!favoritesBy.isEmpty())
-                favorites.restoreOrder();
             // --hover x,y (logical): the pointer resting there, as a second picture.
             if (const QStringList at = valueAfter(args, u"--hover").split(u','); at.size() == 2) {
                 const QPointF point(at[0].toDouble(), at[1].toDouble());
@@ -5307,244 +4732,6 @@ int runSettings(const QStringList& args)
 
     // A favorite's form open, as the launcher's 编辑收藏 opens it. The page is
     // not in this branch: skip it.
-    if (!onePage && favoritesPage >= 0) {
-        QMetaObject::invokeMethod(window, "showFavoritesPage", Q_ARG(QVariant, QVariant(favorites.items().constFirst().path)));
-        window->setHeight(baseHeight);
-        settle(window, 3);
-        pump(300);
-        if (window->property("currentPage").toInt() != favoritesPage)
-            qWarning("preview: showFavoritesPage() did not land on the 收藏夹 page");
-        saved = saveGrab(window, out.filePath(u"favorite-form.png"_s)) && saved;
-        QMetaObject::invokeMethod(window, "showFavoritesPage", Q_ARG(QVariant, QVariant(favorites.items().constLast().path)));
-        settle(window, 3);
-        pump(300);
-        saved = saveGrab(window, out.filePath(u"command-form.png"_s)) && saved;
-        flick->setProperty("contentY", std::max(0.0, flick->property("contentHeight").toDouble()
-            - flick->property("height").toDouble()));
-        settle(window, 3);
-        saved = saveGrab(window, out.filePath(u"command-form-bottom.png"_s)) && saved;
-        // 收藏夹 › 添加快捷键: the form as a hand fills it in, its recorder
-        // given Ctrl+Shift+N, saved; its row, and its form as 编辑 opens it.
-        if (args.contains(u"--keys-form"_s)) {
-            QObject* section = partOf(window, favoritesPage, "favoritesSection");
-            if (!section) {
-                qWarning("preview: favorites section missing");
-                return finish(window, false);
-            }
-            section->setProperty("editing", -1);
-            section->setProperty("addingKeys", true);
-            flick->setProperty("contentY", 0);
-            settle(window, 3);
-            saved = saveGrab(window, out.filePath(u"keys-new.png"_s)) && saved;
-            QObject* form = visualNamed(qobject_cast<QQuickItem*>(section), u"favoriteForm"_s);
-            auto* recorder = form ? form->findChild<QQuickItem*>(u"favoriteKeysRecorder"_s) : nullptr;
-            QObject* name = form ? form->findChild<QObject*>(u"favoriteName"_s) : nullptr;
-            QObject* keyword = form ? form->findChild<QObject*>(u"favoriteKeyword"_s) : nullptr;
-            QObject* commandBox = form ? form->findChild<QObject*>(u"favoriteCommand"_s) : nullptr;
-            if (!recorder || !name || !keyword || !commandBox) {
-                qWarning("preview: shortcut form fields missing");
-                return finish(window, false);
-            }
-            if (!recorder->isVisible() || commandBox->property("visible").toBool())
-                qWarning("preview: the shortcut form shows a command line, or no recorder");
-            name->setProperty("text", u"新建文件夹"_s);
-            keyword->setProperty("text", u"xj"_s);
-            recorder->forceActiveFocus(Qt::MouseFocusReason); // clicked
-            settle(window, 2);
-            const bool recording = section->property("recordingKeys").toBool() && editor->recordingHotkey();
-            saved = saveGrab(window, out.filePath(u"keys-recording.png"_s)) && saved;
-            const auto press = [&](int code, Qt::KeyboardModifiers modifiers) {
-                QKeyEvent down(QEvent::KeyPress, code, modifiers);
-                QKeyEvent up(QEvent::KeyRelease, code, modifiers);
-                QCoreApplication::sendEvent(window, &down);
-                QCoreApplication::sendEvent(window, &up);
-                settle(window, 1);
-            };
-            press(Qt::Key_Control, Qt::ControlModifier); // a modifier alone records nothing
-            const bool waited = form->property("keys").toString().isEmpty() && section->property("recordingKeys").toBool();
-            press(Qt::Key_N, Qt::ControlModifier | Qt::ShiftModifier);
-            const QString recorded = form->property("keys").toString();
-            const bool stopped = !section->property("recordingKeys").toBool() && !editor->recordingHotkey();
-            say(u"shortcut form: recording %1 (the window takes the keyboard), a modifier alone waited %2, recorded \"%3\", stopped %4"_s
-                    .arg(recording).arg(waited).arg(recorded).arg(stopped));
-            if (!recording || !waited || recorded != u"Ctrl+Shift+N"_s || !stopped)
-                qWarning("preview: the shortcut's recorder did not record Ctrl+Shift+N as a hand presses it");
-            saved = saveGrab(window, out.filePath(u"keys-filled.png"_s)) && saved;
-            const qsizetype before = favorites.items().size();
-            QMetaObject::invokeMethod(form, "save");
-            settle(window, 3);
-            if (favorites.items().size() != before + 1 || section->property("addingKeys").toBool()) {
-                qWarning("preview: the shortcut form did not save and close");
-                return finish(window, false);
-            }
-            const Favorite added = favorites.items().constLast();
-            if (!added.pressesKeys() || added.command != u"winshun:keys/Ctrl+Shift+N"_s || added.keyword != u"xj"_s)
-                qWarning("preview: the shortcut was saved as %s", qPrintable(added.command));
-            flick->setProperty("contentY", std::max(0.0, flick->property("contentHeight").toDouble()
-                - flick->property("height").toDouble()));
-            settle(window, 3);
-            saved = saveGrab(window, out.filePath(u"keys-row.png"_s)) && saved;
-            section->setProperty("editing", static_cast<int>(favorites.items().size() - 1));
-            settle(window, 3);
-            flick->setProperty("contentY", std::max(0.0, flick->property("contentHeight").toDouble()
-                - flick->property("height").toDouble()));
-            settle(window, 3);
-            saved = saveGrab(window, out.filePath(u"keys-edit.png"_s)) && saved;
-            form = visualNamed(qobject_cast<QQuickItem*>(section), u"favoriteForm"_s);
-            recorder = form ? form->findChild<QQuickItem*>(u"favoriteKeysRecorder"_s) : nullptr;
-            if (!recorder || recorder->property("hotkey").toString() != u"Ctrl+Shift+N"_s)
-                qWarning("preview: the shortcut's form does not show its keys again");
-            section->setProperty("editing", -1);
-            favorites.remove(added.path);
-            return finish(window, saved);
-        }
-        // 收藏夹 with a plugin's functions kept (--plugin-favorite): one whose plugin is installed,
-        // its row named after it and with no 打开 (keys it presses would go to this window); one
-        // whose plugin is gone, dimmed. Both taken away again.
-        if (args.contains(u"--plugin-favorite"_s)) {
-            QObject* section = partOf(window, favoritesPage, "favoritesSection");
-            if (!section) {
-                qWarning("preview: favorites section missing");
-                return finish(window, false);
-            }
-            section->setProperty("editing", -1);
-            editor->favorites()->setPluginNames([](const QString& id) { return id == u"winshun.capture"_s ? u"截图"_s : QString(); });
-            Favorite kept {Favorite::Kind::Plugin, u"winshun-plugin:winshun.capture/capture/translate"_s, {}, u"fy"_s};
-            kept.pluginItem = {{u"id"_s, u"translate"_s}, {u"title"_s, u"截图翻译"_s}};
-            kept.pluginAction = u"run"_s;
-            Favorite gone {Favorite::Kind::Plugin, u"winshun-plugin:example.cleaner/clean/temp"_s, {}, {}};
-            gone.pluginItem = {{u"id"_s, u"temp"_s}, {u"title"_s, u"清理临时文件"_s}};
-            if (!favorites.add(kept) || !favorites.add(gone)) {
-                qWarning("preview: the plugin favorites were not added");
-                return finish(window, false);
-            }
-            settle(window, 3);
-            const auto rowOf = [&](const QString& path) {
-                for (const QVariant& row : editor->favorites()->items()) {
-                    if (row.toMap().value(u"path"_s).toString() == path)
-                        return row.toMap();
-                }
-                return QVariantMap();
-            };
-            const QVariantMap shown = rowOf(kept.path);
-            const QVariantMap away = rowOf(gone.path);
-            say(u"plugin favorites: \"%1\" %2 missing %3; \"%4\" %5 missing %6"_s
-                    .arg(shown.value(u"name"_s).toString(), shown.value(u"shownPath"_s).toString())
-                    .arg(shown.value(u"missing"_s).toBool())
-                    .arg(away.value(u"name"_s).toString(), away.value(u"shownPath"_s).toString())
-                    .arg(away.value(u"missing"_s).toBool()));
-            if (shown.value(u"kind"_s).toString() != u"plugin"_s || shown.value(u"name"_s).toString() != u"截图翻译"_s
-                || shown.value(u"shownPath"_s).toString() != FavoritesSettings::tr("插件功能 · %1").arg(u"截图"_s)
-                || shown.value(u"missing"_s).toBool() || !away.value(u"missing"_s).toBool()
-                || away.value(u"shownPath"_s).toString() != FavoritesSettings::tr("插件功能"))
-                qWarning("preview: the plugin favorites' rows are not as kept");
-            flick->setProperty("contentY", std::max(0.0, flick->property("contentHeight").toDouble()
-                - flick->property("height").toDouble()));
-            settle(window, 3);
-            saved = saveGrab(window, out.filePath(u"plugin-favorites.png"_s)) && saved;
-            section->setProperty("editing", static_cast<int>(favorites.indexOf(kept.path))); // 编辑: its name and keyword
-            settle(window, 3);
-            flick->setProperty("contentY", std::max(0.0, flick->property("contentHeight").toDouble()
-                - flick->property("height").toDouble()));
-            settle(window, 3);
-            saved = saveGrab(window, out.filePath(u"plugin-favorite-form.png"_s)) && saved;
-            section->setProperty("editing", -1);
-            favorites.remove(kept.path);
-            favorites.remove(gone.path);
-
-            // The poster (docs/images/plugin-favorites.jpg): the list as someone
-            // keeps the official plugins' functions, with their own titles and
-            // icons; none of the fixture's (this PC's temporary and build
-            // folders). The fixture's favorites are put back after.
-            const FavoriteList fixture = favorites.items();
-            for (const Favorite& f : fixture)
-                favorites.remove(f.path);
-            editor->favorites()->setPluginNames([](const QString& id) {
-                return id == u"winshun.capture"_s ? u"截图与录屏"_s
-                    : id == u"winshun.break"_s    ? u"休息提醒"_s
-                    : id == u"winshun.topmost"_s  ? u"窗口置顶"_s
-                    : id == u"winshun.explorer-tabs"_s ? u"资源管理器标签页"_s
-                                                       : QString();
-            });
-            struct Kept {
-                const char16_t* path;
-                const char16_t* id;
-                const char16_t* title;
-                const char16_t* icon;
-                const char16_t* keyword;
-            };
-            QStringList posterPaths;
-            for (const Kept& k : {Kept {u"winshun-plugin:winshun.capture/capture/translate", u"translate", u"截图翻译", u"glyph:U+E8C1", u"fy"},
-                     Kept {u"winshun-plugin:winshun.capture/capture/ocr", u"ocr", u"识别屏幕文字", u"glyph:U+E8D2", u"wz"},
-                     Kept {u"winshun-plugin:winshun.capture/capture/last", u"last", u"贴图", u"glyph:U+E718", u"tt"},
-                     Kept {u"winshun-plugin:winshun.break/break/short", u"short", u"现在小休", u"glyph:U+E7B3", u"xx"},
-                     Kept {u"winshun-plugin:winshun.topmost/topmost/none", u"none", u"全部取消置顶", u"ph:push-pin-slash", u""},
-                     Kept {u"winshun-plugin:winshun.explorer-tabs/tabs/restore", u"restore", u"打开上次的标签页", u"glyph:U+E81C", u""}}) {
-                Favorite f {Favorite::Kind::Plugin, QString::fromUtf16(k.path), {}, QString::fromUtf16(k.keyword)};
-                f.pluginItem = {{u"id"_s, QString::fromUtf16(k.id)}, {u"title"_s, QString::fromUtf16(k.title)},
-                    {u"icon"_s, QString::fromUtf16(k.icon)}};
-                f.pluginAction = u"run"_s;
-                if (!favorites.add(f))
-                    qWarning("preview: a poster favorite was not added");
-                posterPaths.append(f.path);
-            }
-            settle(window, 3);
-            flick->setProperty("contentY", std::max(0.0, flick->property("contentHeight").toDouble()
-                - flick->property("height").toDouble()));
-            settle(window, 3);
-            saved = saveGrab(window, out.filePath(u"plugin-favorites-poster.png"_s)) && saved;
-            for (const QString& path : posterPaths)
-                favorites.remove(path);
-            for (const Favorite& f : fixture)
-                favorites.add(f);
-            editor->favorites()->setPluginNames({});
-            return finish(window, saved);
-        }
-        if (args.contains(u"--command-form"_s)) {
-            if (QObject* section = partOf(window, favoritesPage, "favoritesSection")) {
-                section->setProperty("editing", -1);
-                section->setProperty("addingCommand", true);
-                flick->setProperty("contentY", 0);
-                settle(window, 3);
-                saved = saveGrab(window, out.filePath(u"command-new.png"_s)) && saved;
-                QObject* form = visualNamed(qobject_cast<QQuickItem*>(section), u"favoriteForm"_s);
-                QObject* name = form ? form->findChild<QObject*>(u"favoriteName"_s) : nullptr;
-                QObject* keyword = form ? form->findChild<QObject*>(u"favoriteKeyword"_s) : nullptr;
-                QObject* commandBox = form ? form->findChild<QObject*>(u"favoriteCommand"_s) : nullptr;
-                if (name && keyword && commandBox) {
-                    name->setProperty("text", u"Preview command"_s);
-                    keyword->setProperty("text", u"preview-command"_s);
-                    commandBox->setProperty("text", u"notepad.exe {query}"_s);
-                    saved = previewCommandIcons(window, editor, favorites, section, out) && saved;
-                    section->setProperty("addingCommand", true);
-                    settle(window, 3);
-                    form = visualNamed(qobject_cast<QQuickItem*>(section), u"favoriteForm"_s);
-                    name = form ? form->findChild<QObject*>(u"favoriteName"_s) : nullptr;
-                    keyword = form ? form->findChild<QObject*>(u"favoriteKeyword"_s) : nullptr;
-                    commandBox = form ? form->findChild<QObject*>(u"favoriteCommand"_s) : nullptr;
-                    if (!name || !keyword || !commandBox)
-                        return finish(window, false);
-                    name->setProperty("text", u"Preview command"_s);
-                    keyword->setProperty("text", u"preview-command"_s);
-                    commandBox->setProperty("text", u"notepad.exe {query}"_s);
-                    QMetaObject::invokeMethod(form, "save");
-                    if (favorites.items().size() != 5 || section->property("addingCommand").toBool())
-                        qWarning("preview: form did not save and close");
-                    else
-                        favorites.remove(favorites.items().constLast().path);
-                } else {
-                    qWarning("preview: command form fields missing");
-                }
-                section->setProperty("addingCommand", false);
-                if (favorites.items().size() != 4)
-                    qWarning("preview: cancelling the form added a command");
-            } else {
-                qWarning("preview: favorites section missing");
-            }
-            return finish(window, saved);
-        }
-    }
-
     // The settings search: a word typed, the page it narrows to pictured,
     // then Enter (goToCurrent), which must land on the right page and tab.
     struct Probe {
@@ -5644,9 +4831,6 @@ int runSettings(const QStringList& args)
             int expectedTab;
         };
         const LinkCheck links[] = {
-            {favoritesPage, 0, "favoritesFolderMenuLink", "trigger", integrationPage, 2},
-            {favoritesPage, 0, "favoritesLauncherLink", "trigger", resultsPage, 1},
-            {integrationPage, 2, "folderMenuManageFavoritesButton", "clicked", favoritesPage, 0},
             {keysPage, 0, "keysClipboardLink", "trigger", clipboardPage, 1},
             {keysPage, 0, "keysFolderMenuLink", "trigger", integrationPage, 2},
             {keysPage, 0, "keysWinSLink", "trigger", integrationPage, 0},
@@ -5671,17 +4855,6 @@ int runSettings(const QStringList& args)
                 qWarning("preview: link '%s' went to page %d tab %d, expected %d/%d",
                     link.objectName, landedPage, landedTab, link.expectedPage, link.expectedTab);
         }
-        // Smart contextual target from 收藏夹 when folder menu is turned off: lands on the main switch.
-        const bool menuWasOn = editor->folderMenu();
-        editor->setFolderMenu(false);
-        QMetaObject::invokeMethod(window, "showPage", Q_ARG(QVariant, QVariant(favoritesPage)), Q_ARG(QVariant, QVariant(0)));
-        settle(window, 2);
-        if (QQuickItem* link = visualNamed(window->contentItem(), u"favoritesFolderMenuLink"_s)) {
-            if (link->property("targetPart").toString() != u"folderMenuRow"_s)
-                qWarning("preview: favoritesFolderMenuLink targetPart when off was '%s'",
-                    qUtf8Printable(link->property("targetPart").toString()));
-        }
-        editor->setFolderMenu(menuWasOn);
         // 按键一览 reflects Win+V, Win+S, and folderMenuHotkey.
         const bool winVBefore = editor->clipboardWinV();
         const bool winSBefore = editor->taskbarWinS();

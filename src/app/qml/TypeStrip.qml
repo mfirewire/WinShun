@@ -706,7 +706,7 @@ Item {
 
         x: view.x + view.width + 4
         y: view.y + row.y
-        width: strip.apps ? 0 : Theme.typeChipHeight // nothing to add to the apps' three
+        width: strip.apps || strip.folders ? 0 : Theme.typeChipHeight // nothing to add to the apps' three, nor to the folders (no 收藏夹 page)
         height: Theme.typeChipHeight
         visible: !strip.apps && !strip.folders
         opacity: view.opacity

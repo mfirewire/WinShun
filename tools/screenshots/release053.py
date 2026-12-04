@@ -1,11 +1,7 @@
 """Capture the 0.53.0 settings pages and export the posters they change.
 
 New posters:
-- docs/images/favorite-keys.jpg: 收藏夹 › 添加快捷键, the form as the
-  --keys-form run fills it in through the real recorder (新建文件夹, xj,
-  Ctrl+Shift+N). droppie.jpg (the 收藏夹 list) is not shot again: the
-  preview's list holds the temporary folder and the exe's own path, which
-  would show this PC's build folders.
+- (favorite-keys.jpg is not shot any more: this branch has no 收藏夹 page.)
 - docs/images/portable-apps.jpg: 搜索范围 › 应用 (#505), a folder of
   portable programs and the apps named, from the settings preview's made-up
   catalog (D:\PortableApps; nothing is read from this PC).
@@ -33,16 +29,13 @@ import poster_pipeline
 
 RUNS = (
     ("settings", "--preview-settings", []),
-    ("keys", "--preview-settings", ["--keys-form"]),
 )
 
 SOURCES = {
-    "favorite-keys": ("L-favorite-keys", "keys/keys-filled.png", 1404),
     "portable-apps": ("L-portable-apps", "settings/p03-t5.png", None),
 }
 
 POSTERS = (
-    ("favorite-keys", "L-favorite-keys", "收藏快捷键，[打字就按下]", "起个关键词 · 打 xj 按 Enter，就按下了 Ctrl+Shift+N"),
     ("portable-apps", "L-portable-apps", "便携软件，[也能搜到]", "加上放软件的文件夹 · 给应用起别名 · 不想看到的隐藏"),
 )
 
