@@ -10131,18 +10131,13 @@ QString clipKindName(ClipKind kind)
 
 } // namespace
 
-toolkit::Policy App::mcpPolicy() const
+toolkit::Policy App::pluginToolsPolicy() const
 {
+    // A plugin runs as the user; its manifest gates what it may call
+    // (plugin::Tools::setPolicy). Nothing here is a permission of AI's.
     toolkit::Policy policy;
-    policy.allowOpen = m_settings.mcpAllowOpen;
-    policy.allowClipboard = m_settings.mcpClipboard;
     policy.clipboardHistory = m_settings.clipboard; // without a history there is nothing to read
-    policy.allowScreenshot = m_settings.mcpScreenshot;
-    policy.settingsMode = m_settings.mcpSettings == u"auto" ? toolkit::SettingsMode::Auto
-        : m_settings.mcpSettings == u"off"                  ? toolkit::SettingsMode::Off
-                                                            : toolkit::SettingsMode::Ask;
     policy.captureEnabled = screenshotPluginOn();
-    policy.excludedPaths = m_settings.mcpExcludedPaths;
     policy.content = m_settings.contentSearch;
     policy.contentExtensions = m_settings.contentExtensions;
     policy.contentSizeLimits = m_settings.contentSizeLimits();
@@ -10227,7 +10222,7 @@ plugin::Tools& App::pluginTools()
 {
     if (!m_pluginTools) {
         m_pluginTools = std::make_unique<plugin::Tools>(toolServices(), m_apps.get(), m_places.get());
-        m_pluginTools->setPolicy(mcpPolicy());
+        m_pluginTools->setPolicy(pluginToolsPolicy());
     }
     return *m_pluginTools;
 }
@@ -10721,7 +10716,7 @@ void App::applyPlugins()
     if (m_pluginUpdates)
         m_pluginUpdates->setPolicy(m_settings.pluginDeveloperMode, m_settings.plugins);
     if (m_pluginTools)
-        m_pluginTools->setPolicy(mcpPolicy());
+        m_pluginTools->setPolicy(pluginToolsPolicy());
     plugin::Catalog& catalog = m_pluginHost->catalog();
     QSet<QString> enabled;
     QHash<QString, QStringList> confirmed;
