@@ -1416,9 +1416,7 @@ Window {
         showPage(pluginsPage)
     }
     function showPluginUpdates() {
-        window.editor.plugins.gallery.filter = ""
-        window.editor.plugins.gallery.updatesOnly = true
-        showPage(pluginsPage)
+        showPage(pluginsPage) // the page lists what has a newer version
     }
     property string revealAfterFrame
     property Item scrollAfterFrame: null // showPlace

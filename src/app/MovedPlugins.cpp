@@ -54,12 +54,12 @@ Outcome installOne(const gallery::Index& index, const QString& id, const QString
     out.name = name(id);
     const gallery::Item* item = index.find(id);
     if (!item) {
-        out.error = QCoreApplication::translate("MovedPlugins", "插件库里没有找到它");
+        out.error = QCoreApplication::translate("MovedPlugins", "插件源里没有找到它");
         return out;
     }
     out.name = item->name.pick(locale);
     if (gallery::stateOf(*item, {}, QStringLiteral(WINSHUN_VERSION)) == gallery::State::NeedsNewerApp) {
-        out.error = QCoreApplication::translate("MovedPlugins", "插件库里的版本要更新的 Win顺");
+        out.error = QCoreApplication::translate("MovedPlugins", "插件源里的版本要更新的 Win顺");
         return out;
     }
     if (item->size > gallery::kMaxPackageBytes) {
@@ -193,7 +193,7 @@ void install(const QStringList& ids, const QString& userDir, const QString& loca
             out.id = id;
             out.name = name(id);
             out.offline = offline(fetched);
-            out.error = QCoreApplication::translate("MovedPlugins", "拿不到插件库的列表（%1）")
+            out.error = QCoreApplication::translate("MovedPlugins", "拿不到插件源列表（%1）")
                             .arg(fetched.status ? QString::number(fetched.status) : error.isEmpty() ? QString::number(fetched.error) : error);
             outcomes.push_back(std::move(out));
         }

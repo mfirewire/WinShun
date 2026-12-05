@@ -558,7 +558,7 @@ private:
     void showWebSettings(); // ... on its 网页搜索 page (a web row's menu)
     void showQuickFilterSettings(const QString& draft); // ... at the quick filters (the + of the panel's chips), `draft` as a new one's query
     void showFileTypeSettings(); // ... on its 结果列表 page, at the file types (the + of the launcher's strip)
-    void showPluginUpdates(); // 设置 › 插件库, only the ones with a newer version
+    void showPluginUpdates(); // 设置 › 插件, where the ones with a newer version are listed
     // Text or files to the LAN transfer plugin's device list; its card in the settings while it is not ready.
     // `fromHistory`: chosen in the clipboard history (the plugin says so), else files chosen in Explorer.
     void lanSend(const QString& text, const QStringList& files, bool fromHistory);

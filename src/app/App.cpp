@@ -10818,7 +10818,7 @@ void App::installMovedPlugins()
             self->m_pluginHost->preload();
             if (failed.isEmpty())
                 self->m_messages->showNotification(tr("插件已装好"),
-                    tr("%1 不再随 Win顺 自带，已经从插件库为你装上，设置照旧。").arg(installed.join(u"、"_s)));
+                    tr("%1 不再随 Win顺 自带，已经自动为你装上，设置照旧。").arg(installed.join(u"、"_s)));
         }
         self->setPluginRecoveryState(failed.isEmpty() ? QString()
             : tr("以下功能尚未恢复：%1。原来的设置和数据仍在，可以重试或从本地安装插件包。").arg(failed.join(u"；"_s)));
