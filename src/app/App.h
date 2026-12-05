@@ -117,7 +117,6 @@ namespace win {
 class TextCaret;
 }
 namespace mcp {
-class McpServer;
 }
 namespace toolkit {
 class ToolHost;
@@ -659,15 +658,7 @@ private:
     // AI 助手: the MCP server (src/mcp) on its pipe while [Mcp] Enabled, its
     // tools gated and shaped by the settings (mcpPolicy); what is connected
     // is shown in the settings window.
-    void applyMcp();
     toolkit::Policy mcpPolicy() const;
-    void refreshMcpStatus(); // and the ws tally below
-    void refreshCliTally(); // m_cliTallyTimer's: ws runs many a minute
-    void writeMcpToolsCache(); // the tools, for the relay to list while Win顺 is not running
-    // The plugins' commands as the AI's tools (plugin::AiBridge): what the
-    // [Mcp] Plugins switches and the cards' "给 AI 用" say, applied from
-    // applyMcp and applyPlugins alike.
-    void applyAiBridge();
     // 插件: the plugin host (src/plugin), told what the [Plugin.<id>]
     // sections and [WebSearch] say; its plugins answer in the launcher.
     void createPluginHost();
@@ -791,13 +782,8 @@ private:
     // wait for results that never come).
     std::unique_ptr<SearchEngine> m_dialogEngine;
     // The MCP server's own engines (names, and content apart so that a name
-    // search never waits behind one), host and server (applyMcp); in this
+    // search never waits behind one), host; in this
     // order, so the server goes first and the engines before the index.
-    std::unique_ptr<SearchEngine> m_mcpEngine;
-    std::unique_ptr<SearchEngine> m_mcpContentEngine;
-    std::unique_ptr<toolkit::ToolHost> m_mcpHost;
-    std::unique_ptr<mcp::McpServer> m_mcpServer;
-    std::unique_ptr<plugin::AiBridge> m_aiBridge; // with the server: the plugins' commands among its tools
     std::unique_ptr<plugin::Tools> m_pluginTools; // before the host, whose bridge calls it
     std::unique_ptr<PluginHotkeys> m_pluginKeyRelay; // outlives the host's exit notifications
     std::unique_ptr<plugin::Host> m_pluginHost; // before the launcher, which asks it
@@ -1182,7 +1168,6 @@ private:
     QTimer m_contentStatusTimer; // while the settings window is open
     QTimer m_settingsUnload; // once it was closed: its pages put away (SettingsWindow.unloadPages)
     int m_settingsUnloadMs = 30'000;
-    QTimer m_cliTallyTimer; // ws runs many a minute: the status line about it is made once in a while
     QTimer m_darkFrameGuard; // see guardDarkFrames
     QElapsedTimer m_darkFrameWatch;
     bool m_darkFrame = false;

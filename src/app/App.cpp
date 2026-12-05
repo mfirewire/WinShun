@@ -9,7 +9,6 @@
 #include "platform/OcrFiles.h"
 #include "platform/OcrPackage.h"
 
-#include "AiBridge.h"
 #include "AppCatalog.h"
 #include "UserAppsSettings.h"
 #include "Backup.h"
@@ -43,7 +42,6 @@
 #include "KeyChord.h"
 #include "KeyPresser.h"
 #include "Launcher.h"
-#include "McpServer.h"
 #include "ToolHost.h"
 #include "MissingFiles.h"
 #include "Onboarding.h"
@@ -485,9 +483,6 @@ App::App()
     });
     m_holdTimer.setInterval(std::chrono::milliseconds(hotkeysteps::kPollMs));
     connect(&m_holdTimer, &QTimer::timeout, this, &App::checkClipboardHold);
-    m_cliTallyTimer.setSingleShot(true);
-    m_cliTallyTimer.setInterval(500ms);
-    connect(&m_cliTallyTimer, &QTimer::timeout, this, &App::refreshCliTally);
     m_contentStatusTimer.setInterval(2s);
     connect(&m_contentStatusTimer, &QTimer::timeout, this, &App::refreshContentIndexStatus);
     connect(&m_contentStatusTimer, &QTimer::timeout, this, &App::refreshShareStatuses); // counts while reading
@@ -556,11 +551,6 @@ App::~App()
     m_settingsAsk.reset();
     // The AI's host asks the app (to close that card) while it goes: it goes
     // before the members the app's own order would take first.
-    m_aiBridge.reset();
-    m_mcpServer.reset();
-    m_mcpHost.reset();
-    m_mcpEngine.reset();
-    m_mcpContentEngine.reset();
     delete m_noticeWindow.data();
     m_noticeFrame.reset();
     delete m_folderMenuWindow; // before its view-model and the QML engine
@@ -2382,7 +2372,6 @@ void App::applySettings(bool initial)
     m_messages->setTrayIconMono(m_settings.taskbarIcon == u"mono");
     m_messages->setTrayTooltip(trayTooltip()); // which Ctrl
     updateSearchBoxLook();
-    applyMcp();
     m_apps->setUserApps(m_settings.userApps()); // portable programs and the names given to apps (#505)
     filemanager::setCustomCommands(m_settings.fileManagerOpenCommand, m_settings.fileManagerRevealCommand);
     for (const auto& [kind, name] : filemanager::kSettingNames) {
@@ -5557,7 +5546,6 @@ void App::settingsFirstFrame(int opening)
     refreshFolderStatuses();
     refreshIndexFolder(true); // measures the index folder
     refreshIndexAccess(); // asks the service manager
-    refreshMcpStatus();
     readAutostart(); // changed outside WinShun since it was last read? (in the background)
     if (m_serviceWanted && m_index->volumeAccessKind() == ntfs::VolumeAccess::Kind::None)
         probeService(); // installed meanwhile? Looked for now, not in five minutes
@@ -10176,7 +10164,7 @@ toolkit::Policy App::mcpPolicy() const
     return policy;
 }
 
-// What the tool hosts need from the app: the AI's (applyMcp) and the
+// What the tool hosts need from the app: the plugins'.
 // plugins' (pluginTools) alike, each on an engine of its own.
 toolkit::Services App::toolServices() const
 {
@@ -10359,90 +10347,6 @@ void App::screenshotAnswered(int how)
         }
         done({{}, path, shot->image.width(), shot->image.height(), label});
     }).detach();
-}
-
-void App::applyMcp()
-{
-    if (!m_settings.mcp) {
-        closeSettingsConfirm(); // a card for a call that goes with the host
-        m_aiBridge.reset();
-        m_mcpServer.reset();
-        m_mcpHost.reset();
-        m_mcpEngine.reset();
-        m_mcpContentEngine.reset();
-        refreshMcpStatus();
-        return;
-    }
-    if (!m_mcpServer) {
-        // Its own engine: an engine runs only its newest request, so one
-        // shared with the launcher would drop the launcher's searches. And
-        // one more for content searches (seconds), which a name search
-        // (milliseconds) would otherwise wait behind: an AI agent runs
-        // several ws commands at once. Made now: an idle engine is a dozen or
-        // so sleeping threads (its worker and pool), no work for the CPU.
-        m_mcpEngine = std::make_unique<SearchEngine>(m_index.get(), m_apps.get(), m_places.get());
-        m_mcpContentEngine = std::make_unique<SearchEngine>(m_index.get());
-        toolkit::Services services = toolServices();
-        services.engine = m_mcpEngine.get();
-        services.contentEngine = m_mcpContentEngine.get();
-        // The AI's alone: plugins never take pictures of the screen.
-        services.takeScreenshot = [this](const toolkit::ScreenshotRequest& request, std::function<void(toolkit::ScreenshotTaken)> done) {
-            confirmScreenshot(request, std::move(done));
-        };
-        // Likewise the AI's alone: the settings tools.
-        services.getSettings = [this](const toolkit::SettingsQuery& query) { return describeAiSettings(query); };
-        services.planSettings = [this](const QJsonArray& changes) { return planAiSettings(changes); };
-        services.confirmSettings = [this](const toolkit::SettingsAsk& ask, std::function<void(toolkit::SettingsAnswer, bool)> done) {
-            confirmSettingsChange(ask, std::move(done));
-        };
-        services.cancelSettings = [this] { closeSettingsConfirm(); };
-        services.applySettings = [this](const toolkit::SettingsApply& apply, std::function<void(toolkit::ToolResult)> done) {
-            applyAiSettings(apply, std::move(done));
-        };
-        services.openSettings = [this](const QString& key, const QString& section) { return openAiSettings(key, section); };
-        // ws plugin, the command line's alone.
-        services.plugins = [this](const QString& tool, const QJsonObject& arguments, std::function<void(toolkit::ToolResult)> done) {
-            if (m_pluginCommands)
-                m_pluginCommands->run(tool, arguments, std::move(done));
-            else
-                done({{}, true, u"Win顺's plugins are not available."_s});
-        };
-        m_mcpHost = std::make_unique<toolkit::ToolHost>(std::move(services));
-        m_mcpHost->setPolicy(mcpPolicy());
-        m_mcpServer = std::make_unique<mcp::McpServer>(m_mcpHost.get(), QStringLiteral(WINSHUN_VERSION));
-        connect(m_mcpServer.get(), &mcp::McpServer::sessionsChanged, this, &App::refreshMcpStatus);
-        // ws calls: not one status line per call (an agent runs several a second),
-        // and none at all while no settings window is there to show it.
-        connect(m_mcpServer.get(), &mcp::McpServer::cliCalled, this, [this] {
-            if (settingsShown() && !m_cliTallyTimer.isActive()) // hidden: read as it opens (refreshMcpStatus)
-                m_cliTallyTimer.start();
-        });
-        connect(m_mcpHost.get(), &toolkit::ToolHost::toolsChanged, this, &App::writeMcpToolsCache);
-        DWORD error = 0;
-        if (!m_mcpServer->listen(m_mcpPipe.isEmpty() ? pipe::defaultName() : m_mcpPipe.toStdWString(), &error))
-            qWarning("MCP: cannot serve on the pipe (error %lu)", error);
-        writeMcpToolsCache();
-    } else {
-        m_mcpHost->setPolicy(mcpPolicy());
-    }
-    applyAiBridge();
-    refreshMcpStatus();
-}
-
-void App::applyAiBridge()
-{
-    if (!m_mcpHost || !m_pluginHost)
-        return;
-    if (!m_aiBridge)
-        m_aiBridge = std::make_unique<plugin::AiBridge>(m_pluginHost.get(), m_mcpHost.get());
-    plugin::AiBridge::Options options;
-    options.enabled = m_settings.mcpPlugins;
-    options.actions = m_settings.mcpPluginActions;
-    for (const PluginConfig& c : m_settings.plugins) {
-        if (!c.ai)
-            options.excluded.insert(c.id);
-    }
-    m_aiBridge->setOptions(options);
 }
 
 // The plugins' tools: not the AI's host (its switch is the AI's, and its
@@ -10984,7 +10888,6 @@ void App::applyPlugins()
         const PluginConfig* c = m_settings.plugin(e.id);
         m_pluginHost->setPluginSettings(e.id, plugin::secrets::settingsOf(e.id, *e.manifest, c ? c->settings : QList<std::pair<QString, QString>>()));
     }
-    applyAiBridge(); // the cards' "给 AI 用" switches
     pluginPicturesChanged(); // 贴到屏幕 and 编辑 come and go with the screenshot plugin's switch
     applySwitches();
     const bool update = localSendNeedsUpdate(catalog);
@@ -10993,59 +10896,6 @@ void App::applyPlugins()
     applyScreenshots(); // and 截图历史
     restorePrintScreen();
     applyCommandHotkeys(); // the keywords in place: what the shortcuts type
-}
-
-void App::refreshMcpStatus()
-{
-    if (!m_settingsEditor)
-        return;
-    QString status;
-    if (m_mcpServer && m_mcpServer->listening()) {
-        QStringList names;
-        for (const mcp::McpServer::SessionInfo& s : m_mcpServer->sessions()) {
-            if (s.client.isEmpty())
-                continue;
-            const QString name = s.calls > 0 ? tr("%1（%2 次调用）").arg(s.client).arg(s.calls) : s.client;
-            if (!names.contains(name))
-                names.push_back(name);
-        }
-        status = names.isEmpty() ? tr("还没有 AI 客户端连接；连上以后显示在这里") : tr("已连接：%1").arg(names.join(u"、"_s));
-    } else if (m_settings.mcp) {
-        status = tr("没能建立连接通道，详见 WinShun.log");
-    }
-    m_settingsEditor->setMcpStatus(status);
-    refreshCliTally();
-}
-
-void App::refreshCliTally()
-{
-    if (!m_settingsEditor)
-        return;
-    // The command line ws: its runs last a few milliseconds each and are not
-    // listed as sessions; counted, with the last one's time (a clock time: it
-    // does not go stale on the screen as "3 分钟前" would) and tool. Shown in
-    // the 命令行 section, a row of its own: as a second line of the switch's
-    // row it pushed that section down with the first run, from under the mouse.
-    QString text;
-    if (m_mcpServer && m_mcpServer->listening()) {
-        const mcp::McpServer::CliTally& tally = m_mcpServer->cliTally();
-        if (tally.calls > 0) {
-            const QLocale locale;
-            const QString when = tally.lastCall.date() == QDate::currentDate() ? locale.toString(tally.lastCall.time(), QLocale::ShortFormat)
-                                                                              : locale.toString(tally.lastCall, QLocale::ShortFormat);
-            text = tr("%1 次调用，最近 %2（%3）").arg(tally.calls).arg(when, tally.lastTool);
-        }
-    }
-    m_settingsEditor->setCliTally(text);
-}
-
-void App::writeMcpToolsCache()
-{
-    if (!m_mcpHost)
-        return;
-    QFile file(Settings::dataDir() + u"\\mcp-tools.json"_s);
-    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate))
-        file.write(QJsonDocument(m_mcpHost->tools()).toJson(QJsonDocument::Compact));
 }
 
 // ---- AI 助手: the settings tools (AiSettings) -----------------------------------------
