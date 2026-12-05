@@ -13,6 +13,7 @@ qt_add_library(wsmcp STATIC
     PipeServer.cpp PipeServer.h
     Visibility.cpp Visibility.h
 )
+target_include_directories(wsmcp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}) # McpTools.h, for the plugin runner's tool layer
 target_link_libraries(wsmcp PUBLIC wscore wspipe PRIVATE user32) # user32: GetLastInputInfo
 
 # WinShunMcp.exe: the stdio relay the AI clients run (see relay/main.cpp).
