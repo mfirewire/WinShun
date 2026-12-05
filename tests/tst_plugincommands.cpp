@@ -137,8 +137,8 @@ struct Fixture {
 
     QJsonObject run(const char* tool, const QJsonObject& arguments = {})
     {
-        std::optional<mcp::ToolResult> got;
-        commands->run(QString::fromLatin1(tool), arguments, [&](mcp::ToolResult r) { got = std::move(r); });
+        std::optional<toolkit::ToolResult> got;
+        commands->run(QString::fromLatin1(tool), arguments, [&](toolkit::ToolResult r) { got = std::move(r); });
         if (!QTest::qWaitFor([&] { return got.has_value(); }, 10000))
             return {{u"state"_s, u"no answer"_s}};
         return got->isError ? QJsonObject {{u"state"_s, u"error"_s}, {u"message"_s, got->errorText}} : got->structured;

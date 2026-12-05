@@ -14,7 +14,7 @@
 // slower, and VS Code goes into its screen reader mode (docs/pitfalls.md). Those
 // answer `readable: false`.
 
-#include "McpTools.h"
+#include "ToolHost.h"
 
 #include <QJsonObject>
 
@@ -61,6 +61,6 @@ CopyPlan planCopyFallback(bool allowCopy, bool hasText, bool readable, bool know
 // SIGINT. Win顺's own clipboard history records none of it; Windows' (Win+V)
 // keeps the words copied (that copy is the program's), not what is put back. A
 // clipboard holding more than 64 MB is left alone (`readable` false).
-void run(const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done);
+void run(const QJsonObject& arguments, std::function<void(toolkit::ToolResult)> done);
 
 } // namespace ws::selection

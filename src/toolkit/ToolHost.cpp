@@ -1,4 +1,4 @@
-#include "McpTools.h"
+#include "ToolHost.h"
 
 #include "Aside.h"
 #include "DocExtractor.h"
@@ -42,7 +42,7 @@
 using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
 
-namespace ws::mcp {
+namespace ws::toolkit {
 
 namespace {
 
@@ -3253,4 +3253,4 @@ void ToolHost::openSettings(const std::shared_ptr<Call>& call)
     finish(call, m_services.openSettings(key, section));
 }
 
-} // namespace ws::mcp
+} // namespace ws::toolkit

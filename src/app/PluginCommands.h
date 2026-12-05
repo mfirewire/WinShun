@@ -18,7 +18,7 @@
 // Every answer is {state: done | asking | failed, message, …}; the message is
 // for whoever reads the terminal, in Win顺's language.
 
-#include "McpTools.h"
+#include "ToolHost.h"
 #include "Gallery.h"
 #include "PluginInstalled.h"
 #include "Settings.h"
@@ -64,8 +64,8 @@ public:
 
     explicit PluginCommands(Environment environment, QObject* parent = nullptr);
 
-    using Done = std::function<void(mcp::ToolResult)>;
-    // `tool`: one of mcp::kPluginTools. `done` once, now or later, on the GUI thread.
+    using Done = std::function<void(toolkit::ToolResult)>;
+    // `tool`: one of toolkit::kPluginTools. `done` once, now or later, on the GUI thread.
     void run(const QString& tool, const QJsonObject& arguments, Done done);
 
     // Whether turning `entry` on is the user's to answer: never agreed to, a

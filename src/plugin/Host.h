@@ -12,7 +12,7 @@
 #include "Catalog.h"
 #include "Items.h"
 #include "JsonRpc.h"
-#include "McpTools.h"
+#include "ToolHost.h"
 #include "Runner.h"
 #include "SearchTypes.h"
 
@@ -39,12 +39,12 @@ namespace ws::plugin {
 // app; a fake in tests; nothing in wsbench.
 struct ToolBridge {
     std::function<void(std::uint64_t callId, const QString& client, const QString& tool, const QJsonObject& arguments,
-        std::function<void(mcp::ToolResult)> done)>
+        std::function<void(toolkit::ToolResult)> done)>
         call;
     std::function<void(std::uint64_t callId)> cancel;
-    std::function<mcp::ToolHost::Known(const QString& tool)> known;
+    std::function<toolkit::ToolHost::Known(const QString& tool)> known;
 };
-ToolBridge toolBridge(mcp::ToolHost* host);
+ToolBridge toolBridge(toolkit::ToolHost* host);
 
 // A strict plugin's data folder: a low integrity label (inherited by what is
 // made in it), the only place of the user's such a plugin may write to.
@@ -101,7 +101,7 @@ public:
         QString name;
         Permission permission;
         std::function<void(const QString& pluginId, const QString& dataDir, const QJsonObject& arguments,
-            std::function<void(mcp::ToolResult)> done)>
+            std::function<void(toolkit::ToolResult)> done)>
             run;
     };
     void setAppTools(std::vector<AppTool> tools) { m_appTools = std::move(tools); }

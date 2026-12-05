@@ -9,7 +9,7 @@
 #include <functional>
 #include <unordered_map>
 
-namespace ws::mcp {
+namespace ws::toolkit {
 
 // One time, as QDateTime writes it: some 15 µs (the local offset worked
 // out, the text made). Null for 0 and before (not known).
@@ -45,4 +45,4 @@ private:
 // QDateTime's Qt::ISODate writes it after toOffsetFromUtc(offset).
 QString isoText(qint64 secs, int offset);
 
-} // namespace ws::mcp
+} // namespace ws::toolkit

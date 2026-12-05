@@ -5,7 +5,7 @@
 // the ToolHost's tools. Lives on one thread with an event loop (the GUI
 // thread in Win顺); the pipe's threads hand it lines through the queue.
 
-#include "McpTools.h"
+#include "ToolHost.h"
 
 #include <QByteArray>
 #include <QJsonArray>
@@ -28,6 +28,12 @@ class Server;
 }
 
 namespace ws::mcp {
+
+// The tool layer lives in ws::toolkit (src/toolkit) so that the plugin host can
+// use it without the MCP server; named here for as long as this file exists.
+using toolkit::CallOptions;
+using toolkit::ToolHost;
+using toolkit::ToolResult;
 
 // The protocol revisions answered. The client's is echoed when it is one of
 // these; else the newest.

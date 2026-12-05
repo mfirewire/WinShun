@@ -99,7 +99,7 @@ QJsonObject itemsOutput()
 
 } // namespace
 
-AiBridge::AiBridge(Host* host, mcp::ToolHost* tools, QObject* parent)
+AiBridge::AiBridge(Host* host, toolkit::ToolHost* tools, QObject* parent)
     : QObject(parent)
     , m_host(host)
     , m_tools(tools)
@@ -141,7 +141,7 @@ void AiBridge::setOptions(Options options)
 
 void AiBridge::rebuild()
 {
-    std::vector<mcp::ExternalTool> tools;
+    std::vector<toolkit::ExternalTool> tools;
     if (m_options.enabled) {
         for (const Entry& e : m_host->catalog().entries()) {
             if (!e.manifest || !e.manifest->aiExpose || m_options.excluded.contains(e.id))
@@ -167,9 +167,9 @@ void AiBridge::rebuild()
     m_tools->setExternalTools(std::move(tools));
 }
 
-mcp::ExternalTool AiBridge::queryTool(const Entry& e, const Command& c, bool offered, const QString& offReason)
+toolkit::ExternalTool AiBridge::queryTool(const Entry& e, const Command& c, bool offered, const QString& offReason)
 {
-    mcp::ExternalTool t;
+    toolkit::ExternalTool t;
     t.name = toolName(e.id, c.id, false);
     t.title = e.manifest->name.pick(u"en"_s) + u": "_s + c.title.pick(u"en"_s);
     t.description = describe(e, c);
@@ -181,7 +181,7 @@ mcp::ExternalTool AiBridge::queryTool(const Entry& e, const Command& c, bool off
     t.offReason = offReason;
     const QString pluginId = e.id;
     const QString commandId = c.id;
-    t.run = [this, pluginId, commandId](std::uint64_t callId, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+    t.run = [this, pluginId, commandId](std::uint64_t callId, const QJsonObject& arguments, std::function<void(toolkit::ToolResult)> done) {
         const QString query = arguments.value(u"query"_s).toString();
         const int limit = std::clamp(static_cast<int>(arguments.value(u"limit"_s).toDouble(50)), 1, kMaxItems);
         auto answered = std::make_shared<bool>(false); // a zero-code command answers within the call
@@ -205,9 +205,9 @@ mcp::ExternalTool AiBridge::queryTool(const Entry& e, const Command& c, bool off
     return t;
 }
 
-mcp::ExternalTool AiBridge::actionTool(const Entry& e, const Command& c, bool offered, const QString& offReason)
+toolkit::ExternalTool AiBridge::actionTool(const Entry& e, const Command& c, bool offered, const QString& offReason)
 {
-    mcp::ExternalTool t;
+    toolkit::ExternalTool t;
     t.name = toolName(e.id, c.id, true);
     t.title = e.manifest->name.pick(u"en"_s) + u": "_s + c.title.pick(u"en"_s) + u" (run)"_s;
     QStringList actions;
@@ -229,7 +229,7 @@ mcp::ExternalTool AiBridge::actionTool(const Entry& e, const Command& c, bool of
     t.offReason = offReason;
     const QString pluginId = e.id;
     const QString commandId = c.id;
-    t.run = [this, pluginId, commandId](std::uint64_t callId, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+    t.run = [this, pluginId, commandId](std::uint64_t callId, const QJsonObject& arguments, std::function<void(toolkit::ToolResult)> done) {
         const QString query = arguments.value(u"query"_s).toString();
         const QString itemId = arguments.value(u"item_id"_s).toString();
         QString actionId = arguments.value(u"action"_s).toString();

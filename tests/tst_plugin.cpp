@@ -16,7 +16,7 @@
 #include "Install.h"
 #include "Items.h"
 #include "Manifest.h"
-#include "McpTools.h"
+#include "ToolHost.h"
 #include "Merge.h"
 #include "Programs.h"
 #include "Sandbox.h"
@@ -3407,7 +3407,7 @@ private slots:
         std::uint64_t call = 0;
         int cancelled = 0;
         ToolBridge bridge;
-        bridge.known = [](const QString&) { return mcp::ToolHost::Known::Yes; };
+        bridge.known = [](const QString&) { return toolkit::ToolHost::Known::Yes; };
         bridge.call = [&](std::uint64_t id, const QString&, const QString&, const QJsonObject&, auto) { call = id; };
         bridge.cancel = [&](std::uint64_t id) { if (id == call) ++cancelled; };
         f.host->setToolBridge(std::move(bridge));
@@ -5010,17 +5010,17 @@ private slots:
         IndexService::Options options;
         options.content.enabled = false;
         IndexService service(f.dir.path() + u"/index"_s, options);
-        mcp::Services services;
+        toolkit::Services services;
         services.index = &service;
         services.version = u"0.0-test"_s;
         Tools tools(std::move(services), nullptr, nullptr);
-        mcp::Policy aiPolicy; // what the AI page would say: everything off
+        toolkit::Policy aiPolicy; // what the AI page would say: everything off
         aiPolicy.allowOpen = false;
         aiPolicy.allowClipboard = false;
         aiPolicy.excludedPaths = {u"C:\\hidden"_s};
         tools.setPolicy(aiPolicy);
-        QCOMPARE(tools.host().known(u"search_files"_s), mcp::ToolHost::Known::Yes);
-        QCOMPARE(tools.host().known(u"open_item"_s), mcp::ToolHost::Known::Off); // no shell here (wsbench's case), not the AI's switch; the app gives it one
+        QCOMPARE(tools.host().known(u"search_files"_s), toolkit::ToolHost::Known::Yes);
+        QCOMPARE(tools.host().known(u"open_item"_s), toolkit::ToolHost::Known::Off); // no shell here (wsbench's case), not the AI's switch; the app gives it one
         QVERIFY(tools.host().policy().excludedPaths.isEmpty()); // the plugins run as the user: nothing hidden
         f.host->setToolBridge(tools.bridge());
         Spec allowed;
@@ -5174,11 +5174,11 @@ private slots:
         options.content.enabled = false;
         IndexService service(f.dir.path() + u"/index"_s, options);
         SearchEngine engine(&service);
-        mcp::Services services;
+        toolkit::Services services;
         services.index = &service;
         services.engine = &engine;
         services.version = u"0.0-test"_s;
-        mcp::ToolHost toolHost(std::move(services));
+        toolkit::ToolHost toolHost(std::move(services));
         toolHost.setPolicy({});
         f.host->setToolBridge(toolBridge(&toolHost));
 
@@ -5233,7 +5233,7 @@ private slots:
         Fixture f;
         int calls = 0;
         f.host->setAppTools({{u"register_hotkeys"_s, Permission::Ui,
-            [&](const QString&, const QString&, const QJsonObject&, std::function<void(mcp::ToolResult)> done) {
+            [&](const QString&, const QString&, const QJsonObject&, std::function<void(toolkit::ToolResult)> done) {
                 ++calls;
                 done({{{u"errors"_s, QJsonObject()}}});
             }}});
@@ -5301,7 +5301,7 @@ private slots:
         // Plugin tool `power` still rejects lock/signout cleanly.
         bool rejected = false;
         power::run(u"test.plugin"_s, QJsonObject {{u"action"_s, u"lock"_s}},
-            [&](mcp::ToolResult result) { rejected = result.isError; });
+            [&](toolkit::ToolResult result) { rejected = result.isError; });
         QVERIFY(rejected);
         QCOMPARE(seen, (std::vector<power::Action> {power::Action::Shutdown, power::Action::Restart,
                             power::Action::Lock, power::Action::SignOut, power::Action::Hibernate}));
@@ -5314,7 +5314,7 @@ private slots:
     {
         Fixture f;
         f.host->setAppTools({{u"selected_text"_s, Permission::SelectionRead,
-            [](const QString&, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+            [](const QString&, const QString&, const QJsonObject& arguments, std::function<void(toolkit::ToolResult)> done) {
                 selection::run(arguments, std::move(done));
             }}});
         Spec denied;
@@ -5378,9 +5378,9 @@ private slots:
 
         // `copy: true` with a non-foreground window returns immediately without blocking on keys or clipboard.
         QEventLoop loop;
-        mcp::ToolResult got;
+        toolkit::ToolResult got;
         bool answered = false;
-        selection::run(QJsonObject {{u"window"_s, 1}, {u"copy"_s, true}}, [&](mcp::ToolResult result) {
+        selection::run(QJsonObject {{u"window"_s, 1}, {u"copy"_s, true}}, [&](toolkit::ToolResult result) {
             got = std::move(result);
             answered = true;
             loop.quit();
@@ -5431,7 +5431,7 @@ private slots:
 
         Fixture f;
         f.host->setAppTools({{u"power"_s, Permission::SystemPower,
-            [](const QString& pluginId, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+            [](const QString& pluginId, const QString&, const QJsonObject& arguments, std::function<void(toolkit::ToolResult)> done) {
                 power::run(pluginId, arguments, std::move(done));
             }}});
         Spec denied;

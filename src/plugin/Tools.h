@@ -1,7 +1,7 @@
 #pragma once
 
 // Win顺's tools for the plugins (the plugin design, §6.3; stage 3): the
-// same tools the AI clients get (mcp::ToolHost), on a host and a search
+// same tools the AI clients get (toolkit::ToolHost), on a host and a search
 // engine of the plugins' own -- an engine runs only its newest request, so
 // neither the launcher's nor the AI's can be shared -- and whatever the AI
 // switches say: a plugin's manifest decides what it may call
@@ -9,7 +9,7 @@
 // rights see (Visibility's default token).
 
 #include "Host.h"
-#include "McpTools.h"
+#include "ToolHost.h"
 
 #include <QObject>
 
@@ -28,20 +28,20 @@ class Tools : public QObject {
 
 public:
     // `services.engine` is made here from `services.index` and the
-    // catalogs (may be null); the rest as for mcp::ToolHost.
-    Tools(mcp::Services services, AppCatalog* apps, SystemCatalog* places, QObject* parent = nullptr);
+    // catalogs (may be null); the rest as for toolkit::ToolHost.
+    Tools(toolkit::Services services, AppCatalog* apps, SystemCatalog* places, QObject* parent = nullptr);
     ~Tools() override;
 
     // How searches are set up (the content extensions and limits, the order
     // of folders and files): from the AI's policy, with every tool on and
     // nothing hidden -- the plugins run as the user.
-    void setPolicy(mcp::Policy policy);
-    mcp::ToolHost& host() { return *m_host; }
+    void setPolicy(toolkit::Policy policy);
+    toolkit::ToolHost& host() { return *m_host; }
     ToolBridge bridge() { return toolBridge(m_host.get()); }
 
 private:
     std::unique_ptr<SearchEngine> m_engine; // before the host, which runs on it
-    std::unique_ptr<mcp::ToolHost> m_host;
+    std::unique_ptr<toolkit::ToolHost> m_host;
 };
 
 } // namespace ws::plugin

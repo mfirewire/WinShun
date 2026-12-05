@@ -44,7 +44,7 @@
 #include "KeyPresser.h"
 #include "Launcher.h"
 #include "McpServer.h"
-#include "McpTools.h"
+#include "ToolHost.h"
 #include "MissingFiles.h"
 #include "Onboarding.h"
 #include "MovedPlugins.h"
@@ -2747,7 +2747,7 @@ bool insideFolder(const QString& path, const QString& folder)
     return clean.startsWith(base, Qt::CaseInsensitive) && !clean.contains(u"/../"_s);
 }
 
-mcp::ToolResult toolError(const QString& text)
+toolkit::ToolResult toolError(const QString& text)
 {
     return {{}, true, text};
 }
@@ -2940,7 +2940,7 @@ void App::setUpAppTools()
 {
     std::vector<plugin::Host::AppTool> tools;
     tools.push_back({u"register_hotkeys"_s, plugin::Permission::Ui,
-        [this](const QString& owner, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+        [this](const QString& owner, const QString&, const QJsonObject& arguments, std::function<void(toolkit::ToolResult)> done) {
             const QJsonValue value = arguments.value(u"keys"_s);
             QStringList keys;
             if (value.isArray()) {
@@ -2978,7 +2978,7 @@ void App::setUpAppTools()
     // Clipboard/Screenshots ("all", "copied", "off") independently of
     // Clipboard/Images. Nothing kept while the history is off or paused.
     tools.push_back({u"clipboard_add_image"_s, plugin::Permission::ClipboardWrite,
-        [this](const QString&, const QString& dataDir, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+        [this](const QString&, const QString& dataDir, const QJsonObject& arguments, std::function<void(toolkit::ToolResult)> done) {
             const QString file = arguments.value(u"file"_s).toString();
             const QString project = arguments.value(u"project"_s).toString();
             if (!insideFolder(file, dataDir) || (!project.isEmpty() && !insideFolder(project, dataDir))) {
@@ -3048,7 +3048,7 @@ void App::setUpAppTools()
     // Text onto the clipboard (a colour, the words read in a picture), into
     // the history as the clipboard's own copies.
     tools.push_back({u"clipboard_copy"_s, plugin::Permission::ClipboardWrite,
-        [this](const QString&, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+        [this](const QString&, const QString&, const QJsonObject& arguments, std::function<void(toolkit::ToolResult)> done) {
             const QString text = arguments.value(u"text"_s).toString();
             if (text.isEmpty() || text.size() > 1'000'000) {
                 done(toolError(u"text must be 1 to 1,000,000 characters"_s));
@@ -3088,7 +3088,7 @@ void App::setUpAppTools()
     // An entry of the history onto the clipboard again (编辑's copy of a
     // picture left as it was), which moves it to the top.
     tools.push_back({u"clipboard_copy_entry"_s, plugin::Permission::ClipboardWrite,
-        [this](const QString&, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+        [this](const QString&, const QString&, const QJsonObject& arguments, std::function<void(toolkit::ToolResult)> done) {
             if (!m_clipboard->pasteEntry(arguments.value(u"id"_s).toInteger(), nullptr))
                 done(toolError(u"No such entry"_s));
             else
@@ -3096,7 +3096,7 @@ void App::setUpAppTools()
         }});
     // 识别文字并搜索: the launcher with the words.
     tools.push_back({u"show_launcher"_s, plugin::Permission::Ui,
-        [this](const QString&, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+        [this](const QString&, const QString&, const QJsonObject& arguments, std::function<void(toolkit::ToolResult)> done) {
             showLauncher(arguments.value(u"text"_s).toString().left(1000));
             done({});
         }});
@@ -3112,7 +3112,7 @@ void App::setUpAppTools()
     // one asked first (where it is set up, or switched on), or at the
     // official one's entry in the library when there is none.
     tools.push_back({u"translate_text"_s, plugin::Permission::Ui,
-        [this](const QString&, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+        [this](const QString&, const QString&, const QJsonObject& arguments, std::function<void(toolkit::ToolResult)> done) {
             std::vector<plugin::Catalog::Translator> installed;
             if (m_pluginHost)
                 installed = m_pluginHost->catalog().translators();
@@ -3144,7 +3144,7 @@ void App::setUpAppTools()
         }});
     // 识别文字并网页搜索: Win顺's default web search.
     tools.push_back({u"web_search"_s, plugin::Permission::WinshunOpen,
-        [this](const QString&, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+        [this](const QString&, const QString&, const QJsonObject& arguments, std::function<void(toolkit::ToolResult)> done) {
             const QString text = arguments.value(u"text"_s).toString().simplified().left(1000);
             if (text.isEmpty()) {
                 done(toolError(u"text is empty"_s));
@@ -3163,21 +3163,21 @@ void App::setUpAppTools()
     // A plugin's token has no shutdown privilege, so Win顺 does it, and forces
     // nothing: a program with unsaved work can still hold a shutdown up.
     tools.push_back({u"power"_s, plugin::Permission::SystemPower,
-        [](const QString& pluginId, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+        [](const QString& pluginId, const QString&, const QJsonObject& arguments, std::function<void(toolkit::ToolResult)> done) {
             power::run(pluginId, arguments, std::move(done));
         }});
     // The words selected in the window in front (selection:read, 0.41.0; the
     // gestures plugin): read by Win顺, as a plugin's job keeps it from other
     // programs' windows; never asked of Chromium or Firefox.
     tools.push_back({u"selected_text"_s, plugin::Permission::SelectionRead,
-        [](const QString&, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+        [](const QString&, const QString&, const QJsonObject& arguments, std::function<void(toolkit::ToolResult)> done) {
             selection::run(arguments, std::move(done));
         }});
     // GitHub #225: open_item opens files and folders only, so a link the
     // screenshot plugin read (a QR code) did nothing. Web and mail links,
     // as a plugin row's open allows them, with the user's normal rights.
     tools.push_back({u"open_url"_s, plugin::Permission::WinshunOpen,
-        [](const QString&, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+        [](const QString&, const QString&, const QJsonObject& arguments, std::function<void(toolkit::ToolResult)> done) {
             const QString text = arguments.value(u"url"_s).toString().trimmed();
             const QUrl url(text, QUrl::StrictMode);
             const QString scheme = url.scheme().toLower();
@@ -3194,7 +3194,7 @@ void App::setUpAppTools()
     // not there) or cancel; the answer is the model's state then
     // (FormulaModel::state), asked again while it is busy.
     tools.push_back({u"formula_model"_s, plugin::Permission::Ui,
-        [this](const QString& pluginId, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+        [this](const QString& pluginId, const QString&, const QJsonObject& arguments, std::function<void(toolkit::ToolResult)> done) {
             if (pluginId != kScreenshotPlugin) {
                 done(toolError(u"formula_model is only for winshun.capture"_s));
                 return;
@@ -3212,7 +3212,7 @@ void App::setUpAppTools()
             done({model->state()});
         }});
     tools.push_back({u"show_ocr_setup"_s, plugin::Permission::Ui,
-        [this](const QString&, const QString&, const QJsonObject&, std::function<void(mcp::ToolResult)> done) {
+        [this](const QString&, const QString&, const QJsonObject&, std::function<void(toolkit::ToolResult)> done) {
             showSettings([](QQuickWindow* window) {
                 QMetaObject::invokeMethod(window, "showSetting",
                     Q_ARG(QVariant, window->property("clipboardPage")), Q_ARG(QVariant, QVariant(0)),
@@ -3226,18 +3226,18 @@ void App::setUpAppTools()
     // and the backup in a file there checked and shown on the settings page,
     // as 从备份恢复 shows one, for the user to choose what of it to restore
     // (GitHub #502; Backup::restoreOffered).
-    const auto backupTool = [](std::function<void(mcp::ToolResult)> done) {
+    const auto backupTool = [](std::function<void(toolkit::ToolResult)> done) {
         return [done = std::move(done)](const QJsonObject& result, const QString& error) {
-            done(error.isEmpty() ? mcp::ToolResult {result} : toolError(error));
+            done(error.isEmpty() ? toolkit::ToolResult {result} : toolError(error));
         };
     };
     tools.push_back({u"backup_export"_s, plugin::Permission::WinshunBackup,
-        [this, backupTool](const QString&, const QString& dataDir, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+        [this, backupTool](const QString&, const QString& dataDir, const QJsonObject& arguments, std::function<void(toolkit::ToolResult)> done) {
             m_backup->exportTool(dataDir, arguments, backupTool(std::move(done)));
         }});
     tools.push_back({u"backup_restore"_s, plugin::Permission::WinshunBackup,
         [this, backupTool](const QString& pluginId, const QString& dataDir, const QJsonObject& arguments,
-            std::function<void(mcp::ToolResult)> done) {
+            std::function<void(toolkit::ToolResult)> done) {
             const plugin::Entry* e = m_pluginHost ? m_pluginHost->catalog().find(pluginId) : nullptr;
             const QString from = e && e->manifest ? e->manifest->name.pick(m_language) : pluginId;
             m_backup->restoreTool(dataDir, arguments, from, backupTool(std::move(done)));
@@ -3246,7 +3246,7 @@ void App::setUpAppTools()
     // Band-8 Store apps (e.g. Media Player): the plugin stays ordinary
     // Medium-IL, while protected WinShunService.exe hosts the Band-2 mirror.
     tools.push_back({u"capture_surface_open"_s, plugin::Permission::Ui,
-        [this](const QString& pluginId, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+        [this](const QString& pluginId, const QString&, const QJsonObject& arguments, std::function<void(toolkit::ToolResult)> done) {
             if (pluginId != kScreenshotPlugin) {
                 done(toolError(u"capture_surface_open is only for winshun.capture"_s));
                 return;
@@ -3277,7 +3277,7 @@ void App::setUpAppTools()
                 });
         }});
     tools.push_back({u"capture_surface_close"_s, plugin::Permission::Ui,
-        [this](const QString& pluginId, const QString&, const QJsonObject&, std::function<void(mcp::ToolResult)> done) {
+        [this](const QString& pluginId, const QString&, const QJsonObject&, std::function<void(toolkit::ToolResult)> done) {
             if (pluginId != kScreenshotPlugin) {
                 done(toolError(u"capture_surface_close is only for winshun.capture"_s));
                 return;
@@ -3290,34 +3290,34 @@ void App::setUpAppTools()
     // plugins in any language get WinShun's real QML controls and all 4 themes
     // with zero GUI SDK dependencies while staying out-of-process.
     tools.push_back({u"ui_open"_s, plugin::Permission::Ui,
-        [this](const QString& pluginId, const QString& dataDir, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+        [this](const QString& pluginId, const QString& dataDir, const QJsonObject& arguments, std::function<void(toolkit::ToolResult)> done) {
             if (!m_pluginUi) {
                 done(toolError(u"Host UI is not available"_s));
                 return;
             }
             QString error;
             const QJsonObject result = m_pluginUi->openWindow(pluginId, dataDir, arguments, &error);
-            done(error.isEmpty() ? mcp::ToolResult {result} : toolError(error));
+            done(error.isEmpty() ? toolkit::ToolResult {result} : toolError(error));
         }});
     tools.push_back({u"ui_update"_s, plugin::Permission::Ui,
-        [this](const QString& pluginId, const QString& dataDir, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+        [this](const QString& pluginId, const QString& dataDir, const QJsonObject& arguments, std::function<void(toolkit::ToolResult)> done) {
             if (!m_pluginUi) {
                 done(toolError(u"Host UI is not available"_s));
                 return;
             }
             QString error;
             const QJsonObject result = m_pluginUi->updateWindow(pluginId, dataDir, arguments, &error);
-            done(error.isEmpty() ? mcp::ToolResult {result} : toolError(error));
+            done(error.isEmpty() ? toolkit::ToolResult {result} : toolError(error));
         }});
     tools.push_back({u"ui_close"_s, plugin::Permission::Ui,
-        [this](const QString& pluginId, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+        [this](const QString& pluginId, const QString&, const QJsonObject& arguments, std::function<void(toolkit::ToolResult)> done) {
             if (!m_pluginUi) {
                 done(toolError(u"Host UI is not available"_s));
                 return;
             }
             QString error;
             const QJsonObject result = m_pluginUi->closeWindow(pluginId, arguments, &error);
-            done(error.isEmpty() ? mcp::ToolResult {result} : toolError(error));
+            done(error.isEmpty() ? toolkit::ToolResult {result} : toolError(error));
         }});
     m_pluginHost->setAppTools(std::move(tools));
 }
@@ -10153,16 +10153,16 @@ QString clipKindName(ClipKind kind)
 
 } // namespace
 
-mcp::Policy App::mcpPolicy() const
+toolkit::Policy App::mcpPolicy() const
 {
-    mcp::Policy policy;
+    toolkit::Policy policy;
     policy.allowOpen = m_settings.mcpAllowOpen;
     policy.allowClipboard = m_settings.mcpClipboard;
     policy.clipboardHistory = m_settings.clipboard; // without a history there is nothing to read
     policy.allowScreenshot = m_settings.mcpScreenshot;
-    policy.settingsMode = m_settings.mcpSettings == u"auto" ? mcp::SettingsMode::Auto
-        : m_settings.mcpSettings == u"off"                  ? mcp::SettingsMode::Off
-                                                            : mcp::SettingsMode::Ask;
+    policy.settingsMode = m_settings.mcpSettings == u"auto" ? toolkit::SettingsMode::Auto
+        : m_settings.mcpSettings == u"off"                  ? toolkit::SettingsMode::Off
+                                                            : toolkit::SettingsMode::Ask;
     policy.captureEnabled = screenshotPluginOn();
     policy.excludedPaths = m_settings.mcpExcludedPaths;
     policy.content = m_settings.contentSearch;
@@ -10178,9 +10178,9 @@ mcp::Policy App::mcpPolicy() const
 
 // What the tool hosts need from the app: the AI's (applyMcp) and the
 // plugins' (pluginTools) alike, each on an engine of its own.
-mcp::Services App::toolServices() const
+toolkit::Services App::toolServices() const
 {
-    mcp::Services services;
+    toolkit::Services services;
     services.index = m_index.get();
     services.version = QStringLiteral(WINSHUN_VERSION);
     services.history = [this] { return m_history->items(); };
@@ -10189,8 +10189,8 @@ mcp::Services App::toolServices() const
         shell::reveal(path);
         done(true);
     };
-    services.clipboard = [this](const mcp::ClipQuery& query) {
-        std::vector<mcp::ClipSummary> out;
+    services.clipboard = [this](const toolkit::ClipQuery& query) {
+        std::vector<toolkit::ClipSummary> out;
         ClipFilter filter;
         filter.query = query.query;
         for (const int row : m_clipStore->find(filter)) {
@@ -10200,7 +10200,7 @@ mcp::Services App::toolServices() const
                 continue;
             if (std::ssize(out) >= query.limit)
                 break;
-            mcp::ClipSummary summary;
+            toolkit::ClipSummary summary;
             summary.id = c.id;
             summary.kind = kind;
             summary.text = c.text.left(query.maxChars);
@@ -10223,7 +10223,7 @@ mcp::Services App::toolServices() const
         return m_clipStore->payload(id).text;
     };
     services.screenshots = [this](const QString& query, int limit) {
-        std::vector<mcp::ScreenshotSummary> out;
+        std::vector<toolkit::ScreenshotSummary> out;
         if (!m_clipStore || !m_clipStore->isOpen())
             return out;
         ClipFilter filter;
@@ -10242,7 +10242,7 @@ mcp::Services App::toolServices() const
     return services;
 }
 
-void App::confirmScreenshot(const mcp::ScreenshotRequest& request, std::function<void(mcp::ScreenshotTaken)> done)
+void App::confirmScreenshot(const toolkit::ScreenshotRequest& request, std::function<void(toolkit::ScreenshotTaken)> done)
 {
     if (m_screenshotAsk) {
         done({u"Another screenshot request is waiting for the user's answer; try again later."_s});
@@ -10382,32 +10382,32 @@ void App::applyMcp()
         // so sleeping threads (its worker and pool), no work for the CPU.
         m_mcpEngine = std::make_unique<SearchEngine>(m_index.get(), m_apps.get(), m_places.get());
         m_mcpContentEngine = std::make_unique<SearchEngine>(m_index.get());
-        mcp::Services services = toolServices();
+        toolkit::Services services = toolServices();
         services.engine = m_mcpEngine.get();
         services.contentEngine = m_mcpContentEngine.get();
         // The AI's alone: plugins never take pictures of the screen.
-        services.takeScreenshot = [this](const mcp::ScreenshotRequest& request, std::function<void(mcp::ScreenshotTaken)> done) {
+        services.takeScreenshot = [this](const toolkit::ScreenshotRequest& request, std::function<void(toolkit::ScreenshotTaken)> done) {
             confirmScreenshot(request, std::move(done));
         };
         // Likewise the AI's alone: the settings tools.
-        services.getSettings = [this](const mcp::SettingsQuery& query) { return describeAiSettings(query); };
+        services.getSettings = [this](const toolkit::SettingsQuery& query) { return describeAiSettings(query); };
         services.planSettings = [this](const QJsonArray& changes) { return planAiSettings(changes); };
-        services.confirmSettings = [this](const mcp::SettingsAsk& ask, std::function<void(mcp::SettingsAnswer, bool)> done) {
+        services.confirmSettings = [this](const toolkit::SettingsAsk& ask, std::function<void(toolkit::SettingsAnswer, bool)> done) {
             confirmSettingsChange(ask, std::move(done));
         };
         services.cancelSettings = [this] { closeSettingsConfirm(); };
-        services.applySettings = [this](const mcp::SettingsApply& apply, std::function<void(mcp::ToolResult)> done) {
+        services.applySettings = [this](const toolkit::SettingsApply& apply, std::function<void(toolkit::ToolResult)> done) {
             applyAiSettings(apply, std::move(done));
         };
         services.openSettings = [this](const QString& key, const QString& section) { return openAiSettings(key, section); };
         // ws plugin, the command line's alone.
-        services.plugins = [this](const QString& tool, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+        services.plugins = [this](const QString& tool, const QJsonObject& arguments, std::function<void(toolkit::ToolResult)> done) {
             if (m_pluginCommands)
                 m_pluginCommands->run(tool, arguments, std::move(done));
             else
                 done({{}, true, u"Win顺's plugins are not available."_s});
         };
-        m_mcpHost = std::make_unique<mcp::ToolHost>(std::move(services));
+        m_mcpHost = std::make_unique<toolkit::ToolHost>(std::move(services));
         m_mcpHost->setPolicy(mcpPolicy());
         m_mcpServer = std::make_unique<mcp::McpServer>(m_mcpHost.get(), QStringLiteral(WINSHUN_VERSION));
         connect(m_mcpServer.get(), &mcp::McpServer::sessionsChanged, this, &App::refreshMcpStatus);
@@ -10417,7 +10417,7 @@ void App::applyMcp()
             if (settingsShown() && !m_cliTallyTimer.isActive()) // hidden: read as it opens (refreshMcpStatus)
                 m_cliTallyTimer.start();
         });
-        connect(m_mcpHost.get(), &mcp::ToolHost::toolsChanged, this, &App::writeMcpToolsCache);
+        connect(m_mcpHost.get(), &toolkit::ToolHost::toolsChanged, this, &App::writeMcpToolsCache);
         DWORD error = 0;
         if (!m_mcpServer->listen(m_mcpPipe.isEmpty() ? pipe::defaultName() : m_mcpPipe.toStdWString(), &error))
             qWarning("MCP: cannot serve on the pipe (error %lu)", error);
@@ -10715,7 +10715,7 @@ void App::createPluginHost()
     // Its winshun/tool calls: the plugins' own tools, made when first asked.
     plugin::ToolBridge bridge;
     bridge.call = [this](std::uint64_t callId, const QString& client, const QString& tool, const QJsonObject& arguments,
-                      std::function<void(mcp::ToolResult)> done) { pluginTools().host().call(callId, client, tool, arguments, std::move(done)); };
+                      std::function<void(toolkit::ToolResult)> done) { pluginTools().host().call(callId, client, tool, arguments, std::move(done)); };
     bridge.cancel = [this](std::uint64_t callId) {
         if (m_pluginTools)
             m_pluginTools->host().cancel(callId);
@@ -11107,7 +11107,7 @@ QJsonObject App::aiFacts() const
     return facts;
 }
 
-mcp::ToolResult App::describeAiSettings(const mcp::SettingsQuery& query) const
+toolkit::ToolResult App::describeAiSettings(const toolkit::SettingsQuery& query) const
 {
     aisettings::Query q;
     q.sections = query.sections;
@@ -11120,10 +11120,10 @@ mcp::ToolResult App::describeAiSettings(const mcp::SettingsQuery& query) const
     return {out};
 }
 
-mcp::SettingsPlan App::planAiSettings(const QJsonArray& changes) const
+toolkit::SettingsPlan App::planAiSettings(const QJsonArray& changes) const
 {
     const aisettings::Plan plan = aisettings::makePlan(aiState(), changes, aiEnv());
-    mcp::SettingsPlan out;
+    toolkit::SettingsPlan out;
     out.problems = plan.problems;
     for (const aisettings::Item& item : plan.items)
         out.items.push_back({item.entry->key, item.changed, item.askAlways, item.newValue, aisettings::itemJson(item)});
@@ -11231,7 +11231,7 @@ App::AiApplyReport App::applyAiState(const aisettings::State& wanted,
 // a minute, and the user may have used the settings window meanwhile. Only
 // what the user was shown (apply.approved) is made: a change that comes to
 // something else now, or to more, is refused whole.
-void App::applyAiSettings(const mcp::SettingsApply& apply, std::function<void(mcp::ToolResult)> done)
+void App::applyAiSettings(const toolkit::SettingsApply& apply, std::function<void(toolkit::ToolResult)> done)
 {
     const QString mode = m_settings.mcpSettings;
     if (mode == u"off") { // switched off while the card waited
@@ -11253,7 +11253,7 @@ void App::applyAiSettings(const mcp::SettingsApply& apply, std::function<void(mc
     }
     const bool asApproved = made.size() == apply.approved.size()
         && std::ranges::all_of(made, [&](const aisettings::Item* item) {
-               return std::ranges::any_of(apply.approved, [&](const mcp::ApprovedChange& a) {
+               return std::ranges::any_of(apply.approved, [&](const toolkit::ApprovedChange& a) {
                    return a.key.compare(item->entry->key, Qt::CaseInsensitive) == 0 && a.value == item->newValue;
                });
            });
@@ -11367,7 +11367,7 @@ QVariantMap App::undoSettingsBatch(quint64 batchId)
 
 // open_settings, and the notice's 打开设置: the window at the setting's page and
 // tab, its row found by its title (SettingsWindow.qml's showSetting).
-mcp::ToolResult App::openAiSettings(const QString& key, const QString& section)
+toolkit::ToolResult App::openAiSettings(const QString& key, const QString& section)
 {
     QString page; // its id; none: the window as it is
     int tab = -1;
@@ -11438,10 +11438,10 @@ static QScreen* screenWithMouse()
 // SettingsConfirm.qml, made as ScreenshotConfirm is (frame, backdrop, style),
 // in the middle of the work area of the screen with the mouse. One at a time:
 // a second request is told so at once.
-void App::confirmSettingsChange(const mcp::SettingsAsk& ask, std::function<void(mcp::SettingsAnswer answer, bool always)> done)
+void App::confirmSettingsChange(const toolkit::SettingsAsk& ask, std::function<void(toolkit::SettingsAnswer answer, bool always)> done)
 {
     if (m_settingsAsk) {
-        done(mcp::SettingsAnswer::Busy, false);
+        done(toolkit::SettingsAnswer::Busy, false);
         return;
     }
     auto slot = std::make_unique<SettingsAskSlot>();
@@ -11459,7 +11459,7 @@ void App::confirmSettingsChange(const mcp::SettingsAsk& ask, std::function<void(
     if (!window) {
         qWarning().noquote() << "change_settings: no confirmation window:" << component.errorString();
         delete object;
-        slot->done(mcp::SettingsAnswer::Unavailable, false);
+        slot->done(toolkit::SettingsAnswer::Unavailable, false);
         return;
     }
     prepareBackdrop(window);
@@ -11517,11 +11517,11 @@ void App::settingsAnswered(int answer, bool always)
     if (ask->frame)
         ask->frame.release()->deleteLater();
     // The card's own numbers (SettingsConfirm.qml): 1 allowed, 0 refused, anything else no answer in time.
-    const mcp::SettingsAnswer how = answer == 1 ? mcp::SettingsAnswer::Allowed
-        : answer == 0                           ? mcp::SettingsAnswer::Refused
-                                                : mcp::SettingsAnswer::Timeout;
+    const toolkit::SettingsAnswer how = answer == 1 ? toolkit::SettingsAnswer::Allowed
+        : answer == 0                           ? toolkit::SettingsAnswer::Refused
+                                                : toolkit::SettingsAnswer::Timeout;
     qInfo().noquote() << "change_settings:"
-                      << (how == mcp::SettingsAnswer::Allowed ? "allowed" : how == mcp::SettingsAnswer::Refused ? "refused" : "no answer in time");
+                      << (how == toolkit::SettingsAnswer::Allowed ? "allowed" : how == toolkit::SettingsAnswer::Refused ? "refused" : "no answer in time");
     if (ask->done)
         ask->done(how, always);
 }

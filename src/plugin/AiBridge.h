@@ -11,7 +11,7 @@
 // which plugin to ask the user about.
 
 #include "Host.h"
-#include "McpTools.h"
+#include "ToolHost.h"
 
 #include <QObject>
 #include <QSet>
@@ -34,7 +34,7 @@ public:
         bool operator==(const Options&) const = default;
     };
 
-    AiBridge(Host* host, mcp::ToolHost* tools, QObject* parent = nullptr);
+    AiBridge(Host* host, toolkit::ToolHost* tools, QObject* parent = nullptr);
     ~AiBridge() override;
 
     void setOptions(Options options); // rebuilds when they differ
@@ -48,15 +48,15 @@ public:
 
 private:
     struct ActionWait {
-        std::function<void(mcp::ToolResult)> done;
+        std::function<void(toolkit::ToolResult)> done;
         QString pluginId;
     };
     void onActionDone(std::uint64_t requestId, const QString& pluginId, const Effects& effects, bool ok, const QString& error);
-    mcp::ExternalTool queryTool(const Entry& e, const Command& c, bool offered, const QString& offReason);
-    mcp::ExternalTool actionTool(const Entry& e, const Command& c, bool offered, const QString& offReason);
+    toolkit::ExternalTool queryTool(const Entry& e, const Command& c, bool offered, const QString& offReason);
+    toolkit::ExternalTool actionTool(const Entry& e, const Command& c, bool offered, const QString& offReason);
 
     Host* m_host;
-    mcp::ToolHost* m_tools;
+    toolkit::ToolHost* m_tools;
     Options m_options;
     std::map<std::uint64_t, std::uint64_t> m_calls; // the ToolHost's call id -> the host's command call
     std::map<std::uint64_t, ActionWait> m_actions; // our action request id -> its tool call

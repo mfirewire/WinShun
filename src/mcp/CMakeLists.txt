@@ -1,20 +1,16 @@
 # Win顺 as an MCP server (Model Context Protocol): AI clients (Claude
 # Desktop, Claude Code, Cursor, VS Code) start WinShunMcp.exe over stdio,
 # which relays the JSON-RPC messages to the running WinShun over a named
-# pipe, where the protocol and the tools live (McpServer, McpTools). The
+# pipe, where the protocol and the tools live (McpServer). The
 # command line ws.exe (src/cli) talks on the same pipe.
 #
 # wsmcp: the server side, on top of the search engine (wscore).
 qt_add_library(wsmcp STATIC
-    Aside.cpp Aside.h
-    IsoTime.cpp IsoTime.h
     McpServer.cpp McpServer.h
-    McpTools.cpp McpTools.h
     PipeServer.cpp PipeServer.h
-    Visibility.cpp Visibility.h
 )
-target_include_directories(wsmcp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}) # McpTools.h, for the plugin runner's tool layer
-target_link_libraries(wsmcp PUBLIC wscore wspipe PRIVATE user32) # user32: GetLastInputInfo
+target_include_directories(wsmcp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}) # McpServer.h, for the app and the tests
+target_link_libraries(wsmcp PUBLIC wstoolhost wscore wspipe PRIVATE user32) # user32: GetLastInputInfo
 
 # WinShunMcp.exe: the stdio relay the AI clients run (see relay/main.cpp).
 # A console program, as MCP's stdio transport wants; runs as the invoker, not

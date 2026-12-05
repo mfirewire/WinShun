@@ -422,11 +422,11 @@ private slots:
 
         std::vector<Host::AppTool> tools;
         tools.push_back({u"ui_open"_s, Permission::Ui,
-            [&](const QString& pluginId, const QString& dataDir, const QJsonObject& args, std::function<void(mcp::ToolResult)> done) {
+            [&](const QString& pluginId, const QString& dataDir, const QJsonObject& args, std::function<void(toolkit::ToolResult)> done) {
                 QString error;
                 const QJsonObject out = manager.openWindow(pluginId, dataDir, args, &error);
                 if (!error.isEmpty()) {
-                    mcp::ToolResult r;
+                    toolkit::ToolResult r;
                     r.isError = true;
                     r.errorText = error;
                     done(r);
@@ -435,11 +435,11 @@ private slots:
                 }
             }});
         tools.push_back({u"ui_update"_s, Permission::Ui,
-            [&](const QString& pluginId, const QString& dataDir, const QJsonObject& args, std::function<void(mcp::ToolResult)> done) {
+            [&](const QString& pluginId, const QString& dataDir, const QJsonObject& args, std::function<void(toolkit::ToolResult)> done) {
                 QString error;
                 const QJsonObject out = manager.updateWindow(pluginId, dataDir, args, &error);
                 if (!error.isEmpty()) {
-                    mcp::ToolResult r;
+                    toolkit::ToolResult r;
                     r.isError = true;
                     r.errorText = error;
                     done(r);
@@ -448,7 +448,7 @@ private slots:
                 }
             }});
         tools.push_back({u"ui_close"_s, Permission::Ui,
-            [&](const QString& pluginId, const QString&, const QJsonObject& args, std::function<void(mcp::ToolResult)> done) {
+            [&](const QString& pluginId, const QString&, const QJsonObject& args, std::function<void(toolkit::ToolResult)> done) {
                 QString error;
                 const QJsonObject out = manager.closeWindow(pluginId, args, &error);
                 done({out});

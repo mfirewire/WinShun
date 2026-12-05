@@ -201,13 +201,13 @@ bool labelLow(const QString& path)
     return ok;
 }
 
-ToolBridge toolBridge(mcp::ToolHost* host)
+ToolBridge toolBridge(toolkit::ToolHost* host)
 {
     ToolBridge bridge;
     if (!host)
         return bridge;
     bridge.call = [host](std::uint64_t callId, const QString& client, const QString& tool, const QJsonObject& arguments,
-                      std::function<void(mcp::ToolResult)> done) { host->call(callId, client, tool, arguments, std::move(done)); };
+                      std::function<void(toolkit::ToolResult)> done) { host->call(callId, client, tool, arguments, std::move(done)); };
     bridge.cancel = [host](std::uint64_t callId) { host->cancel(callId); };
     bridge.known = [host](const QString& tool) { return host->known(tool); };
     return bridge;
@@ -1994,7 +1994,7 @@ void Host::onToolCall(const QString& id, const QJsonValue& requestId, const QStr
             return;
         }
         const std::uint64_t instance = p.instance;
-        app->run(id, dataDirFor(*e), arguments, [this, id, instance, requestId](mcp::ToolResult result) {
+        app->run(id, dataDirFor(*e), arguments, [this, id, instance, requestId](toolkit::ToolResult result) {
             Plugin& q = plugin(id);
             if (q.instance != instance || !q.session)
                 return;
@@ -2011,13 +2011,13 @@ void Host::onToolCall(const QString& id, const QJsonValue& requestId, const QStr
         return;
     }
     switch (m_bridge.known(tool)) {
-    case mcp::ToolHost::Known::No:
+    case toolkit::ToolHost::Known::No:
         p.session->respondError(requestId, jsonrpc::kInvalidParams, u"Unknown tool: "_s + tool);
         return;
-    case mcp::ToolHost::Known::Off:
+    case toolkit::ToolHost::Known::Off:
         p.session->respondError(requestId, jsonrpc::kUnavailable, u"The tool '%1' is turned off in Win顺's settings"_s.arg(tool));
         return;
-    case mcp::ToolHost::Known::Yes:
+    case toolkit::ToolHost::Known::Yes:
         break;
     }
     if (needed && (!e || !e->manifest->permissions.has(*needed))) {
@@ -2028,7 +2028,7 @@ void Host::onToolCall(const QString& id, const QJsonValue& requestId, const QStr
     const std::uint64_t callId = m_nextToolCall++;
     p.toolCalls[callId] = 0;
     const std::uint64_t instance = p.instance;
-    m_bridge.call(callId, u"plugin:"_s + id, tool, arguments, [this, id, instance, requestId, callId](mcp::ToolResult result) {
+    m_bridge.call(callId, u"plugin:"_s + id, tool, arguments, [this, id, instance, requestId, callId](toolkit::ToolResult result) {
         Plugin& q = plugin(id);
         q.toolCalls.erase(callId);
         if (q.instance != instance || !q.session)

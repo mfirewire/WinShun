@@ -38,7 +38,7 @@ namespace ws {
 class WorkerPool;
 }
 
-namespace ws::mcp {
+namespace ws::toolkit {
 
 class Visibility {
 public:
@@ -102,4 +102,4 @@ private:
     std::int64_t m_us = 0;
 };
 
-} // namespace ws::mcp
+} // namespace ws::toolkit

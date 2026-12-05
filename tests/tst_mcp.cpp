@@ -14,7 +14,7 @@
 #include "JsonRpc.h"
 #include "LineChannel.h"
 #include "McpServer.h"
-#include "McpTools.h"
+#include "ToolHost.h"
 #include "Pipe.h"
 #include "Sandbox.h"
 #include "SearchEngine.h"
@@ -54,6 +54,7 @@
 
 using namespace ws;
 using namespace ws::mcp;
+using namespace ws::toolkit;
 using namespace Qt::StringLiterals;
 
 namespace {

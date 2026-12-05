@@ -38,7 +38,7 @@ class DocExtractor;
 class IndexService;
 class SearchEngine;
 
-namespace mcp {
+namespace toolkit {
 
 class AsideWorkers;
 struct AsideContext;
@@ -458,5 +458,5 @@ private:
     std::unique_ptr<AsideWorkers> m_workers;
 };
 
-} // namespace mcp
+} // namespace toolkit
 } // namespace ws

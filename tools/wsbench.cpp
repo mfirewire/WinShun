@@ -310,7 +310,7 @@
 #include "Items.h"
 #include "Manifest.h"
 #include "McpServer.h"
-#include "McpTools.h"
+#include "ToolHost.h"
 #include "Merge.h"
 #include "Pipe.h"
 #include "NameSearch.h"
@@ -6081,7 +6081,7 @@ int runMcpHost(QStringList args)
     // only: never recorded or saved here).
     ws::History history(historyFile.isEmpty() ? ws::Settings::dataDir() + u"\\history.txt"_s : historyFile);
     history.load();
-    ws::mcp::Services services;
+    ws::toolkit::Services services;
     services.index = &service;
     services.engine = &engine;
     services.contentEngine = &contentEngine;
@@ -6091,8 +6091,8 @@ int runMcpHost(QStringList args)
         std::printf("%s\n", qUtf8Printable(line));
         std::fflush(stdout);
     };
-    ws::mcp::ToolHost host(std::move(services));
-    ws::mcp::Policy policy;
+    ws::toolkit::ToolHost host(std::move(services));
+    ws::toolkit::Policy policy;
     policy.contentExtensions = settings.contentExtensions;
     policy.contentSizeLimits = settings.contentSizeLimits();
     policy.contentDocuments = settings.contentDocuments;
@@ -6239,14 +6239,14 @@ int runMcpSearch(QStringList args)
     ws::History history(historyFile.isEmpty() ? ws::Settings::dataDir() + u"\\history.txt"_s : historyFile);
     history.load();
     QStringList logged;
-    ws::mcp::Services services;
+    ws::toolkit::Services services;
     services.index = &service;
     services.engine = &engine;
     services.history = [&history] { return history.items(); };
     services.version = QStringLiteral(WINSHUN_VERSION "-bench");
     services.log = [&logged](const QString& line) { logged.push_back(line); };
-    ws::mcp::ToolHost host(std::move(services));
-    ws::mcp::Policy policy;
+    ws::toolkit::ToolHost host(std::move(services));
+    ws::toolkit::Policy policy;
     policy.kindOrder = settings.foldersFirst ? ws::KindOrder::FoldersFirst : ws::KindOrder::FilesFirst;
     policy.excludedPaths = settings.mcpExcludedPaths;
     policy.excludedTypes = settings.excludedTypes;
@@ -6277,12 +6277,12 @@ int runMcpSearch(QStringList args)
                 for (int run = 1; run <= runs; ++run) {
                     const QJsonObject arguments {{u"query"_s, query}, {u"limit"_s, limit}, {u"size"_s, sizes},
                         {u"kind"_s, kind}, {u"sort"_s, sort}};
-                    std::optional<ws::mcp::ToolResult> answer;
+                    std::optional<ws::toolkit::ToolResult> answer;
                     QEventLoop loop;
                     QElapsedTimer timer;
                     timer.start();
                     host.call(++id, u"ws"_s, u"search_files"_s, arguments,
-                        [&](ws::mcp::ToolResult result) {
+                        [&](ws::toolkit::ToolResult result) {
                             answer = std::move(result);
                             loop.quit();
                         },
@@ -6387,7 +6387,7 @@ int runSemantic(QStringList args)
     for (timer.start(); timer.elapsed() < settleSec * 1000;)
         QCoreApplication::processEvents(QEventLoop::AllEvents | QEventLoop::WaitForMoreEvents, 100);
 
-    ws::mcp::Services services;
+    ws::toolkit::Services services;
     services.index = &service;
     services.version = QStringLiteral(WINSHUN_VERSION "-bench");
     services.log = [](const QString& line) {
@@ -6396,7 +6396,7 @@ int runSemantic(QStringList args)
             std::printf("  tool: %s\n", qUtf8Printable(line));
     };
     ws::plugin::Tools tools(std::move(services), nullptr, nullptr);
-    ws::mcp::Policy policy;
+    ws::toolkit::Policy policy;
     policy.contentExtensions = settings.contentExtensions;
     policy.contentSizeLimits = settings.contentSizeLimits();
     policy.contentDocuments = settings.contentDocuments;
@@ -6585,7 +6585,7 @@ int runArchive(QStringList args)
     std::printf("index %s: %zu items in %.1f s\n", service.state() == ws::IndexService::State::Ready ? "ready" : "NOT ready",
         service.itemCount(), msSince(timer) / 1000);
 
-    ws::mcp::Services services;
+    ws::toolkit::Services services;
     services.index = &service;
     services.version = QStringLiteral(WINSHUN_VERSION "-bench");
     int pages = 0;

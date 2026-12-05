@@ -477,7 +477,7 @@ CopyPlan planCopyFallback(bool allowCopy, bool hasText, bool readable, bool know
     return {true, false, readable || !known || !askableWindow};
 }
 
-void run(const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done)
+void run(const QJsonObject& arguments, std::function<void(toolkit::ToolResult)> done)
 {
     // The words never go into the log: they are the user's.
     // A number, or the text of one (an AI's tool call may send either).

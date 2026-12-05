@@ -89,6 +89,7 @@ option(WINSHUN_PLUGIN_WEB       "Web search (winshun.web)" OFF)
 add_subdirectory(src/extract)
 add_subdirectory(src/core)
 add_subdirectory(src/wspipe)
+add_subdirectory(src/toolkit)
 add_subdirectory(src/mcp)
 add_subdirectory(src/plugin)
 add_subdirectory(src/cli) # ws.exe; sets WS_CLI_SOURCES for tst_cli

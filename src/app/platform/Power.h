@@ -5,7 +5,7 @@
 // runs on a restricted token that has no SeShutdownPrivilege, so Win顺 does it
 // with its own.
 
-#include "McpTools.h"
+#include "ToolHost.h"
 
 #include <QJsonObject>
 #include <QString>
@@ -40,6 +40,6 @@ void execute(Action action, std::function<void(QString error)> done);
 // restart are answered when Windows took the request; sleep and hibernate when
 // the request has failed or, if it has not within a moment, when the computer
 // is on its way down. `done` is called once, on the calling thread.
-void run(const QString& pluginId, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done);
+void run(const QString& pluginId, const QJsonObject& arguments, std::function<void(toolkit::ToolResult)> done);
 
 } // namespace ws::power

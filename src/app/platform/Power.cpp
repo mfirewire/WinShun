@@ -31,7 +31,7 @@ Performer& testPerformer()
     return performer;
 }
 
-mcp::ToolResult failure(const QString& text)
+toolkit::ToolResult failure(const QString& text)
 {
     return {{}, true, text};
 }
@@ -190,7 +190,7 @@ void execute(Action action, std::function<void(QString)> done)
     runAction(action, std::move(done));
 }
 
-void run(const QString& pluginId, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done)
+void run(const QString& pluginId, const QJsonObject& arguments, std::function<void(toolkit::ToolResult)> done)
 {
     // One line a call, whatever it asks for (a plugin's own words, cut short).
     const QString asked = arguments.value(u"action"_s).toString();
@@ -202,7 +202,7 @@ void run(const QString& pluginId, const QJsonObject& arguments, std::function<vo
         return;
     }
     runAction(*action, [done = std::move(done)](const QString& error) {
-        done(error.isEmpty() ? mcp::ToolResult {QJsonObject {{u"ok"_s, true}}} : failure(error));
+        done(error.isEmpty() ? toolkit::ToolResult {QJsonObject {{u"ok"_s, true}}} : failure(error));
     });
 }
 

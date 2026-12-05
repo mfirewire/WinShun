@@ -318,7 +318,7 @@ private:
     // take_screenshot (MCP): the user is asked on the screen
     // (ScreenshotConfirm.qml); only 允许 takes the picture, on a thread of
     // its own, into a PNG in the temporary folder (never the clipboard).
-    void confirmScreenshot(const mcp::ScreenshotRequest& request, std::function<void(mcp::ScreenshotTaken)> done);
+    void confirmScreenshot(const toolkit::ScreenshotRequest& request, std::function<void(toolkit::ScreenshotTaken)> done);
     Q_INVOKABLE void screenshotAnswered(int how); // the window's answered(): 1 allowed, 0 refused, -1 no answer
     void onDoubleCtrl(const KeyListener::Tap& tap); // toggleLauncher(), unless a game is played (GameGuard)
     // A press that opens or closes a window of ours reached the GUI thread
@@ -658,7 +658,7 @@ private:
     // tools gated and shaped by the settings (mcpPolicy); what is connected
     // is shown in the settings window.
     void applyMcp();
-    mcp::Policy mcpPolicy() const;
+    toolkit::Policy mcpPolicy() const;
     void refreshMcpStatus(); // and the ws tally below
     void refreshCliTally(); // m_cliTallyTimer's: ws runs many a minute
     void writeMcpToolsCache(); // the tools, for the relay to list while Win顺 is not running
@@ -685,7 +685,7 @@ private:
     // Win顺's tools for the plugins' winshun/tool (plugin::Tools): made
     // with the first call, whatever the AI switch says.
     plugin::Tools& pluginTools();
-    mcp::Services toolServices() const; // what the tool hosts (the AI's, the plugins') need from the app
+    toolkit::Services toolServices() const; // what the tool hosts (the AI's, the plugins') need from the app
 
     // ---- AI 助手: get_settings, change_settings, open_settings (AiSettings) ----
     // What the AI's tool host asks of the app; all on the GUI thread. The
@@ -695,10 +695,10 @@ private:
     aisettings::State aiState() const; // the settings, and autostart
     aisettings::Env aiEnv() const;
     QJsonObject aiFacts() const; // what Win顺 knows of this PC that bears on the settings
-    mcp::ToolResult describeAiSettings(const mcp::SettingsQuery& query) const;
-    mcp::SettingsPlan planAiSettings(const QJsonArray& changes) const;
-    void applyAiSettings(const mcp::SettingsApply& apply, std::function<void(mcp::ToolResult)> done);
-    mcp::ToolResult openAiSettings(const QString& key, const QString& section);
+    toolkit::ToolResult describeAiSettings(const toolkit::SettingsQuery& query) const;
+    toolkit::SettingsPlan planAiSettings(const QJsonArray& changes) const;
+    void applyAiSettings(const toolkit::SettingsApply& apply, std::function<void(toolkit::ToolResult)> done);
+    toolkit::ToolResult openAiSettings(const QString& key, const QString& section);
 
     // What came of making a state real: what did not take (and was put
     // back), and what the user still has to know, by the settings' keys.
@@ -737,11 +737,11 @@ private:
     // such), `ask.items` (QJsonArray::toVariantList() is QML's: title,
     // old_text, new_text, diff_text, is_list, ask_always, effect) and
     // `ask.askAlways` (no "from now on" box). `done(answer, always)` once, with
-    // mcp::SettingsAnswer (allowed, refused, no answer in 60 s, could not be
+    // toolkit::SettingsAnswer (allowed, refused, no answer in 60 s, could not be
     // shown) and whether the box was ticked; it is not called after
     // closeSettingsConfirm(). The card is m_settingsAsk, one at a time;
     // its QML signal answered(int, bool) goes to settingsAnswered.
-    void confirmSettingsChange(const mcp::SettingsAsk& ask, std::function<void(mcp::SettingsAnswer answer, bool always)> done);
+    void confirmSettingsChange(const toolkit::SettingsAsk& ask, std::function<void(toolkit::SettingsAnswer answer, bool always)> done);
     void closeSettingsConfirm(); // the call was given up (notifications/cancelled): the card goes, no answer
     Q_INVOKABLE void settingsAnswered(int answer, bool always);
     // The small notice shown after a change was made, in either mode (batch.toVariant()).
@@ -793,7 +793,7 @@ private:
     // order, so the server goes first and the engines before the index.
     std::unique_ptr<SearchEngine> m_mcpEngine;
     std::unique_ptr<SearchEngine> m_mcpContentEngine;
-    std::unique_ptr<mcp::ToolHost> m_mcpHost;
+    std::unique_ptr<toolkit::ToolHost> m_mcpHost;
     std::unique_ptr<mcp::McpServer> m_mcpServer;
     std::unique_ptr<plugin::AiBridge> m_aiBridge; // with the server: the plugins' commands among its tools
     std::unique_ptr<plugin::Tools> m_pluginTools; // before the host, whose bridge calls it
@@ -1099,7 +1099,7 @@ private:
     std::map<QString, QStringList> m_pluginHotkeys; // the shortcuts plugins register themselves (winshun/hotkeys)
     std::map<QString, QStringList> m_pluginTapActions; // register_hotkeys: plugins that accept host notifications
     struct ScreenshotAsk { // take_screenshot waiting for the user's answer: one at a time
-        std::function<void(mcp::ScreenshotTaken)> done;
+        std::function<void(toolkit::ScreenshotTaken)> done;
         HMONITOR monitor = nullptr;
         QString label; // the monitor, in English words, for the client
         std::unique_ptr<WindowFrame> frame;
@@ -1107,7 +1107,7 @@ private:
     };
     std::unique_ptr<ScreenshotAsk> m_screenshotAsk;
     struct SettingsAskSlot { // change_settings waiting for the user's answer: one at a time
-        std::function<void(mcp::SettingsAnswer, bool)> done;
+        std::function<void(toolkit::SettingsAnswer, bool)> done;
         std::unique_ptr<WindowFrame> frame;
         QPointer<QQuickWindow> window;
     };

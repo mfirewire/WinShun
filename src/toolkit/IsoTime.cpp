@@ -7,7 +7,7 @@
 #include <chrono>
 #include <utility>
 
-namespace ws::mcp {
+namespace ws::toolkit {
 
 namespace {
 
@@ -102,4 +102,4 @@ QJsonValue LocalTimes::iso(qint64 secs)
     return isoText(secs, offset);
 }
 
-} // namespace ws::mcp
+} // namespace ws::toolkit

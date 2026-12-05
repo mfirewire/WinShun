@@ -9,7 +9,7 @@
 #include <algorithm>
 #include <string>
 
-namespace ws::mcp {
+namespace ws::toolkit {
 
 AsideWorkers::AsideWorkers(int threads)
     : m_running(static_cast<std::size_t>(std::max(1, threads)), std::stop_source(std::nostopstate))
@@ -166,4 +166,4 @@ QuietIo::Disk QuietIo::diskOf(const QString& path)
     return disk;
 }
 
-} // namespace ws::mcp
+} // namespace ws::toolkit

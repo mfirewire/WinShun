@@ -21,7 +21,7 @@ namespace ws {
 class WorkerPool;
 }
 
-namespace ws::mcp {
+namespace ws::toolkit {
 
 class Visibility;
 
@@ -108,4 +108,4 @@ struct AsideContext {
     void seeAhead(const QStringList& paths);
 };
 
-} // namespace ws::mcp
+} // namespace ws::toolkit

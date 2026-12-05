@@ -14,7 +14,7 @@
 
 #include <cstddef>
 
-namespace ws::mcp {
+namespace ws::toolkit {
 
 namespace {
 
@@ -243,4 +243,4 @@ bool Visibility::sees(const QString& path)
     return canList(parentOf(path));
 }
 
-} // namespace ws::mcp
+} // namespace ws::toolkit

@@ -31,7 +31,7 @@
 #include "IndexService.h"
 #include "Launch.h"
 #include "McpServer.h"
-#include "McpTools.h"
+#include "ToolHost.h"
 #include "Ntfs.h"
 #include "SearchEngine.h"
 
@@ -345,10 +345,10 @@ struct Served {
     QString root; // native, the drive letter upper case
     std::unique_ptr<IndexService> service;
     std::unique_ptr<SearchEngine> engine;
-    std::unique_ptr<mcp::ToolHost> host;
+    std::unique_ptr<toolkit::ToolHost> host;
     std::unique_ptr<mcp::McpServer> server;
     std::wstring pipe;
-    std::vector<mcp::ClipSummary> clips;
+    std::vector<toolkit::ClipSummary> clips;
     bool ready = false;
 
     // `files` writes the files into the folder (its path) before the walk.
@@ -368,16 +368,16 @@ struct Served {
             ready = allReady(*service);
         }
         engine = std::make_unique<SearchEngine>(service.get());
-        mcp::Services services;
+        toolkit::Services services;
         services.index = service.get();
         services.engine = engine.get();
         services.version = u"0.0-test"_s;
-        services.clipboard = [this](const mcp::ClipQuery& query) {
-            std::vector<mcp::ClipSummary> out;
-            for (const mcp::ClipSummary& c : clips) {
+        services.clipboard = [this](const toolkit::ClipQuery& query) {
+            std::vector<toolkit::ClipSummary> out;
+            for (const toolkit::ClipSummary& c : clips) {
                 if ((query.kind == u"all" || query.kind == c.kind) && (query.query.isEmpty() || c.text.contains(query.query))
                     && std::ssize(out) < query.limit) {
-                    mcp::ClipSummary cut = c;
+                    toolkit::ClipSummary cut = c;
                     cut.text = c.text.left(query.maxChars);
                     out.push_back(cut);
                 }
@@ -385,15 +385,15 @@ struct Served {
             return out;
         };
         services.clipboardText = [this](qint64 id) -> std::optional<QString> {
-            for (const mcp::ClipSummary& c : clips) {
+            for (const toolkit::ClipSummary& c : clips) {
                 if (c.id == id)
                     return c.text;
             }
             return std::nullopt;
         };
         services.tempFolder = store.path() + u"/mcp-temp"_s;
-        host = std::make_unique<mcp::ToolHost>(std::move(services));
-        mcp::Policy policy;
+        host = std::make_unique<toolkit::ToolHost>(std::move(services));
+        toolkit::Policy policy;
         policy.contentExtensions = {u"txt"_s, u"md"_s, u"log"_s};
         policy.contentDocuments = false;
         policy.allowClipboard = true;
@@ -1669,7 +1669,7 @@ private slots:
         r = ws({u"clip"_s, u"-0"_s});
         QCOMPARE(r.out, QByteArray("第一行\n第二行") + '\0' + QByteArray("https://example.com") + '\0');
         // Not allowed in the settings: 4, and where to allow it.
-        mcp::Policy policy = m_served->host->policy();
+        toolkit::Policy policy = m_served->host->policy();
         policy.allowClipboard = false;
         m_served->host->setPolicy(policy);
         r = ws({u"clip"_s});

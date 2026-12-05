@@ -34,7 +34,7 @@ constexpr int kLeaveMs = 2500; // how long a plugin's program gets to leave befo
 // The answers. A failure is an answer too (never ToolResult::isError, whose
 // words are for a model): ws prints the message and picks its exit code by
 // `code` ("not_found": no such plugin, file or folder).
-mcp::ToolResult finished(const QString& message, QJsonObject more = {})
+toolkit::ToolResult finished(const QString& message, QJsonObject more = {})
 {
     more.insert(u"state"_s, u"done"_s);
     if (!message.isEmpty())
@@ -42,12 +42,12 @@ mcp::ToolResult finished(const QString& message, QJsonObject more = {})
     return {more};
 }
 
-mcp::ToolResult asking(const QString& message, const QJsonObject& plugin)
+toolkit::ToolResult asking(const QString& message, const QJsonObject& plugin)
 {
     return {{{u"state"_s, u"asking"_s}, {u"message"_s, message}, {u"plugin"_s, plugin}}};
 }
 
-mcp::ToolResult failed(const QString& message, const QString& code = {})
+toolkit::ToolResult failed(const QString& message, const QString& code = {})
 {
     QJsonObject answer {{u"state"_s, u"failed"_s}, {u"message"_s, message}};
     if (!code.isEmpty())
