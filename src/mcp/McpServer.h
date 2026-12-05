@@ -30,10 +30,8 @@ class Server;
 namespace ws::mcp {
 
 // The tool layer lives in ws::toolkit (src/toolkit) so that the plugin host can
-// use it without the MCP server; named here for as long as this file exists.
-using toolkit::CallOptions;
-using toolkit::ToolHost;
-using toolkit::ToolResult;
+// use it without the MCP server; brought in here for as long as this file exists.
+using namespace toolkit;
 
 // The protocol revisions answered. The client's is echoed when it is one of
 // these; else the newest.
