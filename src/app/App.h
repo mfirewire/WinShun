@@ -118,6 +118,8 @@ class TextCaret;
 }
 namespace mcp {
 class McpServer;
+}
+namespace toolkit {
 class ToolHost;
 struct Policy;
 struct Services;
