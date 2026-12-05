@@ -4,18 +4,6 @@
 # pipe, where the protocol and the tools live (McpServer, McpTools). The
 # command line ws.exe (src/cli) talks on the same pipe.
 #
-# wsmcp_proto: the message framing and the pipe's name and security, shared
-# by the relay and WinShun; Qt Core and Win32 only, so the relay stays small
-# and starts fast. PipeClient.cpp is Qt-free: ws.exe builds it in again.
-qt_add_library(wsmcp_proto STATIC
-    JsonRpc.cpp JsonRpc.h
-    LineChannel.cpp LineChannel.h
-    Pipe.cpp Pipe.h
-    PipeClient.cpp PipeClient.h
-)
-target_include_directories(wsmcp_proto PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(wsmcp_proto PUBLIC Qt6::Core winshun_options PRIVATE advapi32)
-
 # wsmcp: the server side, on top of the search engine (wscore).
 qt_add_library(wsmcp STATIC
     Aside.cpp Aside.h
@@ -25,7 +13,7 @@ qt_add_library(wsmcp STATIC
     PipeServer.cpp PipeServer.h
     Visibility.cpp Visibility.h
 )
-target_link_libraries(wsmcp PUBLIC wscore wsmcp_proto PRIVATE user32) # user32: GetLastInputInfo
+target_link_libraries(wsmcp PUBLIC wscore wspipe PRIVATE user32) # user32: GetLastInputInfo
 
 # WinShunMcp.exe: the stdio relay the AI clients run (see relay/main.cpp).
 # A console program, as MCP's stdio transport wants; runs as the invoker, not
@@ -33,6 +21,6 @@ target_link_libraries(wsmcp PUBLIC wscore wsmcp_proto PRIVATE user32) # user32: 
 # Qt-free: ws.exe builds it in again.
 qt_add_executable(WinShunMcp relay/main.cpp Launch.cpp Launch.h ${PROJECT_SOURCE_DIR}/resources/WinShunMcp.rc)
 set_target_properties(WinShunMcp PROPERTIES WIN32_EXECUTABLE OFF)
-target_link_libraries(WinShunMcp PRIVATE wsmcp_proto)
+target_link_libraries(WinShunMcp PRIVATE wspipe)
 
 install(TARGETS WinShunMcp RUNTIME DESTINATION .)
