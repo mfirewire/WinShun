@@ -22,6 +22,7 @@ target_link_libraries(wsmcp PUBLIC wscore wspipe PRIVATE user32) # user32: GetLa
 # Qt-free: ws.exe builds it in again.
 qt_add_executable(WinShunMcp relay/main.cpp Launch.cpp Launch.h ${PROJECT_SOURCE_DIR}/resources/WinShunMcp.rc)
 set_target_properties(WinShunMcp PROPERTIES WIN32_EXECUTABLE OFF)
+target_include_directories(WinShunMcp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}) # Launch.h, beside the relay
 target_link_libraries(WinShunMcp PRIVATE wspipe)
 
 install(TARGETS WinShunMcp RUNTIME DESTINATION .)
