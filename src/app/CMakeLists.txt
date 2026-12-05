@@ -327,8 +327,6 @@ set(qml_files
     qml/BuiltinCard.qml
     qml/PasteFileCard.qml
     qml/ScreenshotConfirm.qml
-    qml/SettingsConfirm.qml
-    qml/SettingsNotice.qml
 )
 set_source_files_properties(qml/Theme.qml qml/WarmPalette.qml qml/SearchKeys.qml qml/Shortcuts.qml
     qml/SearchSyntax.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)

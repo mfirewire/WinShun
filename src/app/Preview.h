@@ -90,10 +90,6 @@
 //     --preload-panel makes the panel ahead, hidden, as the app does. Windows
 //     stay offscreen and inactive; no global input or working-set trimming.
 //
-//   WinShun.exe --preview-ai-cards <folder> [--dark] [--scale 1.5]
-//     The screens for AI changing settings (SettingsConfirm.qml, SettingsNotice.qml)
-//     over made-up changes: confirm.png, confirm-always.png, notice.png, notice-undone.png.
-//
 //   The screen capture's previews are the plugin's (WinShunCapture.exe,
 //   src/capture-plugin/CapturePreview.h).
 //
