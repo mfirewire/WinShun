@@ -403,7 +403,6 @@ qt_add_qml_module(WinShun
         Placement.cpp Placement.h
         PointerAfterKeys.cpp PointerAfterKeys.h # the keys for a row: the pointer's when it moved last
         SavedWindowSize.cpp SavedWindowSize.h # the settings window's size, between runs (GitHub #401)
-        PluginCommands.cpp PluginCommands.h
         PluginGallery.cpp PluginGallery.h
         PluginInstalled.h
         PluginSettings.cpp PluginSettings.h

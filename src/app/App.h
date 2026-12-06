@@ -65,7 +65,6 @@ class ClipboardDisplay;
 class PluginUiManager;
 class ServiceCaptureSurface;
 class OcrPackage;
-class PluginCommands;
 class PluginSettings;
 class ComWorker;
 class DialogBar;
@@ -657,10 +656,9 @@ private:
     void setPluginRecoveryState(const QString& message, bool busy = false);
     void applyOwnPlaces(); // Win顺's settings and each plugin's as places (GitHub #389, #390)
     void pluginsChanged(); // the catalog's entries: the icon provider's folders
-    // ws plugin (PluginCommands): what it has the app do. The switch of a
-    // plugin that needs no answer from the user; the 插件 page in front of
-    // the user with the plugin's switch turned on there, or its 卸载
-    // clicked (false: no settings window); the library's install on that page.
+    // A plugin's switch, wherever the switch is (its card, or a page the user
+    // is shown first); the 插件 page in front of the user with that switch on,
+    // or its 卸载 clicked (false: no settings window).
     void setPluginSwitch(const QString& id, bool on);
     PluginSettings* pluginPage(const QString& id);
     // Win顺's tools for the plugins' winshun/tool (plugin::Tools): made
@@ -890,7 +888,6 @@ private:
     std::unique_ptr<MessageWindow> m_messages;
     std::unique_ptr<Updater> m_updater;
     std::unique_ptr<PluginUpdates> m_pluginUpdates; // after m_updater; goes before the plugin host
-    std::unique_ptr<PluginCommands> m_pluginCommands; // ws plugin; goes before the updates and the host
     std::unique_ptr<PluginUiManager> m_pluginUi; // host-rendered plugin windows; closes before m_qml/m_pluginHost
     std::unique_ptr<Backup> m_backup; // of the settings, into a folder chosen
     bool m_clipRestoreTold = false; // a clipboard backup put in place at start: said in the settings once

@@ -47,7 +47,6 @@
 #include "MovedPlugins.h"
 #include "Pipe.h"
 #include "Placement.h"
-#include "PluginCommands.h"
 #include "PluginSettings.h"
 #include "PluginUiManager.h"
 #include "PluginUpdates.h"
@@ -10286,47 +10285,6 @@ void App::createPluginHost()
                     self->showPluginUpdates();
             });
         });
-    }
-    {
-        PluginCommands::Environment environment;
-        environment.host = m_pluginHost.get();
-        environment.updates = m_pluginUpdates.get();
-        environment.locale = [this] { return m_language; };
-        environment.configs = [this] { return m_settings.plugins; };
-        environment.setSwitch = [this](const QString& id, bool on) { setPluginSwitch(id, on); };
-        environment.askEnable = [this](const QString& id) {
-            PluginSettings* page = pluginPage(id);
-            if (page)
-                page->setEnabled(id, true);
-            return page != nullptr;
-        };
-        environment.askRemove = [this](const QString& id) {
-            PluginSettings* page = pluginPage(id);
-            if (page)
-                page->uninstall(id);
-            return page != nullptr;
-        };
-        environment.installFromLibrary = [this](const QString& id, std::function<void(PluginInstalled)> done) {
-            // The library's tab at this plugin: its download and its questions show there.
-            auto reply = std::make_shared<std::function<void(PluginInstalled)>>(std::move(done));
-            showSettings([this, id, reply](QQuickWindow* window) {
-                QMetaObject::invokeMethod(window, "showPluginLibrary", Q_ARG(QVariant, QVariant(id)));
-                if (auto callback = std::exchange(*reply, {})) {
-                    if (m_settingsEditor)
-                        m_settingsEditor->plugins()->gallery()->installFor(id, std::move(callback));
-                    else
-                        callback({PluginInstalled::Step::Failed, id, {}, tr("打不开 Win顺 的设置窗口")});
-                }
-            });
-            if (!m_pendingSettings && !m_settingsEditor) {
-                if (auto callback = std::exchange(*reply, {}))
-                    callback({PluginInstalled::Step::Failed, id, {}, tr("打不开 Win顺 的设置窗口")});
-            }
-        };
-        environment.librarySource = PluginUpdates::defaultSource();
-        environment.web = m_pluginUpdates->web();
-        environment.keptList = dataDir + u"\\plugin-index.json"_s;
-        m_pluginCommands = std::make_unique<PluginCommands>(std::move(environment));
     }
     connect(&m_pluginHost->catalog(), &plugin::Catalog::changed, this, &App::pluginsChanged);
     {

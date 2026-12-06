@@ -1435,15 +1435,6 @@ set_tests_properties(tst_pluginupdates PROPERTIES
 # ws plugin's side in the app (src/app/PluginCommands, GitHub #251), over a
 # real plugin host on folders of the test's own; the page it hands the user's
 # questions to is the test's.
-qt_add_executable(tst_plugincommands tst_plugincommands.cpp ${PROJECT_SOURCE_DIR}/src/app/PluginCommands.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/PluginUpdates.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/IniStore.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/Http.cpp)
-target_include_directories(tst_plugincommands PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
-target_link_libraries(tst_plugincommands PRIVATE wscore wstoolhost wsplugin miniz Qt6::Test winhttp ws2_32 bcrypt)
-set_target_properties(tst_plugincommands PROPERTIES WIN32_EXECUTABLE FALSE)
-add_test(NAME tst_plugincommands COMMAND tst_plugincommands -o -,txt)
-set_tests_properties(tst_plugincommands PROPERTIES
-    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
-
 # The proxy setting (GitHub #84): the address check, and WinHTTP going where
 # the setting says, against two small servers of the test's own.
 qt_add_executable(tst_proxy tst_proxy.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/Http.cpp)

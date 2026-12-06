@@ -18973,7 +18973,7 @@ bool probeOnboarding(const QStringList& args, const QDir& out, QJsonObject& repo
 // runtime probe's isolated profile. Opens no browser and uses no user data.
 // --ws-plugin-check <ws.exe> (GitHub #251): the real ws.exe against this App
 // over a pipe of the probe's own, through everything between: the server,
-// the tools kept for ws, PluginCommands, the 插件 page and its dialogs. What
+// the tools kept for ws, the 插件 page and its dialogs. What
 // the user would click is answered here through the dialog's own accept and
 // reject. The library is a list and two packages made beside the report
 // (wsPluginFixture, before the App starts).

@@ -217,7 +217,7 @@ public:
     Q_INVOKABLE void openNotes(const QString& id); // 更新内容: what changed in the list's version (GitHub #337)
     Q_INVOKABLE void openHomepage(const QString& id); // the entry's 主页: the plugin's own page, in the browser (GitHub #248)
     Q_INVOKABLE void openSettings(const QString& id); // the installed plugin's own standalone settings window (settingsWindow)
-    // ws plugin install <id> (PluginCommands): as the row's 安装 or 更新到,
+    // A page asking for an install (the moved plugins', GitHub #138): as the row's 安装 or 更新到,
     // on the page, where its progress and its questions show; the list is
     // fetched first when this run has not fetched it lately. `done` once:
     // installed, the page asking the user first, or why not.

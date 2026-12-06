@@ -5,7 +5,7 @@
 namespace ws {
 
 // How an install went, for who asked without looking at the page (ws plugin,
-// PluginCommands): the plugin is in place; or the page is asking the user
+// ): the plugin is in place; or the page is asking the user
 // first (the version there already, a package nobody reviewed, a folder of
 // its name that is no plugin) and goes on when they answer; or it was not
 // installed, `message` saying why as the page does.
