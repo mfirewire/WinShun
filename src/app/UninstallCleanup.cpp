@@ -199,8 +199,8 @@ int cleanup()
     bool failed = false;
 
     if (!endThisCopy(appDir)) {
-        say(u"这份 Win顺 还有程序在运行，什么也没改。请先关掉它们（比如 AI 工具启动的 WinShunMcp.exe）。"_s,
-            u"Programs of this WinShun are still running; nothing was changed. Close them first (for example WinShunMcp.exe started by an AI tool)."_s);
+        say(u"这份 Win顺 还有程序在运行，什么也没改。请先关掉它们（插件、截图、索引服务等）。"_s,
+            u"Programs of this WinShun are still running; nothing was changed. Close them first (plugins, capture, the index service)."_s);
         return 3;
     }
 

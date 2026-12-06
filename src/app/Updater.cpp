@@ -1112,7 +1112,7 @@ Read-Host %11 | Out-Null
 )PS"_s
         .arg(QString::number(::GetCurrentProcessId()), psQuote(install.root), psQuote(install.name), psQuote(exe),
             psQuote(currentVersion()), psQuote(tr("正在等 Win顺 退出…")),
-            psQuote(tr("还有这些程序在 Win顺 的文件夹里运行，Scoop 没法更新（比如 AI 工具启动的 WinShunMcp.exe），请先关掉它们：")),
+            psQuote(tr("还有这些程序在 Win顺 的文件夹里运行，Scoop 没法更新（比如插件或索引服务），请先关掉它们：")),
             psQuote(tr("正在用 Scoop 更新 Win顺…")))
         .arg(psQuote(tr("更新完成，正在重新打开 Win顺。")),
             psQuote(tr("没有更新成功：看上面 Scoop 的提示，或者软件源里还没有新版本。稍后可以在 PowerShell 里运行：%1。原来的 Win顺 会重新打开。").arg(command)),

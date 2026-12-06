@@ -11,7 +11,6 @@
     "url": "https://github.com/LingCore/WinShun/releases/download/v0.64.0/WinShun-0.64.0-x64-portable.zip",
     "hash": "6bba182d6b0027bbc3b1d4908b5579088d571dc8c4391a571b2ac51287446cd0",
     "extract_dir": "WinShun",
-    "bin": "bin\\ws.exe",
     "shortcuts": [
         [
             "WinShun.exe",

@@ -2,7 +2,7 @@
 
 // JSON-RPC 2.0 messages, one per line of UTF-8 (as MCP's stdio transport
 // frames them, and as Win顺's pipe does): parsed from a line, and made into
-// one. Qt Core only: the relay (WinShunMcp.exe) uses it too.
+// one. Qt Core only: the plugin runner uses it too.
 
 #include <QByteArray>
 #include <QJsonObject>

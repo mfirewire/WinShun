@@ -2,7 +2,7 @@
 
 // The client end of Win顺's named pipe, without Qt: the name, and lines in
 // and out. ws.exe (src/cli, static C runtime) builds this file in; so does
-// wsmcp_proto (Qt's C runtime) for the relay WinShunMcp.exe, whose
+// Qt's C runtime for the plugin runner, whose
 // pipe::Client (Pipe.h) adds QByteArray lines on top. One source file in
 // both, never one library: the two C runtimes do not link together (LNK2038).
 //

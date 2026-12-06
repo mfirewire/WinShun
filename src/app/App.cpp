@@ -10091,17 +10091,17 @@ void App::installIndexService(bool install)
         SW_HIDE);
 }
 
-// ---- AI 助手: the MCP server --------------------------------------------------
+// ---- the tool calls' log ------------------------------------------------------
 
 namespace {
 
-// Each call the AI clients make, in %LOCALAPPDATA%\WinShun\mcp.log (over
-// 1 MB it becomes mcp.old.log and a new one starts).
-void logMcpCall(const QString& line)
+// Each call a tool host makes, in %LOCALAPPDATA%\WinShun\tools.log (over
+// 1 MB it becomes tools.old.log and a new one starts).
+void logToolCall(const QString& line)
 {
-    const QString path = Settings::dataDir() + u"\\mcp.log"_s;
+    const QString path = Settings::dataDir() + u"\\tools.log"_s;
     if (QFile::exists(path) && QFile(path).size() > (1 << 20)) {
-        const QString old = Settings::dataDir() + u"\\mcp.old.log"_s;
+        const QString old = Settings::dataDir() + u"\\tools.old.log"_s;
         QFile::remove(old);
         QFile::rename(path, old);
     }
@@ -10209,7 +10209,7 @@ toolkit::Services App::toolServices() const
         }
         return out;
     };
-    services.log = [](const QString& line) { logMcpCall(line); };
+    services.log = [](const QString& line) { logToolCall(line); };
     return services;
 }
 

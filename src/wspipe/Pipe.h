@@ -1,10 +1,9 @@
 #pragma once
 
-// The named pipe between Win顺's clients and Win顺: WinShunMcp.exe (the relay
-// the AI clients start, with the user's normal rights) and ws.exe (the
-// command line). Messages are lines of JSON-RPC (JsonRpc.h). The name and the
-// client's core are Qt-free (PipeClient.h); this adds the server's security
-// and QByteArray lines, for the relay, Win顺 and the tests.
+// The named pipe between Win顺 and its plugin runner (WinShunPluginHost.exe,
+// with the user's normal rights). Messages are lines of JSON-RPC (JsonRpc.h).
+// The name and the client's core are Qt-free (PipeClient.h); this adds the
+// server's security and QByteArray lines, for Win顺 and the tests.
 //
 // The pipe's DACL lets only its user, administrators and the system open it,
 // and its label is medium integrity, so that a process of medium integrity

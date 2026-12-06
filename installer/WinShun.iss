@@ -191,7 +191,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 ; Checked, as asking costs a click and the command is no use unless it is on the PATH.
 ; Not a [Registry] entry: the PATH is one value that other programs write
 ; too, and it is only appended to (AddWsToPath), never replaced.
-Name: "wscommand"; Description: "{cm:WsCommand}"; GroupDescription: "{cm:WsGroup}"
+Name: "wscommand"; Description: "{cm:WsCommand}"; GroupDescription: "{cm:WsGroup}"; Flags: unchecked
 #endif
 
 [Files]
@@ -210,13 +210,11 @@ Name: "wscommand"; Description: "{cm:WsCommand}"; GroupDescription: "{cm:WsGroup
 ; ones and the patches into "payload" beside this Setup, checked each, and
 ; holds them unchanged while it runs. The same entries otherwise; the service
 ; is not built for a copy installed for the user alone.
-Source: "{src}\payload\*"; DestDir: "{app}"; Excludes: "WinShunService.exe,\WinShunMcp.exe"; Flags: external ignoreversion recursesubdirs createallsubdirs
+Source: "{src}\payload\*"; DestDir: "{app}"; Excludes: "WinShunService.exe"; Flags: external ignoreversion recursesubdirs createallsubdirs
 Source: "{src}\payload\WinShunService.exe"; DestDir: "{app}"; Flags: external ignoreversion skipifsourcedoesntexist; Check: IsAdminInstallMode
-Source: "{src}\payload\WinShunMcp.exe"; DestDir: "{app}"; Flags: external ignoreversion
 #else
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "WinShunService.exe,\WinShunMcp.exe"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "WinShunService.exe"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SourceDir}\WinShunService.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: IsAdminInstallMode
-Source: "{#SourceDir}\WinShunMcp.exe"; DestDir: "{app}"; Flags: ignoreversion
 #endif
 
 [InstallDelete]

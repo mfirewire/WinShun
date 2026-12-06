@@ -47,7 +47,7 @@ $library = Join-Path $env:SystemRoot 'System32\version.dll'
 function New-Version([int] $number) {
     $folder = Join-Path $work "source$number"
     New-Item -ItemType Directory -Path $folder, "$folder\bin", "$folder\fonts" | Out-Null
-    foreach ($name in 'WsSetupTest.exe', 'bin\Helper.exe', 'WinShunService.exe', 'WinShunMcp.exe', 'WinShunSearch.exe') {
+    foreach ($name in 'WsSetupTest.exe', 'bin\Helper.exe', 'WinShunService.exe', 'WinShunSearch.exe') {
         Copy-Item $waiter (Join-Path $folder $name)
     }
     Copy-Item $library "$folder\Lib.dll"
@@ -232,15 +232,12 @@ Case 'delta-setup' {
     }
     & $check ($r.exit -eq 0) "exit $($r.exit)"
     & $check ((Version $app) -eq '2' -and (Is $app 'Lib.dll' 2) -and (Is $app 'WsSetupTest.exe' 2) -and (Is $app 'fonts\Font.ttf' 2)) 'version 2 is not in place'
-    foreach ($name in 'WinShunMcp.exe', 'WinShunSearch.exe', 'bin\Helper.exe') {
+    foreach ($name in 'WinShunSearch.exe', 'bin\Helper.exe') {
         & $check (Test-Path -LiteralPath "$app\$name") "$name of version 2 is missing"
     }
     & $check (CopiesAre $app 2) "library-plugins is not version 2's alone"
     & $check (@(AsideFiles $app).Count -eq 0) 'files were moved aside with nothing holding them'
     & $check (Test-Path -LiteralPath "$payload\WsSetupTest.exe") 'Setup removed its payload'
-    # The relay last, once (GitHub #97): the wildcard entry leaves it out here too.
-    $written = @(Select-String -LiteralPath $log -Pattern 'Dest filename: (.*)$' | ForEach-Object { Split-Path -Leaf $_.Matches[0].Groups[1].Value })
-    & $check ($written.Count -gt 0 -and $written[-1] -eq 'WinShunMcp.exe' -and @($written | Where-Object { $_ -eq 'WinShunMcp.exe' }).Count -eq 1) "the relay was not written last and once: $($written -join ', ')"
     $r
 }
 
