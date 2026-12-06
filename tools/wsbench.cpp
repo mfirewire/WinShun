@@ -190,7 +190,6 @@
 #include "Install.h"
 #include "Items.h"
 #include "Manifest.h"
-#include "McpServer.h"
 #include "ToolHost.h"
 #include "Merge.h"
 #include "Pipe.h"
