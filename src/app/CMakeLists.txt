@@ -498,7 +498,7 @@ if(MSVC)
     target_compile_options(WinShun PRIVATE /bigobj)
 endif()
 target_link_libraries(WinShun PRIVATE
-    wscore wsmcp wsplugin
+    wscore wstoolhost wsplugin
     wscapture # the screen capture (src/capture)
     Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Network
     Qt6::Svg # SvgIcon: web shortcuts' SVG icons, drawn once into the PNG kept

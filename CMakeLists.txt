@@ -90,9 +90,7 @@ add_subdirectory(src/extract)
 add_subdirectory(src/core)
 add_subdirectory(src/wspipe)
 add_subdirectory(src/toolkit)
-add_subdirectory(src/mcp)
 add_subdirectory(src/plugin)
-add_subdirectory(src/cli) # ws.exe; sets WS_CLI_SOURCES for tst_cli
 if(WINSHUN_PLUGIN_TOOLS)
     add_subdirectory(src/tools-plugin)
 endif()
@@ -279,8 +277,8 @@ qt_add_executable(wsbench tools/wsbench.cpp src/app/Settings.cpp src/app/platfor
     src/switches-plugin/platform/LidOverride.cpp # --switches
     src/app/platform/PaddleOcr.cpp src/app/platform/OcrTable.cpp src/app/platform/OcrFiles.cpp) # --ocr
 target_include_directories(wsbench PRIVATE src/app src/app/platform ${PROJECT_SOURCE_DIR}/src/switches-plugin) # Settings: the user's crawl rules for --sync
-target_link_libraries(wsbench PRIVATE wscore wsextract wsmcp wsplugin wscapture Qt6::Gui Qt6::Svg psapi winhttp advapi32 wsonnx
-    windowsapp iphlpapi) # wsmcp: --mcp-host; wsplugin: --plugin; wscapture: --scroll-replay; advapi32: --open-probe; windowsapp, iphlpapi: --switches (the radios)
+target_link_libraries(wsbench PRIVATE wscore wsextract wsplugin wscapture Qt6::Gui Qt6::Svg psapi winhttp advapi32 wsonnx
+    windowsapp iphlpapi) # wsplugin: --plugin; wscapture: --scroll-replay; advapi32: --open-probe; windowsapp, iphlpapi: --switches (the radios)
 add_dependencies(wsbench WinShunPluginHost bundled_plugins) # --plugin starts it from next to wsbench, with the bundled plugins beside it
 set_target_properties(wsbench PROPERTIES WIN32_EXECUTABLE OFF)
 

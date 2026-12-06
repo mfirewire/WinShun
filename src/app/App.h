@@ -644,7 +644,6 @@ private:
     void indexMoved(int error);
     void indexMoveFailed(const QString& attempted, const QString& problem); // `attempted`: the setting
     void refreshIndexFolder(bool measure = false); // shown in the settings window; `measure`: its size too
-    // AI 助手: the MCP server (src/mcp) on its pipe while [Mcp] Enabled, its
     // tools gated and shaped by the settings; what is connected
     // is shown in the settings window.
     toolkit::Policy pluginToolsPolicy() const;

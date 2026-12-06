@@ -1,7 +1,7 @@
 #pragma once
 
-// What AI clients may read and change of Win顺's settings (the MCP tools
-// get_settings and change_settings, src/mcp). One table, default-deny: a
+// What the settings window's winshun://settings/<page> links and the
+// settings search read of Win顺's settings. One table, default-deny: a
 // setting that has no entry here is invisible to AI, and one that is not
 // marked writable can be read and not changed. A field added to Settings
 // later is therefore out of AI's reach until someone adds its entry.
