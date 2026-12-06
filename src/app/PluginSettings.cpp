@@ -2,7 +2,6 @@
 #include "PluginReadme.h"
 #include "WebSearchConfig.h"
 
-#include "AiBridge.h"
 #include "Catalog.h"
 #include "FileIconProvider.h"
 #include "Host.h"
@@ -135,9 +134,6 @@ QVariant PluginListModel::data(const QModelIndex& index, int role) const
     case SettingsWindowRole: return c.settingsWindow;
     case WebSearchRole: return c.webSearch;
     case HasDataRole: return c.hasData;
-    case AiExposeRole: return c.aiExpose;
-    case AiEnabledRole: return c.aiEnabled;
-    case AiNoteRole: return c.aiNote;
     case ElevationRole: return c.elevation;
     case ElevationNoteRole: return c.elevationNote;
     case FeedbackRole: return c.feedback;
@@ -156,7 +152,7 @@ QHash<int, QByteArray> PluginListModel::roleNames() const
         {DescriptionRole, "description"}, {BundledRole, "bundled"}, {IconRole, "icon"}, {EnabledRole, "pluginEnabled"}, {UsableRole, "usable"},
         {StatusRole, "status"}, {ToneRole, "tone"}, {ErrorRole, "error"}, {CrashedRole, "crashed"}, {ResidentRole, "resident"}, {KeywordsRole, "keywords"},
         {PermissionsRole, "permissions"}, {SettingsRole, "settings"}, {HasReadmeRole, "hasReadme"}, {SettingsWindowRole, "settingsWindow"}, {HasDataRole, "hasData"},
-        {AiExposeRole, "aiExpose"}, {AiEnabledRole, "aiEnabled"}, {AiNoteRole, "aiNote"}, {WebSearchRole, "webSearch"},
+        {WebSearchRole, "webSearch"},
         {ElevationRole, "elevation"}, {ElevationNoteRole, "elevationNote"}, {FeedbackRole, "feedback"}, {StagedRole, "staged"},
         {ReportRole, "report"}, {ReportToneRole, "reportTone"}, {ProgressRole, "progress"}, {ReportActionsRole, "reportActions"}};
 }
@@ -693,23 +689,6 @@ PluginListModel::Card PluginSettings::cardFor(const QString& id) const
     // library entry's repository, else where its homepage is.
     if (const QString feedback = plugin::gallery::issuesAddress(repo, c.homepage); readme::webLink(feedback))
         c.feedback = feedback;
-    // The AI: what the manifest offers, the card's switch, and what the AI
-    // actually gets (the master switch on the AI page gates it all).
-    c.aiExpose = m.aiExpose;
-    c.aiEnabled = !config || config->ai;
-    if (c.aiExpose) {
-        const QStringList tools = plugin::AiBridge::toolNamesOf(m, settings.mcpPluginActions);
-        if (!settings.mcp)
-            c.aiNote = tr("“允许 AI 助手和命令行连接”关着");
-        else if (!settings.mcpPlugins)
-            c.aiNote = tr("“AI 可以使用插件”关着，打开后才成为工具");
-        else if (!c.aiEnabled)
-            c.aiNote = tr("关着：AI 看不到这个插件的命令");
-        else if (!c.enabled)
-            c.aiNote = awaiting.isEmpty() ? tr("插件停用时 AI 调用会得到“已停用”的提示") : tr("同意了新权限，AI 才能用它");
-        else
-            c.aiNote = tr("工具：%1").arg(tools.join(u"、"_s));
-    }
     c.description = m.description.pick(m_locale);
     c.resident = m.resident();
     c.settingsWindow = m.settingsWindow || m.webSearch;
@@ -986,8 +965,6 @@ QStringList PluginSettings::searchTerms(int row) const
     for (const auto& value : card->settings)
         terms << value.toMap().value(u"title"_s).toString();
     terms << card->otherTerms;
-    if (card->aiExpose)
-        terms << tr("给 AI 用");
     if (card->webSearch && m_editor) {
         terms << QCoreApplication::translate("SettingsWindow", "关键词")
               << QCoreApplication::translate("SettingsWindow", "网页搜索建议");
@@ -1066,15 +1043,6 @@ QString PluginSettings::normalRightsNote()
 {
     return tr("Win顺 现在以普通权限运行，这个插件也一样。要让它以管理员身份运行，先以管理员身份重新启动 Win顺；"
               "想每次都这样，在“搜索范围 › 磁盘 › 索引方式”里选“管理员直读”");
-}
-
-void PluginSettings::setAiEnabled(const QString& id, bool on)
-{
-    PluginConfig& config = m_editor->m_settings.pluginConfig(id);
-    if (config.ai == on)
-        return;
-    config.ai = on;
-    m_editor->commit(); // App::applyPlugins tells the bridge
 }
 
 QHash<QString, QStringList> PluginSettings::keywordOverrides(const QList<PluginConfig>& plugins)
@@ -1922,9 +1890,6 @@ void PluginSettings::loadPreview(bool elevated, int logPlugins, bool hostNormal)
         c.settings = {QVariantMap {{u"key"_s, u"showSystem"_s}, {u"type"_s, u"bool"_s}, {u"title"_s, tr("也列出系统进程")}, {u"hint"_s, QString()}, {u"value"_s, true}}};
         c.hasReadme = true;
         c.hasData = true;
-        c.aiExpose = true;
-        c.aiEnabled = true;
-        c.aiNote = tr("工具：%1").arg(u"plugin_lingcore_kill_kill"_s);
         if (qEnvironmentVariableIsSet("WINSHUN_PREVIEW_STAGED")) // the card of a version waiting for the next start, to look at
             c.staged = u"1.3.0"_s;
         cards.push_back(c);
@@ -2021,9 +1986,6 @@ void PluginSettings::loadPreview(bool elevated, int logPlugins, bool hostNormal)
         c.keywords = {keyword(u"calc"_s, tr("计算"), u"="_s, u"="_s, {}, false), keyword(u"ts"_s, tr("时间戳"), u"ts"_s, u"ts"_s, {}, false)};
         c.permissions = {strict, permission(u"clipboard:read"_s, tr("读剪贴板"), true)};
         c.hasReadme = true;
-        c.aiExpose = true;
-        c.aiEnabled = false;
-        c.aiNote = tr("关着：AI 看不到这个插件的命令");
         cards.push_back(c);
     }
     {

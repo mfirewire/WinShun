@@ -21,7 +21,6 @@ class QTimer;
 
 namespace ws {
 
-class CliSetup;
 class FavoritesSettings;
 class UserAppsSettings;
 class PluginSettings;
@@ -445,26 +444,6 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(int indexMoveProgress READ indexMoveProgress NOTIFY indexFolderChanged FINAL) // -1: not moving
     Q_PROPERTY(QString indexFolderProblem READ indexFolderProblem NOTIFY indexFolderChanged FINAL)
     Q_PROPERTY(QString indexFolderNote READ indexFolderNote NOTIFY indexFolderChanged FINAL)
-    // AI 助手 (the MCP server, src/mcp): the switches, the folders AI never
-    // sees, who is connected (set by the app), the clients found on this PC
-    // and how the last connection made went (McpClients).
-    Q_PROPERTY(bool mcp READ mcp WRITE setMcp NOTIFY changed FINAL)
-    Q_PROPERTY(bool mcpAllowOpen READ mcpAllowOpen WRITE setMcpAllowOpen NOTIFY changed FINAL)
-    Q_PROPERTY(bool mcpClipboard READ mcpClipboard WRITE setMcpClipboard NOTIFY changed FINAL)
-    Q_PROPERTY(bool mcpScreenshot READ mcpScreenshot WRITE setMcpScreenshot NOTIFY changed FINAL) // take_screenshot
-    Q_PROPERTY(bool mcpPlugins READ mcpPlugins WRITE setMcpPlugins NOTIFY changed FINAL) // the plugins' commands as tools
-    // change_settings: "ask" (each change asked of the user), "auto" (made at once, the user told) or "off"
-    Q_PROPERTY(QString mcpSettings READ mcpSettings WRITE setMcpSettings NOTIFY changed FINAL)
-    Q_PROPERTY(bool mcpPluginActions READ mcpPluginActions WRITE setMcpPluginActions NOTIFY changed FINAL) // and their actions
-    Q_PROPERTY(QStringList mcpExcludedPaths READ mcpExcludedPaths NOTIFY changed FINAL) // expanded, for display
-    Q_PROPERTY(QString mcpStatus READ mcpStatus NOTIFY mcpStatusChanged FINAL)
-    Q_PROPERTY(QString cliTally READ cliTally NOTIFY cliTallyChanged FINAL) // empty: ws has not been run yet
-    Q_PROPERTY(QVariantList mcpClients READ mcpClients NOTIFY mcpClientsChanged FINAL)
-    Q_PROPERTY(QString mcpRelayPath READ mcpRelayPath NOTIFY mcpClientsChanged FINAL) // empty: WinShunMcp.exe is missing
-    Q_PROPERTY(QString mcpMessage READ mcpMessage NOTIFY mcpMessageChanged FINAL)
-    Q_PROPERTY(bool mcpSkillBusy READ mcpSkillBusy NOTIFY mcpMessageChanged FINAL) // 装 Skill is running: its button waits
-    // AI 助手 → 命令行 (ws): whether it can be used from a terminal, and the button that sets it up.
-    Q_PROPERTY(ws::CliSetup* cli READ cli CONSTANT FINAL)
     // 插件: the page's own view-model (PluginSettings), which edits the
     // [Plugin.<id>] sections here.
     Q_PROPERTY(ws::PluginSettings* plugins READ plugins CONSTANT FINAL)
@@ -1309,37 +1288,6 @@ public:
     Q_INVOKABLE void openUrl(const QString& url);
     Q_INVOKABLE void copyText(const QString& text);
 
-    // AI 助手 page
-    bool mcp() const { return m_settings.mcp; }
-    void setMcp(bool on);
-    bool mcpAllowOpen() const { return m_settings.mcpAllowOpen; }
-    void setMcpAllowOpen(bool on);
-    bool mcpClipboard() const { return m_settings.mcpClipboard; }
-    void setMcpClipboard(bool on);
-    bool mcpScreenshot() const { return m_settings.mcpScreenshot; }
-    void setMcpScreenshot(bool on);
-    bool mcpPlugins() const { return m_settings.mcpPlugins; }
-    QString mcpSettings() const { return m_settings.mcpSettings; }
-    void setMcpSettings(const QString& mode);
-    void setMcpPlugins(bool on);
-    bool mcpPluginActions() const { return m_settings.mcpPluginActions; }
-    void setMcpPluginActions(bool on);
-    QStringList mcpExcludedPaths() const;
-    Q_INVOKABLE void addMcpExcludedFolder(); // asks for the folder
-    Q_INVOKABLE void removeMcpExcludedPath(int index);
-    QString mcpStatus() const { return m_mcpStatus; }
-    void setMcpStatus(const QString& status); // set by the app: who is connected
-    QString cliTally() const { return m_cliTally; }
-    // Set by the app: how often ws was run and when last. Not part of mcpStatus: that is a
-    // row's text, and a line that comes with the first run pushes the rows below it down.
-    void setCliTally(const QString& tally);
-    QVariantList mcpClients() const { return m_mcpClients; }
-    QString mcpRelayPath() const { return m_mcpRelayPath; }
-    Q_INVOKABLE void refreshMcpClients(); // looks again (the window opens); it walks the PATH for `claude`, which a dead share stalls
-    // Only whether Claude Code's Skill file is there (one path): for the window coming to the front
-    // and the page showing, where refreshMcpClients() would stall the GUI thread on that PATH.
-    Q_INVOKABLE void refreshSkillState();
-
     // The window is kept while hidden (App::showSettings): what may change
     // outside Win顺 meanwhile is read again as it comes back.
     // The window activated (SettingsWindow.onActiveChanged): the taskbar,
@@ -1355,14 +1303,6 @@ public:
     // client, plugin, favorite, ws), gone as with a window made anew; not
     // while that action still runs.
     Q_INVOKABLE void forgetMessages();
-    Q_INVOKABLE void connectMcpClient(const QString& id); // writes Win顺 into its configuration; mcpMessage says how it went
-    Q_INVOKABLE void copyMcpSnippet(const QString& id); // its configuration (or command) to the clipboard; "": the generic JSON
-    Q_INVOKABLE void installMcpSkill(const QString& id); // Claude Code's Skill for ws; mcpMessage says how it went
-    CliSetup* cli() const { return m_cli; }
-    QString mcpMessage() const { return m_mcpMessage; }
-    bool mcpSkillBusy() const { return m_mcpSkillBusy; }
-    Q_INVOKABLE void clearMcpMessage() { setMcpMessage({}); }
-    Q_INVOKABLE void openMcpLog(); // mcp.log, or the data folder while there is none
 
     // 插件 page
     PluginSettings* plugins() const { return m_plugins; }
@@ -1445,10 +1385,6 @@ signals:
     void folderVerifyRequested(const QString& path); // as IndexService has it (FolderStatus::path)
     void signInRequested(const QString& path); // a share, or "\\host"
     void signedIn(const QString& path, const QString& problem); // empty problem: connected
-    void mcpStatusChanged();
-    void cliTallyChanged();
-    void mcpClientsChanged();
-    void mcpMessageChanged();
     void indexAccessStateChanged();
     void elevatedRestartRequested();
     void indexServiceInstallRequested(bool install); // false: uninstall
@@ -1468,7 +1404,6 @@ private:
     const std::vector<std::wstring>& folderKeys() const;
     QVariantMap keepSvgIcon(QByteArrayView svg); // pickWebIcon's and webIconFromSvg's answer for SVG code
     void setIndexFolder(const QString& folder);
-    void setMcpMessage(const QString& message);
     QVariantList trayActionsFor(const QString& current) const;
 
     Settings m_settings;
@@ -1545,12 +1480,6 @@ private:
     std::unique_ptr<ShortcutCapture> m_capture; // while recording a hotkey
     struct TaskbarWatch; // the taskbar's pinned programs and Windows' search box setting
     std::unique_ptr<TaskbarWatch> m_taskbarWatch;
-    QString m_mcpStatus;
-    QString m_cliTally;
-    QVariantList m_mcpClients;
-    QString m_mcpRelayPath;
-    QString m_mcpMessage;
-    bool m_mcpSkillBusy = false; // installMcpSkill is waiting for ws
     bool m_autostart = false;
     bool m_opening = false; // shown, its first frame not drawn yet (beginOpening)
     bool m_knownPlacesFresh = true; // read by the constructor, for the first opening
@@ -1558,7 +1487,6 @@ private:
     OcrPackage* m_ocrPackage = nullptr;
     FavoritesSettings* m_favorites = nullptr; // a child
     UserAppsSettings* m_userApps = nullptr; // a child
-    CliSetup* m_cli = nullptr; // a child
 };
 
 } // namespace ws

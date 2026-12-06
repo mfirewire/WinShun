@@ -30,7 +30,6 @@ install(TARGETS WinShunPluginHost RUNTIME DESTINATION .)
 # wsplugin: Win顺's side. runner/Sandbox.cpp is built in again (with Qt's C
 # runtime this time) for the token and job of the runner itself.
 qt_add_library(wsplugin STATIC
-    AiBridge.cpp AiBridge.h
     Catalog.cpp Catalog.h
     Details.cpp Details.h
     Gallery.cpp Gallery.h

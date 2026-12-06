@@ -45,9 +45,6 @@ Rectangle {
     required property bool hasReadme
     required property bool settingsWindow // the plugin's own settings window: 设置 beside the switch
     required property bool hasData
-    required property bool aiExpose // the manifest offers its commands to the AI: the switch below shows
-    required property bool aiEnabled
-    required property string aiNote
     // `elevated` (PluginSettings' Card): "elevated" a shield by the name,
     // while Win顺 runs as administrator; "host": Win顺 itself runs with
     // normal rights on an administrator's account, so the plugin does too: a
@@ -67,7 +64,7 @@ Rectangle {
     property string pendingFocus // the command whose keyword box takes the focus once made
 
     // Anything to unfold: a plugin that cannot be used has none.
-    readonly property bool hasDetails: webSearch || keywords.length > 0 || aiExpose || settings.length > 0
+    readonly property bool hasDetails: webSearch || keywords.length > 0 || settings.length > 0
     // Starting, waiting for a yes, or broken: said on the card. Running or ready is only in the tip.
     readonly property bool noteworthy: tone === "busy" || tone === "warn" || tone === "error"
     // The keywords shown folded, as keys to press: the first few (all of them are in the details).
@@ -243,11 +240,6 @@ Rectangle {
                         id: bundledTag
                         visible: card.bundled
                         text: qsTr("随包")
-                    }
-                    Tag { // its commands are tools of the AI's
-                        id: aiTag
-                        visible: card.aiExpose && card.aiEnabled
-                        text: "AI"
                     }
                     InfoDot { // who made it, how it stands, what it may do
                         id: infoDot
@@ -672,46 +664,6 @@ Rectangle {
                             }
                         }
                     }
-                }
-            }
-
-            Item { // 给 AI 用: its commands as the AI's tools (the AI page's switch gates it)
-                width: parent.width
-                height: aiColumn.implicitHeight
-                visible: card.aiExpose
-
-                Column {
-                    id: aiColumn
-                    anchors.left: parent.left
-                    anchors.right: aiSwitch.left
-                    anchors.rightMargin: 12
-                    spacing: 2
-
-                    Text {
-                        width: parent.width
-                        text: qsTr("给 AI 用")
-                        textFormat: Text.PlainText
-                        color: Theme.text
-                        font.pixelSize: Theme.fontCaption
-                        elide: Text.ElideRight
-                    }
-                    Text {
-                        width: parent.width
-                        visible: text.length > 0
-                        text: card.aiNote
-                        textFormat: Text.PlainText
-                        color: Theme.faint
-                        font.pixelSize: 12
-                        wrapMode: Text.Wrap
-                    }
-                }
-                ToggleSwitch {
-                    dpr: card.dpr
-                    id: aiSwitch
-                    anchors.right: parent.right
-                    y: Math.round((aiColumn.implicitHeight - height) / 2)
-                    checked: card.aiEnabled
-                    onToggled: (on) => card.plugins.setAiEnabled(card.pluginId, on)
                 }
             }
 

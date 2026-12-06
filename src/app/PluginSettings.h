@@ -77,9 +77,6 @@ public:
         bool settingsWindow = false; // the plugin draws its own settings window (manifest settingsWindow): 设置 on the card
         bool webSearch = false;
         bool hasData = false;
-        bool aiExpose = false; // the manifest offers its commands to the AI (ai.expose): the card shows the switch
-        bool aiEnabled = true; // the switch: [Plugin.<id>] Ai=
-        QString aiNote; // under the switch: the tool names, or why they are not on offer yet
         // The `elevated` permission: "elevated" while Win顺 runs as
         // administrator (a shield by the name, the note its tooltip), "host"
         // while it runs with normal rights on an administrator's account
@@ -113,9 +110,6 @@ public:
         HasReadmeRole,
         SettingsWindowRole,
         HasDataRole,
-        AiExposeRole,
-        AiEnabledRole,
-        AiNoteRole,
         WebSearchRole,
         ElevationRole,
         ElevationNoteRole,
@@ -271,7 +265,6 @@ public:
     Q_INVOKABLE void setEnabled(const QString& id, bool on);
     Q_INVOKABLE void confirmEnable(const QString& id); // the dialog's yes
     Q_INVOKABLE void declineEnable(const QString& id); // its no: one waiting for the OK goes off
-    Q_INVOKABLE void setAiEnabled(const QString& id, bool on); // the card's "给 AI 用" switch
     // The card of an `elevated` plugin while Win顺 runs with normal rights
     // (GitHub #288): Win顺 started again as administrator, UAC asks.
     Q_INVOKABLE void restartAsAdministrator() { emit elevatedRestartRequested(); }

@@ -13,7 +13,6 @@
 #include "UserAppsSettings.h"
 #include "Backup.h"
 #include "Grabber.h" // take_screenshot (MCP)
-#include "CliSetup.h"
 #include "ClipBackupFiles.h"
 #include "ScoopInstall.h"
 #include "ServiceUpdate.h"

@@ -1533,16 +1533,6 @@ void Settings::load()
     networkExcludedNames = readOrDefault(s, u"Network/ExcludedNames"_s, d.networkExcludedNames);
     networkExcludedFiles = readOrDefault(s, u"Network/ExcludedFiles"_s, d.networkExcludedFiles);
 
-    mcp = readOrDefault(s, u"Mcp/Enabled"_s, d.mcp);
-    mcpAllowOpen = readOrDefault(s, u"Mcp/AllowOpen"_s, d.mcpAllowOpen);
-    mcpClipboard = readOrDefault(s, u"Mcp/Clipboard"_s, d.mcpClipboard);
-    mcpScreenshot = readOrDefault(s, u"Mcp/Screenshot"_s, d.mcpScreenshot);
-    mcpExcludedPaths = readOrDefault(s, u"Mcp/ExcludedPaths"_s, d.mcpExcludedPaths);
-    mcpPlugins = readOrDefault(s, u"Mcp/Plugins"_s, d.mcpPlugins);
-    mcpPluginActions = readOrDefault(s, u"Mcp/PluginActions"_s, d.mcpPluginActions);
-    mcpSettings = readOrDefault(s, u"Mcp/Settings"_s, d.mcpSettings).trimmed().toLower();
-    if (mcpSettings != u"auto" && mcpSettings != u"off")
-        mcpSettings = d.mcpSettings;
 
     pluginDeveloperMode = readOrDefault(s, u"Plugins/DeveloperMode"_s, d.pluginDeveloperMode);
     pluginBuiltinsExpanded = readOrDefault(s, u"Plugins/BuiltinsExpanded"_s, d.pluginBuiltinsExpanded);
@@ -1891,14 +1881,6 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Network/Threads"_s, networkThreads);
     s.setValue(u"Network/ExcludedNames"_s, networkExcludedNames);
     s.setValue(u"Network/ExcludedFiles"_s, networkExcludedFiles);
-    s.setValue(u"Mcp/Enabled"_s, mcp);
-    s.setValue(u"Mcp/AllowOpen"_s, mcpAllowOpen);
-    s.setValue(u"Mcp/Clipboard"_s, mcpClipboard);
-    s.setValue(u"Mcp/Screenshot"_s, mcpScreenshot);
-    s.setValue(u"Mcp/ExcludedPaths"_s, mcpExcludedPaths);
-    s.setValue(u"Mcp/Plugins"_s, mcpPlugins);
-    s.setValue(u"Mcp/PluginActions"_s, mcpPluginActions);
-    s.setValue(u"Mcp/Settings"_s, mcpSettings);
     s.setValue(u"Plugins/DeveloperMode"_s, pluginDeveloperMode);
     s.setValue(u"Plugins/BuiltinsExpanded"_s, pluginBuiltinsExpanded);
     if (pluginGalleryHidden.isEmpty())

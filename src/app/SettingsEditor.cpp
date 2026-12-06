@@ -13,7 +13,6 @@
 
 #include "ClipBackupFiles.h"
 #include "ClipImport.h"
-#include "CliSetup.h"
 #include "ScoopInstall.h"
 #include "CommandLine.h"
 #include "Crawler.h"
@@ -21,7 +20,6 @@
 #include "UserAppsSettings.h"
 #include "FileIconProvider.h"
 #include "IndexFolder.h"
-#include "McpClients.h"
 #include "PathText.h"
 #include "ProxyAddress.h"
 #include "PluginSettings.h"
@@ -190,7 +188,6 @@ SettingsEditor::SettingsEditor(const Settings& settings, const QString& runningR
     , m_plugins(new PluginSettings(this, this))
     , m_favorites(new FavoritesSettings(this, this))
     , m_userApps(new UserAppsSettings(this, this))
-    , m_cli(new CliSetup(this, this))
 {
     m_autostart = autostart::lastRead().value_or(false); // App::readAutostart reads the task as the window opens
     ocr::setComponentsRoot(Settings::dataDir() + u"/components"_s);
@@ -4876,247 +4873,6 @@ void SettingsEditor::copyText(const QString& text)
 }
 
 // ---- AI 助手 -----------------------------------------------------------------
-
-void SettingsEditor::setMcp(bool on)
-{
-    if (m_settings.mcp == on)
-        return;
-    m_settings.mcp = on;
-    commit();
-}
-
-void SettingsEditor::setMcpAllowOpen(bool on)
-{
-    if (m_settings.mcpAllowOpen == on)
-        return;
-    m_settings.mcpAllowOpen = on;
-    commit();
-}
-
-void SettingsEditor::setMcpClipboard(bool on)
-{
-    if (m_settings.mcpClipboard == on)
-        return;
-    m_settings.mcpClipboard = on;
-    commit();
-}
-
-void SettingsEditor::setMcpScreenshot(bool on)
-{
-    if (m_settings.mcpScreenshot == on)
-        return;
-    m_settings.mcpScreenshot = on;
-    commit();
-}
-
-void SettingsEditor::setMcpPlugins(bool on)
-{
-    if (m_settings.mcpPlugins == on)
-        return;
-    m_settings.mcpPlugins = on;
-    commit();
-}
-
-void SettingsEditor::setMcpSettings(const QString& mode)
-{
-    if (m_settings.mcpSettings == mode || (mode != u"ask" && mode != u"auto" && mode != u"off"))
-        return;
-    m_settings.mcpSettings = mode;
-    commit();
-}
-
-void SettingsEditor::setMcpPluginActions(bool on)
-{
-    if (m_settings.mcpPluginActions == on)
-        return;
-    m_settings.mcpPluginActions = on;
-    commit();
-}
-
-QStringList SettingsEditor::mcpExcludedPaths() const
-{
-    QStringList out;
-    for (const QString& path : m_settings.mcpExcludedPaths)
-        out.push_back(displayPath(path));
-    return out;
-}
-
-void SettingsEditor::addMcpExcludedFolder()
-{
-    const HWND owner = m_window ? reinterpret_cast<HWND>(m_window->winId()) : nullptr;
-    const QString folder = shell::pickFolder(owner, tr("选择不让 AI 看到的文件夹"));
-    if (folder.isEmpty() || containsIgnoreCase(mcpExcludedPaths(), displayPath(folder)))
-        return;
-    m_settings.mcpExcludedPaths.append(folder);
-    commit();
-}
-
-void SettingsEditor::removeMcpExcludedPath(int index)
-{
-    if (index < 0 || index >= m_settings.mcpExcludedPaths.size())
-        return;
-    m_settings.mcpExcludedPaths.removeAt(index);
-    commit();
-}
-
-void SettingsEditor::setMcpStatus(const QString& status)
-{
-    if (m_mcpStatus == status)
-        return;
-    m_mcpStatus = status;
-    emit mcpStatusChanged();
-}
-
-void SettingsEditor::setCliTally(const QString& tally)
-{
-    if (m_cliTally == tally)
-        return;
-    m_cliTally = tally;
-    emit cliTallyChanged();
-}
-
-void SettingsEditor::refreshMcpClients()
-{
-    QVariantList clients = mcpclients::toVariant(mcpclients::detect());
-    QString relayPath = mcpclients::relayPath();
-    if (clients == m_mcpClients && relayPath == m_mcpRelayPath)
-        return; // as they were: the cards are not made again
-    m_mcpClients = std::move(clients);
-    m_mcpRelayPath = std::move(relayPath);
-    emit mcpClientsChanged();
-}
-
-void SettingsEditor::refreshOnReturn()
-{
-    refreshTaskbarState();
-    refreshFileManagers();
-    refreshNumberKeys();
-    refreshDoubleCtrlClash();
-    refreshOpusFolderMenu();
-    m_cli->refresh(); // the PATH changed in a terminal or another program
-}
-
-void SettingsEditor::windowActivated()
-{
-    if (m_opening)
-        return; // finishOpening() reads it all, after the first frame
-    refreshOnReturn();
-    refreshSkillState(); // the Skill file deleted (not the whole look: it walks the PATH)
-}
-
-void SettingsEditor::finishOpening()
-{
-    m_opening = false;
-    refreshOnReturn();
-    refreshMcpClients(); // the Skill's state with them
-    if (!std::exchange(m_knownPlacesFresh, false))
-        refreshKnownPlaces(); // not right after the constructor read them
-}
-
-void SettingsEditor::refreshKnownPlaces()
-{
-    const QVariantList shares = knownShares();
-    const QVariantList distros = wslFolders();
-    const QVariantList common = commonFolders();
-    m_knownShares = unc::knownShares();
-    m_knownWsl = wsl::distributions();
-    m_knownFolders = Settings::knownFolders();
-    if (knownShares() != shares || wslFolders() != distros)
-        emit sharesChanged();
-    if (commonFolders() != common)
-        emit foldersChanged();
-}
-
-void SettingsEditor::forgetMessages()
-{
-    if (!m_diagnosticsBusy && !m_diagnosticsStatus.isEmpty()) {
-        m_diagnosticsStatus.clear();
-        emit diagnosticsChanged();
-    }
-    if (!m_clipboardImporting && !m_clipboardImportMessage.isEmpty()) {
-        m_clipboardImportMessage.clear();
-        emit clipboardImportChanged();
-    }
-    if (m_clipboardBackupStays) {
-        m_clipboardBackupStays = false; // seen this once
-    } else if (!m_clipboardBackupBusy && !m_clipboardBackupMessage.isEmpty()) {
-        m_clipboardBackupMessage.clear();
-        emit clipboardBackupChanged();
-    }
-    if (!m_mcpSkillBusy)
-        setMcpMessage({});
-    m_plugins->clearMessage();
-    m_favorites->clearMessage();
-    m_cli->clearMessage();
-}
-
-void SettingsEditor::refreshSkillState()
-{
-    const QString file = mcpclients::skillPath();
-    const bool there = QFileInfo::exists(file);
-    bool changed = false;
-    for (QVariant& item : m_mcpClients) {
-        QVariantMap client = item.toMap();
-        if (client.value(u"id"_s).toString() != u"claude-code"
-            || (client.value(u"skillInstalled"_s).toBool() == there && client.value(u"skillPath"_s).toString() == file))
-            continue;
-        client.insert(u"skillInstalled"_s, there);
-        client.insert(u"skillPath"_s, file);
-        item = client;
-        changed = true;
-    }
-    if (changed)
-        emit mcpClientsChanged();
-}
-
-void SettingsEditor::connectMcpClient(const QString& id)
-{
-    // Connecting a client is wanting the connection: the switch goes on with it.
-    if (!m_settings.mcp) {
-        m_settings.mcp = true;
-        commit();
-    }
-    setMcpMessage(tr("正在连接…"));
-    mcpclients::connect(id, this, [this](const mcpclients::Result& result) {
-        setMcpMessage(result.message);
-        refreshMcpClients();
-    });
-}
-
-void SettingsEditor::copyMcpSnippet(const QString& id)
-{
-    shell::copyText(mcpclients::snippet(id));
-    setMcpMessage(id == u"claude-code" ? tr("已复制命令，在终端里运行它就行") : tr("已复制，粘贴到那个客户端的 MCP 配置文件里"));
-}
-
-void SettingsEditor::installMcpSkill(const QString& id)
-{
-    if (id != u"claude-code" || m_mcpSkillBusy)
-        return; // a second click while ws runs would start a second ws (the two meet over one file)
-    m_mcpSkillBusy = true;
-    setMcpMessage(tr("正在装 Skill…"));
-    emit mcpMessageChanged(); // the busy flag too, whether or not the text changed
-    mcpclients::installSkill(cli::wsExe(cli::binFolder()), this, [this](const mcpclients::Result& result) {
-        m_mcpSkillBusy = false;
-        setMcpMessage(result.message);
-        refreshMcpClients();
-        emit mcpMessageChanged();
-    });
-}
-
-void SettingsEditor::setMcpMessage(const QString& message)
-{
-    if (m_mcpMessage == message)
-        return;
-    m_mcpMessage = message;
-    emit mcpMessageChanged();
-}
-
-void SettingsEditor::openMcpLog()
-{
-    const QString log = Settings::dataDir() + u"\\mcp.log"_s;
-    shell::open(QFileInfo::exists(log) ? log : Settings::dataDir());
-}
 
 QVariantList SettingsEditor::findWindowsSettings(const QString& query, int max) const
 {

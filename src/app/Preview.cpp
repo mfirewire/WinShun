@@ -40,7 +40,6 @@
 #include "PathText.h"
 #include "Placement.h"
 #include "SystemCatalog.h"
-#include "CliSetup.h"
 #include "CommandLine.h"
 #include "FavoritesSettings.h"
 #include "FileIconProvider.h"
@@ -2440,8 +2439,6 @@ int runSettings(const QStringList& args)
     if (args.contains(u"--font-picker"_s))
         settings.save(); // the probe starts from a persisted choice, including an unchanged selection
     SystemTheme::setUiSize(settings.uiSize);
-    settings.mcp = true;
-    settings.mcpPlugins = true;
     settings.taskbarSearchBox = true; // its style row
     settings.pasteFileEnabled = true; // its card's two ways in
     settings.dialogBar = true; // the rows they keep away when off, whatever the defaults
@@ -2468,7 +2465,6 @@ int runSettings(const QStringList& args)
     settings.clipboardHotkey = u"Win+Alt+V"_s;
     if (args.contains(u"--clipboard-disabled"_s))
         settings.clipboard = false;
-    settings.mcpExcludedPaths = {u"%USERPROFILE%\\Documents\\私人"_s};
     // 搜索范围 › 应用 (#505): a folder of portable programs, one of them named
     // and one hidden; an installed app named; a named one gone since.
     const QString portable = uR"(D:\PortableApps)"_s;
@@ -2514,9 +2510,6 @@ int runSettings(const QStringList& args)
     }
     editor->plugins()->setLocale(u"zh"_s);
     editor->plugins()->loadPreview(); // a plugin::Host would start WinShunPluginHost.exe: made-up cards instead
-    editor->setMcpStatus(u"已连接：Claude Desktop（12 次调用）"_s);
-    if (!args.contains(u"--no-cli-tally"_s)) // (the row's text before any run)
-        editor->setCliTally(u"38 次调用，最近 14:32（search_files）"_s);
     // The command line as the page would read it off this PC, made up so that
     // the longest texts and every button can be seen whatever this PC has:
     // rich (the default: on the user's PATH by WinShun, another ws in front),
@@ -2602,7 +2595,6 @@ int runSettings(const QStringList& args)
     // Not refreshNumberKeys(): it probes with RegisterHotKey.
     editor->refreshFileManagers();
     editor->refreshTaskbarState();
-    editor->refreshMcpClients();
     editor->refreshAutostart(); // the switch as this PC has it (App reads it in the background)
     // A few favorites, in a file of their own that goes with the preview:
     // a folder renamed and with a keyword, a file, a folder that is gone.
@@ -20822,7 +20814,6 @@ int runRuntime(const QStringList& args)
     settings.pluginAutoUpdate = false;
     settings.usageReport = false;
     settings.proxyMode = u"none"_s; // loopback/file fixtures never use the user's proxy
-    settings.mcp = false;
     settings.clipboard = args.contains(u"--with-clipboard"_s);
     if (args.contains(u"--clipboard-shell-probe"_s)) {
         settings.clipboard = true;

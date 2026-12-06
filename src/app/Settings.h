@@ -772,27 +772,6 @@ struct Settings {
     QStringList networkExcludedNames; // folders NAS boxes and Macs keep for themselves; on top of [Index]
     QStringList networkExcludedFiles; // file names left out on shares; '*' at the start only
 
-    // [Mcp]: AI clients (Claude, Cursor, VS Code …) use Win顺 through
-    // WinShunMcp.exe (src/mcp). The switch covers the read-only tools (off
-    // until a client is connected from the settings, which turns it on);
-    // opening things and reading the clipboard history have switches of their own.
-    bool mcp = false;
-    bool mcpAllowOpen = false; // open_item, show_in_folder
-    bool mcpClipboard = false; // clipboard_history, clipboard_get, screenshot_history
-    // Screenshot=: take_screenshot; even on, every call waits for the user
-    // to click 允许 on the screen (App::confirmScreenshot).
-    bool mcpScreenshot = false;
-    QStringList mcpExcludedPaths; // folders AI never sees, on top of the index's exclusions
-    // Plugins=: the plugins' commands as tools (plugin::AiBridge; queries
-    // only); PluginActions=: their actions too (plugin_<id>_<command>_run).
-    bool mcpPlugins = false;
-    bool mcpPluginActions = false;
-    // Settings=: whether AI may change Win顺's settings (change_settings, see
-    // AiSettings): ask (the user allows each change on the screen), auto
-    // (changes at once, the user is told and can undo) or off. Never
-    // changed by an AI: only the user's own click sets it.
-    QString mcpSettings = QStringLiteral("ask");
-
     // [Plugins]: the plugin system's own (the plugin design, §5.5).
     bool pluginDeveloperMode = false; // DeveloperMode=: the log pane, scripts reloaded as they change
     // GalleryHidden=: the library's plugins put away as 不感兴趣 (GitHub #442), by id;

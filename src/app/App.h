@@ -116,8 +116,6 @@ class WindowFrame;
 namespace win {
 class TextCaret;
 }
-namespace mcp {
-}
 namespace toolkit {
 class ToolHost;
 struct Policy;
@@ -136,7 +134,6 @@ class ServiceVolumeAccess;
 enum class ServiceState;
 }
 namespace plugin {
-class AiBridge;
 class Host;
 class Tools;
 }

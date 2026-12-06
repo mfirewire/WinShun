@@ -79,7 +79,6 @@ qt_add_executable(WinShun WIN32
     Elide.cpp Elide.h
     FileIconProvider.cpp FileIconProvider.h
     DragPicture.cpp DragPicture.h
-    McpClients.cpp McpClients.h
     Migration.cpp Migration.h
     Onboarding.cpp Onboarding.h
     PieGeometry.cpp PieGeometry.h
@@ -373,7 +372,6 @@ qt_add_qml_module(WinShun
     SOURCES
         ../core/KeepAwakeText.h
         BoxSide.h
-        CliSetup.cpp CliSetup.h
         ClipImage.cpp ClipImage.h
         ClipFiles.cpp ClipFiles.h
         ClipImport.cpp ClipImport.h

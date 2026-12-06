@@ -31,8 +31,6 @@ Rectangle {
     required property var keywords
     required property var permissions
     required property bool settingsWindow // the plugin's own settings window: 设置 by the switch
-    required property bool aiExpose
-    required property bool aiEnabled
     required property string elevation
     required property string elevationNote
     required property string staged // a newer version downloaded, put in place when the user is away (PluginUpdates)
@@ -165,13 +163,6 @@ Rectangle {
                         visible: tile.bundled
                         dpr: tile.dpr
                         text: qsTr("随包")
-                    }
-                    Tag {
-                        id: aiTag
-                        anchors.verticalCenter: parent.verticalCenter
-                        visible: tile.aiExpose && tile.aiEnabled
-                        dpr: tile.dpr
-                        text: "AI"
                     }
                     Glyph {
                         id: shield

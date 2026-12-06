@@ -1146,8 +1146,7 @@ std::vector<Entry> buildCatalog()
              "Launcher/AdminTapHinted", "Launcher/AdminDialogHinted", "Launcher/TessoaPickerHinted", "Launcher/ServiceUpdateHinted",
              "Favorites/DropPieKeyTakenTold",
              "Launcher/FolderMenuOpusBefore", "Launcher/FolderMenuOpusMiddleBefore",
-             "Launcher/FolderMenuOpusSingleMiddleBefore", "Mcp/Enabled", "Mcp/AllowOpen", "Mcp/Clipboard", "Mcp/Screenshot",
-             "Mcp/ExcludedPaths", "Mcp/Plugins", "Mcp/PluginActions", "Mcp/Settings", "Plugins/DeveloperMode",
+             "Launcher/FolderMenuOpusSingleMiddleBefore", "Plugins/DeveloperMode",
              "Proxy/Mode", "Proxy/Address"}) // where every request goes: not for AI to turn
         add(hidden(key));
     return t;
@@ -1158,7 +1157,7 @@ std::vector<Entry> buildCatalog()
 // Sections and plugins' own sections are never AI's, whatever their keys.
 bool neverVisible(const QString& key)
 {
-    return key.startsWith(u"Plugin.", Qt::CaseInsensitive) || key.startsWith(u"Mcp/", Qt::CaseInsensitive)
+    return key.startsWith(u"Plugin.", Qt::CaseInsensitive)
         || key.startsWith(u"Shares/", Qt::CaseInsensitive) || key.startsWith(u"Network/", Qt::CaseInsensitive);
 }
 

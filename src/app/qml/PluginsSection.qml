@@ -543,8 +543,7 @@ SettingsSection {
                                 && (keywords.some(k => listRow.valueFound(k.title) || listRow.valueFound(k.keyword) || listRow.valueFound(k.hotkey))
                                     || settings.some(s => listRow.valueFound(s.title))
                                     || (webSearch && pluginsSection.editor && pluginsSection.editor.webShortcuts.some(
-                                        site => listRow.valueFound(site.name) || listRow.valueFound(site.keyword) || listRow.valueFound(site.shownUrl)))
-                                    || (aiExpose && listRow.valueFound(qsTr("给 AI 用"))))
+                                        site => listRow.valueFound(site.name) || listRow.valueFound(site.keyword) || listRow.valueFound(site.shownUrl))))
 
                             visible: filterHit && (listRow.searching || expanded)
                             width: cards.width
