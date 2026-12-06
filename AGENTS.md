@@ -10,13 +10,13 @@
 | 高频红线与按领域拆分的踩坑指南 | [docs/pitfalls.md](docs/pitfalls.md)（路由至 `docs/pitfalls/` 下 6 份专题） |
 | 色彩规范与 4 套主题开发 | [docs/colors.md](docs/colors.md)、[src/app/qml/themes/README.md](src/app/qml/themes/README.md) |
 | 插件协议与官方 SDK | [docs/plugins.md](docs/plugins.md)、[src/plugins-sdk/DEVELOPMENT.md](src/plugins-sdk/DEVELOPMENT.md) |
-| 命令行 `ws`、手势、对话框兼容 | [docs/design-cli.md](docs/design-cli.md)、[docs/design-gestures.md](docs/design-gestures.md)、[docs/dialog-compatibility.md](docs/dialog-compatibility.md) |
+| 手势、对话框兼容 | [docs/design-gestures.md](docs/design-gestures.md)、[docs/dialog-compatibility.md](docs/dialog-compatibility.md) |
 | 完整发版流程 | [docs/releasing.md](docs/releasing.md) |
 
 ## 功能边界（#481）
 
 - **本体只做核心**：找文件和文件里的字、打开应用和系统设置、剪贴板历史、“打开/另存为”对话框集成，以及它们的速度、稳定性和内存。
-- **其余新功能做插件**：改系统状态的命令、各类小工具、对接第三方软件等，先判断能否做成插件（随包或插件库）；既不属于核心、又不适合做插件的需求不做。“某软件有这个功能”本身不构成理由，要看它解决了本项目用户的什么具体麻烦。
+- **其余新功能做插件**：改系统状态的命令、各类小工具、对接第三方软件等，先判断能否做成插件（随包或另行装包）；既不属于核心、又不适合做插件的需求不做。“某软件有这个功能”本身不构成理由，要看它解决了本项目用户的什么具体麻烦。
 - **修 bug 找根因**：先写能复现的测试，再改实现；同类入口一并检查，不在症状处加特判。
 
 ## 工作方式与安全边界
@@ -55,5 +55,5 @@
 - **文档与截图**：按实际实现与验证结果同步中英文 README、[docs/使用说明.md](docs/使用说明.md)、[docs/features.en.md](docs/features.en.md)、发布说明及涉及的插件协议/SDK 文档。用 [tools/screenshots/README.md](tools/screenshots/README.md) 实拍受影响界面，保留品牌封面规范（Logo、LingCore 署名、标题、副标题、背景及底部文字；1440×1440 JPEG 质量 96 关闭色度抽样；README 只放含“关注我”的 `cover.jpg`，其余放 [docs/截图.md](docs/截图.md) 分组 `width="49%"` 两列排列）。
 - **构建、实测与安装验证**：执行相关构建、按需测试及新功能实测，生成安装版、便携版与 SHA256。改过 `installer/` 或应用内更新启动代码，提交前及发版前必须跑 `tools/verify-installer.ps1`（`scripts/release.ps1` 自动执行，失败不出包）；发版时征得用户同意后在本机跑 `tools/verify-installed-upgrade.ps1 -Mode InApp`，未跑项在验证记录如实说明。验证失败或存在阻塞时不发布。
 - **推送方式**：默认正常推送（分批）；用户明确要求时用 `scripts/release.ps1 -Push Now`（立即重要更新提示），汇报中写明本次方式。
-- **同步官方插件库**：逐个比对官方可选插件源码（含编译进去的 `src/app`、`src/capture`、`src/core` 共享文件）与插件库已发布版本；有变化就升版、从干净提交构建并发布到 `LingCore/WinShun-plugins`，更新 `plugins/<id>.json` 并核对线上 index（新增权限须注明需用户确认）。
+- **同步官方插件（本分支不做，保留给上游）**：逐个比对官方可选插件源码（含编译进去的 `src/app`、`src/capture`、`src/core` 共享文件）与插件库已发布版本；有变化就升版、从干净提交构建并发布到 `LingCore/WinShun-plugins`，更新 `plugins/<id>.json` 并核对线上 index（新增权限须注明需用户确认）。
 - **主仓发版核验**：发布到 `LingCore/WinShun`，核对附件、SHA256、版本与标签提交一致；用户单次要求只发布一次。

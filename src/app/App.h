@@ -165,7 +165,6 @@ public:
         bool settingsProbe = false;
         // Isolated runtime QA only: the pipe AI clients and ws are served on,
         // in place of the user's (which their own Win顺 may be serving).
-        QString mcpPipe;
         // 管理员直读 wants administrator rights, put off while an in-app
         // update's helper waits for this copy (main.cpp, GitHub #274).
         bool elevateAfterUpdate = false;
@@ -1068,7 +1067,6 @@ private:
     SettingsOpening m_settingsOpening;
     QElapsedTimer m_settingsOpenClock; // since the latest showSettings() that showed it
     bool m_settingsProbe = false; // StartOptions::settingsProbe
-    QString m_mcpPipe; // StartOptions::mcpPipe; empty: the user's
     QString m_pluginRecoveryMessage;
     bool m_pluginRecoveryBusy = false;
     int m_pluginsUpdatedAtStart = 0; // what PluginUpdates::prepare put in place, for the "updated" notice
