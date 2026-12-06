@@ -2510,44 +2510,6 @@ int runSettings(const QStringList& args)
     }
     editor->plugins()->setLocale(u"zh"_s);
     editor->plugins()->loadPreview(); // a plugin::Host would start WinShunPluginHost.exe: made-up cards instead
-    // The command line as the page would read it off this PC, made up so that
-    // the longest texts and every button can be seen whatever this PC has:
-    // rich (the default: on the user's PATH by WinShun, another ws in front),
-    // notonpath, missing, system, pending (the PATH not looked at yet) or unreadable (--cli-state).
-    {
-        cli::Status status;
-        status.bin = u"C:\\Program Files\\WinShun\\bin"_s;
-        const QString which = valueAfter(args, u"--cli-state", u"rich"_s);
-        if (which != u"missing")
-            status.exe = status.bin + u"\\ws.exe"_s;
-        if (which == u"rich") {
-            status.where = cli::Status::Where::User;
-            status.removable = true;
-            status.shadow = u"C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\ws.exe"_s;
-        } else if (which == u"system") {
-            status.where = cli::Status::Where::System;
-        }
-        if (which == u"unreadable")
-            status.pathError = ERROR_UNSUPPORTED_TYPE; // a PATH that is not text in the registry
-        // "pending": the PATH not looked at yet (the first look is on its way): ws.exe known, the PATH not.
-        if (which == u"pending") {
-            editor->cli()->setNeverLooks(true);
-        } else {
-            editor->cli()->setProbe([status] { return status; });
-            editor->cli()->refresh();
-        }
-        if (args.contains(u"--cli-message"_s))
-            editor->cli()->enable(); // there is no ws.exe by this program: it says so (the result row)
-    }
-    // A Skill installed, for Claude Code's row (--skill): in a configuration folder of its own.
-    QTemporaryDir claudeConfig;
-    if (args.contains(u"--skill"_s) && claudeConfig.isValid()) {
-        _wputenv_s(L"CLAUDE_CONFIG_DIR", QDir::toNativeSeparators(claudeConfig.path()).toStdWString().c_str()); // not qputenv: that is the ANSI code page
-        QDir().mkpath(claudeConfig.filePath(u"skills/winshun"_s));
-        QFile skill(claudeConfig.filePath(u"skills/winshun/SKILL.md"_s));
-        if (skill.open(QIODevice::WriteOnly))
-            skill.write("---\nname: winshun\n---\n");
-    }
     editor->setShareStatuses({
         shareStatus(shareOnline, ShareIndexer::State::Online, share::Problem::None, 48213),
         shareStatus(shareSignIn, ShareIndexer::State::Problem, share::Problem::NeedsSignIn, 0),
