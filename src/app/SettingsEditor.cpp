@@ -4874,6 +4874,64 @@ void SettingsEditor::copyText(const QString& text)
 
 // ---- AI 助手 -----------------------------------------------------------------
 
+void SettingsEditor::refreshOnReturn()
+{
+    refreshTaskbarState();
+    refreshFileManagers();
+    refreshNumberKeys();
+    refreshDoubleCtrlClash();
+    refreshOpusFolderMenu();
+}
+
+void SettingsEditor::refreshKnownPlaces()
+{
+    const QVariantList shares = knownShares();
+    const QVariantList distros = wslFolders();
+    const QVariantList common = commonFolders();
+    m_knownShares = unc::knownShares();
+    m_knownWsl = wsl::distributions();
+    m_knownFolders = Settings::knownFolders();
+    if (knownShares() != shares || wslFolders() != distros)
+        emit sharesChanged();
+    if (commonFolders() != common)
+        emit foldersChanged();
+}
+
+void SettingsEditor::windowActivated()
+{
+    if (m_opening)
+        return; // finishOpening() reads it all, after the first frame
+    refreshOnReturn();
+}
+
+void SettingsEditor::finishOpening()
+{
+    m_opening = false;
+    refreshOnReturn();
+    if (!std::exchange(m_knownPlacesFresh, false))
+        refreshKnownPlaces(); // not right after the constructor read them
+}
+
+void SettingsEditor::forgetMessages()
+{
+    if (!m_diagnosticsBusy && !m_diagnosticsStatus.isEmpty()) {
+        m_diagnosticsStatus.clear();
+        emit diagnosticsChanged();
+    }
+    if (!m_clipboardImporting && !m_clipboardImportMessage.isEmpty()) {
+        m_clipboardImportMessage.clear();
+        emit clipboardImportChanged();
+    }
+    if (m_clipboardBackupStays) {
+        m_clipboardBackupStays = false; // seen this once
+    } else if (!m_clipboardBackupBusy && !m_clipboardBackupMessage.isEmpty()) {
+        m_clipboardBackupMessage.clear();
+        emit clipboardBackupChanged();
+    }
+    m_plugins->clearMessage();
+    m_favorites->clearMessage();
+}
+
 QVariantList SettingsEditor::findWindowsSettings(const QString& query, int max) const
 {
     QVariantList found;
