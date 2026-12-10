@@ -14,9 +14,19 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 
 namespace ws {
+
+// Whether a window of class `name` lists files, so that a press on it may
+// become a drag of them: File Explorer's view and the file dialogs'
+// (DirectUIHWND), the desktop and older lists (SysListView32), folder trees,
+// Total Commander's panels (64 and 32 bit), Directory Opus's file displays.
+// Held there, the drop pie's key is the pie's before the pointer has moved.
+// Programs that draw everything in one window (OneCommander, Files) cannot be
+// told this way: there the key works once the drag has begun.
+bool listsFilesClass(std::wstring_view name) noexcept;
 
 // Global "double-tap Ctrl" (or Alt, or Shift) detection through Raw Input. The mouse is
 // listened to as well, from a press of the key until a second tap can no
@@ -54,16 +64,23 @@ public:
         // Its first press held up by a program's slow hook: how long it
         // seemed (DoubleTapDetector::queuedMs, GitHub #111); else 0.
         std::uint32_t queuedMs = 0;
+        // The last keys this process saw as it was told, oldest first, for
+        // the diagnostics journal: "LAlt↓ +0, key↑ +31, LAlt↑ +47…"
+        // (modifiers by name, any other only as "key"). A double tap that
+        // should not have been one is read from it (GitHub #606).
+        std::string keys;
     };
     // For the diagnostics journal (GitHub #111: "double Ctrl sometimes does
     // nothing"): a double tap of the key set that came to nothing. A near
     // miss (DoubleTapDetector::MissReason, with its `ms`); a word of a tap
     // dropped as too old, by either listener (TapTeller; `ms`: how old); the
     // UIAccess listener's dropped while the keyboard's Raw Input was set
-    // aside (a shortcut being recorded, keys held for the launcher). Never
-    // one told after all, by either listener.
+    // aside (a shortcut being recorded, keys held for the launcher); a
+    // double Alt during which another window came to the front (Switched;
+    // `ms`: how long before its second release). Never one told after all,
+    // by either listener.
     struct Note {
-        enum class Kind : std::uint8_t { NearMiss, Late, SetAside };
+        enum class Kind : std::uint8_t { NearMiss, Late, SetAside, Switched };
         Kind kind = Kind::NearMiss;
         std::uint32_t key = 0; // as Tap::key
         DoubleTapDetector::MissReason miss = DoubleTapDetector::MissReason::None;
@@ -76,6 +93,13 @@ public:
         // a program made some of the taps (SendInput), for the log: which
         // modifier keys, how far apart; empty otherwise.
         std::function<void(const Tap&)> doubleCtrl;
+        // With doubleCtrl: whether Windows keeps the keys pressed in
+        // `window` from this process's Raw Input (a window run as
+        // administrator, this process with normal rights:
+        // integrity::higherThanOurs). Asked as a window comes to the front,
+        // on the listener thread. None: every window's keys are seen (the
+        // service's UIAccess listener).
+        std::function<bool(HWND window)> keysUnseenIn;
         // A double click with no other button or modifier held: the window
         // under the pointer and where (physical pixels). None: the mouse only
         // around a press of the key.
@@ -175,7 +199,7 @@ private:
     static void CALLBACK onForeground(HWINEVENTHOOK hook, DWORD event, HWND hwnd, LONG object, LONG child,
         DWORD thread, DWORD time);
     void onInput(HRAWINPUT input);
-    void onKeyboard(const RAWKEYBOARD& key, bool device, std::uint32_t time);
+    void onKeyboard(const RAWKEYBOARD& key, bool device, std::uint32_t time, std::uint32_t late = 0);
     void onServiceTap(std::uint32_t key, std::uint32_t time, std::uint32_t span, bool sent);
     void holdBackup(Tap tap);
     void onBackupTimer();
@@ -204,9 +228,11 @@ private:
     bool mouseWanted() const noexcept { return m_callbacks.doubleClick || m_callbacks.middleClick || m_callbacks.dragMenu || m_callbacks.mousePress; }
     bool keyboardWanted() const noexcept { return m_callbacks.doubleCtrl || m_callbacks.dragMenu; }
     void followService();
+    void frontChanged(HWND front);
     bool keyHeld() const;
     bool wanted(std::uint32_t key) const noexcept;
     std::string sentTrace(DoubleTapDetector::Key key) const;
+    std::string recentTrace() const;
     void deliver(Tap tap);
     void log(const std::string& line) const;
 
@@ -262,10 +288,14 @@ private:
     // (holdBackup). Listener thread only.
     std::optional<Tap> m_backup;
     // When a window last came to the front (EVENT_SYSTEM_FOREGROUND, the
-    // input's clock), for a word that came late (quietSince). Listener
-    // thread only.
+    // input's clock), for a word that came late (quietSince) and for a
+    // double Alt that switched windows (switchedSince). Listener thread only.
     HWINEVENTHOOK m_foregroundHook = nullptr;
     std::uint32_t m_foregroundAt = 0;
+    // The window in front is one whose keys this process is not given
+    // (Callbacks::keysUnseenIn): what comes of the keyboard meanwhile is no
+    // tap (frontChanged, GitHub #606). Listener thread only.
+    bool m_frontUnseen = false;
     // The presses of keys other than the modifiers (keyDownAtOrBefore).
     mutable std::mutex m_pressesMutex;
     KeyPresses m_presses; // guarded by m_pressesMutex

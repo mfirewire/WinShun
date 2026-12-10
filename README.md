@@ -135,6 +135,7 @@
 | `报告 \| 总结` | 有“报告”或有“总结” |
 | `项目\readme` | 在名字含“项目”的文件夹里找 readme |
 | `D:\My Files\` | 直接进到这个文件夹，列出里面的东西 |
+| `>ipconfig /all`、`>regedit` | 运行命令，和 `Win+R`、命令提示符一样；只打 `>` 列出运行过的 |
 | `size:>10mb`、`dm:7d` | 大于 10 MB、7 天内改过 |
 
 更多写法（正则、类型筛选等）见 [搜索语法](docs/使用说明.md#搜索语法)。
@@ -197,21 +198,21 @@ winget install LingCore.WinShun
 
 ### 最近更新
 
-**0.64.0**
+**0.79.0**
 
-- 📂 在资源管理器里打字搜索时，**选中的文件加一个强调色的框**，跟着上下键、滚动和窗口移动（#548）；“打开”“另存为”对话框旁的搜索框**认类型关键词和快捷筛选**（#552），`Ctrl+G` 支持 **Rustyfiles**（#549）。
-- 🛡️ 别的软件的**缩略图程序崩溃不再带倒 Win顺**（#551），**退出时不会再卡住**；📸 多块屏幕上**第一次按截图快捷键马上出现**，截图后不再一直占着几百 MB 显存；📋 再按快捷键能关掉钉住的剪贴板（#550），“搜索框显示 Logo”也管剪贴板和对话框搜索栏（#547）。
+- ⭐ **收藏可以各设一个全局快捷键**（#619）：文件夹一按就打开在搜索框里，**最新的文件排最前**，再按一次收起；文件、应用、命令直接打开。
+- 📌 截图与录屏 1.1.69：**贴图在重启后还在**，位置、大小、分组都不变（#629，可关）；🎬 录屏的**按键提示可以选位置**（四角和上下边中间），出现时滑进来、不再跳（#628）。
+- 🛠️ Photoshop 等程序里“另存为”旁的搜索栏不再被它自己的面板盖住；鼠标手势 2.6.1 为排查“桌面右键不出菜单”加了日志（#588）。
 
-详见 [0.64.0 发布说明](docs/release-notes/v0.64.0.md)。
+详见 [0.79.0 发布说明](docs/release-notes/v0.79.0.md)。
 
-**0.63.0**
+**0.78.1**
 
-- 📸 截图与录屏插件**不用时少占很多内存**：全屏遮罩和字体在第一次截图时才建，识别模型闲置 30 秒就放掉，图片文字搜索、开发工具和鼠标手势也跟着瘦身（#546）；🖱️ 带键的鼠标手势，动作正好带着这些键时**画完马上执行**（#472）。
-- 📂 打开所在位置会把**资源管理器后面的标签页切到前面**（#437）；📋 剪贴板在**独占全屏的游戏**上能正常显示（#452），钉住时**按 Esc 能关**，从悬停预览点开的大图就是鼠标下那一条（#414）。
+- 🛠️ 修复 0.78.0 里**打开过设置窗口后，结果行右侧的按钮全部叠在一起**的问题。
 
-详见 [0.63.0 发布说明](docs/release-notes/v0.63.0.md)。
+详见 [0.78.1 发布说明](docs/release-notes/v0.78.1.md)。
 
-**0.62.0**
+**0.78.0**
 
 - ⭐ 收藏夹可以**分组**：搜索框、文件夹菜单和对话框搜索栏都按分组显示，图标可直接拖进分组。
 - 📂 新支持 **Arke 文件管理器**：`Ctrl+G`、对话框建议和自动跳转能读到它的当前文件夹，也可设为默认文件管理器（#542）；Windows 10 上资源管理器窗口没被系统报出来时，`Ctrl+G` 和自动跳转**改从地址栏读文件夹**。
@@ -226,10 +227,18 @@ winget install LingCore.WinShun
 - ✨ 右键菜单与浮层改为首帧画好后再显示并预热复用，**消除首次右键闪白**；🔧 修复收藏插件命令后空输入按 `Tab` 误补全的问题（#537）。
 
 详见 [0.61.0 发布说明](docs/release-notes/v0.61.0.md)。以往版本见 [Releases](https://github.com/LingCore/WinShun/releases)。
+- 📋 **剪贴板支持模拟键盘逐字输入**（#624），绕过禁止 `Ctrl+V` 的密码框、远程桌面或虚拟机；⌨️ **在文件夹里打 `>` 直接在当前目录运行命令**（#626）；🌐 网络共享支持**整台 SMB 服务器根索引与定时扫描时段**，并修复映射盘误判（#627）。
+- 🎨 截图与录屏 1.1.68：标注新增**实线/虚线/点线、矩形圆角、荧光笔不透明度**，支持直接**保存为 PDF**（超长图自动多页切片，#625）、OCR **复制为表格**与**找回穿透贴图**快捷键；🖱️ 鼠标手势 2.6.0：**亮度调节步长支持 1%–25% 自定义**（#623）。
+- ⚡ 多项**底层内存与界面懒加载优化**（共享图标纹理、独立设置引擎、按需线程池），桌面直接打字搜索更稳。
 
+详见 [0.78.0 发布说明](docs/release-notes/v0.78.0.md)。
 
+**0.77.0**
 
+- 🧺 截图与录屏 1.1.67：晾衣绳上**只挂你送上去的图**（`F4` 或衣架按钮“挂到晾衣绳”，随手截的默认不再自己上绳）；玩游戏时误按截图键可以设成**再按一次才截**；🌐 翻译 2.8.0：**输入 `tr` 就能开始截图翻译**，译文贴图上能对照原文。
+- ⌨️ 全局快捷键可以用 **`Shift` 加一个字母或数字**；Directory Opus 的图标、缩略图视图里打字能搜索了（#621）；闲着时**确实把内存还回去**；晾衣绳不再反复出现、消失（#620）。
 
+详见 [0.77.0 发布说明](docs/release-notes/v0.77.0.md)。以往版本见 [Releases](https://github.com/LingCore/WinShun/releases)。
 
 ### 常见问题
 
@@ -257,7 +266,7 @@ Listary、PowerToys 的“查找鼠标”默认也用双击 Ctrl，关掉其中�
 <details>
 <summary><b>占多少内存？索引能不放 C 盘吗？</b></summary>
 
-- **内存**：用着的时候主要是文件索引，每 100 万个文件约 30 MB；三百万个文件的电脑上，搜索时整个程序约 150～230 MB。关掉搜索框约 20 秒后，Win顺 把用不着的内存还给系统，任务管理器里降到几 MB；系统内存已用到 70% 以上时，下次呼出和搜索要用的那部分先留着（还回去马上被别的程序占走，下次搜索要从硬盘一点点读回来，会卡几秒），其余照常归还。想看内存花在哪，打开 **设置 › 运行状况**。
+- **内存**：用着的时候主要是文件索引，每 100 万个文件约 30 MB；三百万个文件的电脑上，搜索时整个程序约 150～230 MB。关掉搜索框约 20 秒后，Win顺 把用不着的内存还给系统，任务管理器里降到几十 MB（留着的是下次呼出要用的那部分）；系统内存已用到 70% 以上、可用内存又不到 4 GB 时，下次呼出和搜索要用的那部分先留着（还回去马上被别的程序占走，下次搜索要从硬盘一点点读回来，会卡几秒），其余照常归还。想看内存花在哪、闲着时为什么没降下来，打开 **设置 › 运行状况**。
 - **索引位置**：在 **设置 › 常规 › 索引位置** 里，可以移到其他内置硬盘。
 
 </details>
@@ -376,9 +385,9 @@ Some plugins come with WinShun; the rest are installed when you want them from *
 | LAN transfer | `ls ` to send files to and from phones and PCs running [LocalSend](https://localsend.org) | Plugin library |
 | [Clipboard sync](src/sync-plugin/package/README.md) | Copy on one of your Windows PCs or Macs ([Mac顺](https://github.com/LingCore/MacShun)), paste on another: text, pictures, files; end to end encrypted, no account; `sync` lists the devices and lets a new one in | Plugin library |
 | Break reminder | Reminds you to take breaks; `break` shows the time left | Plugin library |
-| [Mouse gestures](src/gestures-plugin/package/README.md) | Hold the right button (or the middle or a side button, or a chord) and draw: back, close the window, switch tabs; select text, then draw or press a shortcut: copy, search, translate; circles, screen corners and edges, the wheel with the right button, rules per program, a countdown before shutting down; `gestures` pauses them | Plugin library |
+| [Mouse gestures](src/gestures-plugin/package/README.md) | Hold the right button (or the middle or a side button, or a chord) and draw: back, close the window, switch tabs; select text, then draw or press a shortcut: copy, search, translate; circles, screen corners and edges, the wheel at an edge for volume or brightness, the wheel with the right button, rules per program, a countdown before shutting down; `gestures` pauses them | Plugin library |
 | Text expander | Type `cmd` and a space anywhere and it becomes `command`, with abbreviations of your own; Backspace right after takes it back; `expander` lists and pauses them | Plugin library |
-| Explorer tabs | New File Explorer windows open as tabs, and the tabs from last time come back after a logon (Windows 11 22H2 or newer) | Plugin library |
+| Explorer tabs | New File Explorer windows open as tabs, `Ctrl+Shift+T` brings back the tab just closed, and the tabs from last time come back after a logon (Windows 11 22H2 or newer) | Plugin library |
 | Always on top | `Win+Ctrl+T` keeps the window in front above the others and takes it off again; `top` lists the open windows to pick one | Plugin library |
 | [Archive search](src/archive-plugin/package/README.md) | Finds files by name inside zip, 7z, rar, tar.gz and other archives: just search, or type `zip name` for archives only; only the lists of files are read, nothing is unpacked | Plugin library |
 | [Cloud backup](docs/features.en.md#looks-and-settings) | Keeps the settings backup on a WebDAV server or in a private GitHub repository; `cloud` backs up; the cloud's backups restore with a choice of parts, save to this PC or are removed | Plugin library |
@@ -418,6 +427,7 @@ All keys: [docs/features.en.md](docs/features.en.md#keys).
 | `report \| summary` | Either word |
 | `project\readme` | readme inside folders named project |
 | `D:\My Files\` | Goes into that folder and lists it |
+| `>ipconfig /all`, `>regedit` | Runs a command, as `Win+R` or a command prompt would; `>` alone lists those run before |
 | `size:>10mb`, `dm:7d` | Over 10 MB, changed in the last 7 days |
 
 Regex, kinds and more: [Query syntax](docs/features.en.md#file-search).
@@ -480,39 +490,35 @@ Standard and portable packages install enhanced text recognition on demand. Open
 
 ### What's new
 
-**0.64.0**
+**0.79.0**
 
-- 📂 Typing in File Explorer, **the selected file gets a frame in the accent colour** that follows the arrow keys, scrolling and the window (#548); the bar beside Open / Save dialogs **reads kinds and quick filters** (#552), and `Ctrl+G` works with **Rustyfiles** (#549).
-- 🛡️ A **crashing thumbnail handler no longer takes WinShun down** (#551) and **quitting no longer hangs**; 📸 on several screens **the capture key shows at once the first time**, and a capture no longer keeps hundreds of MB of video memory; 📋 the shortcut closes a pinned clipboard (#550), and the Show logo switch covers the clipboard and the dialog bar (#547).
+- ⭐ **A global hotkey for each favorite** (#619): a folder opens in the search box with its **newest files first**, the same key closes it; a file, app or command just opens.
+- 📌 Screenshot and recording 1.1.69: **pins come back after a restart**, same place, size and group (#629, can be turned off); 🎬 a recording's **keys can show at any corner or edge middle** and slide in instead of jumping (#628).
+- 🛠️ The bar beside Save As is no longer covered by a program's own panels (Photoshop); Mouse gestures 2.6.1 logs what is needed to find “no menu on a desktop right click” (#588).
 
-See the [0.64.0 release notes](docs/release-notes/v0.64.0.md).
+See the [0.79.0 release notes](docs/release-notes/v0.79.0.md).
 
-**0.63.0**
+**0.78.1**
 
-- 📸 The Screenshot and recording plugin **takes far less memory while unused**: its full-screen overlays and fonts are made at the first capture, and its readers are let go after 30 idle seconds; Image text search, Developer tools and Mouse gestures are leaner too (#546); 🖱️ a gesture drawn with keys held **runs at once** when its action has those very keys (#472).
-- 📂 Showing a file in its folder **brings File Explorer's tab to the front** (#437); 📋 the clipboard **works over exclusive full-screen games** (#452), **Esc closes it when pinned**, and a picture opened large from the hover preview stays that entry's (#414).
+- 🛠️ Fixes 0.78.0's **result-row buttons piling on top of each other once the settings window had been opened**.
 
-See the [0.63.0 release notes](docs/release-notes/v0.63.0.md).
+See the [0.78.1 release notes](docs/release-notes/v0.78.1.md).
 
-**0.62.0**
+**0.78.0**
 
-- ⭐ **Favorite groups**: the search box, the folder menu and the dialog bar show favorites by group, and a tile can be dragged onto one; 🔎 the taskbar search box's **row of apps can be the most opened, your favorite apps or none**, and a single app can be taken out.
-- 📂 **Arke file manager**: `Ctrl+G`, dialog suggestions and automatic jumps read its current folder, and it can be the default file manager (#542); when Windows 10 does not report an Explorer window, `Ctrl+G` and automatic jumps **read its address bar instead**.
-- 📸 The capture size label **stays out of the selection** (#540), and `Ctrl+C` in the text window copies all and closes; ⌨️ opening with the letters **no longer interrupts an input method** (PR #541); 🌙 dark-on-dark text and icons and tiles that ignored the hover tips switch are fixed.
+- 📋 **Clipboard simulated typing paste** (#624) for password boxes, remote desktops and VMs that block `Ctrl+V`; ⌨️ **type `>` in a folder to run commands right in that directory** (#626); 🌐 network shares support **whole SMB server indexing and scan schedules**, plus a mapped-drive probe fix (#627).
+- 🎨 Screenshot and recording 1.1.68: **solid/dashed/dotted lines, rectangle corner radius, highlighter opacity**, **Save as PDF** with auto-slicing for long captures (#625), OCR **Copy as table**, and a **Restore click-through pins** hotkey; 🖱️ Mouse gestures 2.6.0: **customizable brightness step (1%–25%)** (#623).
+- ⚡ Broad **memory and lazy-loading optimizations** (shared glyph textures, isolated Settings QML engine, demand-grown worker pools) and more reliable desktop type-to-search.
 
-See the [0.62.0 release notes](docs/release-notes/v0.62.0.md).
+See the [0.78.0 release notes](docs/release-notes/v0.78.0.md).
 
-**0.61.0**
+**0.77.0**
 
-- 📋 **Instant paste after copying a picture** without clipboard contention (OLE pictures are read on a background thread without holding the clipboard, also in Clipboard sync 1.0.2, #538); **hold-to-paste** now lets you pick entries by number chords or mouse clicks and works in WinShun's own text fields (#539).
-- 🖱️ **Row shortcuts follow the pointer** across launcher, clipboard and dialog bar whenever the mouse moved after the keyboard; 🔊 **screen reader names and announcements** added for launcher and clipboard rows.
-- ✨ Right-click menus and tooltips wait until their first frame is drawn and are prewarmed/retained to **eliminate the blank white first-open flash**; 🔧 fixed unintended `Tab` completion of favorited plugin commands on an empty query (#537).
+- 🇨🇳 **Plugins no longer depend on GitHub alone in mainland China**: the library's packages have a copy on CNB, asked first by a computer set up for mainland China, and the library still opens with GitHub and its relays out of reach (#603).
+- 🧺 Screenshot and recording 1.1.67: **only what you send hangs on the clothesline** (`F4` or the hanger button; screenshots no longer hang by themselves by default); a capture key pressed by mistake in a game can **wait for a second press**; 🌐 Translate 2.8.0: **`tr` starts a screen translation**, and its pin shows the original beside the translation.
+- ⌨️ A global hotkey can be **`Shift` with a letter or a digit**; typing searches in Directory Opus's icon and thumbnail views (#621); memory **really goes back** while WinShun sits unused; the clothesline no longer comes and goes over and over (#620).
 
-See the [0.61.0 release notes](docs/release-notes/v0.61.0.md). Earlier versions are on [Releases](https://github.com/LingCore/WinShun/releases).
-
-
-
-
+See the [0.77.0 release notes](docs/release-notes/v0.77.0.md). Earlier versions are on [Releases](https://github.com/LingCore/WinShun/releases).
 
 ### FAQ
 
@@ -540,7 +546,7 @@ With “Direct (administrator)” chosen, WinShun runs as administrator, and Win
 <details>
 <summary><b>How much memory? Can the index leave drive C?</b></summary>
 
-- **Memory**: mostly the file index while in use, about 30 MB per million files; on a PC with three million files the whole app uses about 150–230 MB while searching. About 20 seconds after the search box closes, WinShun gives what it no longer needs back to Windows, and Task Manager shows a few MB; while 70 % or more of the PC's memory is in use, what the next opening and search need stays (given back then, other programs take it at once and the next search reads it back from the disk for seconds), and the rest goes back as usual. **Settings › Health** shows where it goes.
+- **Memory**: mostly the file index while in use, about 30 MB per million files; on a PC with three million files the whole app uses about 150–230 MB while searching. About 20 seconds after the search box closes, WinShun gives what it no longer needs back to Windows, and Task Manager shows a few dozen MB (what the next opening needs stays); while 70 % or more of the PC's memory is in use and less than 4 GB of it is left, what the next opening and search need stays (given back then, other programs take it at once and the next search reads it back from the disk for seconds), and the rest goes back as usual. **Settings › Health** shows where it goes, and why it stayed up at rest when it did.
 - **Index location**: the index can move to another built-in drive under **Settings › General › Index location**.
 
 </details>
@@ -558,7 +564,6 @@ Under **Settings › General › Diagnostic logs**, click “Export diagnostic l
 Free and MIT-licensed. Your files and index are never uploaded; the index and history stay on your PC (`%LOCALAPPDATA%\WinShun`). It goes online only:
 
 - **to check for new versions** at lcstp.com, sending only the Windows version and the kind of install, nothing personal (you can turn it off);
-- **for anonymous usage statistics**: at most once a day it tells lcstp.com that this PC uses WinShun, to count the users. It sends a one-way hash of the computer's ID (it cannot be reversed or matched with the author's other apps), the version and the Windows version (Settings › General › Send anonymous statistics; you can turn it off). The 拾穗计划 (Gleaning) page fetches each work's number of users from lcstp.com when it opens;
 - **to download an update** when you click “Download and install”, through third-party mirrors or GitHub, checked against its SHA-256;
 - **for site icons**: once, the first time a web search site or bookmark is shown;
 - **for the plugin library**: when you open its page in the settings, press Refresh or install a plugin, and to check installed plugins for updates once a day, after WinShun was upgraded and when you update WinShun, while Update plugins automatically is on (you can turn it off). After an upgrade, plugins you had on that no longer come with WinShun (Screenshot and recording, Translate and others) are fetched from it once;

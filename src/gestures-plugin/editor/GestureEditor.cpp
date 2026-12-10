@@ -262,6 +262,17 @@ void GestureEditor::setPaused(bool on)
     emit pauseRequested(on);
 }
 
+void GestureEditor::setBrightnessStep(int step)
+{
+    const int clamped = std::clamp(step, 1, 25);
+    if (m_brightnessStep == clamped)
+        return;
+    m_brightnessStep = clamped;
+    remember(m_pendingBrightnessStep, QString::number(clamped));
+    emit brightnessStepChanged();
+    emit saveRequested({{u"brightnessStep"_s, clamped}});
+}
+
 // An answer to what was saved, or a change from elsewhere? `incoming` that is what this window
 // has now, an older value it saved, or what the plugin said before, is not a change; anything else is.
 bool GestureEditor::accept(QStringList& pending, QString& heard, const QString& incoming, const QString& current)
@@ -342,6 +353,19 @@ void GestureEditor::applyState(const QJsonObject& state, bool first)
     flag("trail", m_trail, m_pendingTrail, m_heardTrail, &GestureEditor::trailChanged);
     flag("fullScreen", m_fullScreen, m_pendingFullScreen, m_heardFullScreen, &GestureEditor::fullScreenChanged);
     flag("paused", m_paused, m_pendingPaused, m_heardPaused, &GestureEditor::pausedChanged);
+    if (state.value(u"brightnessStep"_s).isDouble()) {
+        const int incoming = std::clamp(state.value(u"brightnessStep"_s).toInt(5), 1, 25);
+        const QString text = QString::number(incoming);
+        if (first) {
+            m_pendingBrightnessStep.clear();
+            m_heardBrightnessStep = text;
+        }
+        if ((first || accept(m_pendingBrightnessStep, m_heardBrightnessStep, text, QString::number(m_brightnessStep)))
+            && m_brightnessStep != incoming) {
+            m_brightnessStep = incoming;
+            emit brightnessStepChanged();
+        }
+    }
     // Only the plugin knows this one (nothing here saves it): taken as it comes.
     if (state.value(u"taken"_s).isArray()) {
         QStringList taken;
@@ -382,6 +406,10 @@ void GestureEditor::useSample()
     add("corner:br", gestures::openAction(L"C:\\Windows\\System32\\notepad.exe"));
     add("edge:top", gestures::builtinAction(gestures::Builtin::Mute));
     add("edge:right", gestures::typeAction(L"Hello, world"));
+    add("edgewheel:left:up", gestures::builtinAction(gestures::Builtin::VolumeUp));
+    add("edgewheel:left:down", gestures::builtinAction(gestures::Builtin::VolumeDown));
+    add("edgewheel:right:up", gestures::builtinAction(gestures::Builtin::BrightnessUp));
+    add("edgewheel:right:down", gestures::builtinAction(gestures::Builtin::BrightnessDown));
     for (const auto& [keys, builtin] : {std::pair {L"Ctrl+Alt+T", gestures::Builtin::Translate}, std::pair {L"Ctrl+Alt+G", gestures::Builtin::WebSearch}}) {
         gestures::Rule rule;
         rule.on = gestures::keyTrigger(keys);

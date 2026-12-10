@@ -5,12 +5,16 @@
 # the C runtime linked in. The rules (Gesture) are plain C++ that
 # tests/tst_gestures.cpp builds in again; Engine hooks the mouse and draws
 # the trail with GDI+, Cards the notes, the card that asks first and the
-# translation; Selection reads the words selected with UI Automation.
+# translation; EdgeMark the bar on an edge where the wheel is taken,
+# Brightness sets a screen's; Selection reads the words selected with UI
+# Automation.
 # EditorHost starts the settings window (below) as `WinShunGestures.exe
 # --editor`, and EditorStub.cpp is that start (still no Qt in the exe).
 add_executable(WinShunGestures
     main.cpp
+    Brightness.cpp Brightness.h
     Cards.cpp Cards.h
+    EdgeMark.cpp EdgeMark.h
     EditorHost.cpp EditorHost.h
     EditorStub.cpp EditorStub.h
     Engine.cpp Engine.h
@@ -21,7 +25,7 @@ add_executable(WinShunGestures
     ${PROJECT_SOURCE_DIR}/resources/plugin.manifest
 )
 target_include_directories(WinShunGestures PRIVATE ${PROJECT_SOURCE_DIR}/src/plugins-sdk)
-target_link_libraries(WinShunGestures PRIVATE winshun_options user32 gdi32 gdiplus shcore shell32 advapi32 ole32 oleaut32 dwmapi)
+target_link_libraries(WinShunGestures PRIVATE winshun_options user32 gdi32 gdiplus shcore shell32 advapi32 ole32 oleaut32 dwmapi dxva2 wbemuuid)
 set_target_properties(WinShunGestures PROPERTIES AUTOMOC OFF MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 # The .rc embeds the icon subset (icons/PhosphorGestures.ttf) as RCDATA: rebuilt when it changes.
 set_source_files_properties(${PROJECT_SOURCE_DIR}/resources/WinShunGestures.rc PROPERTIES
@@ -39,9 +43,9 @@ set(editor_dir ${CMAKE_CURRENT_SOURCE_DIR}/editor)
 # The common controls of Win顺's own module (src/app/qml), as the capture's
 # window has them (src/capture-plugin/CMakeLists.txt), and the window's own.
 set(editor_shared_qml
-    Theme.qml Hook.qml UiScale.qml WindowEdge.qml HoverTip.qml DropMenu.qml Glyph.qml GlyphFont.qml TitleBar.qml ToggleSwitch.qml ToggleGlow.qml FlatButton.qml FocusRing.qml
+    Theme.qml Hook.qml UiScale.qml WindowEdge.qml HoverTip.qml HoverTipBody.qml HoverTipWindow.qml DropMenu.qml Glyph.qml GlyphFont.qml TitleBar.qml ToggleSwitch.qml ToggleGlow.qml FlatButton.qml FocusRing.qml
     InputBox.qml Caret.qml CenteredNumber.qml KeyCap.qml HotkeyRecorder.qml ListScrollBar.qml ListWheelScroll.qml
-    ScrollPixelAlignment.qml SettingsSection.qml SettingRow.qml SettingRowMarks.qml SettingRowTip.qml PageTabs.qml ScopeTabs.qml Chip.qml SettingTextArea.qml)
+    ScrollPixelAlignment.qml SettingsSection.qml SettingsSectionLead.qml SettingRow.qml SettingRowMarks.qml SettingRowTip.qml PageTabs.qml ScopeTabs.qml ScopeTabSub.qml ScopeTabPluginSub.qml Chip.qml SettingTextArea.qml)
 set(editor_qml)
 foreach(name IN LISTS editor_shared_qml)
     list(APPEND editor_qml "${app_dir}/qml/${name}")
@@ -80,6 +84,7 @@ qt_add_library(WinShunGesturesEditor SHARED
     Gesture.cpp Gesture.h
     ${app_dir}/SystemTheme.cpp ${app_dir}/SystemTheme.h
     ${app_dir}/PhosphorGlyph.cpp ${app_dir}/PhosphorGlyph.h
+    ${app_dir}/StyleHook.cpp ${app_dir}/StyleHook.h
     ${app_dir}/WindowFrame.cpp ${app_dir}/WindowFrame.h
     ${app_dir}/HotkeyRule.h
     ${app_dir}/Phosphor.cpp ${app_dir}/platform/WindowEffects.cpp ${app_dir}/platform/ShellDialogs.cpp

@@ -44,6 +44,7 @@ add_library(wscapture STATIC
     Geometry.cpp Geometry.h
     Hdr.cpp Hdr.h
     Recording.cpp Recording.h
+    RecordingAudio.cpp RecordingAudio.h
     RecordingWorker.cpp RecordingWorker.h
     GifExport.cpp GifExport.h
     RecordingPointer.cpp RecordingPointer.h
@@ -69,8 +70,12 @@ add_library(wscapture STATIC
     ScrollGrabber.cpp ScrollGrabber.h
     ScrollDiagnostics.cpp ScrollDiagnostics.h
     QrCode.cpp QrCode.h
+    CodeMarks.cpp CodeMarks.h
     PinTools.cpp PinTools.h
+    OcrTextMap.cpp OcrTextMap.h
     PinGroups.cpp PinGroups.h
+    PinKeep.cpp PinKeep.h
+    Clothesline.cpp Clothesline.h
     PinHistory.cpp PinHistory.h
     PictureWrite.cpp PictureWrite.h
     CaptureTools.cpp CaptureTools.h

@@ -23,18 +23,22 @@
 // settings window records a key.
 #pragma once
 
+#include "Brightness.h"
 #include "Cards.h"
+#include "EdgeMark.h"
 #include "Gesture.h"
 #include "Look.h"
 #include "Selection.h"
 
 #include <windows.h>
 
+#include <array>
 #include <atomic>
 #include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -70,6 +74,9 @@ struct EngineOptions {
     // "shutdown", "restart", "sleep": done by Win顺 (this plugin has no right
     // to). On a thread of its own; the error's words, empty when done.
     std::function<std::wstring(const std::string& what)> power;
+    // A test's: input sent with this in dwExtraInfo is read as a hand's
+    // (tests/tst_gestureclick.cpp). 0, as the plugin leaves it: none is.
+    ULONG_PTR handInput = 0;
 };
 
 class Engine {
@@ -104,6 +111,9 @@ private:
         bool corners = false; // any rule for a corner, an edge: watched then
         bool edges = false;
         bool wheel = false;
+        // The wheel at an edge: which of kEdgeWheels do something.
+        bool edgeWheel = false;
+        std::array<bool, 8> edgeWheelOn {};
     };
     std::shared_ptr<const Shared> shared() const;
 
@@ -123,6 +133,9 @@ private:
     void onHoldTimer();
     void onDwellTimer();
     void watchScreen(POINT pt);
+    std::optional<Screen> screenAt(POINT pt);
+    bool edgeWheeled(const Shared& s, POINT pt, int delta);
+    void touchEdge(int edge, POINT pt);
     bool eligible(POINT pt, MouseButton button, HWND& under, std::wstring& program, Modifiers& modifiers);
     bool frontEligible(std::wstring* program);
     void endPress();
@@ -152,6 +165,7 @@ private:
     void textAction(Builtin builtin, const Target& target);
     void askFirst(Builtin builtin, const Target& target);
     void triggered(std::string_view on, POINT at);
+    void markEdge(int edge, POINT at);
     void wheel(bool up, POINT at, HWND root, MouseButton button);
     void registerShortcuts();
     void shortcutLetGo();
@@ -188,6 +202,7 @@ private:
     // tab's page to a hidden window of its own when the tab changes, so
     // m_under's top-level window can be another one by the next notch.
     HWND m_pressedRoot = nullptr;
+    DWORD m_aboveSaid = 0; // the last program logged as run with higher rights (hook thread)
     std::wstring m_program; // of the window pressed on, a file name in lower case
     Modifiers m_modifiers = 0; // Ctrl, Alt, Shift held when it was pressed
     Zone m_downZone = Zone::Anywhere;
@@ -198,6 +213,11 @@ private:
     HMONITOR m_monitor = nullptr; // the screen the pointer was last on
     Rect m_monitorRect;
     double m_monitorScale = 1.0;
+    // The side the pointer is pushed against where the wheel does something
+    // (an index into kEdges, -1 none), and where along it the mark was last put.
+    int m_touched = -1;
+    POINT m_touchedAt {};
+    WheelNotches m_edgeNotches;
 
     // Window thread only.
     std::vector<std::string> m_shortcuts; // registered: hotkey id - 1 -> its trigger ("key:Ctrl+Alt+T")
@@ -209,6 +229,10 @@ private:
     ULONGLONG m_heldKeysSince = 0; // when the first began to wait (GetTickCount64)
     std::vector<POINT> m_points;
     std::string m_gesture; // what it reads as so far: directions or a circle
+    std::string m_loose; // ... and by its long strokes alone (Recognizer::loose)
+    std::string m_slant; // ... and the slant it is, when it is one straight slanted stroke (Recognizer::slant)
+    // What it is taken as, for the hint and for doing it: `slant` where that is set, else `gesture`, or `loose` when only that is set (settled()).
+    std::string taken(const std::string& gesture, const std::string& loose, const std::string& slant) const;
     Target m_target; // the gesture's, from its start
     bool m_drawing = false;
     // The words selected where the gesture began: asked once it begins,
@@ -219,6 +243,8 @@ private:
     bool m_selectionKnown = false;
     std::wstring m_selection;
     std::string m_pendingGesture; // let go before the answer came: done once it does
+    std::string m_pendingLoose;
+    std::string m_pendingSlant;
     POINT m_pendingEnd {};
     bool m_pending = false;
     bool m_escape = false; // Esc registered while drawing
@@ -233,6 +259,8 @@ private:
     SIZE m_capacity {};
     ULONG_PTR m_gdiplus = 0;
     Cards m_cards;
+    EdgeMark m_edgeMark;
+    Brightness m_brightness; // after the windows it tells: gone before them
 };
 
 } // namespace gestures

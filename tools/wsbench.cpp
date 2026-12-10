@@ -5611,7 +5611,7 @@ int runLauncherSim(QStringList args)
             ws::SearchEngine::Request request;
             request.text = text;
             request.scope = scope;
-            request.kindOrder = order.value_or(settings.foldersFirst ? ws::KindOrder::FoldersFirst : ws::KindOrder::FilesFirst);
+            request.kindOrder = order.value_or(settings.resultKindOrder());
             if (!order)
                 request.web = settings.webShortcuts;
             requestId = engine.submit(std::move(request));
@@ -5840,7 +5840,7 @@ int runTypingSim(QStringList args)
             ws::SearchEngine::Request request;
             request.text = text;
             request.scope = ws::Scope::All;
-            request.kindOrder = settings.foldersFirst ? ws::KindOrder::FoldersFirst : ws::KindOrder::FilesFirst;
+            request.kindOrder = settings.resultKindOrder();
             request.preferredTypes = settings.preferredTypes;
             request.excludedTypes = settings.excludedTypes;
             request.limit = 256; // the launcher's kPage

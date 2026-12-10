@@ -1,9 +1,12 @@
 #include "ClipModel.h"
 
+#include "SecretText.h"
+
 #include "ClipImage.h"
 #include "ClipThumbnailProvider.h"
 #include "ColorText.h"
 #include "FileIconProvider.h"
+#include "LinkPage.h"
 #include "Query.h"
 
 #include <QDateTime>
@@ -148,7 +151,9 @@ QVariant ClipModel::data(const QModelIndex& index, int role) const
         case KindRole:
             return static_cast<int>(ClipKind::Text);
         case TitleRole: {
-            const QString dots = u"\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022"_s;
+            // A key found (GitHub #590): its line with the key down to its two ends.
+            const QString dots = !c->secret ? u"\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022"_s
+                : highlighted(oneLine(secrets::veiled(c->text)), {}, m_highlightColor, false);
             return c->note.isEmpty() ? dots : noteHtml(*c) + u"\u2002"_s + dots;
         }
         case SpokenRole:
@@ -309,6 +314,12 @@ QString ClipModel::title(const Clip& clip, bool marked) const
     default:
         break;
     }
+    // A link whose page is known (GitHub #573): the page's title in the
+    // address's place. Not when the words searched for are in the address
+    // alone: then the address, with them marked.
+    if (clip.kind == ClipKind::Link && !clip.title.isEmpty()
+        && (!matcher.spans(clip.title).isEmpty() || matcher.spans(clip.text).isEmpty()))
+        return mark(clip.title);
     // The first line with something in it; or, when the query matched further
     // down, the text from a little before that match.
     QStringView text = clip.text;
@@ -360,6 +371,11 @@ QString ClipModel::detail(const Clip& clip) const
             parts.append(tr("%Ln 个文件", nullptr, files));
         break;
     }
+    case ClipKind::Link:
+        // Its page's title is the row's line: the site it is on, which the address said.
+        if (const QString site = clip.title.isEmpty() ? QString() : linkpage::host(clip.text); !site.isEmpty())
+            parts.append(site);
+        break;
     default:
         break;
     }
@@ -472,13 +488,21 @@ void ClipModel::setRows(const std::vector<int>& rows, const QString& query)
     // Rows that stay in the same order: remove the ones that went, insert
     // the new ones, so the view keeps its delegates and current row. Any
     // other change (an entry moved up) resets the list.
-    const QSet<qint64> wanted(ids.begin(), ids.end());
-    const QSet<qint64> had(m_ids.begin(), m_ids.end());
+    // The same entries in the same places (most refreshes: the times, a
+    // pasted mark): no sets of a history of tens of thousands (GitHub #609).
+    const bool same = ids == m_ids;
+    const QSet<qint64> wanted = same ? QSet<qint64>() : QSet<qint64>(ids.begin(), ids.end());
+    const QSet<qint64> had = same ? QSet<qint64>() : QSet<qint64>(m_ids.begin(), m_ids.end());
     std::vector<qint64> keptBefore;
     std::vector<qint64> keptAfter;
-    std::copy_if(m_ids.begin(), m_ids.end(), std::back_inserter(keptBefore), [&](qint64 id) { return wanted.contains(id); });
-    std::copy_if(ids.begin(), ids.end(), std::back_inserter(keptAfter), [&](qint64 id) { return had.contains(id); });
-    if (keptBefore != keptAfter && wanted == had && moveOne(ids)) {
+    if (!same) {
+        std::copy_if(m_ids.begin(), m_ids.end(), std::back_inserter(keptBefore), [&](qint64 id) { return wanted.contains(id); });
+        std::copy_if(ids.begin(), ids.end(), std::back_inserter(keptAfter), [&](qint64 id) { return had.contains(id); });
+    }
+    if (same) {
+        if (count() > 0) // times, titles (the query), groups
+            emit dataChanged(index(0), index(count() - 1));
+    } else if (keptBefore != keptAfter && wanted == had && moveOne(ids)) {
         // One entry moved (dragged, pasted to the top): the others stay put
         // with their delegates; the view slides it there.
         emit dataChanged(index(0), index(count() - 1));
@@ -563,6 +587,13 @@ void ClipModel::pictureSaved(qint64 id)
     const int row = rowOf(id);
     if (row >= 0)
         emit dataChanged(index(row), index(row), {ImageRole});
+}
+
+void ClipModel::pageRead(qint64 id)
+{
+    const int row = rowOf(id);
+    if (row >= 0)
+        emit dataChanged(index(row), index(row), {TitleRole, SpokenRole, DetailRole});
 }
 
 void ClipModel::fileRead(qint64 id)

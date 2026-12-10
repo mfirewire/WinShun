@@ -65,7 +65,7 @@ qt_add_executable(WinShun WIN32
     platform/PluginHotkeys.cpp platform/PluginHotkeys.h
     platform/PlainHotkeys.cpp platform/PlainHotkeys.h
     ClipboardDisplay.cpp ClipboardDisplay.h ClipboardDisplayProtocol.h
-    ClipboardDisplayReplica.cpp ClipboardDisplayReplica.h
+    ClipboardDisplayReplica.cpp ClipboardDisplayReplica.h DisplayRows.cpp DisplayRows.h
     ClipboardKeys.h
     DisplayProfile.cpp DisplayProfile.h
     CommandLine.cpp CommandLine.h
@@ -110,7 +110,7 @@ qt_add_executable(WinShun WIN32
     platform/ClipboardWatcher.cpp platform/ClipboardWatcher.h
     platform/ComWorker.cpp platform/ComWorker.h
     platform/Credentials.cpp platform/Credentials.h
-    platform/DialogJump.cpp platform/DialogJump.h
+    platform/DialogJump.cpp platform/DialogJump.h platform/JumpTargets.h
     platform/DragOut.cpp platform/DragOut.h
     platform/ExternalPreview.cpp platform/ExternalPreview.h
     platform/FileDialog.cpp platform/FileDialog.h
@@ -123,12 +123,15 @@ qt_add_executable(WinShun WIN32
     platform/Foreground.cpp platform/Foreground.h
     platform/HoldWatch.cpp platform/HoldWatch.h
     platform/Http.cpp platform/Http.h
+    platform/HardFaults.h
     platform/HotPages.cpp platform/HotPages.h
     platform/IdleTrim.cpp platform/IdleTrim.h
     platform/IniStore.cpp platform/IniStore.h # INI files written off the GUI thread: QSettings' lock waits up to 30 s
     platform/ThreadQos.h
     platform/ExitWatch.h # a way out that does not end is cut short (main)
     platform/UiStall.cpp platform/UiStall.h
+    platform/CpuBusy.cpp platform/CpuBusy.h
+    platform/ThreadCalls.cpp platform/ThreadCalls.h
     platform/CodeAddress.cpp platform/CodeAddress.h
     platform/CrashRecord.cpp platform/CrashRecord.h
     platform/MemoryReport.cpp platform/MemoryReport.h
@@ -155,6 +158,7 @@ qt_add_executable(WinShun WIN32
     platform/Paster.cpp platform/Paster.h
     platform/PointerWatch.cpp platform/PointerWatch.h
     platform/Power.cpp platform/Power.h
+    platform/ScintillaText.cpp platform/ScintillaText.h
     platform/SelectedText.cpp platform/SelectedText.h
     platform/PreviewHost.cpp platform/PreviewHost.h
     platform/Shell.cpp platform/Shell.h platform/ShellDialogs.cpp
@@ -176,6 +180,7 @@ qt_add_executable(WinShun WIN32
     platform/VolumeNotifier.cpp platform/VolumeNotifier.h
     platform/WinV.cpp platform/WinV.h
     platform/WindowEffects.cpp platform/WindowEffects.h
+    platform/WindowGraphics.h
     ${PROJECT_SOURCE_DIR}/resources/app.rc
     ${PROJECT_SOURCE_DIR}/resources/app.manifest
 )
@@ -191,6 +196,8 @@ set(qml_files
     qml/WindowEdge.qml
     qml/SearchBar.qml
     qml/ScopeTabs.qml
+    qml/ScopeTabSub.qml
+    qml/ScopeTabPluginSub.qml
     qml/HealthPage.qml
     qml/TypeStrip.qml
     qml/ResultRow.qml
@@ -211,9 +218,12 @@ set(qml_files
     qml/ResultTile.qml
     qml/FileViewSwitch.qml
     qml/FileThumbnail.qml
+    qml/IconStandIn.qml
     qml/ClipboardWindow.qml
     qml/ClipboardPage.qml
     qml/ClipTabs.qml
+    qml/ClipTabChip.qml
+    qml/ClipSources.qml
     qml/ClipRow.qml
     qml/ClipPreview.qml
     qml/ClipFilePreview.qml
@@ -250,6 +260,8 @@ set(qml_files
     qml/PreviewBody.qml
     qml/VideoPreview.qml
     qml/HoverTip.qml
+    qml/HoverTipBody.qml
+    qml/HoverTipWindow.qml
     qml/InfoDot.qml
     qml/ShortcutTip.qml
     qml/Shortcuts.qml
@@ -273,6 +285,7 @@ set(qml_files
     qml/TitleNavButton.qml
     qml/EdgeScrollHint.qml
     qml/SettingsSection.qml
+    qml/SettingsSectionLead.qml
     qml/SettingsContext.qml
     qml/SettingsPage.qml
     qml/PageSlot.qml
@@ -308,6 +321,7 @@ set(qml_files
     qml/OcrPackageRow.qml
     qml/OcrModelRow.qml
     qml/FormulaModelRow.qml
+    qml/CopyLinkButton.qml
     qml/PluginCard.qml
     qml/PluginTile.qml
     qml/PluginReport.qml
@@ -373,6 +387,7 @@ qt_add_qml_module(WinShun
         BoxSide.h
         ClipImage.cpp ClipImage.h
         ClipFiles.cpp ClipFiles.h
+        PictureEdits.cpp PictureEdits.h
         ClipImport.cpp ClipImport.h
         ClipImportJob.cpp ClipImportJob.h
         ClipModel.cpp ClipModel.h
@@ -426,6 +441,7 @@ qt_add_qml_module(WinShun
         SoundClip.cpp SoundClip.h
         SystemTheme.cpp SystemTheme.h
         PhosphorGlyph.cpp PhosphorGlyph.h
+        StyleHook.cpp StyleHook.h
         UiSize.h
         UpdatePackage.cpp UpdatePackage.h UninstallCleanup.cpp UninstallCleanup.h
         Backup.cpp Backup.h BackupFiles.cpp BackupFiles.h BackupSecrets.cpp BackupSecrets.h

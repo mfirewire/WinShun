@@ -12,7 +12,10 @@
 #include "KeyChord.h"
 #include "Launcher.h"
 #include "Settings.h"
+#include "platform/DialogJump.h"
 #include "platform/FileDialog.h"
+#include "platform/FileManagers.h"
+#include "platform/FolderViewHit.h"
 
 #include <QClipboard>
 #include <QCoreApplication>
@@ -40,6 +43,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 #include <windows.h>
@@ -747,6 +751,7 @@ struct CommandHotkeyProbe {
     static FolderMenu* folderMenu(App& app) { return app.m_folderMenu.get(); }
     static QQuickWindow* folderMenuWindow(App& app) { return app.m_folderMenuWindow.data(); }
     static DialogBar* dialogBar(App& app) { return app.m_dialogBar.get(); }
+    static DialogJump* dialogJump(App& app) { return app.m_dialogJump.get(); }
     static QQuickWindow* dialogBarWindow(App& app) { return app.m_barWindow.data(); }
     static DropPie* dropPie(App& app) { return app.m_dropPie.get(); }
     static QQuickWindow* dropPieWindow(App& app) { return app.m_dropPieWindow.data(); }
@@ -768,6 +773,8 @@ struct CommandHotkeyProbe {
     static QString typed(App& app) { return app.m_launcher->query(); }
     static Launcher& launcher(App& app) { return *app.m_launcher; }
     static qsizetype registered(App& app) { return app.m_commandHotkeys.size(); }
+    static qsizetype favoritesRegistered(App& app) { return app.m_favoriteHotkeys.size(); }
+    static QString favoriteError(App& app, const QString& path) { return app.m_favoriteHotkeyErrors.value(path.toCaseFolded()); }
     static QString error(App& app, const QString& command) { return app.m_commandHotkeyErrors.value(kCommandPlugin + u'/' + command); }
 };
 
@@ -805,8 +812,11 @@ bool seedCommandHotkey(Settings& settings)
 // main's keys are registered and the other two say why on their rows; the
 // chord pressed for real (SendInput, once the keyboard has been quiet)
 // brings the launcher up, in front, "wsk " typed; pressed again, it goes.
-// Into command-hotkey.json.
-bool checkCommandHotkey(App& app, const QStringList&, const QDir& output)
+// Into command-hotkey.json. --task-view: the chord pressed over Task View
+// (Win+Tab, opened for real), where no desktop program's window shows: the
+// launcher must close it (Esc once the chord's keys are up) and come up in
+// front all the same, Task View gone.
+bool checkCommandHotkey(App& app, const QStringList& args, const QDir& output)
 {
     QJsonObject report;
     bool ok = true;
@@ -847,11 +857,54 @@ bool checkCommandHotkey(App& app, const QStringList&, const QDir& output)
         return finish();
 
     waitForQuietInput();
+    // Task View in front, told by its class (Windows 11's, Windows 10's two),
+    // not by win::isShellView, which is what is checked.
+    const auto taskViewInFront = [] {
+        const HWND front = ::GetForegroundWindow();
+        wchar_t name[64] {};
+        ::GetClassNameW(front, name, static_cast<int>(std::size(name)));
+        const std::wstring_view kind(name);
+        return kind == L"XamlExplorerHostIslandWindow" || kind == L"MultitaskingViewFrame"
+            || kind == L"Windows.UI.Core.CoreWindow";
+    };
+    const bool overTaskView = args.contains(u"--task-view"_s);
+    const auto closeTaskView = qScopeGuard([&] {
+        if (overTaskView && taskViewInFront()) { // Esc into Task View only
+            pressKey(VK_ESCAPE);
+            waitFor([&] { return !taskViewInFront(); }, 1500);
+        }
+    });
+    if (overTaskView) {
+        INPUT keys[4] {};
+        const WORD order[] {VK_LWIN, VK_TAB};
+        for (int i = 0; i < 2; ++i) {
+            keys[i].type = keys[3 - i].type = INPUT_KEYBOARD;
+            keys[i].ki.wVk = keys[3 - i].ki.wVk = order[i];
+            keys[3 - i].ki.dwFlags = KEYEVENTF_KEYUP;
+        }
+        keys[0].ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
+        keys[3].ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
+        ::SendInput(4, keys, sizeof(INPUT));
+        const bool opened = waitFor(taskViewInFront, 3000);
+        report.insert(u"task_view_opened"_s, opened);
+        check(opened, "Task View did not open (Win+Tab)");
+        if (!ok)
+            return finish();
+        pump(700); // its opening
+    }
+    QElapsedTimer pressed;
+    pressed.start();
     pressChord(kCommandKey);
     const bool shown = waitFor([&] { return window->isVisible() && window->isActive(); }, 5000);
+    const qint64 shownMs = pressed.elapsed();
     pump(600); // revealed, the caret after the keyword
     report.insert(u"launcher_shown"_s, window->isVisible());
     report.insert(u"launcher_active"_s, window->isActive());
+    report.insert(u"launcher_active_ms"_s, shownMs);
+    if (overTaskView) {
+        report.insert(u"task_view_closed"_s, !taskViewInFront());
+        check(!taskViewInFront(), "Task View is still in front");
+    }
     report.insert(u"typed"_s, CommandHotkeyProbe::typed(app));
     check(shown, "the launcher did not come to the front on the chord");
     check(CommandHotkeyProbe::typed(app) == u"wsk ", "the command's keyword is not what is typed");
@@ -862,6 +915,139 @@ bool checkCommandHotkey(App& app, const QStringList&, const QDir& output)
         const bool gone = waitFor([&] { return !window->isVisible(); }, 5000);
         report.insert(u"closed_by_second_press"_s, gone);
         check(gone, "pressed again with its keyword typed, the launcher stayed");
+    }
+    if (window->isVisible())
+        app.hideLauncher();
+    return finish();
+}
+
+namespace {
+constexpr UINT kFavoriteHotkeyKey = VK_F15;
+QString favoriteHotkeyFolder(const QDir& output) { return QDir::toNativeSeparators(output.filePath(u"hotkey-folder"_s)); }
+} // namespace
+
+bool favoriteHotkeyChordFree()
+{
+    return chordFree(kFavoriteHotkeyKey);
+}
+
+bool seedFavoriteHotkey(const QString& dataDir, const QDir& output)
+{
+    // Files of the probe's own, in its output folder: none of the user's.
+    const QString folder = favoriteHotkeyFolder(output);
+    const QString other = folder + u"\\别的"_s;
+    if (!QDir().mkpath(other))
+        return false;
+    const QDateTime now = QDateTime::currentDateTime();
+    // Written oldest name last, so that neither the names nor the order made says which is newest.
+    const std::pair<QString, int> files[] {{u"b 最新.txt"_s, 0}, {u"a 最旧.txt"_s, -30}, {u"c 中间.txt"_s, -10}};
+    for (const auto& [name, days] : files) {
+        QFile file(folder + u'\\' + name);
+        if (!file.open(QIODevice::ReadWrite) || file.write("x\n") != 2 || !file.setFileTime(now.addDays(days), QFileDevice::FileModificationTime))
+            return false;
+    }
+    Favorite keyed;
+    keyed.kind = Favorite::Kind::Folder;
+    keyed.path = folder;
+    keyed.name = u"快捷键文件夹"_s;
+    keyed.hotkey = QString(kFavoriteHotkeyProbeChord);
+    Favorite same = keyed; // the same keys, spelled otherwise: said to be the first one's
+    same.path = other;
+    same.name = u"别的"_s;
+    same.hotkey = u"ctrl+alt+shift+f15"_s;
+    QFile file(dataDir + u"/favorites.json"_s);
+    const QByteArray json = writeFavoritesFile({keyed, same});
+    return QDir().mkpath(dataDir) && file.open(QIODevice::WriteOnly) && file.write(json) == json.size();
+}
+
+// --probe-runtime <folder> --favorite-hotkey-check
+// The production App beside the Win顺 that runs, with two folder favorites
+// (seedFavoriteHotkey): the first has the shortcut Ctrl+Alt+Shift+F15 (free
+// before the App started), the second the same keys spelled otherwise.
+// Passed: only the first's keys are registered and the second says whose
+// they are; the chord pressed for real (SendInput, once the keyboard has
+// been quiet) brings the launcher up, in front, in that folder, its newest
+// file first while the order its user chose is as it was; out of the folder
+// the chosen order is back; pressed again in the folder, the launcher goes.
+// Into favorite-hotkey.json.
+bool checkFavoriteHotkey(App& app, const QStringList&, const QDir& output)
+{
+    QJsonObject report;
+    bool ok = true;
+    const auto check = [&](bool condition, const char* what) {
+        if (!condition) {
+            ok = false;
+            std::fprintf(stderr, "favorite hotkey: FAILED: %s\n", what);
+        }
+    };
+    const auto finish = [&] {
+        report.insert(u"passed"_s, ok);
+        QFile file(output.filePath(u"favorite-hotkey.json"_s));
+        const bool saved = file.open(QIODevice::WriteOnly) && file.write(QJsonDocument(report).toJson()) > 0;
+        std::fprintf(stderr, "favorite hotkey: %s\n", ok ? "passed" : "FAILED");
+        return ok && saved;
+    };
+    const auto waitFor = [](const auto& done, int ms) {
+        QElapsedTimer limit;
+        limit.start();
+        while (!done() && limit.elapsed() < ms)
+            pump(50);
+        return done();
+    };
+    const QString folder = favoriteHotkeyFolder(output);
+    QQuickWindow* window = CommandHotkeyProbe::window(app);
+    Launcher& launcher = CommandHotkeyProbe::launcher(app);
+    waitFor([&] { return chordOurs(kFavoriteHotkeyKey); }, 15'000);
+    const QString sameNote = CommandHotkeyProbe::favoriteError(app, folder + u"\\别的"_s);
+    report.insert(u"hotkey_registered"_s, chordOurs(kFavoriteHotkeyKey));
+    report.insert(u"registered_count"_s, CommandHotkeyProbe::favoritesRegistered(app));
+    report.insert(u"same_keys_note"_s, sameNote);
+    check(chordOurs(kFavoriteHotkeyKey), "the favorite's hotkey is not registered");
+    check(CommandHotkeyProbe::favoritesRegistered(app) == 1, "not exactly one favorite's keys are registered");
+    check(CommandHotkeyProbe::favoriteError(app, folder).isEmpty(), "the favorite whose keys work has a note");
+    check(sameNote.contains(u"快捷键文件夹"_s), "the favorite with the same keys does not name who has them");
+    check(window && !window->isVisible(), "the launcher is up before any key");
+    if (!ok)
+        return finish();
+
+    const Launcher::Sort chosen = launcher.chosenSort();
+    waitForQuietInput();
+    pressChord(kFavoriteHotkeyKey);
+    const bool shown = waitFor([&] { return window->isVisible() && window->isActive(); }, 5000);
+    // The folder is not in the probe's index: walked on the disk, its rows come in a moment.
+    waitFor([&] { return launcher.results()->count() >= 4; }, 8000);
+    pump(400);
+    QStringList rows;
+    for (int row = 0; row < launcher.results()->count() && row < 6; ++row)
+        rows.append(launcher.results()->at(row)->name);
+    report.insert(u"launcher_shown"_s, window->isVisible());
+    report.insert(u"launcher_active"_s, window->isActive());
+    report.insert(u"typed"_s, launcher.query());
+    report.insert(u"rows"_s, QJsonArray::fromStringList(rows));
+    report.insert(u"sort_in_folder"_s, int(launcher.sort()));
+    report.insert(u"sort_chosen"_s, int(launcher.chosenSort()));
+    check(shown, "the launcher did not come to the front on the chord");
+    check(launcher.query().compare(folder + u'\\', Qt::CaseInsensitive) == 0, "the box is not in the favorite's folder");
+    check(launcher.sort() == Launcher::NewestFirst, "the folder is not listed newest first");
+    check(launcher.chosenSort() == chosen, "the order its user chose was changed");
+    const qsizetype newest = rows.indexOf(u"b 最新.txt"_s), middle = rows.indexOf(u"c 中间.txt"_s), oldest = rows.indexOf(u"a 最旧.txt"_s);
+    check(newest >= 0 && newest < middle && middle < oldest, "the files are not listed newest first");
+    std::fprintf(stderr, "favorite hotkey: launcher shown %d active %d, typed \"%s\", rows: %s\n", window->isVisible(),
+        window->isActive(), qPrintable(launcher.query()), qPrintable(rows.join(u" | "_s)));
+    if (ok && window->isActive()) { // only into our own window
+        // Typed on inside the folder: still its order. Out of it: the chosen one again.
+        launcher.setQuery(folder + u"\\最"_s);
+        check(launcher.sort() == Launcher::NewestFirst, "typing inside the folder lost its order");
+        launcher.setQuery(u"zqxwvj"_s);
+        check(launcher.sort() == chosen, "out of the folder the chosen order did not come back");
+        pressChord(kFavoriteHotkeyKey);
+        waitFor([&] { return launcher.query().compare(folder + u'\\', Qt::CaseInsensitive) == 0; }, 3000);
+        check(window->isVisible() && launcher.sort() == Launcher::NewestFirst, "pressed with other words typed, it did not go into the folder again");
+        pump(700);
+        pressChord(kFavoriteHotkeyKey);
+        const bool gone = waitFor([&] { return !window->isVisible(); }, 5000);
+        report.insert(u"closed_by_second_press"_s, gone);
+        check(gone, "pressed again in its folder, the launcher stayed");
     }
     if (window->isVisible())
         app.hideLauncher();
@@ -2334,6 +2520,10 @@ bool seedDialogLive(Settings& settings, const QString& dataDir, const QStringLis
 //    the bar with the letters on its rows at once; a real A takes the dialog
 //    to the first row's folder, the A in no box.
 // 3. In so again, Esc goes back to the dialog, which stays open.
+// 4. With --jump-round, Ctrl+G: to the folder of the File Explorer window
+//    used last, again to the next window's, the first again once the dialog
+//    was taken elsewhere, and the same with that window minimized (GitHub
+//    #553, #561). Two Explorer windows of the probe's own, closed after.
 // Into dialog-live.json, with a picture of each.
 bool checkDialogLive(App& app, const QStringList& args, const QDir& output)
 {
@@ -2513,6 +2703,181 @@ bool checkDialogLive(App& app, const QStringList& args, const QDir& output)
         report.insert(u"escape"_s, part);
     }
 
+    // 4. Ctrl+G (--jump-round; GitHub #553, #561), asked as its hotkey asks
+    // (DialogJump::jump), with two File Explorer windows of the probe's own:
+    // <dir> in the one used last, <dir>\elsewhere in the one before it. The
+    // first press goes to <dir>, the next to <dir>\elsewhere; taken back to
+    // here\ as its user would, the dialog goes to <dir> again; and so it
+    // does with <dir>'s window minimized, behind the other one.
+    if (ok && args.contains(u"--jump-round"_s)) {
+        QJsonObject part;
+        DialogJump* jump = CommandHotkeyProbe::dialogJump(app);
+        check(jump, "file dialogs are not followed");
+        const QString root = files.absolutePath();
+        const QString elsewhere = files.filePath(u"elsewhere"_s);
+        const auto tabShowing = [](const QString& folder) {
+            for (HWND frame = ::FindWindowExW(nullptr, nullptr, L"CabinetWClass", nullptr); frame;
+                frame = ::FindWindowExW(nullptr, frame, L"CabinetWClass", nullptr)) {
+                for (HWND tab = ::FindWindowExW(frame, nullptr, L"ShellTabWindowClass", nullptr); tab;
+                    tab = ::FindWindowExW(frame, tab, L"ShellTabWindowClass", nullptr)) {
+                    if (samePath(QString::fromStdWString(filemanager::explorerFolder(tab)), folder))
+                        return tab;
+                }
+            }
+            return HWND {};
+        };
+        std::vector<HWND> tabs;
+        const auto closeTabs = qScopeGuard([&tabs] {
+            for (const HWND tab : tabs) { // Explorer's own "close tab"; the window goes with its last one
+                DWORD_PTR result = 0;
+                if (::IsWindow(tab))
+                    ::SendMessageTimeoutW(tab, WM_COMMAND, 0xA021, 1, SMTO_ABORTIFHUNG, 2000, &result);
+            }
+        });
+        const auto open = [&](const QString& folder) {
+            HWND tab = nullptr;
+            // /n: a window of its own (Explorer may open a folder as a tab of one it has).
+            if (ok && QProcess::startDetached(u"explorer.exe"_s, {u"/n,"_s + QDir::toNativeSeparators(folder)})
+                && waitFor([&] { return (tab = tabShowing(folder)) != nullptr; }, 10'000))
+                tabs.push_back(tab);
+            check(tab, "a File Explorer window of the probe's did not open");
+            const HWND frame = tab ? ::GetAncestor(tab, GA_ROOT) : nullptr;
+            if (frame) { // in front, as its user would have it: the one used last
+                bringToFront(frame);
+                check(waitFor([&] { return inFront(frame); }, 5000), "the File Explorer window did not come to the front");
+                pump(300);
+            }
+            return frame;
+        };
+        const auto zOrder = [](HWND wanted) {
+            int at = 0;
+            for (HWND w = ::GetTopWindow(nullptr); w; w = ::GetWindow(w, GW_HWNDNEXT), ++at) {
+                if (w == wanted)
+                    return at;
+            }
+            return -1;
+        };
+        const HWND elsewhereWindow = open(elsewhere);
+        part.insert(u"used_after_first_window"_s, filemanager::usedLast() == elsewhereWindow);
+        const HWND rootWindow = open(root);
+        part.insert(u"used_after_second_window"_s, filemanager::usedLast() == rootWindow);
+        check(rootWindow && elsewhereWindow && rootWindow != elsewhereWindow, "File Explorer did not open two windows");
+        const auto at = [&] { return QString::fromStdWString(filedialog::currentFolder(dialog)); };
+        const auto dialogInFront = [&] {
+            bringToFront(dialog);
+            return waitFor([&] { return inFront(dialog) && jump->dialog() == dialog; }, 5000);
+        };
+        QJsonArray presses;
+        const auto pressed = [&](const QString& wanted) {
+            // What the file managers tell now, the dialog's place before and after: the press in full.
+            QJsonArray told;
+            for (const filemanager::Folder& folder : filemanager::openFolders()) {
+                if (told.size() < 3)
+                    told.append(QString::fromStdWString(folder.path));
+            }
+            const QString from = at();
+            QElapsedTimer took;
+            took.start();
+            jump->jump();
+            const bool went = waitFor([&] { return samePath(at(), wanted); }, 6000);
+            const qint64 ms = took.elapsed();
+            pump(300); // the move noted
+            const HWND used = filemanager::usedLast();
+            presses.append(QJsonObject {{u"told"_s, told}, {u"from"_s, from}, {u"wanted"_s, wanted}, {u"at"_s, at()},
+                {u"ms"_s, ms}, {u"followed"_s, jump->dialog() == dialog},
+                {u"used"_s, used == rootWindow ? u"root"_s : used == elsewhereWindow ? u"elsewhere"_s : used ? u"another"_s : u"none"_s},
+                {u"z"_s, QJsonArray {zOrder(dialog), zOrder(rootWindow), zOrder(elsewhereWindow)}},
+                {u"front_of_root"_s, QString::fromStdWString(filemanager::frontFolder(rootWindow))},
+                {u"front_of_elsewhere"_s, QString::fromStdWString(filemanager::frontFolder(elsewhereWindow))}});
+            return went;
+        };
+        const auto takenBack = [&] { // as its user goes elsewhere in it
+            return filedialog::goTo(dialog, QDir::toNativeSeparators(here).toStdWString())
+                && waitFor([&] { return samePath(at(), here); }, 5000);
+        };
+        if (ok) {
+            // As its user goes: from the dialog to <dir>'s window (a window
+            // only opened is not always told as come to the front), and back.
+            check(dialogInFront(), "the dialog did not come to the front");
+            bringToFront(rootWindow);
+            part.insert(u"window_used"_s,
+                waitFor([&] { return inFront(rootWindow) && filemanager::usedLast() == rootWindow; }, 5000));
+            check(dialogInFront(), "the dialog did not come back to the front");
+            part.insert(u"taken_to_start"_s, ok && takenBack()); // wherever the parts before left it
+            part.insert(u"first"_s, ok && pressed(root));
+            part.insert(u"again"_s, ok && pressed(elsewhere));
+            part.insert(u"taken_back"_s, ok && takenBack());
+            part.insert(u"first_after_that"_s, ok && pressed(root));
+            // #561: the window used last minimized, behind the other one.
+            part.insert(u"taken_back_twice"_s, ok && takenBack());
+            ::ShowWindow(rootWindow, SW_MINIMIZE);
+            part.insert(u"minimized"_s, waitFor([&] { return ::IsIconic(rootWindow) != FALSE; }, 5000));
+            check(dialogInFront(), "the dialog is not in front with the window minimized");
+            part.insert(u"first_minimized"_s, ok && pressed(root));
+            part.insert(u"again_minimized"_s, ok && pressed(elsewhere));
+            part.insert(u"at"_s, at());
+            for (const char* step : {"window_used", "taken_to_start", "first", "again", "taken_back", "first_after_that", "taken_back_twice", "minimized",
+                     "first_minimized", "again_minimized"}) {
+                if (!part.value(QLatin1StringView(step)).toBool()) {
+                    ok = false;
+                    std::fprintf(stderr, "dialog live: FAILED: Ctrl+G: %s (the dialog at %s)\n", step, qPrintable(at()));
+                }
+            }
+        }
+        part.insert(u"presses"_s, presses);
+        report.insert(u"jump_round"_s, part);
+    }
+
+    // 5. An app's name finds its program (--app-program <name>
+    // --app-program-file <its exe>; GitHub #569): the harness's dialog takes
+    // programs (its file type has *.exe), as "Open with" > "Choose an app on
+    // your PC" does. The name of an app installed here, typed in the bar, has
+    // that program as its first row, tagged with what the app is called;
+    // chosen, the dialog goes to the program's folder.
+    if (ok && args.contains(u"--app-program"_s)) {
+        QJsonObject part;
+        const QString words = argAfter(args, u"--app-program"_s);
+        const QString program = QDir::toNativeSeparators(argAfter(args, u"--app-program-file"_s));
+        check(QFileInfo(program).isFile(), "the app's program given is no file");
+        part.insert(u"dialog_type"_s, QString::fromStdWString(filedialog::fileType(dialog)));
+        waitForQuietInput();
+        if (!inFront(dialog))
+            bringToFront(dialog);
+        CommandHotkeyProbe::setDialogLettersOnOpen(app, false);
+        bar->toggleFocus();
+        check(waitFor(inBar, 3000), "the bar did not take the keyboard for the app's name");
+        QElapsedTimer asked;
+        const auto first = [&] { return bar->results()->rowCount() > 0 ? bar->results()->pathAt(0) : QString(); };
+        const bool found = waitFor([&] { // asked again now and then: the apps are listed in the background
+            if (!asked.isValid() || asked.elapsed() > 1500) {
+                bar->setQuery({});
+                pump(50);
+                bar->setQuery(words);
+                asked.start();
+            }
+            return samePath(first(), program);
+        }, 15'000);
+        part.insert(u"typed"_s, words);
+        part.insert(u"first_row"_s, first());
+        part.insert(u"first_tag"_s, bar->tags().value(0));
+        part.insert(u"rows"_s, bar->rows());
+        check(found, "the app's program is not the first row (see dialog-live.json)");
+        check(!found || (!bar->tags().value(0).isEmpty() && bar->appPrograms() >= 1), "the program's row does not say which app it is");
+        if (found) {
+            grab(u"dialog-app-program.png"_s);
+            bar->choose(0);
+            const QString folder = QFileInfo(program).absolutePath();
+            const bool there = waitFor([&] {
+                return !::IsWindow(dialog) || samePath(QString::fromStdWString(filedialog::currentFolder(dialog)), folder);
+            }, 5000);
+            part.insert(u"dialog_still_open"_s, ::IsWindow(dialog) != FALSE);
+            part.insert(u"dialog_at"_s, ::IsWindow(dialog) ? QString::fromStdWString(filedialog::currentFolder(dialog)) : QString());
+            check(there, "choosing the row did not take the dialog to the program's folder");
+        }
+        CommandHotkeyProbe::setDialogLettersOnOpen(app, true);
+        report.insert(u"app_program"_s, part);
+    }
+
     report.insert(u"passed"_s, ok);
     QFile file(output.filePath(u"dialog-live.json"_s));
     const bool saved = file.open(QIODevice::WriteOnly) && file.write(QJsonDocument(report).toJson()) > 0;
@@ -2636,14 +3001,18 @@ bool seedDropPieLive(const QString& dataDir, const QStringList& args)
 }
 
 // --probe-runtime <folder> --drop-pie-live-check --explorer-window <hwnd>
-//     --drag-file <path> --pie-folders <a;b>
+//     --drag-file <path> --pie-folders <a;b> [--press-at <x>,<y>]
 // 拖放圆盘's 收藏 (GitHub #505) by a real drag: <path>, alone in its folder,
 // pressed in File Explorer's window <hwnd> (of that folder) and dragged as a
 // mouse drags (SendInput), the key under Esc pressed, the pointer taken to
-// 收藏 and let go: it is a favorite, the file where it was. Dragged so
-// again, 收藏 is filled: let go, it is taken out. Whatever fails while the
+// 收藏 and let go: it is a favorite, the file where it was. Pressed again
+// and held still, the key pressed with no drag begun: Win顺 begins the drag
+// itself, 收藏 is filled: let go, it is taken out. Whatever fails while the
 // button is down, Esc ends the drag before the button goes up: nothing is
 // ever dropped anywhere else. Into drop-pie-live.json, with a picture.
+// <hwnd> may be another file manager's window (Directory Opus's lister);
+// one that does not tell of its items through UI Automation is pressed at
+// --press-at (physical pixels, on the file's item).
 bool checkDropPieLive(App& app, const QStringList& args, const QDir& output)
 {
     QJsonObject report;
@@ -2665,7 +3034,10 @@ bool checkDropPieLive(App& app, const QStringList& args, const QDir& output)
     const QString file = QDir::toNativeSeparators(QDir::cleanPath(argAfter(args, u"--drag-file"_s)));
     const QDir folder = QFileInfo(file).absoluteDir();
     const QStringList held = folder.entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
-    check(explorer && ::IsWindow(explorer), "no File Explorer window given");
+    check(explorer && ::IsWindow(explorer), "no file manager window given");
+    std::optional<POINT> pressAt;
+    if (const QStringList xy = argAfter(args, u"--press-at"_s).split(u',', Qt::SkipEmptyParts); xy.size() == 2)
+        pressAt = POINT {xy[0].toInt(), xy[1].toInt()};
     check(QFileInfo(file).isFile() && held == QStringList {QFileInfo(file).fileName()}, "the file is not alone in its folder");
     check(!::GetSystemMetrics(SM_SWAPBUTTON), "the mouse's buttons are swapped: not tried");
     DropPie* pie = CommandHotkeyProbe::dropPie(app);
@@ -2676,15 +3048,16 @@ bool checkDropPieLive(App& app, const QStringList& args, const QDir& output)
     const Favorites& favorites = CommandHotkeyProbe::favorites(app);
 
     // One drag to 收藏 and let go there; `filled`: whether it should show the
-    // file as a favorite already.
-    const auto dragToStar = [&](QJsonObject& part, bool filled, const QString& picture) {
+    // file as a favorite already. `heldStill`: the key comes with the file
+    // pressed and not moved, and the drag is Win顺's to begin.
+    const auto dragToStar = [&](QJsonObject& part, bool filled, bool heldStill, const QString& picture) {
         waitForQuietInput();
         bringToFront(explorer);
         const bool front = waitFor([&] { return inFront(explorer); }, 3000);
         part.insert(u"explorer_in_front"_s, front);
-        check(front, "File Explorer did not come to the front");
-        const std::optional<POINT> at = front ? itemPoint(explorer, file) : std::nullopt;
-        check(at.has_value(), "the file's item not found in File Explorer");
+        check(front, "the file manager did not come to the front");
+        const std::optional<POINT> at = !front ? std::nullopt : pressAt ? pressAt : itemPoint(explorer, file);
+        check(at.has_value(), "the file's item not found in the file manager");
         if (!ok)
             return;
         const POINT from = *at;
@@ -2709,17 +3082,32 @@ bool checkDropPieLive(App& app, const QStringList& args, const QDir& output)
             leftButton(false);
             pump(300);
         });
-        for (int step = 1; step <= 10; ++step) { // past the drag rectangle, as a hand starts a drag
-            moveTo({from.x + step * 4, from.y + step * 2});
-            pump(25);
+        part.insert(u"held_still"_s, heldStill);
+        part.insert(u"pressed_on"_s, QString::fromStdWString(folderview::classChain(view)));
+        if (heldStill) {
+            pump(300); // held, as a hand rests on a file before the key
+            const bool still = !oleDragIn(view) && closeTo(cursor(), from, 2);
+            check(still, "the file held still is being dragged already");
+            if (!ok)
+                return;
+            pressDragKey();
+        } else {
+            for (int step = 1; step <= 10; ++step) { // past the drag rectangle, as a hand starts a drag
+                moveTo({from.x + step * 4, from.y + step * 2});
+                pump(25);
+            }
         }
         const bool dragging = waitFor([&] { return oleDragIn(view); }, 2000);
         part.insert(u"drag_under_way"_s, dragging);
-        check(dragging, "File Explorer did not start dragging the file");
+        check(dragging, heldStill ? "the key on a file held still began no drag" : "the file manager did not start dragging the file");
         if (!ok)
             return;
-        pump(150);
-        pressDragKey();
+        if (!heldStill) {
+            pump(150);
+            pressDragKey();
+        } else {
+            pump(150); // the pointer put back where it was pressed
+        }
         const POINT rest = cursor();
         int wiggle = 0;
         // OLE asks the window under the pointer as it moves: the pie's, now there.
@@ -2778,12 +3166,12 @@ bool checkDropPieLive(App& app, const QStringList& args, const QDir& output)
     if (ok) {
         QJsonObject part;
         check(!favorites.contains(file), "the file is a favorite before the drag");
-        dragToStar(part, false, u"drop-pie-star.png"_s);
+        dragToStar(part, false, false, u"drop-pie-star.png"_s);
         report.insert(u"add"_s, part);
     }
     if (ok) {
         QJsonObject part;
-        dragToStar(part, true, QString());
+        dragToStar(part, true, true, QString());
         report.insert(u"remove"_s, part);
     }
     const QStringList after = folder.entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);

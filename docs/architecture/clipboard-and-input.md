@@ -7,7 +7,7 @@
 ### 1.1 Raw Input 双击检测与热键
 
 - **`KeyListener`（Raw Input 独立线程）**：异步监听键鼠，避免常驻 `WH_KEYBOARD_LL` 阻塞输入或超时被摘除。
-- **`DoubleTapDetector`**：`firstPressTime` 经 `Tap::firstPress` 供防误关判断；单侧抬起丢失超 `lostReleaseMs`（1.5 s）后另一侧按新击计；慢钩子拖延首击超 `maxPressMs`（300 ms）且松开到第二击 ≤ 16 ms（`kQueuedGapMs`）、同键、鼠标未动仍有效（记 `queued_ms`）；未触发经 `takeMiss` 记 `double-tap-near-miss`。
+- **`DoubleTapDetector`**：`firstPressTime` 经 `Tap::firstPress` 供防误关判断；单侧抬起丢失超 `lostReleaseMs`（1.5 s）后另一侧按新击计；慢钩子拖延首击超 `maxPressMs`（300 ms）且松开到第二击 ≤ 16 ms（`kQueuedGapMs`）、同键、鼠标未动仍有效（记 `queued_ms`）；未触发经 `takeMiss` 记 `double-tap-near-miss`。组合键不算单按：按着时见到别的键按下，或见到“没见过按下”的键抬起（热键的主键，#575），或抬起时还有这样的键按着（`hiddenKeyHeld`，#606）；管理员窗口到前台时 `KeyListener::frontChanged` 调 `unseen()` 作废之前的半截手势（普通权限的本进程收不到那边的键，#606）。双击 Alt 在 `KeyListener::deliver` 里还要过一条：第一次按下之后前台窗口换过就不算（`Alt+Tab` 切了窗口，`Note::Kind::Switched`，#606）；触发记录带最近按键的顺序（`Tap::keys` → `keys`）。
 - **`FolderMenu::hotkeyPressed`**：`[Launcher] FolderMenuHotkey` 经 `RegisterHotKey` 触发，工作线程查目录，`menuhotkey::anchor`/`Toggle` 管混合 DPI 定位与防重入；Win顺 在前先还焦或收起启动器，弹出复用 `KeyRouter`。
 
 ### 1.2 服务 UIAccess 监听与 `TapTeller`
@@ -18,8 +18,8 @@
 ### 1.3 游戏抑制、前台切换、防误关与录制
 
 - **`GameGuard` / `PointerWatch`**：全屏藏指针或被捕获（`hwndCapture`）抑制双击；`hiddenForTyping` 排除打字藏指针（前 100 ms 同窗非修饰键首次按下、未按鼠标且未动），查自 Raw Input 线程 `KeyPresses`（10 s / 256 条），隐藏与双击双判。
-- **`win::bringToFront` 与失焦**：先查 `AllowSetForegroundWindow`，不能则发 `kOwnInput` 空鼠标输入再激活，弃 `AttachThreadInput`；1.5 s 内失焦由 `App::logLauncherLostFront` 记录抢焦者与输入态。
-- **`ShortcutAgain.h` 与预热**：揭罩 200 ms 内重复触发仅 `ShortcutAction::Raise`（`DialogBar::toggleFocus` 未接入）。剪贴板启动 1.5 s 预绘，唤醒 5 s / 6 s 预热启动器与剪贴板；`IdleTrim` 据电源事件与时钟差（≥ 10 s）暂缓回收（`held: resumed`），`up` 回调护无焦点窗。
+- **`win::bringToFront` 与失焦**：先查 `AllowSetForegroundWindow`，不能则发 `kOwnInput` 空鼠标输入再激活，弃 `AttachThreadInput`；前台为系统弹出层时发 `kOwnInput` 的 `Esc` 等其退出，开始菜单搜索框有字时首个 `Esc` 只清字，前台仍是系统弹出层就再发（`foreground::flyoutStep`，300 ms 一次、最多 3 次，截图同用）；任务视图一类（`win::isShellView`，不含任务栏和已隐藏窗口）在激活前先发 Esc 关掉；这些等待按真实时间计，关了什么、等了多久记入 `typing-handoff` 的 `front`（`win::lastFrontWork`）；1.5 s 内失焦由 `App::logLauncherLostFront` 记录抢焦者与输入态。
+- **`ShortcutAgain.h` 与预热**：揭罩 200 ms 内重复触发仅 `ShortcutAction::Raise`（`DialogBar::toggleFocus` 未接入）。剪贴板启动 1.5 s 预绘，唤醒 5 s / 6 s 预热启动器与剪贴板；`IdleTrim` 据电源事件与时钟差（≥ 10 s）暂缓回收（`held: resumed`，到下次使用或醒着满 10 分钟为止），`up` 回调护无焦点窗。
 - **`ShortcutCapture` 与 `platform/WinV`**：`ShortcutCapture` 录热键时独立线程临时挂 `WH_KEYBOARD_LL`（吞 `Win`、放媒体键，失败退 Qt）。`WinV` 写 `DisabledHotkeys`（`V`）并在后台按原普通权限重启 `explorer.exe`（令牌复制或 `sihost.exe`），`TaskbarCreated` 后重注 `Win+V`，关闭/卸载移回自写 `V`。
 
 ## 2. 剪贴板监听、存储与识别
@@ -36,6 +36,7 @@
 
 - **线程边界**：内存列表（前 64K 字符）仅主线程访问；SQLite 与图片读写交单写库线程 `ClipStore::Writer` 串行队列。写操作先改内存、单调分配不复用 ID 入队，读盘同队列保序；落盘前 `imagePending` 为真，完成经 `pictureSaved` 刷新、失败经 `lost` 回滚，退出排空。
 - **去重与单条快捷键**：`add` 默认按 `hash` 合并到已有条目并移到最前；`setKeepsDuplicates`（`[Clipboard] KeepDuplicates`）开启后每次复制各记一条，只有与最新一条相同且距其 `used` 不到 `kSameCopyMs`（500 ms）的才并入（程序一次复制写两遍剪贴板、手快连按 `Ctrl+C`；不按“是否最新一条”合并，否则未开“粘贴后保持位置”时粘贴把条目顶到最前，再复制它就被吞掉），启动时读入的 `initial` 仍全表合并，自己写出的粘贴经 `ours` 走 `touch` 不新增。`clips.hotkey`（`NOT NULL DEFAULT ''`，旧库 `ALTER` 补列；空值绑 `COALESCE(?, '')`）存单条快捷键，一键一条（`setHotkey` 夺回他条，无分组的入 `kPinned`），`restore` 遇键已被占则清空。`Clipboard::entryHotkeys` 变化 → `App::applyEntryHotkeys` 以 `RegisterHotKey` id 100–299 注册，与 Win顺 自身键、他程占用冲突写入设置行 `error` 与 `noteApplyProblem`；按下走 `pasteByHotkey`（面板开着时同面板粘贴，否则 `pasteDirect`）。
+- **链接的网页标题（#573）**：`clips.title` / `clips.summary`（`NOT NULL DEFAULT ''`，旧库 `ALTER` 补列，只有 `ClipKind::Link` 读入 `Clip::title`/`summary`）。来源两处：`add` 时 `linkpage::copiedTitle` 从 `HTML Format` 里取（Edge 地址栏复制的是 `<a href="网址">标题</a>`，必须整段只有这一个链接、指向同一网址、文字不是网址）；其余在用户看这条链接的预览时由 `Clipboard::pageReading`（`preview()` 里调用）起线程读网页，绝不在复制时读。读取走 `http::stream`（来多少交多少，`</head>`/`<body` 出现或 `og:title` 与 `og:description` 都到手即停，上限 512 KB，每步 8 s），浏览器 UA（微信文章对自报程序名的请求只给验证页）、不带 Cookie；`linkpage::read` 取 `og:title` → `twitter:title` → `<title>`，简介取 `og:description` → `description` → `twitter:description`，编码按响应头、页面 `<meta charset>`、UTF-8、GB18030 依次判断。每条按文字哈希一次运行只问一次（`m_pagesAsked`，读不到也算），结果经 `pageArrived` → `ClipStore::setPage` → `ClipModel::pageRead` 刷新该行与预览；`setText` 改字后清空。`ClipModel::title` 有标题时显示标题、`detail` 末尾加域名（`linkpage::host`），搜索词只在网址里命中时仍显示网址；`ClipMatcher` 同时匹配标题（遮住的条目除外）。开关 `[Clipboard] LinkTitles`（默认开，`Clipboard::setLinkTitles`），关掉只是不再读取。诊断只记耗时、状态码、字节数和有无标题，不记网址与标题。测试：`tst_clipboard`（`linkPageRead`/`linkCopiedTitle`/`linkPages`）、`tst_clipselect::linksListedByTheirPage`、`tst_proxy::streamEndsWhenTheSinkHasEnough`、`--preview-results <目录> --clipboard-link-page`（自带读取器不联网；`--link-address <网址>` 读真实网页并打印结果）。
 - **SQLite 回收**：仅用 Qt SQLite 驱动，WAL（`journal_size_limit` ≤ 1 MB）+ `auto_vacuum=FULL`（旧库写库线程 `VACUUM` 迁移），删除提交即截断空闲页；图片原格式存盘，撤销期保留。
 
 ### 2.3 图片原格式、动图与公式
@@ -50,13 +51,15 @@
 - **`TextRecognizer`**：低优先级线程顺序识别（新图优先、空闲释放），写 `clips.ocr` 供 `ClipMatcher` 拼音搜索，启动 20 s 补扫、切引擎重扫。截图插件交来的图若带着已读出的文字（`clipboard_add_image` 的 `words`，引擎为 PP-OCRv6 时才采用），`Clipboard` 补上二维码内容后在图片落盘时直接写入（`m_wordsInHand`），不再排队识别。截图复制到剪贴板时，像素随 `ClipWrite::image` 交给 `ClipboardWatcher`，`CF_DIB`（24 位，`writeDib24Rows`）/ `CF_DIBV5`（32 位带透明度，`writeDibRows`）直接写进剪贴板的内存块，不再解码刚编好的 PNG、也不经中间字节数组。优先离线 `PaddleOcr`（PP-OCRv6 tiny + ONNX Runtime CPU，共享 `dataDir()/components/ppocr-v6-ort1.30.0-x64`）；装了高精度识别模型（`components/ppocr-v6-rec-small`，PP-OCRv6 small，含日文假名与 15565 个汉字）时所有读者改用它读行，检测模型不变，引擎标识变为 `ppocr-v6-small` 触发重扫；用户自选的识别模型（`components/ocr-own-rec`：`model.onnx`、可选 `dictionary.txt`、`.ready` 记原文件名）排在两者之前，引擎标识 `own-<文件名>-<大小>`，装了它就不再因日/韩在前退 Windows；韩语在前、日语在前且未装高精度模型、未装或失败退 `Windows.Media.Ocr`。
 - **`OcrFiles` / `OcrPackage`**：`OcrFiles` 仅本地解析；`OcrPackage` 主程序持有、`std::jthread` 析构前退出，按 `resources/ocr/package.json` 验路径/大小/SHA256 全过才原子发布 `.ready`；截图插件经 `WS_COMPONENTS_DIR` 与 `show_ocr_setup` 共享，不增联网权。`OcrModel`（`OcrPackage` 的子对象）管高精度识别模型：单个 `.onnx` 直接从 ModelScope 固定版本地址下载（不是 Release 附件，不经 GitHub 镜像），大小与 SHA256 全对才暂存后整目录改名发布 `.ready`；装上即用（`PaddleOcr::load` 按自选 → 高精度 → tiny 加载，前者加载失败退后者并记日志），移除先删 `.ready`。自选模型由 `ocr::installOwn` 在工作线程先 `PaddleOcr::tryReadingModel`（只加载该文件并真读一行；模型元数据无 `character` 时用旁边同名 `.txt` 作字典，字数与输出类别不符即拒绝）通过后才复制进组件目录，失败不动现有模型。
 - **发布 OCR 运行库和公式模型**时在同卷改名。目录被短暂占用时最多重试 1.5 秒，最终失败记录 Windows 错误码。替换运行库失败后尝试恢复原目录，恢复失败时提示备份目录名。
-- **`Download`**：`src/core/Download.*` 统一 GitHub 镜像序（`github-mirrors.txt`：`gh-proxy.com` → `ghfast.top` → 原站）与慢源/校验回退，不套用于带凭据/查询参数 URL、API 或任意站点；`cmake/Download.cmake` 共享同源与 SHA256 替换。
+- **`Download`**：`src/core/Download.*` 统一 GitHub 镜像序（`github-mirrors.txt`：`gh-proxy.com` → `ghfast.top` → 原站）与慢源/校验回退，不套用于带凭据/查询参数 URL、API 或任意站点；每个没给出文件的源各记一行日志（`Download: <文件名> from <主机> (source i of n) …`：状态码、错误码、收到的字节数和用时，或“太慢”“内容不对”），换源成功也记一行，调用方只拿得到最后一个源的回答，“下载失败”靠这些行看是哪一步（#603）；`cmake/Download.cmake` 共享同源与 SHA256 替换。
 
 ## 3. 剪贴板窗口、无焦点按键路由与 UIAccess 显示
 
 ### 3.1 窗口、排序、预览与定位
 
 - **窗口与排序**：`ClipboardWindow.qml`（内嵌 `ClipboardPage.qml`）与启动器解耦共用云母主题。`pinnedFirst`（`state.order`，默认关）控固定置顶；分组内按 `clips.rank` 排，`ClipModel::setRows` 发 `rowsMoved`。非分组页 `Ctrl+A`/`RemoveAll`（`listedIds`）护固定与分组项，支持 `Ctrl+Z`。单击展预览（`state.preview`/`previewWidth`，优先占 `Placement::roomRight`）。
+- **页签行**：`ClipTabs.qml` 的页签（全部、文本/链接/图片/文件、固定与各分组）顺序和隐藏的内置页签存 `state.tabs`（JSON `{order, hidden}`）：`Clipboard::moveTab` 拖动换位（全部固定第一），`hideTab`/`restoreTab` 走页签右键菜单里按页签名写的“隐藏…”“显示…”（“隐藏”只在内置页签上，“显示”每个页签的菜单都有，`ShowTab + 序号`；分组不隐藏，靠“删除分组”；隐藏的正是“打开时显示”的那一栏时，该设置回“全部”）。`categoryList()` 先按 `order`、未列出的按默认次序补齐；选中的页签按 key（`m_categoryKey`）跟踪，页签增删或换位后仍停在原页签，没了才回全部。拖动只在松手时提交一次 `moveTab`（Repeater 重建不打断按住的手势）；拖动中页签本体隐藏，由 `ClipTabChip` 的副本（`clipTabGhost`）跟手，其余页签用 `Translate` 让位（`makeWay`，120 ms；布局位置不变，落点判断不抖），空出的位置就是落点；松手后副本先滑进空位（`settling`，120 ms，系统关了动画就直接落位）再提交。
+- **按来源程序筛选（#598）**：`ClipMatcher` 把 `@词` 当作来源程序名（原样或去掉空格后匹配，支持拼音），单独一个 `@` 不筛选但算“正在指定来源”（`namesSource`）。`Clipboard::refresh` 里 `refreshSourceChoices` 据此给出 `namingSource` 与 `sourceChoices`（`clipSources`：按最近复制排序、名字不分大小写合并、带条数与图标；`word` 为 `clipSourceWord` 生成的 `@名字`，名字里的空格去掉；已完整写出某个来源时列出全部以便切换）。`ClipboardPage.choosingSource` 为真时页签行换成 `ClipSources.qml`（复用 `ClipTabChip`，新增 `icon`），点击或 `Tab`/`Shift+Tab` 调 `Clipboard::chooseSource`（保留其余搜索词，点已选的即取消）；行菜单 `OnlySource` 走同一函数。两个属性随元对象自动同步到 UIAccess 显示进程，`chooseSource` 已加入其可调用名单。测试：`tst_clipboard::find`、`--preview-results <目录> --navigation-workflows`（`clipboardSources`：真窗口里打 `@`、点标签、`Tab` 切换、右键菜单项）。
 - **挂接与光标**：挂 Win顺 框用 `Placement::attach`（`boxside::above` → `Placement.above`、`clipboardBelow`、`DialogJump::setCompanions`），失焦排队复查隐藏。外部用 `Placement::attachNative`/`win::TextCaret`（`GetGUIThreadInfo` → `OBJID_CARET` → UIA `TextPattern2`），后两级 MTA 线程限 100 ms（UIA 300 ms，Chrome/Firefox 禁 UIA），失败退鼠标下 4 px。上方且开 `flipAbove` 按 `BottomToTop` 倒序贴光标。
 
 ### 3.2 无焦点路由（`KeyRouter`）与钉住
@@ -68,6 +71,7 @@
 
 - 叠放原生 Start/Search 上方启 `WinShun.exe --clipboard-display`，提前进专用入口仅载剪贴板 QML、预览与菜单；监听、库、插件与粘贴全留普通主进程。
 - 两端经限长管道（`ClipboardDisplayProtocol.h`，`kMaxFrame` = 1 MiB）同步视图与白名单操作；图标由普通进程渲染 PNG，显示进程不载 Shell 图标提供器。交互窗 PID 由同会话显示进程核对（Session 0 无法解析），双端互核 PID，白名单环境防 Qt/QML 劫持；异常或便携版回退普通窗避开 Shell。
+- **列表只同步一部分（`DisplayRows`，#609）**：显示进程的列表和历史一样长（`count`），但只持有两段行：开头 `kHeadRows`（128）行，以及视图要过的那一行前后（前 192、后 320，`clipdisplay::spans`）。读到没有的行时先给同类型的空值，并发 `rows` 请求（`DisplayRows::rowsWanted`，一次只发一个，收到下一次 `modelEnd` 后才再发）；离已持有范围的边缘不到 `kRowsAhead`（64）行时提前要下一段。主进程 `ClipboardDisplay::synchronize` 只序列化这两段，`modelBegin` 带 `revision`：条目增删或移动时加一（`listChanged`），显示进程据此重置视图，否则只对有变化的行发 `dataChanged`。`ClipModel::setRows` 在列表没变时不再建两个集合。
 
 ## 4. 粘贴、连按松开粘贴与文件导出
 

@@ -788,7 +788,11 @@ void FolderMenu::gatherHere(const folderview::Hit& hit, int ask, const QString& 
 
 void FolderMenu::show(const folderview::Hit& hit, const Found& found)
 {
-    if (!m_window || (m_blocked && m_blocked()))
+    if (m_blocked && m_blocked())
+        return;
+    if (!m_window && m_makeWindow)
+        setWindow(m_makeWindow());
+    if (!m_window)
         return;
     // Still where it was double-clicked: the menu goes with that window. (A
     // dialog given the front back from its bar may not have it yet.)
@@ -967,7 +971,7 @@ void FolderMenu::populate(const QString& folder, const QStringList& recent, cons
         }
     }
     if (m_itemSettings)
-        m_settingsEntries.append(action(Kind::Settings, {}, tr("Win顺 设置…"), {}, u"\uE713"_s));
+        m_settingsEntries.append(action(Kind::Settings, {}, tr("菜单设置…"), {}, u"\uE713"_s));
     rebuildEntries();
 }
 
@@ -1141,6 +1145,8 @@ void FolderMenu::trigger(int index)
                 emit settingsRequested();
             else if (place->command.startsWith(kPluginSettingsCommand))
                 emit pluginSettingsRequested(place->command.mid(kPluginSettingsCommand.size()));
+            else if (place->command.startsWith(kSettingsPlaceCommand)) // a page or an option of them (GitHub #601)
+                emit settingsPlaceRequested(place->command);
             else if (ws::isPowerCommand(place->command)) {
                 const auto action = power::parseAction(ws::powerCommandAction(place->command).toString());
                 if (action && !ws::powerCommandNeedsConfirm(place->command)) {
@@ -1176,7 +1182,7 @@ void FolderMenu::trigger(int index)
             QGuiApplication::clipboard()->setText(text);
         break;
     case Kind::Settings:
-        emit settingsRequested();
+        emit menuSettingsRequested();
         break;
     }
 }

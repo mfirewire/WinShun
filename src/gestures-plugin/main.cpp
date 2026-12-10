@@ -30,7 +30,6 @@ constexpr const char* kIcon = "ph:mouse-right-click";
 constexpr const char* kPauseIcon = "ph:pause";
 constexpr const char* kPlayIcon = "ph:play";
 
-constexpr wchar_t kSearchEvent[] = L"Local\\WinShun.TaskbarSearch"; // src/stub/main.cpp
 constexpr wchar_t kMessageWindow[] = L"WinShun.MessageWindow";
 
 std::optional<std::uint32_t> argb(const Json& value)
@@ -103,6 +102,8 @@ gestures::Settings settingsFrom(const Json& s)
         out.trail = s["trail"].toBool();
     if (s["fullScreen"].isBool())
         out.fullScreen = s["fullScreen"].toBool();
+    if (s["brightnessStep"].isNumber())
+        out.brightnessStep = gestures::clampBrightnessStep(static_cast<int>(s["brightnessStep"].toInt()));
     return out;
 }
 
@@ -316,6 +317,7 @@ private:
         state.set("exclude", s["exclude"].toString());
         state.set("trail", g.trail);
         state.set("fullScreen", g.fullScreen);
+        state.set("brightnessStep", g.brightnessStep);
         state.set("paused", m_engine && m_engine->paused());
         state.set("appearance", appearance());
         {
@@ -443,21 +445,19 @@ private:
         return t;
     }
 
-    // Win顺's search box, shown or hidden as its taskbar button does (the
-    // event it waits on); the host's show_launcher when that is not there.
+    // Win顺's search box, shown or hidden as its shortcut does it: where the
+    // user has it, as it looks then (`toggle`, Win顺 0.74.0; one from before
+    // shows it and does not hide it). Not by the taskbar button's event, as
+    // before 2.4.5: that one opens it over the taskbar, with the taskbar's
+    // row of apps (GitHub #605). The gesture's own click may let this
+    // process bring a window to the front: Win顺 is given that.
     void showSearch()
     {
-        if (const HANDLE event = ::OpenEventW(EVENT_MODIFY_STATE, FALSE, kSearchEvent)) {
-            DWORD pid = 0;
-            if (const HWND window = ::FindWindowW(kMessageWindow, nullptr))
-                ::GetWindowThreadProcessId(window, &pid);
-            ::AllowSetForegroundWindow(pid ? pid : ASFW_ANY);
-            const bool set = ::SetEvent(event);
-            ::CloseHandle(event);
-            if (set)
-                return;
-        }
-        askHost("show_launcher", Json::Object {{"text", ""}});
+        DWORD pid = 0;
+        if (const HWND window = ::FindWindowW(kMessageWindow, nullptr))
+            ::GetWindowThreadProcessId(window, &pid);
+        ::AllowSetForegroundWindow(pid ? pid : ASFW_ANY);
+        askHost("show_launcher", Json::Object {{"text", ""}, {"toggle", true}});
     }
 
     // A program, shortcut, file, folder or web address, opened by Win顺 (with

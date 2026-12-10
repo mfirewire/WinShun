@@ -3,7 +3,9 @@
 #include <shellscalingapi.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <optional>
 #include <utility>
 using std::max;
@@ -31,14 +33,15 @@ constexpr std::size_t kMostShortcuts = 32; // the rules' shortcuts: hotkey ids 1
 enum : UINT {
     // From the hook thread to the window thread.
     kStart = WM_APP + 1, // l: new StartPayload
-    kMove, // w: point, l: new std::string (gesture so far)
-    kEnd, // w: point, l: new std::string (final gesture)
+    kMove, // w: point, l: new Drawn (the gesture so far)
+    kEnd, // w: point, l: new Drawn (the final gesture)
     kCancel,
     kClick, // w: MouseButton: the press held back and its release, sent again
     kPressThrough, // w: MouseButton: the press held back, sent again (the rest goes through)
     kWheeledUp, // l: new WheelPayload
     kWheeledDown, // l: new WheelPayload
-    kTrigger, // w: point, l: 0-3 a corner (kCorners), 4-7 an edge (kEdges)
+    kTrigger, // w: point, l: 0-3 a corner (kCorners), 4-7 an edge (kEdges), 8-15 the wheel at an edge (kEdgeWheels)
+    kEdgeMark, // w: point, l: 1-4 the edge the pointer is pushed against (kEdges, one more), 0 none
     kPressed, // w: point: a button pressed anywhere while the bubble is up
     // Within the window thread, or from other threads.
     kSelected, // w: which gesture, l: new std::wstring, the words selected
@@ -57,6 +60,7 @@ constexpr UINT_PTR kHeldKeysTimer = 5;
 constexpr ULONGLONG kShortcutLetGoMs = 1000; // a shortcut's modifiers held longer: it acts all the same
 constexpr ULONGLONG kHeldKeysLetGoMs = 5000; // a gesture's keys held longer: it is dropped (it would press the wrong keys)
 constexpr DWORD kKeysHoldMs = 40; // a shortcut's keys held down this long before they are let go (sendKeys, #472)
+constexpr DWORD kClickHoldMs = 30; // a click this plugin sends: the button down this long before it is let go (sendButton, #588)
 
 Engine* g_engine = nullptr;
 
@@ -82,6 +86,13 @@ POINT unpackPoint(WPARAM w)
 {
     return {static_cast<LONG>(static_cast<std::int32_t>(w & 0xffffffff)), static_cast<LONG>(static_cast<std::int32_t>(w >> 32))};
 }
+
+// What the hook thread read of a drawing: SessionResult's gesture, loose and slant.
+struct Drawn {
+    std::string gesture;
+    std::string loose;
+    std::string slant;
+};
 
 bool tooLongGesture(std::string_view gesture)
 {
@@ -224,6 +235,48 @@ std::wstring programOf(HANDLE process)
     return name;
 }
 
+// GitHub #588 (Windows 11 26H2 preview, Win顺 as administrator): the right
+// click sent again after a press that drew no gesture opened no menu on the
+// desktop or the tray, and nothing told why. The first few of a run are
+// written to plugins.log (the host keeps this plugin's stderr; no title, no
+// path, nothing typed): what was under the pointer, whether Windows took
+// the input, and how the click came back through the hook.
+constexpr int kReplayNotes = 6;
+std::atomic_int g_replaysNoted {0};
+std::atomic_int g_ownClicksNoted {0};
+
+std::string utf8(const std::wstring& text)
+{
+    std::string out(static_cast<std::size_t>(::WideCharToMultiByte(CP_UTF8, 0, text.data(), int(text.size()), nullptr, 0, nullptr, nullptr)), '\0');
+    ::WideCharToMultiByte(CP_UTF8, 0, text.data(), int(text.size()), out.data(), int(out.size()), nullptr, nullptr);
+    return out;
+}
+
+std::wstring programOfWindow(HWND root);
+
+void noteReplay(UINT sentDown, UINT sentUp, DWORD downError)
+{
+    if (g_replaysNoted.fetch_add(1) >= kReplayNotes)
+        return;
+    POINT at {};
+    ::GetCursorPos(&at);
+    const HWND under = ::WindowFromPoint(at);
+    const HWND top = under ? ::GetAncestor(under, GA_ROOT) : nullptr;
+    DWORD pid = 0;
+    bool above = false;
+    if (top && ::GetWindowThreadProcessId(top, &pid) && pid) {
+        const HANDLE process = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        above = aboveUs(process);
+        if (process)
+            ::CloseHandle(process);
+    }
+    std::fprintf(stderr, "gestures: right click sent again: down %u up %u (error %lu), over %s / %s of %s%s, front %s, own integrity %lu\n",
+        sentDown, sentUp, downError, utf8(className(under)).c_str(), utf8(className(top)).c_str(),
+        utf8(programOfWindow(top)).c_str(), above ? " (above this plugin)" : "",
+        utf8(className(::GetForegroundWindow())).c_str(), ownLevel());
+    std::fflush(stderr);
+}
+
 std::wstring programOfWindow(HWND root)
 {
     DWORD pid = 0;
@@ -355,6 +408,17 @@ Engine::Engine(EngineOptions options)
     : m_options(std::move(options))
     , m_shared(std::make_shared<Shared>())
     , m_reader(m_options.selectedText)
+    , m_brightness([this](POINT at, std::optional<int> percent) {
+        // On the brightness thread: said by the window thread, where the notes are.
+        post([this, at, percent] {
+            const bool zh = shared()->look.chinese;
+            if (percent)
+                note(at, NoteIcon::Check, (zh ? L"亮度 " : L"Brightness ") + std::to_wstring(*percent) + L"%");
+            else
+                note(at, NoteIcon::Info, zh ? L"这块屏幕的亮度调不了（显示器要支持并打开 DDC/CI）"
+                                            : L"This screen's brightness cannot be set (the monitor needs DDC/CI, turned on)");
+        });
+    })
 {
 }
 
@@ -375,6 +439,11 @@ void Engine::configure(Settings settings, Look look)
     next->corners = anyFor(settings.rules, TriggerKind::Corner);
     next->edges = anyFor(settings.rules, TriggerKind::Edge);
     next->wheel = anyFor(settings.rules, TriggerKind::Wheel);
+    for (std::size_t i = 0; i < next->edgeWheelOn.size(); ++i) {
+        const Rule* rule = match(settings.rules, kEdgeWheels[i], Context {});
+        next->edgeWheelOn[i] = rule && rule->action.kind != Action::Kind::Nothing;
+        next->edgeWheel = next->edgeWheel || next->edgeWheelOn[i];
+    }
     next->settings = std::move(settings);
     next->look = look;
     {
@@ -499,6 +568,10 @@ bool Engine::eligible(POINT pt, MouseButton button, HWND& under, std::wstring& p
     program = above ? std::wstring() : programOf(process);
     if (process)
         ::CloseHandle(process);
+    // Said once a program, off the hook thread: "no gesture starts" is then
+    // told apart in the log from a press that never came (GitHub #584).
+    if (above && std::exchange(m_aboveSaid, pid) != pid)
+        post([this, pid] { m_options.log("press left alone: pid " + std::to_string(pid) + " runs with higher rights than this plugin"); });
     if (above || (!s->settings.excluded.empty() && listed(s->settings.excluded, program)))
         return false;
     if (!s->settings.fullScreen && root == ::GetForegroundWindow() && fullScreen(root))
@@ -536,6 +609,7 @@ void Engine::applySessionResult(const SessionResult& res, POINT at)
     if (res.resetScreenWatches) {
         m_cornerWatch.reset();
         m_rubWatch.reset();
+        touchEdge(-1, at);
     }
     if (res.cancelBefore)
         ::PostMessageW(m_window, kCancel, 0, 0);
@@ -550,15 +624,15 @@ void Engine::applySessionResult(const SessionResult& res, POINT at)
     case SessionResult::Event::None:
         break;
     case SessionResult::Event::Move: {
-        auto* gesture = new std::string(res.gesture);
-        if (!::PostMessageW(m_window, kMove, packPoint(at), reinterpret_cast<LPARAM>(gesture)))
-            delete gesture;
+        auto* drawn = new Drawn {res.gesture, res.loose, res.slant};
+        if (!::PostMessageW(m_window, kMove, packPoint(at), reinterpret_cast<LPARAM>(drawn)))
+            delete drawn;
         break;
     }
     case SessionResult::Event::End: {
-        auto* gesture = new std::string(res.gesture);
-        if (!::PostMessageW(m_window, kEnd, packPoint(at), reinterpret_cast<LPARAM>(gesture)))
-            delete gesture;
+        auto* drawn = new Drawn {res.gesture, res.loose, res.slant};
+        if (!::PostMessageW(m_window, kEnd, packPoint(at), reinterpret_cast<LPARAM>(drawn)))
+            delete drawn;
         break;
     }
     case SessionResult::Event::Cancel:
@@ -585,8 +659,16 @@ void Engine::applySessionResult(const SessionResult& res, POINT at)
 bool Engine::onMouse(WPARAM message, const MSLLHOOKSTRUCT& info)
 {
     // Sent by a program (this one's own clicks again among them), or made
-    // from touch or a pen: never ours.
-    if ((info.flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED)) || (info.dwExtraInfo & kTouchMask) == kTouchSignature)
+    // from touch or a pen: never ours. A test's own stand for a hand's.
+    const bool sent = (info.flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED)) != 0;
+    // Its own right click on the way back (noteReplay): that it came, and how Windows marked it.
+    if (info.dwExtraInfo == kOwnInput && (message == WM_RBUTTONDOWN || message == WM_RBUTTONUP)
+        && g_ownClicksNoted.fetch_add(1) < 2 * kReplayNotes) {
+        std::fprintf(stderr, "gestures: own right %s seen by the hook, flags 0x%lx\n", message == WM_RBUTTONDOWN ? "down" : "up", info.flags);
+        std::fflush(stderr);
+    }
+    const bool asHand = m_options.handInput != 0 && info.dwExtraInfo == m_options.handInput;
+    if ((sent && !asHand) || (info.dwExtraInfo & kTouchMask) == kTouchSignature)
         return false;
     if (m_bubbleShown && (message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN || message == WM_MBUTTONDOWN || message == WM_XBUTTONDOWN))
         ::PostMessageW(m_window, kPressed, packPoint(info.pt), 0);
@@ -640,6 +722,8 @@ bool Engine::onMouse(WPARAM message, const MSLLHOOKSTRUCT& info)
     if (message == WM_MOUSEWHEEL) {
         const std::shared_ptr<const Shared> s = shared();
         const int delta = static_cast<short>(HIWORD(info.mouseData));
+        if (s->edgeWheel && m_session.state() == GestureSession::State::Idle && edgeWheeled(*s, info.pt, delta))
+            return true;
         const Context ctx {.zone = m_downZone, .selection = false, .program = m_program, .button = m_session.activeButton(),
             .modifiers = m_modifiers};
         const SessionResult res = m_session.onWheel(delta, s->wheel, s->settings, ctx);
@@ -660,17 +744,53 @@ void Engine::onHoldTimer()
 void Engine::watchScreen(POINT pt)
 {
     const std::shared_ptr<const Shared> s = shared();
-    if (!s->corners && !s->edges)
+    if (!s->corners && !s->edges && !s->edgeWheel)
         return;
     if (m_paused || anyButtonDown()) {
         m_cornerWatch.reset();
         m_rubWatch.reset();
+        touchEdge(-1, pt);
         return;
     }
+    const std::optional<Screen> found = screenAt(pt);
+    if (!found)
+        return;
+    const Screen& screen = *found;
+    if (s->edgeWheel) {
+        // Pushed against a side where the wheel does something: marked while it is.
+        int edge = edgeTouched(pt.x, pt.y, screen);
+        if (edge >= 0 && !s->edgeWheelOn[static_cast<std::size_t>(edge) * 2] && !s->edgeWheelOn[static_cast<std::size_t>(edge) * 2 + 1])
+            edge = -1;
+        // Whether it may act there (a game in full screen, a program left alone) is asked as it comes to the side, not at every move along it.
+        if (edge >= 0 && edge != m_touched && !frontEligible(nullptr))
+            edge = -1;
+        touchEdge(edge, pt);
+    } else {
+        touchEdge(-1, pt);
+    }
+    const auto now = static_cast<std::int64_t>(::GetTickCount64());
+    if (s->corners && m_cornerWatch.move(pt.x, pt.y, screen, now)) {
+        if (m_dwellTimer)
+            ::KillTimer(nullptr, m_dwellTimer);
+        m_dwellTimer = ::SetTimer(nullptr, 0, CornerWatch::kDwellMs + 20, nullptr);
+    }
+    if (s->edges) {
+        const std::string_view edge = m_rubWatch.move(pt.x, pt.y, screen, now);
+        if (!edge.empty() && frontEligible(nullptr)) {
+            const auto index = std::ranges::find(kEdges, edge) - std::begin(kEdges);
+            ::PostMessageW(m_window, kTrigger, packPoint(pt), static_cast<LPARAM>(4 + index));
+        }
+    }
+}
+
+// The screen `pt` is on, and which of its sides near `pt` end the desktop
+// (no screen beyond them there); none when Windows does not tell.
+std::optional<Screen> Engine::screenAt(POINT pt)
+{
     if (const HMONITOR monitor = ::MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST); monitor != m_monitor) {
         MONITORINFO mi {sizeof mi};
         if (!::GetMonitorInfoW(monitor, &mi))
-            return;
+            return std::nullopt;
         m_monitor = monitor;
         m_monitorRect = {mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right, mi.rcMonitor.bottom};
         m_monitorScale = scaleOf(monitor);
@@ -689,19 +809,42 @@ void Engine::watchScreen(POINT pt)
         screen.hardTop = nothingAt(pt.x, r.top - 1);
     if (r.bottom - 1 - pt.y < reach)
         screen.hardBottom = nothingAt(pt.x, r.bottom);
-    const auto now = static_cast<std::int64_t>(::GetTickCount64());
-    if (s->corners && m_cornerWatch.move(pt.x, pt.y, screen, now)) {
-        if (m_dwellTimer)
-            ::KillTimer(nullptr, m_dwellTimer);
-        m_dwellTimer = ::SetTimer(nullptr, 0, CornerWatch::kDwellMs + 20, nullptr);
+    return screen;
+}
+
+// The side the pointer is pushed against changed, or the pointer went along
+// it: the window thread moves the mark (or takes it away).
+void Engine::touchEdge(int edge, POINT pt)
+{
+    if (edge == m_touched) {
+        const int moved = edge < 2 ? std::abs(pt.x - m_touchedAt.x) : std::abs(pt.y - m_touchedAt.y);
+        if (edge < 0 || moved < static_cast<int>(std::lround(4 * m_monitorScale)))
+            return;
     }
-    if (s->edges) {
-        const std::string_view edge = m_rubWatch.move(pt.x, pt.y, screen, now);
-        if (!edge.empty() && frontEligible(nullptr)) {
-            const auto index = std::ranges::find(kEdges, edge) - std::begin(kEdges);
-            ::PostMessageW(m_window, kTrigger, packPoint(pt), static_cast<LPARAM>(4 + index));
-        }
+    m_touched = edge;
+    m_touchedAt = pt;
+    ::PostMessageW(m_window, kEdgeMark, packPoint(pt), static_cast<LPARAM>(edge + 1));
+}
+
+// The wheel turned with no button held: at a side of the screen where it
+// does something (GitHub #570), each notch does that and the wheel is kept
+// from the window under the pointer. With Ctrl, Alt, Shift or Win held it is
+// the program's (zooming, scrolling sideways).
+bool Engine::edgeWheeled(const Shared& s, POINT pt, int delta)
+{
+    if (delta == 0 || m_paused || anyButtonDown() || heldModifiers() != 0 || winDown())
+        return false;
+    const std::optional<Screen> screen = screenAt(pt);
+    const int edge = screen ? edgeTouched(pt.x, pt.y, *screen) : -1;
+    const bool up = delta > 0;
+    if (edge < 0 || !s.edgeWheelOn[static_cast<std::size_t>(edge) * 2 + (up ? 0 : 1)] || !frontEligible(nullptr)) {
+        m_edgeNotches.reset();
+        return false;
     }
+    const int notches = std::abs(m_edgeNotches.add(delta, edge));
+    for (int i = 0; i < notches; ++i)
+        ::PostMessageW(m_window, kTrigger, packPoint(pt), static_cast<LPARAM>(8 + edge * 2 + (up ? 0 : 1)));
+    return true;
 }
 
 void Engine::onDwellTimer()
@@ -741,6 +884,7 @@ void Engine::windowThread(std::promise<bool>* ready)
             ::DispatchMessageW(&msg);
     }
     m_cards.destroy();
+    m_edgeMark.destroy();
     if (m_memory)
         ::DeleteDC(m_memory);
     if (m_bitmap)
@@ -768,11 +912,13 @@ LRESULT Engine::onWindowMessage(HWND window, UINT message, WPARAM wParam, LPARAM
         return 0;
     }
     case kMove: {
-        std::unique_ptr<std::string> gesture(reinterpret_cast<std::string*>(lParam));
+        std::unique_ptr<Drawn> drawn(reinterpret_cast<Drawn*>(lParam));
         const POINT pt = unpackPoint(wParam);
         if (m_points.empty() || m_points.back().x != pt.x || m_points.back().y != pt.y)
             m_points.push_back(pt);
-        m_gesture = gesture ? std::move(*gesture) : std::string();
+        m_gesture = drawn ? std::move(drawn->gesture) : std::string();
+        m_loose = drawn ? std::move(drawn->loose) : std::string();
+        m_slant = drawn ? std::move(drawn->slant) : std::string();
         if (!shared()->settings.trail)
             return 0;
         m_dirty = true;
@@ -795,7 +941,7 @@ LRESULT Engine::onWindowMessage(HWND window, UINT message, WPARAM wParam, LPARAM
             ::KillTimer(window, kPendingTimer);
             if (m_pending) {
                 m_selectionKnown = true;
-                finish(m_pendingGesture, m_pendingEnd);
+                finish(taken(m_pendingGesture, m_pendingLoose, m_pendingSlant), m_pendingEnd);
             }
         } else if (wParam == kScreenOffTimer) {
             ::KillTimer(window, kScreenOffTimer);
@@ -808,16 +954,19 @@ LRESULT Engine::onWindowMessage(HWND window, UINT message, WPARAM wParam, LPARAM
         return 0;
     case kEnd: {
         hideTrail();
-        std::unique_ptr<std::string> payload(reinterpret_cast<std::string*>(lParam));
-        const std::string gesture = payload ? std::move(*payload) : std::string();
+        const std::unique_ptr<Drawn> drawn(reinterpret_cast<Drawn*>(lParam));
+        const Drawn none;
+        const Drawn& read = drawn ? *drawn : none;
         const POINT end = unpackPoint(wParam);
         if (m_selectionAsked && !m_selectionKnown) {
             m_pending = true;
-            m_pendingGesture = gesture;
+            m_pendingGesture = read.gesture;
+            m_pendingLoose = read.loose;
+            m_pendingSlant = read.slant;
             m_pendingEnd = end;
             ::SetTimer(window, kPendingTimer, kSelectionWaitMs, nullptr);
         } else {
-            finish(gesture, end);
+            finish(taken(read.gesture, read.loose, read.slant), end);
         }
         return 0;
     }
@@ -834,7 +983,7 @@ LRESULT Engine::onWindowMessage(HWND window, UINT message, WPARAM wParam, LPARAM
         m_target.context.selection = !m_selection.empty();
         if (m_pending) {
             ::KillTimer(window, kPendingTimer);
-            finish(m_pendingGesture, m_pendingEnd);
+            finish(taken(m_pendingGesture, m_pendingLoose, m_pendingSlant), m_pendingEnd);
         } else if (m_drawing && shared()->settings.trail) {
             render(); // the hint may say something else now
         }
@@ -859,8 +1008,13 @@ LRESULT Engine::onWindowMessage(HWND window, UINT message, WPARAM wParam, LPARAM
             triggered(kCorners[index], unpackPoint(wParam));
         else if (index < 8)
             triggered(kEdges[index - 4], unpackPoint(wParam));
+        else if (index < 16)
+            triggered(kEdgeWheels[index - 8], unpackPoint(wParam));
         return 0;
     }
+    case kEdgeMark:
+        markEdge(static_cast<int>(lParam) - 1, unpackPoint(wParam));
+        return 0;
     case kPressed:
         m_cards.pressedAt(unpackPoint(wParam));
         m_bubbleShown = m_cards.bubbleShown();
@@ -931,6 +1085,8 @@ void Engine::began(POINT down, HWND under, MouseButton button, Modifiers modifie
     m_target.context.zone = zoneOfPoint(down);
     m_points.assign(1, down);
     m_gesture.clear();
+    m_loose.clear();
+    m_slant.clear();
     m_scale = scaleAt(down);
     m_drawing = true;
     m_pending = false;
@@ -990,6 +1146,11 @@ void Engine::hideTrail()
 // What the hint says for the gesture so far: its arrows (or button combo),
 // the corner it counts for, and what letting go now will do (with the words
 // it will do it on).
+std::string Engine::taken(const std::string& gesture, const std::string& loose, const std::string& slant) const
+{
+    return settled(shared()->settings.rules, gesture, loose, m_target.context, slant);
+}
+
 Engine::Hint Engine::hintFor(const std::string& gesture) const
 {
     const std::shared_ptr<const Shared> s = shared();
@@ -1089,8 +1250,10 @@ void Engine::render()
     // soft shadow) holding the arrows on a chip (the accent when letting go
     // does something, grey when not), then the corner in the caption colour,
     // what it does in the text colour and the words in the caption colour.
-    const bool hinted = !m_gesture.empty();
-    const Hint hint = hinted ? hintFor(m_gesture) : Hint {};
+    // A slant alone reads as no direction (it favours neither axis): what it is taken as says whether there is a hint.
+    const std::string read = taken(m_gesture, m_loose, m_slant);
+    const bool hinted = !read.empty();
+    const Hint hint = hinted ? hintFor(read) : Hint {};
     const auto px = [this](double logical) { return static_cast<Gdiplus::REAL>(std::round(logical * m_scale)); };
     Gdiplus::FontFamily textFamily(look.chinese ? L"Microsoft YaHei UI" : L"Segoe UI");
     Gdiplus::FontFamily arrowFamily(L"Segoe UI Symbol");
@@ -1259,22 +1422,35 @@ void Engine::render()
     }
 }
 
+// A button pressed and let go as a hand does it, the release a moment after
+// the press (kClickHoldMs); `up` 0 for the press alone. Both at the same
+// instant, the desktop and the taskbar of Windows 11 26H2 opened no menu for
+// a right click, while programs' own menus came (GitHub #588). Waited for on
+// the window thread; the mouse hook has its own.
 void Engine::sendButton(DWORD down, DWORD up, DWORD data)
 {
-    INPUT in[2] {};
-    UINT n = 0;
-    for (const DWORD flag : {down, up}) {
+    const auto send = [&](DWORD flag) -> UINT {
         if (!flag)
-            continue;
-        in[n].type = INPUT_MOUSE;
-        in[n].mi.dwFlags = flag;
-        in[n].mi.mouseData = data;
-        in[n].mi.dwExtraInfo = kOwnInput;
-        ++n;
-    }
-    ::SendInput(n, in, sizeof(INPUT));
+            return 0;
+        INPUT in {};
+        in.type = INPUT_MOUSE;
+        in.mi.dwFlags = flag;
+        in.mi.mouseData = data;
+        in.mi.dwExtraInfo = kOwnInput;
+        return ::SendInput(1, &in, sizeof in);
+    };
+    ::SetLastError(0);
+    const UINT sentDown = send(down);
+    const DWORD downError = ::GetLastError();
+    if (down && up)
+        ::Sleep(kClickHoldMs);
+    const UINT sentUp = send(up);
+    if (down == MOUSEEVENTF_RIGHTDOWN && up)
+        noteReplay(sentDown, sentUp, sentDown ? 0 : downError);
 }
 
+// The press held back, sent again: with its release (a click), or alone
+// (the hand still holds the button and lets it go itself).
 void Engine::replayButton(MouseButton button, bool click)
 {
     switch (button) {
@@ -1556,9 +1732,28 @@ void Engine::triggered(std::string_view on, POINT at)
     if (!rule || rule->action.kind == Action::Kind::Nothing)
         return;
     const bool asks = rule->action.kind == Action::Kind::Builtin && asksFirst(rule->action.builtin);
-    if (!asks)
+    // The wheel at an edge says nothing each notch: the mark on the edge
+    // shows it is taken there, and what it does is seen (the volume, the tab).
+    if (!asks && triggerKind(on) != TriggerKind::EdgeWheel)
         note(at, triggerIcon(on), ruleTitle(*rule, s->look.chinese), triggerTitle(on, s->look.chinese) + L" · ");
     performWithWords(*rule, t);
+}
+
+// The mark on the side the pointer is pushed against (-1: none), where the
+// wheel does something; not shown with the trail and the notes turned off.
+void Engine::markEdge(int edge, POINT at)
+{
+    const std::shared_ptr<const Shared> s = shared();
+    MONITORINFO mi {sizeof mi};
+    const HMONITOR monitor = ::MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
+    if (edge < 0 || edge > 3 || !s->settings.trail || !::GetMonitorInfoW(monitor, &mi)) {
+        m_edgeMark.hide();
+        return;
+    }
+    Screen screen;
+    screen.bounds = {mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right, mi.rcMonitor.bottom};
+    screen.scale = scaleOf(monitor);
+    m_edgeMark.show(edgeMarkRect(edge, at.x, at.y, screen), s->look.accent);
 }
 
 // The shortcuts of the rules that do something, as hotkeys of this window
@@ -1768,6 +1963,8 @@ void Engine::performBuiltin(Builtin builtin, const Target& target)
     case Builtin::Mute: sendKeys({VK_VOLUME_MUTE}); break;
     case Builtin::VolumeUp: sendKeys({VK_VOLUME_UP}); break;
     case Builtin::VolumeDown: sendKeys({VK_VOLUME_DOWN}); break;
+    case Builtin::BrightnessUp: m_brightness.step(target.at, clampBrightnessStep(shared()->settings.brightnessStep)); break;
+    case Builtin::BrightnessDown: m_brightness.step(target.at, -clampBrightnessStep(shared()->settings.brightnessStep)); break;
     case Builtin::PlayPause: sendKeys({VK_MEDIA_PLAY_PAUSE}); break;
     case Builtin::NextTrack: sendKeys({VK_MEDIA_NEXT_TRACK}); break;
     case Builtin::PrevTrack: sendKeys({VK_MEDIA_PREV_TRACK}); break;

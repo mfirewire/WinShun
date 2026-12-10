@@ -1,4 +1,6 @@
 #include "FavoritesSettings.h"
+
+#include "platform/HotkeyText.h"
 #include "PathText.h"
 #include "Query.h"
 
@@ -122,11 +124,15 @@ Where whereIs(const QString& path)
 {
     if (path.startsWith(u"\\\\"))
         return Where::Network;
-    if (path.size() < 3 || path[1] != u':' || path[2] != u'\\')
+    if (path.size() < 2 || path[1] != u':' || (path.size() > 2 && path[2] != u'\\'))
         return Where::Unknown;
     const wchar_t root[] {static_cast<wchar_t>(path[0].unicode()), L':', L'\\', L'\0'};
     const UINT type = ::GetDriveTypeW(root);
-    return type == DRIVE_REMOTE ? Where::Network : type == DRIVE_UNKNOWN ? Where::Unknown : Where::Local;
+    if (type == DRIVE_REMOTE)
+        return Where::Network;
+    if (type == DRIVE_NO_ROOT_DIR)
+        return !unc::fromMappedDrive(std::wstring_view(root, 2)).empty() ? Where::Network : Where::Unknown;
+    return type == DRIVE_UNKNOWN ? Where::Unknown : Where::Local;
 }
 
 // What the disk says of a path: whether it is not there (not when its
@@ -141,19 +147,17 @@ struct Seen {
 
 Seen seen(const QString& path)
 {
-    WIN32_FILE_ATTRIBUTE_DATA data {};
-    if (::GetFileAttributesExW(reinterpret_cast<const wchar_t*>(path.utf16()), GetFileExInfoStandard, &data)) {
+    const unc::PathProbeResult probed = unc::probePath(path.toStdWString(), unc::DiskProbe::windows());
+    if (probed.found) {
         Seen s;
         s.known = true;
-        const quint64 time = (quint64(data.ftLastWriteTime.dwHighDateTime) << 32) | data.ftLastWriteTime.dwLowDateTime;
-        if (time > 116444736000000000ULL)
-            s.facts.modified = static_cast<qint64>((time - 116444736000000000ULL) / 10000000ULL);
-        if (!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
-            s.facts.size = static_cast<qint64>((quint64(data.nFileSizeHigh) << 32) | data.nFileSizeLow);
+        if (probed.writtenTicks > 116444736000000000ULL)
+            s.facts.modified = static_cast<qint64>((probed.writtenTicks - 116444736000000000ULL) / 10000000ULL);
+        if (!probed.isDir)
+            s.facts.size = probed.size;
         return s;
     }
-    const DWORD error = ::GetLastError();
-    return {error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND, false, {}};
+    return {probed.gone, false, {}};
 }
 
 bool dark()
@@ -423,6 +427,8 @@ void FavoritesSettings::refresh()
             {u"group"_s, validGroup},
             {u"groupName"_s, groupName},
             {u"storeIndex"_s, static_cast<int>(i)},
+            {u"hotkey"_s, f.hotkey},
+            {u"hotkeyError"_s, f.hotkey.isEmpty() ? QString() : m_hotkeyErrors.value(f.path.toCaseFolded())},
         });
     }
     QVariantList groups;
@@ -658,6 +664,35 @@ QString FavoritesSettings::save(int index, const QString& name, const QString& k
     }
     m_store->update(index, f);
     return {};
+}
+
+QString FavoritesSettings::setHotkey(int index, const QString& hotkey)
+{
+    if (!m_store || index < 0 || index >= m_store->items().size())
+        return tr("这一项已经不在了");
+    Favorite f = m_store->items()[index];
+    const QString keys = hotkey.trimmed();
+    if (f.pressesKeys() || f.hotkey == keys)
+        return {};
+    if (!keys.isEmpty()) {
+        const QString wanted = hotkeys::normalized(keys);
+        for (qsizetype i = 0; i < m_store->items().size(); ++i) {
+            const Favorite& other = m_store->items()[i];
+            if (i != index && !other.hotkey.isEmpty() && hotkeys::normalized(other.hotkey) == wanted)
+                return tr("%1 已用于收藏“%2”，请换一个，或先去掉那一项的快捷键。").arg(keys, other.name);
+        }
+    }
+    f.hotkey = keys;
+    m_store->update(index, f); // the app registers it (Favorites::changed), and says why when it cannot
+    return {};
+}
+
+void FavoritesSettings::setHotkeyErrors(QHash<QString, QString> errors)
+{
+    if (m_hotkeyErrors == errors)
+        return;
+    m_hotkeyErrors = std::move(errors);
+    refresh();
 }
 
 QString FavoritesSettings::saveCommand(int index, const QString& name, const QString& keyword,
@@ -1088,9 +1123,12 @@ void FavoritesSettings::open(int index)
         if (m_places) {
             if (const auto places = m_places->places(); places) {
                 if (const PlaceInfo* place = findPlace(*places, f.path)) {
-                    // Win顺's own (GitHub #389, #390): this window, or a plugin's card in it.
+                    // Win顺's own (GitHub #389, #390, #601): this window, a plugin's card in it,
+                    // a page or an option of it.
                     if (place->command.startsWith(kPluginSettingsCommand))
                         m_editor->showPluginPage(place->command.mid(kPluginSettingsCommand.size()));
+                    else if (place->command.startsWith(kSettingsPlaceCommand))
+                        emit m_editor->settingsPlaceRequested(place->command);
                     else if (place->command != kSettingsCommand)
                         shell::run(place->command);
                 }

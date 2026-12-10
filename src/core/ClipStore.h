@@ -112,9 +112,20 @@ struct Clip {
     // ClipStore::kNoteColors presets, in Theme.noteColors' order (red,
     // orange, yellow, green, blue, purple, grey). None without a note.
     std::uint8_t noteColor = 0;
+    // Link: the title of the page it leads to, and what the page says of
+    // itself (GitHub #573, core/LinkPage.h): shown in the address's place in
+    // the list and above it in the preview, found by the search as its text
+    // is. Empty: not known (never asked, or the page gave none).
+    QString title;
+    QString summary;
     // Kept from view (GitHub #260): the list and the preview show dots in its place, the search
     // finds it by its note and source only. Pasting it is as ever.
     bool masked = false;
+    // Kept from view by itself, as a key or a token (GitHub #590;
+    // ClipStore::setMaskSecrets): its text is shown with the key down to its
+    // two ends (secrets::veiled) in place of the dots. Only with `masked`;
+    // 遮住内容 by hand afterwards makes it dots, 显示内容 shows it for good.
+    bool secret = false;
     // A global shortcut of its own (as Ditto's): pressed in any program, it
     // pastes this entry there. "Ctrl+Alt+1"; empty: none. No two entries
     // share one (ClipStore::setHotkey).
@@ -264,12 +275,20 @@ struct ClipFilter {
 };
 
 // Finds the words of a query in entries: as written (ignoring case), and
-// Chinese by pinyin ("hy" for 会议).
+// Chinese by pinyin ("hy" for 会议). A word after "@" is looked for in the
+// name of the program the entry was copied from ("@微信", "@wx"), with or
+// without the spaces of that name ("@VisualStudioCode"); "@" alone, a
+// program yet to be named, asks for nothing.
 class ClipMatcher {
 public:
     explicit ClipMatcher(const QString& query);
 
     bool empty() const { return m_terms.isEmpty() && m_sourceTerms.isEmpty(); }
+    // Whether a program is being named ("@", "@wx"): the ones to choose from
+    // are shown then (clipSources, GitHub #598).
+    bool namesSource() const { return m_namesSource; }
+    // Whether the program so named may be this one; any, when none is.
+    bool matchesSource(QStringView source) const;
     bool matches(const Clip& clip) const;
     // Where the words occur in `text` (start, length), at most one each.
     QList<std::pair<qsizetype, qsizetype>> spans(QStringView text) const;
@@ -283,7 +302,23 @@ private:
 
     QList<Term> m_terms;
     QList<Term> m_sourceTerms; // "@微信"
+    bool m_namesSource = false;
 };
+
+// A program entries were copied from: its name as the entries have it, its
+// file (the latest entry's, for its icon) and how many entries it has.
+struct ClipSource {
+    QString name;
+    QString path;
+    int count = 0;
+    friend bool operator==(const ClipSource&, const ClipSource&) = default;
+};
+// The programs these entries (newest first) were copied from, each once (in
+// any case), the one copied from last first. Entries that name none are left out.
+std::vector<ClipSource> clipSources(const std::vector<Clip>& clips);
+// What a search for the entries copied from that program alone is typed as
+// ("@微信", "@VisualStudioCode": a name's spaces would end the word).
+QString clipSourceWord(QStringView name);
 
 // What pasting several entries at once puts on the clipboard: if they are
 // all files, all of those files; otherwise their text, in the given order,
@@ -381,6 +416,10 @@ public:
     static constexpr qsizetype kNoteLength = 60;
     static constexpr int kNoteColors = 7;
     void setNote(qint64 id, const QString& note, int color = 0);
+    // A link's page (Clip::title, Clip::summary), each as one line, no
+    // longer than linkpage's lengths; both empty takes them away. False if
+    // there is no such entry or it is not a link.
+    bool setPage(qint64 id, const QString& title, const QString& summary);
     // The entry's own text replaced by what the user made of it (GitHub
     // #267): text, a link or paths, whole in memory. It is then what its
     // words say (kindOfText), its formatted versions are gone (they would
@@ -392,6 +431,10 @@ public:
     TextChange setText(qint64 id, const QString& edited);
     // Kept from view or shown again (Clip::masked).
     void setMasked(std::span<const qint64> ids, bool masked);
+    // A text copied that holds a key or a token (secrets::find) is kept from
+    // view as it comes in (Clip::secret; GitHub #590). Entries there already
+    // stay as they are, either way.
+    void setMaskSecrets(bool on) { m_maskSecrets = on; }
     // The entry's own shortcut (Clip::hotkey); empty takes it away. Another
     // entry that had the same keys loses them. One given a shortcut while in
     // no group goes into "固定": kept at hand, it never expires from under
@@ -485,6 +528,7 @@ private:
     Limits m_limits;
     bool m_keepsPlace = false;
     bool m_keepsDuplicates = false;
+    bool m_maskSecrets = false;
     std::vector<Clip> m_clips;
     std::vector<ClipGroup> m_groups;
     qint64 m_nextId = 1; // ids are never used twice (a removed entry's picture stays for undo)

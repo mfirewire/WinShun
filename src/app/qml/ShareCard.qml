@@ -15,7 +15,7 @@ Rectangle {
     readonly property var blank: ({ path: "", resolved: "", name: "", tone: "idle", status: "", signIn: false, suspect: false, busy: false, verifiable: false,
                                     content: false, contentStatus: "" })
     property bool marked: false // what the settings search found
-    readonly property real dpr: Screen.devicePixelRatio // one Screen attached object for all its items (GitHub #111)
+    readonly property real dpr: cardSurface.dpr
 
     signal verifyClicked()
     signal startClicked()
@@ -23,7 +23,10 @@ Rectangle {
     signal acceptClicked()
     signal removeClicked()
     signal contentToggled(bool on)
-    signal scanEdited(bool scheduled, string from, string until, int depth)
+    signal scanEdited(string mode, string from, string until, int depth)
+
+    Accessible.role: Accessible.Grouping
+    Accessible.name: card.share.name
 
 
     readonly property color toneColor: share.tone === "ok" ? Theme.success
@@ -39,11 +42,11 @@ Rectangle {
     color: "transparent"
 
     Hook { // the style's card (Theme.cardPart), a plate inside the section's
+        id: cardSurface
         anchors.fill: parent
         part: Theme.cardPart
         corner: Theme.controlRadius
         extra: ({ inset: true })
-        dpr: card.dpr
     }
     Rectangle { // found by the settings search: the edge in the accent
         visible: card.marked
@@ -236,6 +239,6 @@ Rectangle {
         anchors.right: contents.right
         y: contents.y + contents.height + 8
         share: card.share
-        onEdited: (scheduled, from, until, depth) => card.scanEdited(scheduled, from, until, depth)
+        onEdited: (mode, from, until, depth) => card.scanEdited(mode, from, until, depth)
     }
 }

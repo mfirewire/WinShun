@@ -452,6 +452,69 @@ private slots:
         QCOMPARE(size.wanted(), QSize(920, 720));
     }
 
+    // GitHub #186: the preview's window, which its owner sizes for each file
+    // and places by the launcher. Dragged out at an edge, that is its size
+    // from then on (all of it: the height a file gave it too), said to the
+    // owner; a double click on an edge gives it back to the owner, who places
+    // it (nothing here moves it).
+    void ownerPlacedWindowKeepsWhatWasDragged()
+    {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const QString statePath = temporary.filePath(u"state.ini"_s);
+        const auto saved = [&] {
+            const QSettings state(settled(statePath), QSettings::IniFormat);
+            return state.contains(u"Preview/Width"_s)
+                ? QSize(state.value(u"Preview/Width"_s).toInt(), state.value(u"Preview/Height"_s).toInt()) : QSize();
+        };
+        {
+            const auto window = settingsLikeWindow();
+            ws::SavedWindowSize size(statePath, u"Preview"_s);
+            size.setOwnerPlaced(true);
+            size.setWindow(window.get());
+            int told = 0;
+            connect(&size, &ws::SavedWindowSize::chosenChanged, this, [&] { ++told; });
+            QCOMPARE(size.chosen(), QSize()); // none: its owner's
+            sizingLoop(*window, {1100, 900}, false); // dragged by its header, snapped: not a size chosen
+            QCOMPARE(size.chosen(), QSize());
+            nativeResize(*window, {800, 500}); // its owner, for a file
+            QCOMPARE(size.chosen(), QSize());
+            sizingLoop(*window, {900, 500}, true); // only widened
+            QCOMPARE(size.chosen(), QSize(900, 500));
+            QCOMPARE(saved(), QSize(900, 500));
+            QCOMPARE(told, 1);
+            sizingLoop(*window, {900, 500}, true); // an edge held and let go where it was
+            QCOMPARE(told, 1);
+        }
+        {
+            const auto window = settingsLikeWindow();
+            ws::SavedWindowSize size(statePath, u"Preview"_s);
+            size.setOwnerPlaced(true);
+            size.setWindow(window.get());
+            int told = 0;
+            connect(&size, &ws::SavedWindowSize::chosenChanged, this, [&] { ++told; });
+            QCOMPARE(size.chosen(), QSize(900, 500)); // the next run
+            nativeResize(*window, {840, 480});
+            const QRect before = window->geometry();
+            ::SendMessageW(reinterpret_cast<HWND>(window->winId()), WM_NCLBUTTONDBLCLK, HTRIGHT, 0);
+            QCOMPARE(size.chosen(), QSize());
+            QCOMPARE(saved(), QSize());
+            QCOMPARE(told, 1);
+            QCoreApplication::processEvents();
+            QCOMPARE(window->geometry(), before);
+        }
+        // 外观 › 记住窗口大小 off: for this run only.
+        ws::SavedWindowSize::setRemembering(false);
+        const auto again = qScopeGuard([] { ws::SavedWindowSize::setRemembering(true); });
+        const auto window = settingsLikeWindow();
+        ws::SavedWindowSize size(statePath, u"Preview"_s);
+        size.setOwnerPlaced(true);
+        size.setWindow(window.get());
+        sizingLoop(*window, {1000, 600}, true);
+        QCOMPARE(size.chosen(), QSize(1000, 600));
+        QCOMPARE(saved(), QSize());
+    }
+
     void maximizedComesBackMaximized()
     {
         QTemporaryDir temporary;
@@ -558,6 +621,86 @@ private slots:
         QCOMPARE(size.wanted(), QSize(1000, 800));
         QCOMPARE(keys(), others);
         window->hide();
+    }
+
+    // Folder-typing corner popup keeps its own persisted FolderWidth (default
+    // 460, min 320) without overwriting the main launcher's Width (760 / 640).
+    void folderCornerWidthStaysSeparateFromLauncherWidth()
+    {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        auto* screen = QGuiApplication::primaryScreen();
+        const QRect area = screen->availableGeometry();
+        if (area.width() < 1400 || area.height() < 700)
+            QSKIP("This layout needs room for a folder-typing fixture");
+        const QString statePath = temporary.filePath(u"state.ini"_s);
+        {
+            QSettings seed(statePath, QSettings::IniFormat);
+            seed.setValue(u"Launcher/Width"_s, 820);
+            seed.setValue(u"Launcher/FolderWidth"_s, 580);
+            seed.sync();
+        }
+        const auto fixture = [](const QRect& at) {
+            auto window = std::make_unique<QWindow>();
+            window->setFlags(Qt::FramelessWindowHint);
+            window->setGeometry(at);
+            window->create();
+            return window;
+        };
+        const auto native = [](const QWindow& window) {
+            RECT r {};
+            ::GetWindowRect(reinterpret_cast<HWND>(window.winId()), &r);
+            return QRect(r.left, r.top, r.right - r.left, r.bottom - r.top);
+        };
+        const auto explorer = fixture({area.x() + area.width() / 8, area.y() + area.height() / 8,
+            area.width() * 3 / 4, area.height() * 3 / 4});
+        const QRect source = explorer->geometry();
+        const auto list = fixture({source.x() + source.width() / 5, source.y() + 80,
+            source.width() - source.width() / 5, source.height() - 110});
+
+        QWindow window;
+        window.resize(760, 400);
+        window.create();
+        ws::Placement placement(statePath, u"Launcher"_s);
+        placement.setRoomNeeded(240);
+        placement.setRoomWanted(400);
+        placement.rememberWidth(760, 640);
+        QObject::connect(&placement, &ws::Placement::boxWidthChanged, &window, [&] {
+            if (placement.boxWidth() > 0)
+                window.resize(placement.boxWidth(), window.height());
+        });
+        placement.setWindow(&window);
+        QCoreApplication::processEvents();
+
+        // Main launcher opens with its own saved Width (820).
+        placement.placeOn(screen);
+        QCOMPARE(placement.boxWidth(), 820);
+        QVERIFY(placement.customWidth());
+
+        // Folder-typing corner popup opens with its own saved FolderWidth (580).
+        placement.avoidNative(native(*explorer), screen, false, {}, native(*explorer), native(*list));
+        QCoreApplication::processEvents();
+        QCOMPARE(placement.boxWidth(), 580);
+        QCOMPARE(window.width(), 580);
+
+        // Resetting width in folder-typing mode resets only FolderWidth (to 460)
+        // and leaves the main launcher's Width (820) untouched.
+        placement.resetWidth();
+        QCoreApplication::processEvents();
+        {
+            const QSettings state(settled(statePath), QSettings::IniFormat);
+            QVERIFY(!state.contains(u"Launcher/FolderWidth"_s));
+            QCOMPARE(state.value(u"Launcher/Width"_s).toInt(), 820);
+        }
+        QVERIFY(placement.customWidth());
+
+        // Returning to main launcher restores 820.
+        placement.placeOn(screen);
+        QCOMPARE(placement.boxWidth(), 820);
+        // Re-entering folder-typing mode uses default 460.
+        placement.avoidNative(native(*explorer), screen, false, {}, native(*explorer), native(*list));
+        QCoreApplication::processEvents();
+        QCOMPARE(placement.boxWidth(), 460);
     }
 
 private:

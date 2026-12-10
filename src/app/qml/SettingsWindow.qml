@@ -249,7 +249,9 @@ Window {
     // global hotkeys suspended).
     function resetForReopen() {
         clearFocus()
+        refreshedSinceOpen = false
         fillTimer.stop()
+        editor.hurryIncubation(window, false)
         navPrefetch.stop()
         navPending = -1
         navHovered = -1
@@ -293,26 +295,32 @@ Window {
         scrollToBottomAfterFrame = false
         fadeOut.stop()
         snapshot.source = ""
+        pluginGridY = 0
+        galleryGridY = 0
         navFlick.contentY = 0
     }
 
     // App::showSettings, after the first frame of each opening: what may have
     // changed while the window was hidden, read again.
+    property bool refreshedSinceOpen: false // this opening's first frame is on the screen
     function refreshAfterOpen() {
+        refreshedSinceOpen = true
         for (let i = 0; i < pageSlots.length; ++i)
             pageSlots[i].item?.opened()
-        // The pages not looked at stay unmade: each costs ~20 MB, all ten
-        // ~250 MB (2026-11-06). Made when gone to, or for the search (fillFast).
+        // Pages are built strictly on demand (hover prefetch, edge overscroll,
+        // click, or Settings Search focus/typing), never eagerly in the
+        // background on every open: keeps opening Settings lean (~20-40 MB
+        // instead of 220-280 MB for all ten pages).
     }
 
     // ---- The pages, made when needed (PageSlot) -----------------------------
-    // Opening makes only the page shown (onVisibleChanged). Whatever needs a
-    // page not made yet makes it at once: going to it (showPage, part),
-    // showSetting (loadAllPages). The search waits for them all (searchReady),
-    // never makes them all at once: the box taking the keyboard starts making
-    // the others one at a time between frames (fillTimer, fillFast), then
-    // 按键一览's sections one by one; something typed makes the rest one per
-    // turn (fillNow).
+    // Opening makes only the page shown (onVisibleChanged); after its first
+    // frame the others are made one at a time between frames (refreshAfterOpen,
+    // fillTimer), then 按键一览's sections one by one. Whatever needs a page
+    // not made yet makes it at once: going to it (showPage, part), showSetting
+    // (loadAllPages). The search waits for them all (searchReady), never makes
+    // them all at once: the box taking the keyboard hurries the filling
+    // (fillFast); something typed makes the rest one per turn (fillNow).
     property bool allPagesLoaded: false
     readonly property list<PageSlot> pageSlots: [generalSlot, keysSlot, appearanceSlot, scopeSlot, resultsSlot, integrationSlot,
         clipboardSlot, pluginsSlot, healthSlot] // in the order of `pages`
@@ -338,7 +346,12 @@ Window {
         if (leftPagesIdle)
             leftPages.restart() // half a minute from the last move
     }
-    onCurrentTabChanged: if (currentPage === keysPage && currentTab >= keysListTab) shortcutsWanted = true
+    onCurrentTabChanged: {
+        if (currentPage === keysPage && currentTab >= keysListTab)
+            shortcutsWanted = true
+        if (leftPagesIdle)
+            leftPages.restart()
+    }
 
     // Closed a while ago (App, half a minute after the window was hidden): the
     // pages made for that opening go, one per turn of the event loop, all but
@@ -349,13 +362,11 @@ Window {
         if (!visible)
             putPagesAway(false)
     }
-    // Open, too: the pages left behind go half a minute after the last move
-    // to another one, all but the one on show. They stayed for as long as the
-    // window was open, which is hours when it is left open to look at 运行状况
-    // (GitHub #467: 250 to 430 MB of 窗口和数据 with the window open). A page
-    // gone back to is made again (20–120 ms) where it was left (navHistory).
-    // Not while the search has them (it looks in every page), nor during a
-    // dialog or a hotkey being recorded.
+    // Open, even while focused: pages the user switched away from go after
+    // leftPagesMs of staying on the current page (restarted on every page/tab
+    // move), so browsing Settings and staying on 运行状况 does not retain
+    // hundreds of megabytes of visited pages. Never during search, fillFast,
+    // nav hover/click, modals, or hotkey recording.
     property int leftPagesMs: 30000
     property bool leftPagesGone: false // putPagesAway(true) put some away, and has not said so yet
     readonly property bool leftPagesIdle: visible && !searching && !fillFast && navPending < 0 && !modalOpen
@@ -365,6 +376,28 @@ Window {
         id: leftPages
         interval: window.leftPagesMs
         onTriggered: window.putPagesAway(true)
+    }
+    // Immediate manual trim (e.g. 〔现在就归还〕 on 运行状况).
+    function trimUnusedPagesNow(): void {
+        if (!leftPagesIdle)
+            return
+        leftPages.stop()
+        fillTimer.stop()
+        let dropped = false
+        for (let i = pageSlots.length - 1; i >= 0; --i) {
+            if (i === currentPage)
+                continue
+            if (pageSlots[i].unload()) {
+                allPagesLoaded = false
+                dropped = true
+            }
+        }
+        if (keysSlot.item === null) {
+            shortcutsWanted = false
+            shortcutModel.clear()
+        }
+        if (dropped)
+            editor.pagesPutAway(true)
     }
     // One page per turn of the event loop: `shown`, all but the one on show
     // (stopped by anything that ends leftPagesIdle); hidden, all but the first.
@@ -399,7 +432,7 @@ Window {
     }
 
     // The page if it has been made; null if not (or no such page).
-    function pageItem(index: int): SettingsPage {
+    function pageItem(index: int): Item {
         return index >= 0 && index < pageSlots.length ? pageSlots[index].item : null
     }
     // The page, made now if it is not yet.
@@ -489,14 +522,18 @@ Window {
     }
     Timer {
         id: fillTimer
-        interval: window.fillFast ? 16 : 80
+        interval: 16
         repeat: true
         onTriggered: window.fillStep()
     }
-    // One page at a time, made in the background a few milliseconds per frame
-    // (PageSlot.prefetch: the engine's incubation), not 20–60 ms at once; none
-    // started while the page is being scrolled. Then 按键一览's sections, one
-    // per step (a few rows each).
+    // One page at a time, made in the background 8 ms at a time whenever the
+    // event loop is idle (PageSlot.prefetch: the engine's incubation, hurried:
+    // SettingsEditor.hurryIncubation), frames and input in between, not 40 to
+    // 150 ms at once; the next as soon as one is made (pageMade). At the
+    // window's own pace, a third of a frame now and then, the ten took 5 s
+    // and a press in the list a second after opening still made its page
+    // itself. None started while the page is being scrolled. Then 按键一览's
+    // sections, one per step (a few rows each).
     function fillStep(): void {
         if (!visible || searchReady) {
             fillTimer.stop()
@@ -510,8 +547,10 @@ Window {
         }
         const next = nextToMake()
         if (next >= 0) {
-            if (!flick.moving && !flick.flicking && !wheelScroll.running)
+            if (!flick.moving && !flick.flicking && !wheelScroll.running) {
                 pageSlots[next].prefetch(window.pageMade)
+                editor.hurryIncubation(window, true) // stops by itself once the page is made
+            }
             return
         }
         allPagesLoaded = true // the last one made since
@@ -520,9 +559,9 @@ Window {
         if (searchReady)
             fillTimer.stop()
     }
-    // A page made in the background: the next one at once while fillFast.
+    // A page made in the background: the next one at once.
     function pageMade(): void {
-        if (fillFast && !fillWaited && fillTimer.running)
+        if (!fillWaited && fillTimer.running)
             Qt.callLater(window.fillStep)
     }
 
@@ -930,7 +969,7 @@ Window {
     // That page made faster than the window's own pace meanwhile.
     readonly property bool navHurry: visible && navHovered >= 0 && navHovered < pageSlots.length
                                      && pageSlots[navHovered].incubator !== null
-    onNavHurryChanged: editor.hurryIncubation(window, navHurry)
+    onNavHurryChanged: if (navHurry) editor.hurryIncubation(window, true) // off by itself; the filling hurries too (fillStep)
 
     function showTab(tab) {
         if (tab === currentTab)
@@ -1377,7 +1416,7 @@ Window {
     property real pluginGridY: 0
     property real galleryGridY: 0
     function pluginDetailToggled(open, tab) {
-        if (navHistory.restoring)
+        if (navHistory.restoring || !visible)
             return
         const targetTab = tab ?? 0
         const previousY = flick.contentY
@@ -3568,7 +3607,7 @@ Window {
                 index: window.scopePage
                 content: Component { SettingsPage {
                     host: settingsContext
-                    parts: ({ foldersRow: foldersRow, sharesRow: sharesRow, indexAccessRow: indexAccessRow, indexServiceRow: indexServiceRow, nameInput: nameInput, userAppsSection: userAppsSection })
+                    parts: ({ foldersRow: foldersRow, networkScanRow: networkScanRow, sharesRow: sharesRow, indexAccessRow: indexAccessRow, indexServiceRow: indexServiceRow, nameInput: nameInput, userAppsSection: userAppsSection })
                     onResetForReopen: {
                         userAppsSection.resetForReopen()
                         for (const field of [nameInput, typeInput, fileNameInput, shareInput, extensionInput])
@@ -4527,11 +4566,119 @@ Window {
                 note: qsTr("默认只收录文件名和文件夹名；打开“搜索文件内容”的，会在电脑空闲时读取文件内容。服务器离线或 WSL 停止时，收录过的照样能搜到；恢复后自动更新。")
 
                 SettingRow {
+                    id: networkScanRow
+                    objectName: "networkScanRow"
+                    title: qsTr("全局自动扫描时段")
+                    keywords: qsTr("网络;共享;扫描;时段;时间;全局;计划;定时;夜间;自动;network;share;schedule;window;global").split(";")
+                    description: qsTr("统一限制所有网络与 WSL 位置的自动扫描时段；时段外暂停后台核对与内容读取，已有结果照常可搜，下方各位置也可单独覆盖")
+                    bodyShown: window.editor.networkScanScheduled || window.editor.customShareScheduleCount > 0
+
+                    ToggleSwitch {
+                        dpr: window.dpr
+                        objectName: "globalScanSwitch"
+                        checked: window.editor.networkScanScheduled
+                        Accessible.name: networkScanRow.title
+                        onToggled: (on) => window.editor.setNetworkScanSchedule(on, window.editor.networkScanFrom, window.editor.networkScanUntil)
+                    }
+
+                    body: [
+                        Flow {
+                            visible: window.editor.networkScanScheduled
+                            width: parent.width
+                            spacing: 8
+
+                            InputBox {
+                                dpr: window.dpr
+                                id: globalScanStart
+                                objectName: "globalScanFrom"
+                                tabFocus: true
+                                width: 82
+                                text: window.editor.networkScanFrom
+                                maximumLength: 5
+                                horizontalAlignment: TextInput.AlignHCenter
+                                Accessible.name: qsTr("全局扫描开始时间，24 小时制")
+                                validator: RegularExpressionValidator { regularExpression: /([01]\d|2[0-3]):[0-5]\d/ }
+                                onEditingFinished: {
+                                    window.editor.setNetworkScanSchedule(window.editor.networkScanScheduled, text, window.editor.networkScanUntil)
+                                    text = Qt.binding(() => window.editor.networkScanFrom)
+                                }
+                            }
+                            Text {
+                                text: "–"
+                                height: 36
+                                verticalAlignment: Text.AlignVCenter
+                                color: Theme.subtext
+                                font.pixelSize: Theme.fontBody
+                            }
+                            InputBox {
+                                dpr: window.dpr
+                                id: globalScanEnd
+                                objectName: "globalScanUntil"
+                                tabFocus: true
+                                width: 82
+                                text: window.editor.networkScanUntil
+                                maximumLength: 5
+                                horizontalAlignment: TextInput.AlignHCenter
+                                Accessible.name: qsTr("全局扫描结束时间，24 小时制")
+                                validator: RegularExpressionValidator { regularExpression: /([01]\d|2[0-3]):[0-5]\d/ }
+                                onEditingFinished: {
+                                    window.editor.setNetworkScanSchedule(window.editor.networkScanScheduled, window.editor.networkScanFrom, text)
+                                    text = Qt.binding(() => window.editor.networkScanUntil)
+                                }
+                            }
+                            Text {
+                                text: qsTr("本地时间，可跨午夜；相同时间表示全天")
+                                width: Math.min(implicitWidth, parent.width)
+                                height: Math.max(36, implicitHeight)
+                                verticalAlignment: Text.AlignVCenter
+                                color: Theme.subtext
+                                font.pixelSize: Theme.fontCaption
+                                wrapMode: Text.Wrap
+                            }
+                        },
+                        Text {
+                            readonly property bool invalidTime: window.editor.networkScanScheduled
+                                && (!/^([01]\d|2[0-3]):[0-5]\d$/.test(globalScanStart.text)
+                                    || !/^([01]\d|2[0-3]):[0-5]\d$/.test(globalScanEnd.text))
+                            visible: invalidTime
+                            width: parent.width
+                            text: qsTr("请输入 00:00–23:59 之间的时间")
+                            color: Theme.danger
+                            font.pixelSize: Theme.fontCaption
+                            wrapMode: Text.Wrap
+                        },
+                        Flow {
+                            visible: window.editor.customShareScheduleCount > 0
+                            width: parent.width
+                            spacing: 8
+
+                            Text {
+                                text: qsTr("当前有 %n 个位置使用单独时段，不受全局设置控制", "", window.editor.customShareScheduleCount)
+                                width: Math.min(implicitWidth, parent.width)
+                                height: Math.max(32, implicitHeight)
+                                verticalAlignment: Text.AlignVCenter
+                                color: Theme.subtext
+                                font.pixelSize: Theme.fontCaption
+                                wrapMode: Text.Wrap
+                            }
+                            FlatButton {
+                                dpr: window.dpr
+                                objectName: "resetAllShareSchedules"
+                                flat: true
+                                implicitHeight: 32
+                                text: qsTr("全部改为跟随全局")
+                                onClicked: window.editor.resetAllShareSchedules()
+                            }
+                        }
+                    ]
+                }
+
+                SettingRow {
                     id: sharesRow
                     title: qsTr("网络与 WSL 文件夹")
                     keywords: qsTr("网络;共享;局域网;内网;NAS;服务器;SMB;映射;网络驱动器;WSL;Linux;Ubuntu;子系统;WebDAV;内容;全文;搜索文件内容;扫描;时段;时间;层数;深度;network;share;content;schedule;depth").split(";")
                     values: window.editor.shares.map(share => share.path + " " + share.name)
-                    description: qsTr("添加 NAS、共享文件夹或 WSL 中的项目、用户目录，和本机文件一起搜索")
+                    description: qsTr("添加整台服务器（如 \\\\192.168.1.10）、共享文件夹或 WSL 目录，和本机文件一起搜索")
 
                     // The shares of the server typed ("\\192.168.1.10"), once asked for.
                     property string listedServer
@@ -4541,6 +4688,7 @@ Window {
                     property bool listing: false
                     readonly property string typedServer: window.editor.serverOf(shareInput.text)
                     readonly property bool typedWsl: window.editor.isWslPath(shareInput.text)
+                    readonly property bool typedSmbServer: typedServer.length > 0 && !typedWsl
 
                     function add(text) {
                         const problem = window.editor.addShare(text)
@@ -4588,10 +4736,10 @@ Window {
                                 dpr: window.dpr
                                 id: shareInput
                                 width: Math.min(360, parent.width) // room for the placeholder
-                                placeholder: qsTr("粘贴网络路径、WebDAV 网址或 WSL 文件夹")
+                                placeholder: qsTr("粘贴服务器、共享路径、WebDAV 或 WSL 路径")
                                 onAccepted: {
-                                    if (sharesRow.typedServer.length > 0)
-                                        sharesRow.listShares(sharesRow.typedServer) // a server alone: what it shares
+                                    if (sharesRow.typedWsl)
+                                        sharesRow.listShares(sharesRow.typedServer)
                                     else
                                         sharesRow.add(text)
                                 }
@@ -4599,15 +4747,17 @@ Window {
                             }
                             FlatButton {
                                 dpr: window.dpr
-                                visible: sharesRow.typedServer.length === 0
-                                text: qsTr("添加")
+                                objectName: "shareAddButton"
+                                visible: !sharesRow.typedWsl
+                                text: sharesRow.typedSmbServer ? qsTr("添加整台服务器") : qsTr("添加")
                                 enabled: shareInput.text.trim().length > 0
                                 onClicked: sharesRow.add(shareInput.text)
                             }
                             FlatButton {
                                 dpr: window.dpr
+                                objectName: "shareListButton"
                                 visible: sharesRow.typedServer.length > 0
-                                text: sharesRow.typedWsl ? qsTr("查看 WSL 发行版") : qsTr("查看共享的文件夹")
+                                text: sharesRow.typedWsl ? qsTr("查看 WSL 发行版") : qsTr("选择共享文件夹")
                                 onClicked: sharesRow.listShares(sharesRow.typedServer)
                             }
                             FlatButton {
@@ -4639,7 +4789,7 @@ Window {
                                     : sharesRow.listProblem.length > 0 ? sharesRow.listProblem
                                     : window.editor.isWslPath("\\\\" + sharesRow.listedServer)
                                       ? qsTr("已安装的 WSL 发行版，点一下收录 Linux 文件：")
-                                      : qsTr("%1 上共享的文件夹，点一下添加：").arg(sharesRow.listedServer)
+                                      : qsTr("%1 上共享的文件夹，点一下单独添加，或直接添加整台服务器：").arg(sharesRow.listedServer)
                                 color: Theme.subtext
                                 font.pixelSize: Theme.fontCaption
                                 wrapMode: Text.Wrap
@@ -4655,6 +4805,19 @@ Window {
                                     text: qsTr("登录")
                                     onClicked: window.editor.signInToServer(sharesRow.listedServer)
                                 }
+                                FlatButton {
+                                    dpr: window.dpr
+                                    objectName: "addListedServer"
+                                    readonly property string serverPath: "\\\\" + sharesRow.listedServer
+                                    readonly property bool added: window.editor.shares.length >= 0 && window.editor.shareCovered(serverPath)
+                                    visible: !sharesRow.listing && sharesRow.listedShares.length > 0
+                                             && !window.editor.isWslPath(serverPath)
+                                    highlighted: !added
+                                    glyph: added ? "\uE73E" : "\uE710" // CheckMark, Add
+                                    text: added ? qsTr("已添加整台服务器") : qsTr("添加整台服务器")
+                                    enabled: !added
+                                    onClicked: sharesRow.add(serverPath)
+                                }
                                 Repeater {
                                     model: sharesRow.listedShares
 
@@ -4662,9 +4825,8 @@ Window {
                                         dpr: window.dpr
                                         required property string modelData
                                         readonly property string path: "\\\\" + sharesRow.listedServer + "\\" + modelData
-                                        readonly property bool added: window.editor.shares.some(
-                                                                          share => share.path.toLowerCase() === path.toLowerCase())
-                                        glyph: added ? "" : "" // CheckMark, Add
+                                        readonly property bool added: window.editor.shares.length >= 0 && window.editor.shareCovered(path)
+                                        glyph: added ? "\uE73E" : "\uE710" // CheckMark, Add
                                         text: modelData
                                         enabled: !added
                                         onClicked: sharesRow.add(path)
@@ -4721,7 +4883,7 @@ Window {
                                     delegate: FlatButton {
                                         dpr: window.dpr
                                         required property var modelData
-                                        glyph: "" // Add
+                                        glyph: "\uE710" // Add
                                         text: modelData.drive.length > 0 ? modelData.path + " (" + modelData.drive + ")" : modelData.path
                                         onClicked: sharesRow.add(modelData.path)
                                     }
@@ -4747,7 +4909,7 @@ Window {
                                     onAcceptClicked: window.editor.acceptShareMissing(index)
                                     onRemoveClicked: window.editor.removeShare(index)
                                     onContentToggled: (on) => window.editor.setShareContent(index, on)
-                                    onScanEdited: (scheduled, from, until, depth) => window.editor.setShareScan(index, scheduled, from, until, depth)
+                                    onScanEdited: (mode, from, until, depth) => window.editor.setShareScanMode(index, mode, from, until, depth)
                                 }
                             }
                         }
@@ -5128,13 +5290,13 @@ Window {
 
                 SettingRow {
                     title: qsTr("文件和文件夹的顺序")
-                    keywords: qsTr("排序;顺序;文件夹在前;目录;sort;folder").split(";")
-                    description: qsTr("文件和文件夹分两组排，选哪组在前")
+                    keywords: qsTr("排序;顺序;文件夹在前;混合;混排;一起排;目录;sort;folder;mixed").split(";")
+                    description: qsTr("分两组排时选哪组在前；“混合”不分组，文件夹和文件一起按下面的排序排")
 
                     ScopeTabs {
-                        labels: [qsTr("文件在前"), qsTr("文件夹在前")]
-                        current: window.editor.foldersFirst ? 1 : 0
-                        onActivated: (index) => window.editor.foldersFirst = index === 1
+                        labels: [qsTr("文件在前"), qsTr("文件夹在前"), qsTr("混合")]
+                        current: window.editor.kindOrder
+                        onActivated: (index) => window.editor.kindOrder = index
                     }
                 }
 
@@ -5208,6 +5370,24 @@ Window {
                         checked: window.editor.searchApps
                         Accessible.name: qsTr("搜索应用")
                         onToggled: (on) => window.editor.searchApps = on
+                    }
+                }
+
+                SettingRow { // the open windows among the rows, to switch to (GitHub #591)
+                    sub: true
+                    shown: window.editor.searchApps
+                    title: qsTr("列出已打开的窗口")
+                    keywords: qsTr("窗口;已打开;切换;切换到窗口;标签;浏览器;应用;window;switch").split(";")
+                    description: window.editor.searchWindows
+                                 ? qsTr("开着的窗口也会列出（标着“已打开”），Enter 切换过去。按程序名找到的排最前，只是标题里碰巧有这几个字的排在应用后面")
+                                 : qsTr("不列出开着的窗口：输入程序名总是启动这个程序")
+
+                    ToggleSwitch {
+                        objectName: "searchWindowsSwitch"
+                        dpr: window.dpr
+                        checked: window.editor.searchWindows
+                        Accessible.name: qsTr("列出已打开的窗口")
+                        onToggled: (on) => window.editor.searchWindows = on
                     }
                 }
 
@@ -6332,6 +6512,21 @@ Window {
                     }
                 }
 
+                SettingRow {
+                    title: qsTr("资源管理器右键“挂到晾衣绳（Win顺）”")
+                    keywords: qsTr("挂到晾衣绳;晾衣绳;晾衣架;图片;右键;右键菜单;上下文菜单;资源管理器;截图;clothesline;hang;picture;context menu").split(";")
+                    description: window.editor.screenshotHistory
+                        ? qsTr("右键图片文件，把它挂到屏幕顶部的截图晾衣绳上，之后随手复制或拖出去；排在“贴到屏幕”下面")
+                        : qsTr("右键图片文件，把它挂到屏幕顶部的截图晾衣绳上；需先在“插件”里启用“截图”插件才会显示")
+
+                    ToggleSwitch {
+                        objectName: "explorerHangPictureSwitch"
+                        dpr: window.dpr
+                        checked: window.editor.explorerHangPicture
+                        onToggled: (on) => window.editor.explorerHangPicture = on
+                    }
+                }
+
                 SettingRow { // GitHub #358
                     title: qsTr("winshun:// 链接")
                     keywords: qsTr("链接;协议;网址;URL;网页;笔记;Obsidian;scheme;protocol;winshun").split(";")
@@ -6351,12 +6546,30 @@ Window {
                     keywords: qsTr("打字;输入;直接搜索;当前文件夹;资源管理器;Listary;type to search;explorer").split(";")
                     description: qsTr("文件列表有焦点时直接打字即可用 Win顺 搜索")
                     tip: qsTr("和 Listary 一样，代替资源管理器自带的“按首字母跳到文件”")
-                    unlocks: [folderTypingRow]
+                    unlocks: [explorerTypingFrameRow, folderTypingRow]
 
                     ToggleSwitch {
                         dpr: window.dpr
                         checked: window.editor.explorerTyping
                         onToggled: (on) => window.editor.explorerTyping = on
+                    }
+                }
+
+                SettingRow { // GitHub #548, #556
+                    id: explorerTypingFrameRow
+                    sub: true
+                    shown: window.editor.explorerTyping
+                    title: qsTr("给选中的文件加框")
+                    keywords: qsTr("框;边框;选中;高亮;强调色;细线;资源管理器;frame;highlight;selection").split(";")
+                    description: qsTr("用上下键挑结果时，资源管理器里对应的文件加一圈强调色细线")
+                    tip: qsTr("资源管理器在搜索框后面时，它自己的选中只是一层很淡的灰色；关掉后就只有资源管理器自己的选中样子")
+
+                    ToggleSwitch {
+                        dpr: window.dpr
+                        objectName: "explorerTypingFrameToggle"
+                        checked: window.editor.explorerTypingFrame
+                        Accessible.name: qsTr("给选中的文件加框")
+                        onToggled: (on) => window.editor.explorerTypingFrame = on
                     }
                 }
 
@@ -7010,8 +7223,8 @@ Window {
                     title: qsTr("什么时候转")
                     keywords: qsTr("自动跳转;切回来;上次保存的位置;对话框").split(";")
                     description: window.editor.dialogAutoJumpWhen === "back"
-                                 ? qsTr("对话框先停在 Windows 记住的上次位置，从文件管理器切回来时再转过去")
-                                 : qsTr("对话框一出现就转过去")
+                                 ? qsTr("对话框先停在程序或 Windows 原本选的位置，从文件管理器切回来时再转过去")
+                                 : qsTr("对话框一出现就转过去，不停在程序或 Windows 原本选的位置；想回去，点对话框搜索框上的“回到…”")
 
                     ScopeTabs {
                         labels: [qsTr("打开时"), qsTr("切回来时")]
@@ -7167,16 +7380,19 @@ Window {
 
                 OcrPackageRow {
                     ocrPackage: window.editor.ocrPackage
+                    onCopyRequested: (text) => window.editor.copyText(text)
                 }
 
                 OcrModelRow {
                     shown: window.editor.ocrPackage.available
                     ocrModel: window.editor.ocrPackage.preciseModel
+                    onCopyRequested: (text) => window.editor.copyText(text)
                 }
 
                 FormulaModelRow {
                     shown: window.editor.screenshotInstalled || formulaModel.installed
                     formulaModel: window.editor.ocrPackage.formulaModel
+                    onCopyRequested: (text) => window.editor.copyText(text)
                 }
 
                 SettingRow {
@@ -7309,6 +7525,20 @@ Window {
                     }
                 }
 
+                SettingRow {
+                    title: qsTr("用模拟键盘逐字输入粘贴文字")
+                    keywords: qsTr("逐字输入;模拟键盘;打字;禁用粘贴;无法粘贴;密码框;远程桌面;虚拟机;type;keyboard").split(";")
+                    description: qsTr("适合禁止 Ctrl+V 的密码框、远程桌面或虚拟机；只对 2000 字以内的纯文本生效，更长文字、图片和文件仍用常规粘贴。不开启时也可在列表右键菜单选“逐字输入”")
+                    tip: qsTr("输入中途按 Esc 或切换窗口会立即停止，且不会覆盖系统剪贴板；管理员身份运行的程序里无法模拟输入")
+
+                    ToggleSwitch {
+                        objectName: "clipboardTypeTextPasteSwitch"
+                        dpr: window.dpr
+                        checked: window.editor.clipboardTypeTextPaste
+                        onToggled: (on) => window.editor.clipboardTypeTextPaste = on
+                    }
+                }
+
                 SettingRow { // a chat request, 2026-11-27: several entries pasted one after another
                     title: qsTr("打开时钉住")
                     keywords: qsTr("钉住;一直;保持;不收起;不关闭;连续粘贴;粘贴多条;Ctrl+T;pin;keep open;stay open").split(";")
@@ -7347,6 +7577,39 @@ Window {
                         dpr: window.dpr
                         checked: window.editor.clipboardPreviewRestore
                         onToggled: (on) => window.editor.clipboardPreviewRestore = on
+                    }
+                }
+
+                SettingRow { // a key or a token copied comes in kept from view (GitHub #590)
+                    title: qsTr("自动遮住密钥和令牌")
+                    keywords: qsTr("密钥;令牌;Token;API Key;密码;脱敏;遮住;隐藏;打码;直播;录屏;共享屏幕;会议;secret;mask").split(";")
+                    description: window.editor.clipboardMaskSecrets
+                                 ? qsTr("复制到密钥、令牌时，列表和预览只显示它的头 4 位和尾 4 位，中间用圆点代替；粘贴出去仍是完整内容")
+                                 : qsTr("复制的密钥、令牌和其他文字一样照常显示")
+                    tip: qsTr("适合直播、录屏、共享屏幕时用。只认格式明确的：sk-、ghp_、AKIA 这类开头的密钥，JWT，私钥，以及 API_KEY=、token: 后面的值。想看某一条的完整内容，右键选“显示内容”；只对打开之后复制的内容生效")
+
+                    ToggleSwitch {
+                        objectName: "clipboardMaskSecretsSwitch"
+                        dpr: window.dpr
+                        checked: window.editor.clipboardMaskSecrets
+                        Accessible.name: qsTr("自动遮住密钥和令牌")
+                        onToggled: (on) => window.editor.clipboardMaskSecrets = on
+                    }
+                }
+
+                SettingRow { // a link's preview reads its page: the title, what it says of itself (GitHub #573)
+                    title: qsTr("预览链接时读取网页标题")
+                    keywords: qsTr("链接;网址;网页;标题;摘要;简介;联网;预览;link;url;title;summary").split(";")
+                    description: window.editor.clipboardLinkTitles
+                                 ? qsTr("看链接的预览时访问这个网址，显示网页的标题和简介，之后列表里也按标题显示")
+                                 : qsTr("不访问链接的网址，列表和预览只显示网址")
+                    tip: qsTr("只在你看某条链接的预览时才访问它，复制时不会。读到的标题也能被搜索找到")
+
+                    ToggleSwitch {
+                        objectName: "clipboardLinkTitlesSwitch"
+                        dpr: window.dpr
+                        checked: window.editor.clipboardLinkTitles
+                        onToggled: (on) => window.editor.clipboardLinkTitles = on
                     }
                 }
 

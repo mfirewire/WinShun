@@ -243,8 +243,35 @@ Item {
         input.forceActiveFocus()
         input.cursorPosition = input.length
     }
+    // A space right after a keyword puts its colon in (GitHub #599; 设置 ›
+    // 结果列表 › 文件类型, off unless asked for): "doc" becomes "doc: " and
+    // the search is for documents. A second space right then takes the
+    // colon back: "doc ", a word as any other.
+    property string spaceCompleted // what the last such space made of the text
+    function completeKeyword(event): bool {
+        if (keysOnly || event.key !== Qt.Key_Space || event.modifiers !== Qt.NoModifier || input.preeditText.length > 0
+                || input.selectedText.length > 0 || input.cursorPosition !== input.length)
+            return false
+        if (spaceCompleted.length > 0 && input.text === spaceCompleted) {
+            spaceCompleted = ""
+            input.text = input.text.slice(0, -2) + " "
+            return true
+        }
+        const completed = launcher.keywordSpaceCompletion(input.text)
+        if (completed.length === 0)
+            return false
+        spaceCompleted = completed
+        input.text = completed
+        return true
+    }
     function handleKey(event) {
         if (input.preeditText.length === 0 && historyPicker.handleKey(event)) { event.accepted = true; return }
+        if (completeKeyword(event)) {
+            historyPicker.close()
+            typed()
+            event.accepted = true
+            return
+        }
         const modifier = launcher.historyKeys === "alt" ? Qt.AltModifier : Qt.ControlModifier
         if (!folderMode && launcher.queryHistoryEnabled && launcher.historyKeys !== "off" && input.preeditText.length === 0
                 && event.modifiers === modifier && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
@@ -505,6 +532,7 @@ Item {
             text: bar.folderMode && bar.launcher.typingFolder.length > 0
                   ? qsTr("搜索 %1").arg(bar.launcher.typingFolder) : bar.launcher.placeholder
             color: fieldPart.out("placeholderColor", Theme.faint)
+            opacity: 0.55
             font: input.font
             elide: Text.ElideRight
             visible: input.text.length === 0 && input.preeditText.length === 0
@@ -820,7 +848,7 @@ Item {
         glyph: "\uE81C" // History
         tip: qsTr("搜索历史")
         shortcut: bar.launcher.historyKeys === "off" ? "" : (bar.launcher.historyKeys === "alt" ? "Alt" : "Ctrl") + "+↑/↓"
-        onClicked: historyPicker.toggle(bar)
+        onClicked: historyPicker.toggle(bar, historyButton)
     }
 
     // The panel over the whole screen, and back (F11); the next panel

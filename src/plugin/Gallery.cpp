@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocale>
 #include <QTemporaryFile>
 #include <QUrl>
 
@@ -318,6 +319,55 @@ State stateOf(const Item& item, const Local& local, QStringView appVersion)
     if (local.bundled)
         return State::Bundled;
     return newerApp ? State::NeedsNewerApp : State::Install;
+}
+
+namespace {
+constexpr auto kCopies = u"https://cnb.cool/lcstp/WinShun/-/releases/download/plugin-library/";
+}
+
+QStringList listSources(const QString& source)
+{
+    QStringList sources = download::sources(source);
+    if (source == kIndexUrl || source == QString(kIndexUrl) + u".sig"_s)
+        sources.append(QString(kCopies) + QUrl(source).fileName());
+    return sources;
+}
+
+Fetched fetch(const QString& source, qint64 maxBytes, const Fetcher& web, const Progress& progress, const Validator& accept)
+{
+    const QStringList sources = listSources(source);
+    if (sources.size() == download::sources(source).size())
+        return download::fetch(source, maxBytes, web, progress, accept); // a file too
+    return download::fetchFrom(sources, maxBytes, web, progress, accept);
+}
+
+QStringList packageSources(const Item& item, bool nearby)
+{
+    QStringList sources = download::sources(item.url);
+    const QString file = QUrl(item.url).fileName();
+    // More than itself: a public file of GitHub's, which is what has a copy.
+    if (sources.size() < 2 || !file.endsWith(u".wsplugin"))
+        return sources;
+    const QString copy = QString(kCopies) + QString::fromLatin1(QUrl::toPercentEncoding(file));
+    if (nearby)
+        sources.prepend(copy);
+    else
+        sources.append(copy);
+    return sources;
+}
+
+bool nearMirror()
+{
+    return QLocale::system().territory() == QLocale::China;
+}
+
+Fetched fetchPackage(const Item& item, const Fetcher& web, const Progress& progress)
+{
+    const auto genuine = [&](const QByteArray& bytes) { return check(item, bytes) == Problem::None; };
+    // One byte more than the list says: a bigger package shows as one.
+    if (const QUrl url(item.url); url.scheme() != u"https" && url.scheme() != u"http")
+        return download::fetch(item.url, item.size + 1, web, progress, genuine); // a file, when the list is one
+    return download::fetchFrom(packageSources(item, nearMirror()), item.size + 1, web, progress, genuine);
 }
 
 Problem check(const Item& item, const QByteArray& package)

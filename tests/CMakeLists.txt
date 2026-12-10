@@ -21,7 +21,12 @@ target_link_libraries(tst_mojibake PRIVATE wscore Qt6::Test)
 qt_add_executable(tst_encoding tst_encoding.cpp)
 target_compile_definitions(tst_encoding PRIVATE WS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 target_link_libraries(tst_encoding PRIVATE Qt6::Core Qt6::Test)
-foreach(test IN ITEMS tst_queryhistory tst_pluginreadme tst_mojibake tst_encoding)
+# No QML-written type in a QML function's signature: an argument typed so is
+# null once a second engine (the settings window's) has loaded that type.
+qt_add_executable(tst_qmlsignatures tst_qmlsignatures.cpp)
+target_compile_definitions(tst_qmlsignatures PRIVATE WS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+target_link_libraries(tst_qmlsignatures PRIVATE Qt6::Core Qt6::Test)
+foreach(test IN ITEMS tst_queryhistory tst_pluginreadme tst_mojibake tst_encoding tst_qmlsignatures)
     set_target_properties(${test} PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
     add_test(NAME ${test} COMMAND ${test} -o -,txt)
     set_tests_properties(${test} PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
@@ -244,10 +249,11 @@ add_test(NAME tst_settingsclipboardscreenshots COMMAND $<TARGET_FILE:WinShun>
 set_tests_properties(tst_settingsclipboardscreenshots PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
-# The settings window is kept once made: closed, it hides and comes back as new
-# (first page, no search, no dialogs, no recording, nothing running while
-# hidden), and the ways in from elsewhere still land; the real App, isolated
-# (--probe-runtime), shown without activation.
+# The settings window is kept briefly once made: closed, it hides and comes back
+# as new (first page, no search, no dialogs, no recording, nothing running while
+# hidden), and after the idle unload timer its window and dedicated QML engine
+# are torn down cleanly; the ways in from elsewhere still land; the real App,
+# isolated (--probe-runtime), shown without activation.
 add_test(NAME tst_settingsreopen COMMAND $<TARGET_FILE:WinShun>
     --probe-runtime "${CMAKE_CURRENT_BINARY_DIR}/settings-reopen" --settings-reopen-check --settle-ms 1500
     --renderer d3d11)
@@ -255,13 +261,13 @@ set_tests_properties(tst_settingsreopen PROPERTIES RUN_SERIAL TRUE TIMEOUT 120
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # What the settings window leaves behind once it was closed a while (GitHub
-# #500): every page made, closed, then its pages, what it draws with and the
-# heap's freed blocks have gone back. No more than 170 MB over an App that
-# never opened it (242 MB before, with the graphics card's memory kept too;
-# ~110 MB now), none of the card's memory, and opened again it draws what it
-# drew. The real App, isolated, shown without activation.
+# #500): every page made, closed, then its window, dedicated QML engine, what it
+# draws with and the heap's freed blocks have gone back. No more than 120 MB
+# over an App that never opened it (242 MB originally, ~110 MB with shared
+# engine, ~72 MB now), none of the card's memory, and opened again it draws what
+# it drew. The real App, isolated, shown without activation.
 add_test(NAME tst_settingsmemory COMMAND $<TARGET_FILE:WinShun>
-    --probe-runtime "${CMAKE_CURRENT_BINARY_DIR}/settings-memory" --settings-memory-check --settings-memory-left 170
+    --probe-runtime "${CMAKE_CURRENT_BINARY_DIR}/settings-memory" --settings-memory-check --settings-memory-left 120
     --settle-ms 1500 --renderer d3d11)
 set_tests_properties(tst_settingsmemory PROPERTIES RUN_SERIAL TRUE TIMEOUT 120
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
@@ -273,12 +279,28 @@ add_test(NAME tst_settingslazy COMMAND $<TARGET_FILE:WinShun>
     --preview-settings "${CMAKE_CURRENT_BINARY_DIR}/settings-lazy" --lazy-pages)
 set_tests_properties(tst_settingslazy PROPERTIES RUN_SERIAL TRUE TIMEOUT 120
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+# The settings search box: each word (Preview.cpp checkSettingsSearch) finds a
+# row, and Enter lands on its page and tab, in Chinese and in English.
+add_test(NAME tst_settingssearch COMMAND $<TARGET_FILE:WinShun>
+    --preview-settings "${CMAKE_CURRENT_BINARY_DIR}/settings-search" --search-probes)
+add_test(NAME tst_settingssearch_english COMMAND $<TARGET_FILE:WinShun>
+    --preview-settings "${CMAKE_CURRENT_BINARY_DIR}/settings-search-english" --search-probes --english)
+set_tests_properties(tst_settingssearch tst_settingssearch_english PROPERTIES RUN_SERIAL TRUE TIMEOUT 120
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 # The same probe as tst_settingsreopen, first opened on the 剪贴板 page (as
 # App::showClipboardSettings opens it): that page alone made for the first frame.
 add_test(NAME tst_settingsopenlink COMMAND $<TARGET_FILE:WinShun>
     --probe-runtime "${CMAKE_CURRENT_BINARY_DIR}/settings-open-link" --settings-reopen-check --settle-ms 1500
     --renderer d3d11 --settings-first-open clipboard --settings-opens 1)
 set_tests_properties(tst_settingsopenlink PROPERTIES RUN_SERIAL TRUE TIMEOUT 120
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
+# The search panel left filling the screen (F11) fills it again however it is
+# opened next, and one F11 puts it back at its own size (GitHub #560); the
+# real App, isolated (--probe-runtime), its panel shown for real.
+add_test(NAME tst_panelfill COMMAND $<TARGET_FILE:WinShun>
+    --probe-runtime "${CMAKE_CURRENT_BINARY_DIR}/panel-fill" --panel-fill-check --renderer d3d11)
+set_tests_properties(tst_panelfill PROPERTIES RUN_SERIAL TRUE TIMEOUT 120
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # Clipboard sizing uses the production QML/native frame with temporary history.
@@ -655,6 +677,7 @@ qt_add_executable(tst_foldermenu tst_foldermenu.cpp
     ${PROJECT_SOURCE_DIR}/src/app/SvgIcon.cpp
     ${PROJECT_SOURCE_DIR}/src/app/SystemTheme.cpp
     ${PROJECT_SOURCE_DIR}/src/app/PhosphorGlyph.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StyleHook.cpp
     ${PROJECT_SOURCE_DIR}/src/app/Phosphor.cpp
     ${PROJECT_SOURCE_DIR}/src/app/platform/SiteIcons.cpp
     ${PROJECT_SOURCE_DIR}/src/app/platform/Http.cpp
@@ -1103,6 +1126,7 @@ qt_add_executable(tst_appearance tst_appearance.cpp
     ${PROJECT_SOURCE_DIR}/src/app/WindowFrame.cpp
     ${PROJECT_SOURCE_DIR}/src/app/SystemTheme.cpp
     ${PROJECT_SOURCE_DIR}/src/app/PhosphorGlyph.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StyleHook.cpp
     ${PROJECT_SOURCE_DIR}/src/app/Phosphor.cpp
     ${PROJECT_SOURCE_DIR}/src/app/FileFacts.cpp
     ${PROJECT_SOURCE_DIR}/src/app/PopupReveal.cpp
@@ -1164,6 +1188,7 @@ qt_add_executable(tst_clipimage tst_clipimage.cpp
     ${PROJECT_SOURCE_DIR}/src/app/ColorSwatch.cpp
     ${PROJECT_SOURCE_DIR}/src/app/SystemTheme.cpp
     ${PROJECT_SOURCE_DIR}/src/app/PhosphorGlyph.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StyleHook.cpp
     ${PROJECT_SOURCE_DIR}/src/app/Phosphor.cpp
     ${PROJECT_SOURCE_DIR}/src/app/TextLineSpacing.cpp
     ${PROJECT_SOURCE_DIR}/src/app/WindowPlacer.cpp
@@ -1179,6 +1204,16 @@ target_link_libraries(tst_clipimage PRIVATE wscore Qt6::Quick Qt6::Test user32 g
 set_target_properties(tst_clipimage PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
 add_test(NAME tst_clipimage COMMAND tst_clipimage -o -,txt)
 set_tests_properties(tst_clipimage PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QPA_FONTDIR=$ENV{WINDIR}/Fonts"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
+# A picture made on a pool thread reaches its Image whenever the thread is done.
+qt_add_executable(tst_pooledimageresponse tst_pooledimageresponse.cpp ${PROJECT_SOURCE_DIR}/src/app/PooledImageResponse.h)
+target_include_directories(tst_pooledimageresponse PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(tst_pooledimageresponse PRIVATE Qt6::Quick Qt6::Test)
+set_target_properties(tst_pooledimageresponse PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+add_test(NAME tst_pooledimageresponse COMMAND tst_pooledimageresponse -o -,txt)
+set_tests_properties(tst_pooledimageresponse PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QPA_FONTDIR=$ENV{WINDIR}/Fonts"
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
@@ -1297,12 +1332,24 @@ set_tests_properties(tst_exitwatch PROPERTIES
 # Where the interface was when it stopped answering (GitHub #111): the watch
 # on this test's own thread, made to compute and to wait.
 qt_add_executable(tst_uistall tst_uistall.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/UiStall.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/platform/ThreadCalls.cpp
     ${PROJECT_SOURCE_DIR}/src/app/platform/CodeAddress.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/CrashRecord.cpp)
 target_include_directories(tst_uistall PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
 target_link_libraries(tst_uistall PRIVATE Qt6::Core Qt6::Test user32)
 set_target_properties(tst_uistall PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
 add_test(NAME tst_uistall COMMAND tst_uistall -o -,txt)
 set_tests_properties(tst_uistall PROPERTIES RUN_SERIAL TRUE
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
+# What keeps the processor busy at rest: a thread of this test's made to
+# compute on and on, its name and calls written down, and when it was over.
+qt_add_executable(tst_cpubusy tst_cpubusy.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/CpuBusy.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/platform/ThreadCalls.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/CodeAddress.cpp)
+target_include_directories(tst_cpubusy PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(tst_cpubusy PRIVATE Qt6::Core Qt6::Test user32)
+set_target_properties(tst_cpubusy PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+add_test(NAME tst_cpubusy COMMAND tst_cpubusy -o -,txt)
+set_tests_properties(tst_cpubusy PROPERTIES RUN_SERIAL TRUE
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # Win顺 answering Everything's queries (GitHub #40): the query read into
@@ -1602,6 +1649,8 @@ qt_add_executable(tst_switches tst_switches.cpp ${PROJECT_SOURCE_DIR}/src/app/Sw
     ${PROJECT_SOURCE_DIR}/src/switches-plugin/platform/SwitchKeepAwake.cpp # keep awake is built in, over a fake clock
     ${PROJECT_SOURCE_DIR}/src/switches-plugin/platform/LidOverride.cpp) # and fake power plans
 target_include_directories(tst_switches PRIVATE ${PROJECT_SOURCE_DIR}/src/app ${PROJECT_SOURCE_DIR}/src/app/platform ${PROJECT_SOURCE_DIR}/src/switches-plugin)
+target_compile_definitions(tst_switches PRIVATE
+    WINSHUN_SWITCH_MANIFEST="${PROJECT_SOURCE_DIR}/src/switches-plugin/package/plugin.json") # its 音量每次调整 against the app's steps
 target_link_libraries(tst_switches PRIVATE wscore Qt6::Test ole32 powrprof)
 set_target_properties(tst_switches PROPERTIES WIN32_EXECUTABLE FALSE)
 add_test(NAME tst_switches COMMAND tst_switches)
@@ -1771,13 +1820,33 @@ add_test(NAME tst_gestures COMMAND tst_gestures)
 set_tests_properties(tst_gestures PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
+# The gestures' engine with the real mouse hook: a click held back is sent
+# again as a hand clicks (GitHub #588). It moves the pointer onto a window of
+# its own and skips itself while someone is using the PC.
+qt_add_executable(tst_gestureclick tst_gestureclick.cpp)
+target_sources(tst_gestureclick PRIVATE
+    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Brightness.cpp ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Cards.cpp
+    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/EdgeMark.cpp ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Engine.cpp
+    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Gesture.cpp ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Selection.cpp)
+target_include_directories(tst_gestureclick PRIVATE ${PROJECT_SOURCE_DIR}/src/gestures-plugin ${PROJECT_SOURCE_DIR}/src/plugins-sdk)
+target_link_libraries(tst_gestureclick PRIVATE winshun_options Qt6::Test
+    user32 gdi32 gdiplus shcore shell32 advapi32 ole32 oleaut32 dwmapi dxva2 wbemuuid)
+set_target_properties(tst_gestureclick PROPERTIES WIN32_EXECUTABLE FALSE)
+add_test(NAME tst_gestureclick COMMAND tst_gestureclick)
+set_tests_properties(tst_gestureclick PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
 # The gestures' settings window: its drawing pad takes a press only where the
-# pad is what is pressed (not under the page's tabs, nor under an open panel).
+# pad is what is pressed (not under the page's tabs, nor under an open panel);
+# and every setting it saves is one the plugin passes on to Win顺.
 qt_add_executable(tst_gesturepad tst_gesturepad.cpp
-    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/editor/PadReader.cpp ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Gesture.cpp)
+    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/editor/GestureEditor.cpp
+    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/editor/RuleModels.cpp
+    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/editor/PadReader.cpp ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Gesture.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/platform/ShellDialogs.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/DragOut.cpp) # GestureEditor's file picker
 target_include_directories(tst_gesturepad PRIVATE ${PROJECT_SOURCE_DIR}/src/gestures-plugin
-    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/editor ${PROJECT_SOURCE_DIR}/src/plugins-sdk)
-target_link_libraries(tst_gesturepad PRIVATE winshun_options Qt6::Quick Qt6::Test)
+    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/editor ${PROJECT_SOURCE_DIR}/src/plugins-sdk ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(tst_gesturepad PRIVATE winshun_options wscore Qt6::Quick Qt6::Test dwmapi)
 set_target_properties(tst_gesturepad PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
 add_test(NAME tst_gesturepad COMMAND tst_gesturepad -o -,txt)
 set_tests_properties(tst_gesturepad PROPERTIES
@@ -1816,7 +1885,7 @@ set_tests_properties(tst_topmost PROPERTIES
 # the plugin's program with the C runtime) is asked of WinShunArchive.exe
 # itself, on the small archives of fixtures/archives.
 qt_add_executable(tst_archive tst_archive.cpp ${PROJECT_SOURCE_DIR}/src/archive-plugin/Index.cpp)
-target_include_directories(tst_archive PRIVATE ${PROJECT_SOURCE_DIR}/src/archive-plugin)
+target_include_directories(tst_archive PRIVATE ${PROJECT_SOURCE_DIR}/src/archive-plugin ${PROJECT_SOURCE_DIR}/src/plugins-common)
 target_link_libraries(tst_archive PRIVATE winshun_options Qt6::Test)
 target_compile_definitions(tst_archive PRIVATE WINSHUN_ARCHIVE_EXE="$<TARGET_FILE:WinShunArchive>"
     WINSHUN_ARCHIVE_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/archives")
@@ -1932,7 +2001,8 @@ target_compile_definitions(tst_pluginsdk PRIVATE WINSHUN_SDK_SETTINGS_DEMO="$<TA
 add_dependencies(tst_pluginsdk sdk_settings_demo)
 set_target_properties(tst_pluginsdk PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
 qt_add_executable(tst_plugin tst_plugin.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/Power.cpp # Power: the power tool, with the test's performer
-    ${PROJECT_SOURCE_DIR}/src/app/platform/SelectedText.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/ComWorker.cpp) # the selected_text tool
+    ${PROJECT_SOURCE_DIR}/src/app/platform/SelectedText.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/ComWorker.cpp # the selected_text tool
+    ${PROJECT_SOURCE_DIR}/src/app/platform/ScintillaText.cpp) # ... and a Scintilla editor's selection
 qt_add_executable(plugin_qt plugin_qt.cpp)
 target_link_libraries(plugin_qt PRIVATE winshun_options Qt6::Quick)
 set_target_properties(plugin_qt PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
@@ -2033,6 +2103,15 @@ add_test(NAME tst_clipfiles COMMAND tst_clipfiles)
 set_tests_properties(tst_clipfiles PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
+# picture_edit: a plugin's picture lent to the annotation editor and written back.
+qt_add_executable(tst_pictureedits tst_pictureedits.cpp ${PROJECT_SOURCE_DIR}/src/app/PictureEdits.cpp)
+target_include_directories(tst_pictureedits PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(tst_pictureedits PRIVATE Qt6::Gui Qt6::Test)
+set_target_properties(tst_pictureedits PROPERTIES WIN32_EXECUTABLE FALSE)
+add_test(NAME tst_pictureedits COMMAND tst_pictureedits)
+set_tests_properties(tst_pictureedits PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
 # Picking the whole clipboard list (Ctrl+A, delete all): ClipModel with a real store.
 qt_add_executable(tst_clipselect tst_clipselect.cpp ${PROJECT_SOURCE_DIR}/src/app/ClipModel.cpp
     ${PROJECT_SOURCE_DIR}/src/app/ClipThumbnailProvider.cpp ${PROJECT_SOURCE_DIR}/src/app/PictureFile.cpp
@@ -2063,6 +2142,7 @@ set_tests_properties(tst_scoopinstall PROPERTIES
 # The history's watcher and winshun.sync's (ClipboardWin) on the same station.
 qt_add_executable(tst_pinclipboard tst_pinclipboard.cpp
     ${PROJECT_SOURCE_DIR}/src/capture-plugin/PinImage.cpp
+    ${PROJECT_SOURCE_DIR}/src/capture-plugin/FileClip.cpp
     ${PROJECT_SOURCE_DIR}/src/app/PictureFile.cpp
     ${PROJECT_SOURCE_DIR}/src/app/ClipImage.cpp
     ${PROJECT_SOURCE_DIR}/src/app/platform/ClipboardWatcher.cpp
@@ -2070,18 +2150,28 @@ qt_add_executable(tst_pinclipboard tst_pinclipboard.cpp
     ${PROJECT_SOURCE_DIR}/src/sync-plugin/ClipboardWin.cpp)
 target_include_directories(tst_pinclipboard PRIVATE ${PROJECT_SOURCE_DIR}/src/capture-plugin ${PROJECT_SOURCE_DIR}/src/capture ${PROJECT_SOURCE_DIR}/src/app)
 target_compile_definitions(tst_pinclipboard PRIVATE WINSHUN_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data")
-target_link_libraries(tst_pinclipboard PRIVATE wscore wsshunsync Qt6::Gui Qt6::Test user32 gdi32 shell32 shcore ole32 windowscodecs version)
+target_link_libraries(tst_pinclipboard PRIVATE wscore wscapture wsshunsync Qt6::Gui Qt6::Test user32 gdi32 shell32 shcore ole32 windowscodecs version)
 set_target_properties(tst_pinclipboard PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
 add_test(NAME tst_pinclipboard COMMAND tst_pinclipboard -o -,txt)
 set_tests_properties(tst_pinclipboard PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=windows;QT_FORCE_STDERR_LOGGING=1"
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
-# The cross-process clipboard view rejects malformed/unbounded UI frames.
+# GitHub #609: the real display process (its window never shown) and a
+# history of 20,000 entries: only the list's top and the rows around the view
+# are sent, and going to the end brings those rows.
+add_test(NAME tst_clipboarddisplayrows COMMAND $<TARGET_FILE:WinShun>
+    --preview-settings "${CMAKE_CURRENT_BINARY_DIR}/clipboard-display-rows" --clipboard-display-rows --clip-count 20000 --renderer d3d11)
+set_tests_properties(tst_clipboarddisplayrows PROPERTIES RUN_SERIAL TRUE TIMEOUT 180
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
+# The cross-process clipboard view rejects malformed/unbounded UI frames. Its list holds some of
+# the rows only (DisplayRows).
 qt_add_executable(tst_clipboarddisplay tst_clipboarddisplay.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/DisplayProfile.cpp)
+    ${PROJECT_SOURCE_DIR}/src/app/DisplayProfile.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/DisplayRows.cpp ${PROJECT_SOURCE_DIR}/src/app/DisplayRows.h)
 target_include_directories(tst_clipboarddisplay PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
-target_link_libraries(tst_clipboarddisplay PRIVATE winshun_options Qt6::Core Qt6::Test)
+target_link_libraries(tst_clipboarddisplay PRIVATE winshun_options Qt6::Core Qt6::Gui Qt6::Test)
 add_test(NAME tst_clipboarddisplay COMMAND tst_clipboarddisplay)
 set_tests_properties(tst_clipboarddisplay PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
@@ -2145,6 +2235,16 @@ set_tests_properties(tst_pinhistory PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
+# 晾衣绳 (src/capture/Clothesline): where the pictures hang, when the line comes
+# down and goes back, and what hangs with its files (only its own are deleted).
+qt_add_executable(tst_clothesline tst_clothesline.cpp)
+target_link_libraries(tst_clothesline PRIVATE wscapture Qt6::Test)
+set_target_properties(tst_clothesline PROPERTIES WIN32_EXECUTABLE FALSE)
+add_test(NAME tst_clothesline COMMAND tst_clothesline -o -,txt)
+set_tests_properties(tst_clothesline PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
 # Pin groups (#451): pure group store CRUD/cycling/JSON serialization plus real
 # PinManager visibility switching, moving, non-destructive deletion, and closeOthers.
 qt_add_executable(tst_pingroups tst_pingroups.cpp
@@ -2158,11 +2258,26 @@ set_tests_properties(tst_pingroups PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
-# Save-back image writing (#427): format filter, atomic PNG/JPEG/BMP/TIFF encoding,
-# and read-only target protection without corrupting original files.
+# The pins come back after a restart (#629, src/capture/PinKeep): the folder
+# and its list (only its own files are deleted), the files' round trip, where
+# a pin goes when its monitor is gone, and the real PinManager keeping pins
+# as they change and bringing them back without the focus.
+qt_add_executable(tst_pinkeep tst_pinkeep.cpp
+    ${PROJECT_SOURCE_DIR}/src/capture/PinManager.cpp
+    ${PROJECT_SOURCE_DIR}/src/capture/PinWindow.cpp)
+target_include_directories(tst_pinkeep PRIVATE ${PROJECT_SOURCE_DIR}/src/app ${PROJECT_SOURCE_DIR}/src/core)
+target_link_libraries(tst_pinkeep PRIVATE wscapture Qt6::Test dwmapi gdi32 imm32 shcore user32)
+set_target_properties(tst_pinkeep PROPERTIES WIN32_EXECUTABLE FALSE)
+add_test(NAME tst_pinkeep COMMAND tst_pinkeep -o -,txt)
+set_tests_properties(tst_pinkeep PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
+# Save-back image writing (#427) and PDF export: format filter, atomic
+# PNG/JPEG/BMP/TIFF/PDF encoding, multi-page slicing, and read-only protection.
 qt_add_executable(tst_picturewrite tst_picturewrite.cpp ${PROJECT_SOURCE_DIR}/src/app/PictureFile.cpp)
 target_include_directories(tst_picturewrite PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
-target_link_libraries(tst_picturewrite PRIVATE wscapture Qt6::Test ole32 windowscodecs)
+target_link_libraries(tst_picturewrite PRIVATE wscapture wsextract pdfium Qt6::Test ole32 windowscodecs)
 set_target_properties(tst_picturewrite PROPERTIES WIN32_EXECUTABLE FALSE)
 add_test(NAME tst_picturewrite COMMAND tst_picturewrite -o -,txt)
 set_tests_properties(tst_picturewrite PROPERTIES
@@ -2179,12 +2294,33 @@ add_test(NAME tst_dialogbarsuggestions COMMAND tst_dialogbarsuggestions -o -,txt
 set_tests_properties(tst_dialogbarsuggestions PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
+# The frame over the file selected in File Explorer: its line alone, at
+# every scale, nothing drawn over the file's name (#556).
+qt_add_executable(tst_selectionmark tst_selectionmark.cpp)
+target_include_directories(tst_selectionmark PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(tst_selectionmark PRIVATE Qt6::Gui Qt6::Test)
+set_target_properties(tst_selectionmark PROPERTIES WIN32_EXECUTABLE FALSE)
+add_test(NAME tst_selectionmark COMMAND tst_selectionmark -o -,txt)
+set_tests_properties(tst_selectionmark PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
+# Which file manager folder a file dialog goes to (Ctrl+G, by itself): the
+# window used last first, minimized or in the tray too (#561), and the next
+# one when Ctrl+G is pressed again (#553).
+qt_add_executable(tst_jumptargets tst_jumptargets.cpp)
+target_include_directories(tst_jumptargets PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(tst_jumptargets PRIVATE wscore Qt6::Test)
+set_target_properties(tst_jumptargets PROPERTIES WIN32_EXECUTABLE FALSE)
+add_test(NAME tst_jumptargets COMMAND tst_jumptargets -o -,txt)
+set_tests_properties(tst_jumptargets PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
 # Host-rendered plugin UI (PluginUiSpec, PluginUiManager, native QML controls,
 # and end-to-end Python SDK round trip through WinShunPluginHost).
 set(pluginui_app_dir "${PROJECT_SOURCE_DIR}/src/app")
 set(pluginui_qml)
 foreach(name IN ITEMS Theme Hook UiScale WindowEdge TitleBar FlatButton FocusRing InputBox Caret ToggleSwitch ToggleGlow
-    ChoiceBox ComboPopup SettingSlider PageTabs Glyph GlyphFont Tag HoverTip DropMenu ListScrollBar ListWheelScroll
+    ChoiceBox ComboPopup SettingSlider PageTabs Glyph GlyphFont Tag HoverTip HoverTipBody HoverTipWindow DropMenu ListScrollBar ListWheelScroll
     ScrollPixelAlignment PluginReport PluginUiWindow PluginUiSlot PluginUiNode PluginUiList PluginUiSplit PluginUiCode)
     list(APPEND pluginui_qml "${pluginui_app_dir}/qml/${name}.qml")
 endforeach()
@@ -2225,6 +2361,7 @@ qt_add_qml_module(tst_pluginui
         ${pluginui_app_dir}/PluginUiManager.cpp ${pluginui_app_dir}/PluginUiManager.h
         ${pluginui_app_dir}/SystemTheme.cpp ${pluginui_app_dir}/SystemTheme.h
         ${pluginui_app_dir}/PhosphorGlyph.cpp ${pluginui_app_dir}/PhosphorGlyph.h
+        ${pluginui_app_dir}/StyleHook.cpp ${pluginui_app_dir}/StyleHook.h
         ${pluginui_app_dir}/WindowFrame.cpp ${pluginui_app_dir}/WindowFrame.h
         ${pluginui_app_dir}/SavedWindowSize.cpp ${pluginui_app_dir}/SavedWindowSize.h)
 qt_add_resources(tst_pluginui "pluginui_phosphor"

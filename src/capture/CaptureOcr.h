@@ -2,9 +2,14 @@
 
 #include <QImage>
 #include <QObject>
+#include <QPointF>
+#include <QRectF>
+#include <QSize>
 #include <QString>
+#include <QVariantList>
 #include <QtQml/qqmlregistration.h>
 
+#include "OcrTextMap.h"
 #include "SmartRedact.h"
 #include "platform/OcrTable.h"
 
@@ -32,6 +37,12 @@ namespace ws::capture {
 // One window, one picture at a time: a new one replaces what is shown and
 // a result for an older one is dropped.
 //
+// The window shows the picture beside its words (`picture`), and the two go
+// together (OcrTextMap): what is selected in the words is marked on the
+// picture (selectionBoxes), a drag over the picture selects the words under
+// it (positionAt). The window says what the words are now (wordsEdited), so
+// that they keep their places while they are edited.
+//
 // The same thread and the same reader also do smart redaction's scans
 // (scan()): the lines of a picture with each character's place, for the
 // capture and the editing window. A scan waits for no window and a window
@@ -53,6 +64,15 @@ class CaptureOcr : public QObject {
     // as Excel and WPS paste them into cells; empty when they are not one.
     Q_PROPERTY(QString table READ table NOTIFY changed FINAL)
     Q_PROPERTY(bool needsPackage READ needsPackage NOTIFY changed FINAL)
+    // [Capture] OcrMergeLines: the window shows the words read with each paragraph's lines joined (合并换行 lit).
+    Q_PROPERTY(bool mergeLinesByDefault READ mergeLinesByDefault NOTIFY mergeLinesByDefaultChanged FINAL)
+    // The picture the words are read from, for the window to show beside
+    // them; null when they are from no picture (二维码, words read before).
+    // With a signal of its own: the window lets it go when it closes.
+    Q_PROPERTY(QImage picture READ picture NOTIFY pictureChanged FINAL)
+    Q_PROPERTY(QSize pictureSize READ pictureSize NOTIFY pictureChanged FINAL) // its pixels
+    // The words have places in the picture (no picture, none found: false).
+    Q_PROPERTY(bool placed READ placed NOTIFY changed FINAL)
     // 翻译 (GitHub #191): the words' translation, under them in the same
     // window. With a signal of its own: changed() puts the words read back
     // into the field, over what the user edited there.
@@ -76,11 +96,25 @@ public:
 
     // Reads `image`, taken on a monitor at `dpr` (its text's size);
     // `thenTranslate`: and asks for the words' translation once they are read.
-    void read(const QImage& image, double dpr, bool thenTranslate = false);
+    // `translation`: the words' translation is this already (a pin of 截图翻译
+    // asked for its words): shown under them once they are read, nothing asked for.
+    void read(const QImage& image, double dpr, bool thenTranslate = false, const QString& translation = {});
     // Plain text read without touching the OCR window or running table
     // structure detection (slanet-plus.onnx): used by quick OCR copy/search.
     // Single-slot: a newer readText() supersedes any pending one.
     void readText(const QImage& image, double dpr, std::function<void(QString text, QString error)> done);
+    // One-shot table recognition without opening the OCR window: copies TSV +
+    // HTML straight to the clipboard (or reports fallback plain text when no
+    // table structure is detected). Shares the single OCR worker thread.
+    struct TableResult {
+        QString text;
+        QString tableText;
+        QString tableHtml;
+        int rows = 0;
+        int cols = 0;
+        QString error;
+    };
+    void readTable(const QImage& image, double dpr, std::function<void(TableResult)> done);
     void retry(); // continue the original picture after an OCR package is installed
     void discardPending() { m_pendingImage = {}; }
     bool needsPackage() const { return !m_pendingImage.isNull(); }
@@ -105,12 +139,36 @@ public:
     // The window shows words read before (识别屏幕文字's 编辑, #198): as a reading's, no link offered.
     void showText(const QString& text);
 
+    QImage picture() const { return m_picture; }
+    QSize pictureSize() const { return m_picture.size(); }
+    // The window closed: the picture's memory goes, the words stay as they are.
+    void releasePicture();
+    bool placed() const { return !m_map.isEmpty(); }
+    // The words in the window as they are now, after each change to them.
+    Q_INVOKABLE void wordsEdited(const QString& words) { m_map.edited(words); }
+    // Where characters [from, to) of the words as they are now stand in the
+    // picture: a rect each (the picture's pixels), a line's part after another.
+    Q_INVOKABLE QVariantList selectionBoxes(int from, int to) const;
+    // The place in the words nearest `point` of the picture (its pixels), as
+    // a click in a text editor puts its cursor; -1 when they have no places.
+    Q_INVOKABLE int positionAt(QPointF point) const { return m_map.positionAt(point); }
+    // Whether `point` of the picture is on words, within `padding` of its pixels.
+    Q_INVOKABLE bool wordsAt(QPointF point, double padding) const { return m_map.textAt(point, padding); }
+
     bool busy() const { return m_busy; }
     QString text() const { return m_text; }
     QString message() const { return m_message; }
     int round() const { return m_round; }
     QString title() const { return m_title; }
     QString link() const { return m_link; }
+    bool mergeLinesByDefault() const { return m_mergeLinesByDefault; }
+    void setMergeLinesByDefault(bool on)
+    {
+        if (m_mergeLinesByDefault != on) {
+            m_mergeLinesByDefault = on;
+            emit mergeLinesByDefaultChanged();
+        }
+    }
     QString table() const { return m_table; }
     // The same table for the programs that take one with its merged cells
     // (Excel, WPS, Word): <table> with rowspan and colspan (OcrTable::html).
@@ -151,6 +209,8 @@ public:
 
 signals:
     void changed();
+    void mergeLinesByDefaultChanged();
+    void pictureChanged();
     void copyRequested(const QString& text);
     // The table as text (tabs between cells) and as HTML: both go to the clipboard.
     void copyTableRequested(const QString& text, const QString& html);
@@ -177,6 +237,7 @@ private:
         int ticket = 0;
         QImage image;
         double scale = 1.0;
+        bool table = false;
     };
     struct ScanJob {
         int ticket = 0;
@@ -197,8 +258,10 @@ private:
     };
     void enqueueScan(const QImage& image, const QRect& region, double dpr, bool grayscale, std::function<void(RedactScan)> done);
     void work(const std::stop_token& stop);
-    void done(int round, const QString& text, const OcrTable& table, const QString& error);
+    void done(int round, const QString& text, const OcrTable& table, const QString& error, const QList<OcrTextMap::Run>& runs);
+    void setPicture(const QImage& picture);
     void textDone(int ticket, const QString& text, const QString& error);
+    void tableDone(int ticket, TableResult result);
     void clearTranslation();
     void scanDone(int ticket, RedactScan scan);
     void lineScanDone(int ticket, QList<RedactLine> lines);
@@ -208,12 +271,16 @@ private:
     QString m_message;
     QString m_title;
     QString m_link;
+    bool m_mergeLinesByDefault = false;
     QString m_table;
     QString m_tableHtml;
     int m_round = 0;
     QImage m_pendingImage;
     double m_pendingDpr = 1;
+    QImage m_picture;
+    OcrTextMap m_map;
     bool m_thenTranslate = false;
+    QString m_knownTranslation; // read(): shown with the words once read
     bool m_translating = false;
     int m_translateTicket = 0;
     QString m_translation;
@@ -228,6 +295,7 @@ private:
     std::deque<LineJob> m_lineQueue;
     int m_textTicket = 0;
     std::function<void(QString, QString)> m_textDone;
+    std::function<void(TableResult)> m_tableDone;
     int m_scanTicket = 0; // the GUI thread's: the scan whose result is wanted
     std::function<void(RedactScan)> m_scanDone;
     int m_lineTicket = 0;

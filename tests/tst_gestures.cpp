@@ -1,17 +1,21 @@
 // The mouse-gestures plugin (src/gestures-plugin) without any window: the
 // rules (Gesture) -- the directions a drag draws (a stroke long enough,
-// clearly along one axis, the same direction once, a slant for nothing)
+// clearly along one axis, the same direction once, a slant for nothing, a
+// stroke short beside the others for nothing: a hook, a tick at a corner)
 // and the circles, the actions as written (names, keys, things to open,
 // nonsense), the rules kept as JSON and which of them holds where, 1.0's
 // settings read into rules, the screen's corners pushed into and edges
 // rubbed along, and the programs left alone.
 
+#include "Brightness.h"
+#include "EditorWire.h"
 #include "Gesture.h"
 
 #include <QTest>
 
 #include <cmath>
 #include <cstring>
+#include <random>
 
 #include <windows.h>
 
@@ -46,6 +50,264 @@ private slots:
         QVERIFY(!r.add(70, 70));
         QVERIFY(r.add(70, 40)); // up from (70, 70)
         QCOMPARE(r.directions(), std::string("U"));
+    }
+
+    // A user: "sometimes ↓← does nothing". A hand does not stop dead as the
+    // button is let go, and overshoots a corner: read every 24 pixels, the
+    // flick made ↓← a ↓←↑ nobody has set. A stroke is one by its size
+    // beside the gesture's longest.
+    void shortStrokesAreNoneOfTheGesture()
+    {
+        // Straight strokes, from where the last ended, in steps of 8.
+        struct Drawing {
+            Recognizer r;
+            int x = 500;
+            int y = 500;
+            Drawing() { r.reset(x, y, 24); }
+            Drawing& go(int dx, int dy)
+            {
+                const int steps = std::max(1, std::max(std::abs(dx), std::abs(dy)) / 8);
+                for (int i = 1; i <= steps; ++i)
+                    r.add(x + dx * i / steps, y + dy * i / steps);
+                x += dx;
+                y += dy;
+                return *this;
+            }
+        };
+        QCOMPARE(Drawing().go(0, 200).go(-200, 0).r.gesture(), std::string("DL"));
+        { // a flick up as it is let go
+            Drawing d;
+            d.go(0, 200).go(-200, 0).go(-6, -32);
+            QCOMPARE(d.r.directions(), std::string("DLU")); // every direction it went
+            QCOMPARE(d.r.gesture(), std::string("DL"));
+            QVERIFY(!d.r.tooLong());
+        }
+        // The corner overshot and come back from; a hook as it starts; a wobble across a long stroke.
+        QCOMPARE(Drawing().go(0, 220).go(4, -30).go(-200, 0).r.gesture(), std::string("DL"));
+        QCOMPARE(Drawing().go(30, 4).go(0, 200).go(-200, 0).r.gesture(), std::string("DL"));
+        QCOMPARE(Drawing().go(0, 150).go(30, 6).go(0, 150).r.gesture(), std::string("D"));
+        // Six strokes, and a shake at each corner: still six.
+        {
+            Drawing d;
+            for (int i = 0; i < 6; ++i)
+                d.go(i % 2 ? -200 : 200, 0).go(0, i % 2 ? 26 : -26);
+            QCOMPARE(d.r.gesture(), std::string("RLRLRL"));
+            QVERIFY(!d.r.tooLong());
+        }
+        // A short stroke meant: a fifth of the longest or more is one...
+        QCOMPARE(Drawing().go(0, 200).go(-56, 0).r.gesture(), std::string("DL"));
+        QCOMPARE(Drawing().go(0, 56).go(-200, 0).r.gesture(), std::string("DL"));
+        // ... and loosely read, only from a third.
+        QCOMPARE(Drawing().go(0, 200).go(-56, 0).r.loose(), std::string("D"));
+        QCOMPARE(Drawing().go(0, 200).go(-80, 0).r.loose(), std::string("DL"));
+        // Measured to where the pointer is, not to where a direction last counted (every 24 pixels):
+        // on a real screen a stroke a quarter of the other read as a hook (64 of 240 pixels at 150%).
+        {
+            Drawing d;
+            d.r.reset(d.x, d.y, 36);
+            QCOMPARE(d.go(0, 240).go(64, 0).r.gesture(), std::string("DR"));
+        }
+        // Small gestures as large ones: by the strokes beside each other, not by pixels.
+        QCOMPARE(Drawing().go(0, 48).go(-48, 0).r.gesture(), std::string("DL"));
+        QCOMPARE(Drawing().go(0, 600).go(-600, 0).go(0, -100).r.gesture(), std::string("DL"));
+    }
+
+    // What has no rule as it reads is taken as its long strokes, when those are set; never the other way.
+    void settledOnAGestureThatIsSet()
+    {
+        const std::vector<Rule> rules = defaultRules(); // ↓← minimizes, ↓ goes to the bottom; ↓←↑ is not set
+        const Context context;
+        QVERIFY(match(rules, "DL", context) && match(rules, "D", context) && !match(rules, "DLU", context));
+        QCOMPARE(settled(rules, "DLU", "DL", context), std::string("DL"));
+        QCOMPARE(settled(rules, "DL", "D", context), std::string("DL")); // set as it reads: that
+        QCOMPARE(settled(rules, "DLU", "DLU", context), std::string("DLU"));
+        QCOMPARE(settled(rules, "DLU", "LU", context), std::string("DLU")); // neither is set: as it reads
+        QCOMPARE(settled(rules, "DLU", "", context), std::string("DLU"));
+        std::vector<Rule> more = rules;
+        Rule own;
+        own.on = "DLU";
+        own.action = builtinAction(Builtin::Refresh);
+        more.push_back(own);
+        QCOMPARE(settled(more, "DLU", "DL", context), std::string("DLU")); // the user's own ↓←↑ stays theirs
+    }
+
+    // Each of the gestures set at first, drawn 400 times as a hand in a
+    // hurry does: strokes of any size, off the axis, shaking, round at the
+    // corner or past it and back, a flick as the button goes up. Read as
+    // every 24 pixels went, about one in seven came to a gesture that is
+    // not set. The hand here is made up (the sizes of its hooks are a
+    // guess, not measured from people): it shows the two readings side by
+    // side, not how often a real hand misses.
+    void drawnInAHurry()
+    {
+        const std::vector<Rule> rules = defaultRules();
+        const Context context;
+        std::mt19937 random(20261208);
+        const auto between = [&](double from, double to) { return std::uniform_real_distribution<double>(from, to)(random); };
+        const auto chance = [&](double p) { return between(0, 1) < p; };
+        int drawn = 0;
+        int readAsBefore = 0; // every direction it went: what was matched before
+        int taken = 0;
+        int another = 0; // taken as a different gesture that is set: worse than nothing
+        for (const char* meant : {"L", "R", "U", "D", "DR", "DL", "UD"}) {
+            for (int n = 0; n < 400; ++n) {
+                Recognizer r;
+                double x = 1000;
+                double y = 1000;
+                r.reset(1000, 1000, 24);
+                const auto stroke = [&](double angle, double length) {
+                    const double step = between(4, 9);
+                    for (double gone = step; gone < length + step; gone += step) {
+                        const double at = std::min(gone, length);
+                        r.add(static_cast<int>(std::lround(x + std::cos(angle) * at + between(-2, 2))),
+                            static_cast<int>(std::lround(y + std::sin(angle) * at + between(-2, 2))));
+                    }
+                    x += std::cos(angle) * length;
+                    y += std::sin(angle) * length;
+                };
+                const auto heading = [](char d) {
+                    const double pi = 3.14159265358979;
+                    return d == 'R' ? 0.0 : d == 'D' ? pi / 2 : d == 'L' ? pi : -pi / 2;
+                };
+                const double degree = 3.14159265358979 / 180;
+                const double size = between(90, 320);
+                if (chance(0.25)) // the hand was moving as the button went down
+                    stroke(between(0, 360) * degree, between(10, 30));
+                for (const char* d = meant; *d; ++d) {
+                    const double length = size * between(0.75, 1.25);
+                    stroke(heading(*d) + between(-20, 20) * degree, length);
+                    if (d[1] && chance(0.35)) // past the corner and back
+                        stroke(heading(*d) + (180 + between(-25, 25)) * degree, between(12, 0.14 * size));
+                }
+                if (chance(0.5)) // the flick as it is let go
+                    stroke(between(0, 360) * degree, between(12, 0.16 * size));
+                ++drawn;
+                readAsBefore += r.directions() == meant;
+                const std::string as = settled(rules, r.gesture(), r.loose(), context);
+                taken += as == meant;
+                another += as != meant && match(rules, as, context) != nullptr;
+            }
+        }
+        qInfo("drawn %d: every direction read %d (%.1f%%), taken as meant %d (%.1f%%), as another gesture %d", drawn,
+            readAsBefore, 100.0 * readAsBefore / drawn, taken, 100.0 * taken / drawn, another);
+        QVERIFY2(taken >= drawn * 97 / 100, qPrintable(QString::number(taken)));
+        QVERIFY2(another <= drawn / 100, qPrintable(QString::number(another)));
+        QVERIFY(readAsBefore < taken);
+    }
+
+    // GitHub #616: one straight slanted stroke is a gesture of its own (↗ ↘
+    // ↙ ↖, written 9 3 1 7), read by where it began and ended. Only where a
+    // rule is set for it: who has none draws as before, and who has ↘ alone
+    // still has the other three slants read as they were.
+    void slants()
+    {
+        struct Drawing {
+            Recognizer r;
+            int x = 500;
+            int y = 500;
+            Drawing() { r.reset(x, y, 24); }
+            Drawing& go(int dx, int dy)
+            {
+                const int steps = std::max(1, std::max(std::abs(dx), std::abs(dy)) / 8);
+                for (int i = 1; i <= steps; ++i)
+                    r.add(x + dx * i / steps, y + dy * i / steps);
+                x += dx;
+                y += dy;
+                return *this;
+            }
+        };
+        QCOMPARE(Drawing().go(200, 200).r.slant(), std::string("3"));
+        QCOMPARE(Drawing().go(200, -200).r.slant(), std::string("9"));
+        QCOMPARE(Drawing().go(-200, 200).r.slant(), std::string("1"));
+        QCOMPARE(Drawing().go(-200, -200).r.slant(), std::string("7"));
+        // The eighth of the circle about the diagonal: 30 and 60 degrees are in it, 20 and 70 are not.
+        QCOMPARE(Drawing().go(200, 115).r.slant(), std::string("3"));
+        QCOMPARE(Drawing().go(115, 200).r.slant(), std::string("3"));
+        QVERIFY(Drawing().go(200, 73).r.slant().empty());
+        QVERIFY(Drawing().go(73, 200).r.slant().empty());
+        QVERIFY(Drawing().go(0, 200).r.slant().empty());
+        QVERIFY(Drawing().go(16, 16).r.slant().empty()); // not a stroke yet
+        // One straight stroke: a corner, a V and a circle are none; a hook as the button is let go is forgiven.
+        QVERIFY(Drawing().go(0, 200).go(200, 0).r.slant().empty());
+        QVERIFY(Drawing().go(80, 200).go(80, -200).r.slant().empty()); // the V of the issue: ↓↑ as before
+        QCOMPARE(Drawing().go(80, 200).go(80, -200).r.gesture(), std::string("DU"));
+        QCOMPARE(Drawing().go(200, 200).go(-6, -20).r.slant(), std::string("3"));
+        // Wavering from one side of the diagonal to the other: still one slant.
+        QCOMPARE(Drawing().go(60, 40).go(40, 60).go(60, 45).go(45, 60).r.slant(), std::string("3"));
+
+        // Written and shown.
+        QCOMPARE(arrows("3"), std::string("\xE2\x86\x98"));
+        QCOMPARE(arrows("7"), std::string("\xE2\x86\x96"));
+        QCOMPARE(parseDirections(L"\x2198"), std::string("3"));
+        QCOMPARE(parseDirections(L" 9 "), std::string("9"));
+        QCOMPARE(parseDirections(L"\x2199"), std::string("1"));
+        QVERIFY(parseDirections(L"3D").empty()); // never part of a longer gesture
+        QVERIFY(parseDirections(L"\x2198\x2197").empty());
+        QVERIFY(isSlant("3") && !isSlant("D") && !isSlant("33") && !isSlant(""));
+        QCOMPARE(formatGestureTrigger(MouseButton::Right, "3", MouseButton::Any, 0), std::string("r:3"));
+        QVERIFY(formatGestureTrigger(MouseButton::Any, "3D", MouseButton::Any, 0).empty());
+        const auto parsed = parseGestureTrigger("shift:r:9");
+        QVERIFY(parsed && parsed->stroke == "9" && parsed->trigger == MouseButton::Right);
+        QVERIFY(!parseGestureTrigger("D3"));
+        QCOMPARE(gestureBadge("3", true), std::wstring(L"\x2198"));
+
+        // Taken as a slant only where one is set.
+        std::vector<Rule> rules = defaultRules();
+        const Context context;
+        QVERIFY(match(rules, "D", context) && match(rules, "R", context));
+        QCOMPARE(settled(rules, "D", "D", context, "3"), std::string("D")); // no rule for ↘: as it reads
+        QCOMPARE(settled(rules, "", "", context, "3"), std::string());
+        Rule close;
+        close.on = "3";
+        close.action = builtinAction(Builtin::Refresh);
+        rules.push_back(close);
+        QVERIFY(match(rules, "3", context));
+        QCOMPARE(settled(rules, "D", "D", context, "3"), std::string("3"));
+        QCOMPARE(settled(rules, "", "", context, "3"), std::string("3")); // at 45 degrees no direction is read at all
+        QCOMPARE(settled(rules, "R", "R", context, "9"), std::string("R")); // ↗ is not set: → as before
+        QCOMPARE(settled(rules, "DL", "DL", context, ""), std::string("DL"));
+        // Kept in the settings as it is written.
+        const auto back = parseRules(rulesJson(rules));
+        QVERIFY(back && std::ranges::any_of(*back, [](const Rule& r) { return r.on == "3" && r.action.builtin == Builtin::Refresh; }));
+
+        // A hand in a hurry (as drawnInAHurry makes one), with ↘ set beside
+        // the gestures set at first: ↓ and → up to 20 degrees off their axis
+        // stay ↓ and →, a ↘ up to 15 degrees off the diagonal is ↘.
+        std::mt19937 random(20261208);
+        const auto between = [&](double from, double to) { return std::uniform_real_distribution<double>(from, to)(random); };
+        const double degree = 3.14159265358979 / 180;
+        int drawn = 0;
+        int taken = 0;
+        int another = 0;
+        for (const auto& [meant, heading, spread] : {std::tuple {"D", 90.0, 20.0}, std::tuple {"R", 0.0, 20.0}, std::tuple {"3", 45.0, 15.0}}) {
+            for (int n = 0; n < 400; ++n) {
+                Recognizer r;
+                double x = 1000;
+                double y = 1000;
+                r.reset(1000, 1000, 24);
+                const auto stroke = [&](double angle, double length) {
+                    const double step = between(4, 9);
+                    for (double gone = step; gone < length + step; gone += step) {
+                        const double at = std::min(gone, length);
+                        r.add(static_cast<int>(std::lround(x + std::cos(angle) * at + between(-2, 2))),
+                            static_cast<int>(std::lround(y + std::sin(angle) * at + between(-2, 2))));
+                    }
+                    x += std::cos(angle) * length;
+                    y += std::sin(angle) * length;
+                };
+                const double size = between(90, 320);
+                stroke((heading + between(-spread, spread)) * degree, size);
+                if (between(0, 1) < 0.5) // the flick as it is let go
+                    stroke(between(0, 360) * degree, between(12, 0.16 * size));
+                const std::string as = settled(rules, r.gesture(), r.loose(), context, r.slant());
+                ++drawn;
+                taken += as == meant;
+                another += as != meant && match(rules, as, context) != nullptr;
+            }
+        }
+        qInfo("with a slant set, drawn %d: taken as meant %d (%.1f%%), as another gesture %d", drawn, taken, 100.0 * taken / drawn, another);
+        QVERIFY2(taken >= drawn * 95 / 100, qPrintable(QString::number(taken)));
+        QVERIFY2(another <= drawn * 2 / 100, qPrintable(QString::number(another)));
     }
 
     void tooLong()
@@ -554,6 +816,118 @@ private slots:
         screen.hardLeft = false; // goes on to another screen: no edge
         RubWatch soft;
         QVERIFY(rub(soft, false, 0, upAndDown, 0, 60).empty());
+    }
+
+    // GitHub #570: the wheel turned with the pointer pushed against a side of the screen.
+    void wheelAtAnEdge()
+    {
+        // The triggers: kEdges' order, up then down; told from the edge rubbed and the wheel with a button held.
+        QCOMPARE(edgeWheelTrigger(0, true), std::string_view("edgewheel:top:up"));
+        QCOMPARE(edgeWheelTrigger(2, false), std::string_view("edgewheel:left:down"));
+        QCOMPARE(edgeWheelTrigger(3, true), std::string_view("edgewheel:right:up"));
+        for (int edge = 0; edge < 4; ++edge) {
+            for (const bool up : {true, false}) {
+                const std::string_view on = edgeWheelTrigger(edge, up);
+                QCOMPARE(triggerKind(on), TriggerKind::EdgeWheel);
+                QVERIFY(parseEdgeWheelTrigger(on) == (ParsedEdgeWheel {edge, up}));
+                QVERIFY(!parseWheelTrigger(on).has_value());
+                QVERIFY(!parseGestureTrigger(on).has_value());
+            }
+        }
+        QVERIFY(!parseEdgeWheelTrigger("edge:left").has_value());
+        QVERIFY(!parseEdgeWheelTrigger("wheel:up").has_value());
+        QCOMPARE(triggerKind("edgewheel:left"), TriggerKind::Unknown);
+        QCOMPARE(triggerKind("edgewheel:middle:up"), TriggerKind::Unknown);
+        QCOMPARE(triggerTitle("edgewheel:left:up", true), std::wstring(L"贴着左边向上滚"));
+        QCOMPARE(triggerTitle("edgewheel:bottom:down", false), std::wstring(L"Bottom edge + wheel down"));
+
+        // Kept as JSON; one rule a trigger, whatever the program (apps, where and selection are not theirs).
+        const auto read = parseRules(R"({"version":2,"rules":[{"on":"edgewheel:left:up","do":"volumeup"},
+            {"on":"edgewheel:left:down","do":"volumedown","apps":["code"],"selection":true,"where":"br"},
+            {"on":"edgewheel:right:up","do":"brightnessup"},{"on":"edgewheel:right:down","do":"brightnessdown"},
+            {"on":"edgewheel:top:up","do":"prevtab","name":"上一个"},{"on":"edgewheel:nowhere:up","do":"copy"}]})");
+        QVERIFY(read.has_value());
+        QCOMPARE(read->size(), std::size_t(5));
+        QVERIFY((*read)[1].apps.empty() && !(*read)[1].selection && (*read)[1].where == Zone::Anywhere);
+        QVERIFY(parseRules(rulesJson(*read)).value() == *read);
+        QCOMPARE(match(*read, "edgewheel:left:up", Context {})->action.builtin, Builtin::VolumeUp);
+        Context game;
+        game.program = L"game.exe";
+        QCOMPARE(match(*read, "edgewheel:left:down", game)->action.builtin, Builtin::VolumeDown);
+        QCOMPARE(match(*read, "edgewheel:right:up", Context {})->action.builtin, Builtin::BrightnessUp);
+        QCOMPARE(match(*read, "edgewheel:right:down", Context {})->action.builtin, Builtin::BrightnessDown);
+        QCOMPARE(ruleTitle(*match(*read, "edgewheel:top:up", Context {}), true), std::wstring(L"上一个"));
+        QVERIFY(match(*read, "edgewheel:top:down", Context {}) == nullptr);
+        QVERIFY(match(*read, "edge:left", Context {}) == nullptr);
+        QVERIFY(match(*read, "wheel:up", Context {}) == nullptr);
+        QVERIFY(anyFor(*read, TriggerKind::EdgeWheel));
+        QVERIFY(!anyFor(*read, TriggerKind::Edge) && !anyFor(*read, TriggerKind::Wheel));
+        QVERIFY(!anyFor(defaultRules(), TriggerKind::EdgeWheel)); // none set as it comes
+        QCOMPARE(actionTitle(builtinAction(Builtin::BrightnessUp), true), std::wstring(L"亮度加"));
+        QCOMPARE(parseAction(L"brightnessdown").builtin, Builtin::BrightnessDown);
+
+        // Against a side: on its last two pixels, where a pointer pushed there stops.
+        Screen screen;
+        screen.bounds = {0, 0, 1920, 1080};
+        screen.hardLeft = screen.hardTop = screen.hardRight = screen.hardBottom = true;
+        QCOMPARE(edgeTouched(960, 0, screen), 0);
+        QCOMPARE(edgeTouched(960, 1, screen), 0);
+        QCOMPARE(edgeTouched(960, 2, screen), -1);
+        QCOMPARE(edgeTouched(960, 1079, screen), 1);
+        QCOMPARE(edgeTouched(0, 500, screen), 2);
+        QCOMPARE(edgeTouched(1, 500, screen), 2);
+        QCOMPARE(edgeTouched(2, 500, screen), -1); // a scroll bar's, a window frame's
+        QCOMPARE(edgeTouched(1919, 500, screen), 3);
+        QCOMPARE(edgeTouched(1917, 500, screen), -1);
+        QCOMPARE(edgeTouched(960, 540, screen), -1);
+        QCOMPARE(edgeTouched(0, 0, screen), -1); // a corner is the corner's
+        QCOMPARE(edgeTouched(1919, 1079, screen), -1);
+        screen.hardRight = false; // goes on to another screen: no edge there
+        QCOMPARE(edgeTouched(1919, 500, screen), -1);
+        QCOMPARE(edgeTouched(1919, 0, screen), 0); // and the top's own is no corner then
+        const Screen second {.bounds = {1920, -200, 4480, 1240}, .hardTop = true, .hardRight = true, .hardBottom = true};
+        QCOMPARE(edgeTouched(4479, 300, second), 3);
+        QCOMPARE(edgeTouched(3000, -200, second), 0);
+        QCOMPARE(edgeTouched(1920, 300, second), -1);
+
+        // The mark on the side touched: a bar on its last pixels, centred on the pointer along it, kept within the screen.
+        Screen full;
+        full.bounds = {0, 0, 1920, 1080};
+        const auto same = [](const Rect& a, const Rect& b) {
+            return a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom;
+        };
+        QVERIFY(same(edgeMarkRect(0, 960, 0, full), Rect {912, 0, 1008, 3}));
+        QVERIFY(same(edgeMarkRect(1, 960, 1079, full), Rect {912, 1077, 1008, 1080}));
+        QVERIFY(same(edgeMarkRect(2, 0, 500, full), Rect {0, 452, 3, 548}));
+        QVERIFY(same(edgeMarkRect(3, 1919, 500, full), Rect {1917, 452, 1920, 548}));
+        QVERIFY(same(edgeMarkRect(2, 0, 10, full), Rect {0, 0, 3, 96})); // near a corner: not past the screen's end
+        QVERIFY(same(edgeMarkRect(2, 0, 1075, full), Rect {0, 984, 3, 1080}));
+        Screen scaled; // a second screen to the right, at 150%: its own pixels
+        scaled.bounds = {1920, -200, 4480, 1400};
+        scaled.scale = 1.5;
+        QVERIFY(same(edgeMarkRect(3, 4479, 600, scaled), Rect {4475, 528, 4480, 672}));
+        QVERIFY(same(edgeMarkRect(0, 3000, -200, scaled), Rect {2928, -200, 3072, -195}));
+        Screen small; // shorter than the bar is long: all of the side
+        small.bounds = {0, 0, 80, 60};
+        QVERIFY(same(edgeMarkRect(2, 0, 30, small), Rect {0, 0, 3, 60}));
+
+        // Notches: a mouse's whole ones, a touchpad's parts added up; the other way or another side starts again.
+        WheelNotches n;
+        QCOMPARE(n.add(120, 2), 1);
+        QCOMPARE(n.add(-120, 2), -1);
+        QCOMPARE(n.add(360, 2), 3);
+        QCOMPARE(n.add(40, 2), 0);
+        QCOMPARE(n.add(40, 2), 0);
+        QCOMPARE(n.add(40, 2), 1);
+        QCOMPARE(n.add(100, 2), 0);
+        QCOMPARE(n.add(-100, 2), 0); // turned back: the 100 up are forgotten
+        QCOMPARE(n.add(-30, 2), -1);
+        QCOMPARE(n.add(-110, 2), -1); // 10 + 110
+        QCOMPARE(n.add(100, 3), 0);
+        QCOMPARE(n.add(100, 2), 0); // another side: again from nothing
+        n.reset();
+        QCOMPARE(n.add(60, 2), 0);
+        QCOMPARE(n.add(60, 2), 1);
     }
 
     void defaultsRead()
@@ -1187,6 +1561,44 @@ private slots:
             QVERIFY(mUp.swallow);
             QCOMPARE(mUp.event, SessionResult::Event::None);
         }
+    }
+
+    void brightnessStepClampDiscreteAndDdc()
+    {
+        QCOMPARE(kDefaultBrightnessStep, 5);
+        QCOMPARE(clampBrightnessStep(0), 1);
+        QCOMPARE(clampBrightnessStep(-5), 1);
+        QCOMPARE(clampBrightnessStep(5), 5);
+        QCOMPARE(clampBrightnessStep(25), 25);
+        QCOMPARE(clampBrightnessStep(99), 25);
+
+        // WMI panel with discrete 10% levels must not stall when custom step is 5% or 2%.
+        const std::array<int, 11> coarse {0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100};
+        QCOMPARE(nextDiscreteBrightness(50, 5, coarse), 60);
+        QCOMPARE(nextDiscreteBrightness(50, -5, coarse), 40);
+        QCOMPARE(nextDiscreteBrightness(50, 2, coarse), 60);
+        QCOMPARE(nextDiscreteBrightness(100, 5, coarse), 100);
+        QCOMPARE(nextDiscreteBrightness(0, -5, coarse), 0);
+
+        // Fine 0..100 panel follows custom step exactly.
+        std::vector<int> fine(101);
+        for (int i = 0; i <= 100; ++i)
+            fine[static_cast<std::size_t>(i)] = i;
+        QCOMPARE(nextDiscreteBrightness(50, 5, fine), 55);
+        QCOMPARE(nextDiscreteBrightness(50, -3, fine), 47);
+
+        // DDC/CI monitor with narrow range (0..50) must not stall on a 1% step.
+        QCOMPARE(nextMonitorValue(25, 0, 50, 1), DWORD(26));
+        QCOMPARE(nextMonitorValue(25, 0, 50, -1), DWORD(24));
+        QCOMPARE(nextMonitorValue(50, 0, 50, 1), DWORD(50));
+        QCOMPARE(nextMonitorValue(0, 0, 50, -1), DWORD(0));
+
+        // EditorWire passes brightnessStep through savedValues.
+        winshun::Json msg = winshun::Json::Object {{"type", "save"}, {"brightnessStep", 5}, {"ignored", 123}};
+        const winshun::Json out = savedValues(msg);
+        QVERIFY(out["brightnessStep"].isNumber());
+        QCOMPARE(out["brightnessStep"].toInt(), 5LL);
+        QVERIFY(out["ignored"].isNull());
     }
 };
 

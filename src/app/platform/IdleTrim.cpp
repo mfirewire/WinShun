@@ -76,10 +76,21 @@ WorkingSet privateWorkingSet()
 
 } // namespace
 
-int IdleTrim::memoryLoad() noexcept
+IdleTrim::Memory IdleTrim::memory() noexcept
 {
     MEMORYSTATUSEX memory {sizeof memory};
-    return ::GlobalMemoryStatusEx(&memory) ? static_cast<int>(memory.dwMemoryLoad) : -1;
+    if (!::GlobalMemoryStatusEx(&memory))
+        return {};
+    return {static_cast<int>(memory.dwMemoryLoad), memory.ullAvailPhys};
+}
+
+std::size_t IdleTrim::pinnedMost() noexcept
+{
+    constexpr std::uint64_t kLeast = std::uint64_t {32} << 20, kMost = std::uint64_t {512} << 20;
+    MEMORYSTATUSEX memory {sizeof memory};
+    if (!::GlobalMemoryStatusEx(&memory))
+        return static_cast<std::size_t>(kLeast);
+    return static_cast<std::size_t>(std::clamp<std::uint64_t>(memory.ullTotalPhys / 64, kLeast, kMost));
 }
 
 IdleTrim::IdleTrim(std::function<const char*()> busy, std::function<bool()> up, std::function<PageSet(Keep)> keep, QObject* parent)
@@ -96,6 +107,7 @@ IdleTrim::IdleTrim(std::function<const char*()> busy, std::function<bool()> up, 
     connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
         if (state == Qt::ApplicationActive) {
             m_heldAfterResume = false; // used: emptied a while after, as ever
+            m_pinDue = true;
             m_worker.request_stop(); // do not keep evicting pages while a window wakes up
         } else {
             m_inactive.restart();
@@ -135,31 +147,70 @@ bool IdleTrim::inUse() const
     return owner == ::GetCurrentProcessId();
 }
 
-bool IdleTrim::shortAt(int load) const noexcept
-{
-    return load >= (m_short ? kShortOfMemoryLoad - kRoomAgain : kShortOfMemoryLoad);
-}
-
 bool IdleTrim::shortOfMemory() const
 {
-    return shortAt(m_memoryLoad ? m_memoryLoad() : -1);
+    return shortAt(m_memory ? m_memory() : Memory());
+}
+
+void IdleTrim::hold(Held why, const char* busy)
+{
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    // Anew when it is another reason, or the memory went back meanwhile
+    // (freed(), the settings' button).
+    if (m_holding.why != why || m_holding.busy != busy || m_holding.seenMs <= m_lastTrimAtMs.load())
+        m_holding = {why, busy, now, now};
+    else
+        m_holding.seenMs = now;
+}
+
+IdleTrim::Account IdleTrim::account() const
+{
+    Account account;
+    account.last = lastTrim();
+    account.stayedMb = m_lastStayedMb.load();
+    if (m_holding.why != Held::No && m_holding.seenMs > account.last.atMs) {
+        account.held = m_holding.why;
+        account.busy = m_holding.busy;
+        account.heldSinceMs = m_holding.sinceMs;
+        account.heldSeenMs = m_holding.seenMs;
+    }
+    account.memory = m_memory ? m_memory() : Memory();
+    account.shortOfMemory = shortAt(account.memory);
+    account.pinnedMb = static_cast<qint64>(m_pinned.bytes() >> 20);
+    return account;
 }
 
 QJsonObject IdleTrim::status() const
 {
     const char* busy = m_busy ? m_busy() : nullptr;
-    const LastTrim last = lastTrim();
-    const int load = m_memoryLoad ? m_memoryLoad() : -1;
+    const Account told = account();
+    const LastTrim last = told.last;
+    const int load = told.memory.load;
+    const auto held = [&told]() -> QString {
+        switch (told.held) {
+        case Held::Resumed: return u"resumed"_s;
+        case Held::Busy: return QString::fromLatin1(told.busy ? told.busy : "busy");
+        case Held::WindowUp: return u"window up"_s;
+        case Held::No: break;
+        }
+        return {};
+    };
     return {
         {u"held_after_resume"_s, m_heldAfterResume},
-        {u"short_of_memory"_s, shortAt(load)}, // more stays (Keep::ShortOfMemory); nothing is held back for it
+        {u"short_of_memory"_s, told.shortOfMemory}, // more stays (Keep::ShortOfMemory); nothing is held back for it
         {u"memory_load"_s, load},
+        {u"available_mb"_s, static_cast<qint64>(told.memory.available >> 20)},
+        // What kept it at the checks since the last giving back, and from when.
+        {u"held"_s, held()},
+        {u"held_since"_s, told.heldSinceMs ? QDateTime::fromMSecsSinceEpoch(told.heldSinceMs, QTimeZone::UTC).toString(Qt::ISODate) : QString()},
         {u"waiting_for"_s, busy ? QString::fromLatin1(busy) : QString()},
         {u"window_up"_s, m_up && m_up()}, // the clipboard, a pinned launcher, a dialog's bar
         {u"after_use_ms"_s, m_afterUseMs},
         {u"last_trim_at"_s, last.atMs ? QDateTime::fromMSecsSinceEpoch(last.atMs, QTimeZone::UTC).toString(Qt::ISODate) : QString()},
         {u"last_trim_mb"_s, last.megabytes},
+        {u"stayed_after_trim_mb"_s, told.stayedMb},
         {u"kept_after_trim_mb"_s, static_cast<qint64>(m_floor.load() >> 20)},
+        {u"pinned_mb"_s, static_cast<qint64>(m_pinned.bytes() >> 20)}, // held in memory, not Windows' to take
     };
 }
 
@@ -181,6 +232,7 @@ void IdleTrim::startAfter(int ms)
 void IdleTrim::used()
 {
     m_heldAfterResume = false;
+    m_pinDue = true; // it may have taught the windows other pages
     m_worker.request_stop();
     m_inactive.restart();
     m_timer.start(m_afterUseMs);
@@ -189,7 +241,9 @@ void IdleTrim::used()
 void IdleTrim::resumed()
 {
     m_worker.request_stop();
+    m_pinDue = true; // a holding stopped here is done again
     takeSlept(); // told of: the next check does not find that sleep again
+    m_resumedAwakeMs = awakeMs();
     if (std::exchange(m_heldAfterResume, true))
         return;
     qInfo() << "Idle trim: held after the system resumed, until Win顺 is used";
@@ -221,6 +275,7 @@ bool IdleTrim::takeSlept()
 void IdleTrim::noteTrim(qint64 megabytes) noexcept
 {
     m_floor = 0; // everything went
+    m_lastStayedMb = -1; // not measured here
     gaveBack(megabytes);
 }
 
@@ -237,12 +292,21 @@ void IdleTrim::check()
         resumed();
     if (inUse()) {
         m_heldAfterResume = false;
+        // Up without the focus (the launcher pinned, for hours perhaps): its
+        // user may well wonder. With the focus there is nothing to tell.
+        if (m_up && m_up())
+            hold(Held::WindowUp);
         m_timer.start(m_afterUseMs);
         return;
     }
     if (m_heldAfterResume) {
-        m_timer.start(kRecheckMs);
-        return;
+        const std::uint64_t awakeFor = awakeMs() - m_resumedAwakeMs;
+        if (awakeFor < static_cast<std::uint64_t>(m_heldAfterResumeMs)) {
+            hold(Held::Resumed);
+            m_timer.start(static_cast<int>(std::min<std::uint64_t>(kRecheckMs, m_heldAfterResumeMs - awakeFor + 1)));
+            return;
+        }
+        m_heldAfterResume = false; // long enough: as ever from here on
     }
     // In the diagnostics journal, as "idle-trim": an opening right after one
     // brings the pages back (soft faults; hard ones after a hibernation, or
@@ -253,10 +317,12 @@ void IdleTrim::check()
             journal({{u"waiting"_s, QString::fromLatin1(busy)}}, false);
         }
         m_waitingFor = busy;
+        hold(Held::Busy, busy);
         m_timer.start(kBusyRecheckMs);
         return;
     }
     m_waitingFor = nullptr;
+    m_holding = {}; // nothing keeps it: given back now, or little enough as it is
     trim();
     m_timer.start(kRecheckMs);
 }
@@ -273,22 +339,35 @@ void IdleTrim::trim()
     // Windows short of memory: what the next use needs stays as well
     // (Keep::ShortOfMemory). With room again that goes too, whatever stayed
     // the last time.
-    const int load = m_memoryLoad ? m_memoryLoad() : -1;
-    const bool isShort = shortAt(load);
-    if (std::exchange(m_short, isShort) && !isShort)
+    const Memory memory = m_memory ? m_memory() : Memory();
+    const int load = memory.load;
+    const bool isShort = shortAt(memory);
+    const bool wasShort = std::exchange(m_short, isShort);
+    if (wasShort && !isShort)
         m_floor = 0;
+    // What stays is held in memory while Windows is short of it: from when
+    // it gets short, and again after each use. Let go with room again.
+    const bool pin = isShort && m_keep && m_pinMost > 0 && (std::exchange(m_pinDue, false) || !wasShort);
+    const bool letGo = !isShort && m_pinned.bytes() > 0;
     const WorkingSet now = privateWorkingSet();
-    if (now.bytes <= m_floor.load() + m_trimAbove)
+    const bool give = now.bytes > m_floor.load() + m_trimAbove;
+    if (!give && !pin && !letGo)
         return;
     const SIZE_T bytes = now.bytes;
     PageSet keep = m_keep ? m_keep(isShort ? Keep::ShortOfMemory : Keep::Lean) : PageSet();
     const auto megabytes = static_cast<qint64>(bytes / (1024 * 1024));
     const auto keepMb = static_cast<qint64>(keep.bytes() >> 20);
-    qInfo().nospace() << "Idle trim: " << megabytes << " MB, keeping " << keepMb << " MB"
-                      << (isShort ? " (Windows short of memory: what the next use needs stays)" : "");
+    if (give) {
+        qInfo().nospace() << "Idle trim: " << megabytes << " MB, keeping " << keepMb << " MB"
+                          << (isShort ? " (Windows short of memory: what the next use needs stays, held in memory)" : "");
+    }
     QJsonObject details {{now.exact ? u"private_mb"_s : u"working_set_mb"_s, megabytes}};
+    if (!give)
+        details.insert(u"gave_back"_s, false); // only held in memory, or let go
     if (load >= 0)
         details.insert(u"memory_load"_s, load);
+    if (memory.available > 0) // with the share in use, what "short" is read from
+        details.insert(u"available_mb"_s, static_cast<qint64>(memory.available >> 20));
     if (isShort)
         details.insert(u"short_of_memory"_s, true);
     if (!keep.empty())
@@ -296,10 +375,11 @@ void IdleTrim::trim()
     // ~10 ms per 100 MB: not on the GUI thread, so a hotkey pressed
     // meanwhile is not held up, and stoppable if the user wakes the app
     // mid-pass.
-    m_trimmed = true;
+    if (give)
+        m_trimmed = true;
     m_trimming.store(true, std::memory_order_release);
     const SIZE_T trimAbove = m_trimAbove;
-    m_worker = std::jthread([this, bytes, keepMb, trimAbove, keep = std::move(keep), details = std::move(details)](std::stop_token stop) mutable {
+    m_worker = std::jthread([this, bytes, keepMb, trimAbove, give, pin, letGo, most = m_pinMost, keep = std::move(keep), details = std::move(details)](std::stop_token stop) mutable {
         const auto finished = qScopeGuard([this] { m_trimming.store(false, std::memory_order_release); });
         // In the journal once it is over, with what stayed: a giving back
         // that gives little back is what "the memory stays high" looks
@@ -309,7 +389,20 @@ void IdleTrim::trim()
             QMetaObject::invokeMethod(this, [this, details = std::move(details), notable] { journal(details, notable); },
                 Qt::QueuedConnection);
         };
-        if (!stop.stop_requested()) {
+        // What stays is held first (and what is held no longer let go, to
+        // leave with the rest): what Windows took of it meanwhile is read
+        // back here, on this thread, not under the next opening.
+        if ((pin || letGo) && !stop.stop_requested()) {
+            const std::size_t held = m_pinned.hold(pin ? keep.smallest(most) : PageSet());
+            if (pin) {
+                details.insert(u"pinned_mb"_s, static_cast<qint64>(held >> 20));
+                if (const unsigned long refused = m_pinned.refused()) {
+                    details.insert(u"pin_refused"_s, static_cast<qint64>(refused));
+                    qInfo() << "Idle trim: Windows would not hold all of what stays in memory, error" << refused;
+                }
+            }
+        }
+        if (give && !stop.stop_requested()) {
             if (keep.empty()) { // all of it, in one call
                 ::SetProcessWorkingSetSizeEx(::GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1), 0);
             } else if (const PageSet cold = PageSet::resident().without(keep); !stop.stop_requested()) {
@@ -321,10 +414,15 @@ void IdleTrim::trim()
             tell(false);
             return;
         }
+        if (!give) {
+            tell(false);
+            return;
+        }
         const SIZE_T after = privateWorkingSet().bytes;
         m_floor = keep.empty() || after == SIZE_MAX ? 0 : after;
         gaveBack(static_cast<qint64>((bytes > after ? bytes - after : 0) / (1024 * 1024)));
         const auto stayedMb = after == SIZE_MAX ? qint64 {-1} : static_cast<qint64>(after >> 20);
+        m_lastStayedMb = stayedMb;
         if (stayedMb >= 0)
             details.insert(u"stayed_mb"_s, stayedMb);
         const bool much = stayedMb > keepMb + static_cast<qint64>(trimAbove >> 20);

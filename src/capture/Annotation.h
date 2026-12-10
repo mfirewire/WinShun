@@ -2,6 +2,7 @@
 
 #include <QGlyphRun>
 #include <QImage>
+#include <QLineF>
 #include <QHash>
 #include <QList>
 #include <QPainterPath>
@@ -28,14 +29,22 @@ class QFont;
 // How each kind keeps its points:
 //   Rect, Ellipse, Redact, Spotlight  two pixel edges (whole numbers), the box's
 //                          top left and bottom right corners, right and bottom
-//                          excluded; either order
-//   Arrow, Line            start and end, pixel centres (whole + 0.5)
+//                          excluded; either order. A Spotlight drawn freehand
+//                          (SpotlightShape::Freehand, a lasso) keeps the points
+//                          of its outline instead, pixel centres like a pen's,
+//                          and closes from the last one to the first
+//   Arrow, Line            start and end, pixel centres (whole + 0.5); a
+//                          polyline (LineMode) its vertices, a curve its two
+//                          control points after them
 //   Pen, Marker            a stabilized polyline; its start and live end are
 //                          pixel centres, its interior may be subpixel
 //   Text                   the top left of the text itself (whole numbers);
 //                          its coloured box (Style::boxed) reaches further out
 //   Number                 the centre of its disc, a pixel centre; its
-//                          label (Item::text, may be empty) stands to the right
+//                          label (Item::text, may be empty) stands to the right.
+//                          A second point, when there is one, is what the
+//                          number points at: an arrow from the disc to it
+//                          (numberLeader())
 namespace ws::capture::annot {
 
 enum class Kind : quint8 { Rect, Ellipse, Arrow, Line, Pen, Marker, Text, Number, Redact, Spotlight };
@@ -46,11 +55,16 @@ enum class RedactMode : quint8 { Mosaic, Blur, Solid, Smooth };
 // Brush: the pixels along a stroke (Style::width wide) instead of a box.
 enum class RedactShape : quint8 { Box, Brush };
 // Spotlight cutout shape: multiple spotlights union into one veil (discontinuous selection).
-enum class SpotlightShape : quint8 { Rect, Ellipse };
+// Freehand: any shape, the area inside an outline drawn by hand (isLasso()).
+enum class SpotlightShape : quint8 { Rect, Ellipse, Freehand };
 enum class LineMode : quint8 { Straight, Polyline, Bezier };
+enum class LineStyle : quint8 { Solid, Dashed, Dotted };
 enum class MarkerMode : quint8 { Freehand, Line, Rectangle };
 QString lineModeName(LineMode mode);
 std::optional<LineMode> lineModeFromName(QStringView name);
+QString lineStyleName(LineStyle style);
+std::optional<LineStyle> lineStyleFromName(QStringView name);
+void applyLineStyle(QPainterPathStroker& stroker, LineStyle style);
 QString markerModeName(MarkerMode mode);
 std::optional<MarkerMode> markerModeFromName(QStringView name);
 QString spotlightShapeName(SpotlightShape shape);
@@ -78,12 +92,18 @@ struct Style {
     RedactShape shape = RedactShape::Box;
     int cell = 18; // mosaic cell, image px
     LineMode lineMode = LineMode::Straight;
+    LineStyle lineStyle = LineStyle::Solid; // Rect, Ellipse, Line, Arrow
+    int cornerRadius = 0; // Rect: corner radius, image px (0 = sharp corners)
     bool hollowArrow = false;
+    bool endBars = false; // Line: a dimension line, a short bar across each end
     MarkerMode markerMode = MarkerMode::Freehand;
+    int markerOpacity = 100; // Marker: opacity 10..100 %
     SpotlightShape spotlightShape = SpotlightShape::Rect; // Spotlight: rectangle or ellipse cutout
     int spotlightOpacity = 60; // Spotlight: veil opacity outside cutouts, 10..100 %
     bool operator==(const Style&) const = default;
 };
+
+constexpr int kMaxCornerRadius = 128;
 
 struct Item {
     quint32 id = 0; // unique in the document while it exists
@@ -125,13 +145,32 @@ bool isLine(Kind kind);
 bool isStroke(Kind kind);
 // A Redact item drawn as a brush stroke.
 bool isBrush(const Item& item);
-// Pen, Marker and a brush redaction: items that keep a polyline of points.
+// A Spotlight whose cutout is an outline drawn by hand.
+bool isLasso(const Item& item);
+// The area a lasso lights: its outline closed, every loop of it filled. Empty
+// under three points (no area yet).
+QPainterPath lassoPath(const Item& item);
+// Pen, Marker, a brush redaction and a lasso: items that keep a polyline of points.
 bool isStrokeItem(const Item& item);
 bool isBoxItem(const Item& item);
 bool isLineItem(const Item& item);
+// An arrow through more than two vertices, its head on the last one. With two
+// it is the straight arrow, and drawn as that one.
+bool isPolylineArrow(const Item& item);
 // Bezier points: start, end, first control, second control. Polyline: vertices.
 QPainterPath linePath(const Item& item);
 QPainterPath arrowPath(const Item& item, qreal dpr);
+// A dimension line's bars (Style::endBars): one across each end of a Line, at
+// right angles to the way the line leaves it, as long as an arrow's head
+// (arrowHeadLength()). Across a level or upright end of even width a bar lies
+// between two pixels, like the line. None for a closed polyline (it has no
+// ends), a line of no length, or any other item.
+QList<QLineF> endBars(const Item& item, qreal dpr);
+// Every pixel a Line paints: its centre line (linePath()) stroked with round
+// joins, the ends round, or cut square under the bars when it has them.
+QPainterPath lineShape(const Item& item, qreal dpr);
+// How many arrow shapes this thread has worked out (arrowPath() keeps them): for tests.
+qint64 arrowShapesBuilt();
 QPointF snapAngle(QPointF from, QPointF to); // 15 degree steps, on pixel centres
 
 // The names in doc.json and in the remembered styles.
@@ -191,7 +230,9 @@ Item translated(const Item& item, QPoint delta);
 // vertical one of even width moves half a pixel up or left, onto the line
 // between two pixels, so that both of its long edges fall on pixel edges;
 // one of odd width stays on the pixel centres, where they fall already
-// (3.4, rule 5). Anything slanted or curved keeps its points.
+// (3.4, rule 5). A polyline that turns corners moves half a pixel both ways,
+// for its level and upright segments. Anything else slanted, and a curve,
+// keeps its points.
 QList<QPointF> alignedPoints(const Item& item);
 
 // The arrow head: max(4 x width, 12 logical px) long, 0.9 of that wide.
@@ -257,6 +298,7 @@ TextLayout layoutText(const QString& text, int pixelSize, bool bold);
 // thread: bounds() and hitTest() ask for them at every mouse move. Only plain
 // numbers are kept, never fonts, so nothing is left to free at exit.
 TextMetrics textMetrics(const QString& text, int pixelSize, bool bold);
+// Also lets go of the kept arrow shapes and brush coverage (Compositor::clear()).
 void clearTextMetrics();
 
 // White words and marks on a colour, #212121 on a light one (yellow, white),
@@ -297,6 +339,11 @@ struct NumberGeometry {
     QRectF wordsInk;
 };
 NumberGeometry numberGeometry(const Item& item, int number, qreal dpr, NumberFormat format = NumberFormat::Arabic);
+// The arrow of a Number that points at something (its second point): a
+// straight arrow in the number's colour from the edge of the disc `g` to that
+// point, as wide as suits the digits. None without a second point, or with it
+// inside the disc.
+std::optional<Item> numberLeader(const Item& item, const NumberGeometry& g);
 // The words of a Number: its colour, #212121 where that cannot be read (white).
 QRgb numberWordsColor(const Item& item);
 // The ring a white disc gets so that it shows on a white page: #212121 at 30 %.

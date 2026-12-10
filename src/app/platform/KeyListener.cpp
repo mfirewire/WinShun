@@ -1,4 +1,5 @@
 #include "KeyListener.h"
+#include "FolderViewHit.h" // folderview::isOpusFilesClass
 #include "KeyListenerProtocol.h"
 #include "OwnInput.h"
 #include "SearchTyping.h" // searchtyping::RawInputAside
@@ -60,18 +61,13 @@ constexpr std::int32_t kSameInputMs = 32;
 
 thread_local KeyListener* t_listener = nullptr; // on the listener thread, for its WinEvent callback
 
-// The windows that list files, where a press may become a drag of them:
-// File Explorer's view and the file dialogs (DirectUIHWND), the desktop and
-// older lists (SysListView32), folder trees, Total Commander's panels (64
-// and 32 bit). Pressed elsewhere, the key is left alone until a drag begins.
+// The window pressed on, by its class (listsFilesClass). Pressed elsewhere,
+// the key is left alone until a drag begins.
 bool listsFiles(HWND window)
 {
-    wchar_t name[32] {};
-    if (!window || !::GetClassNameW(window, name, 32))
-        return false;
-    const std::wstring_view cls(name);
-    return cls == L"DirectUIHWND" || cls == L"SysListView32" || cls == L"SysTreeView32" || cls == L"LCLListBox"
-        || cls == L"TMyListBox";
+    wchar_t name[64] {};
+    const int length = window ? ::GetClassNameW(window, name, static_cast<int>(std::size(name))) : 0;
+    return length > 0 && listsFilesClass({name, static_cast<std::size_t>(length)});
 }
 
 // Window classes identify the input boundary without keeping titles or file names.
@@ -255,6 +251,13 @@ std::string describeKey(const RAWKEYBOARD& key, std::uint32_t vk, bool up, bool 
 
 } // namespace
 
+bool listsFilesClass(std::wstring_view name) noexcept
+{
+    constexpr std::array<std::wstring_view, 5> kLists {L"DirectUIHWND", L"SysListView32", L"SysTreeView32", L"LCLListBox",
+        L"TMyListBox"};
+    return std::ranges::find(kLists, name) != kLists.end() || folderview::isOpusFilesClass(name);
+}
+
 KeyListener::KeyListener(Callbacks callbacks)
     : m_callbacks(std::move(callbacks))
     , m_detectors {detectorFor(Key::Ctrl), detectorFor(Key::Alt), detectorFor(Key::Shift)}
@@ -286,6 +289,7 @@ KeyListener::KeyListener(Callbacks callbacks)
         if (hwnd && m_callbacks.doubleCtrl) {
             t_listener = this;
             m_foregroundAt = static_cast<std::uint32_t>(::GetTickCount());
+            frontChanged(::GetForegroundWindow());
             m_foregroundHook = ::SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr,
                 &KeyListener::onForeground, 0, 0, WINEVENT_OUTOFCONTEXT);
         }
@@ -445,11 +449,17 @@ void KeyListener::onInput(HRAWINPUT input)
     }
     if (raw.header.dwType != RIM_TYPEKEYBOARD)
         return;
-    // A program's has no device. When it was pressed, not when we got to it.
-    onKeyboard(raw.data.keyboard, raw.header.hDevice != nullptr, static_cast<std::uint32_t>(::GetMessageTime()));
+    // A program's has no device. When it was pressed, not when we got to it;
+    // and how much later that is: Windows hands a key over once the
+    // low-level hooks have answered for it, so behind a slow or hung one
+    // each key comes late, and the next is timed only then
+    // (DoubleTapDetector::behind).
+    const auto time = static_cast<std::uint32_t>(::GetMessageTime());
+    const auto late = static_cast<std::int32_t>(static_cast<std::uint32_t>(::GetTickCount()) - time);
+    onKeyboard(raw.data.keyboard, raw.header.hDevice != nullptr, time, late > 0 ? static_cast<std::uint32_t>(late) : 0);
 }
 
-void KeyListener::onKeyboard(const RAWKEYBOARD& key, bool device, std::uint32_t time)
+void KeyListener::onKeyboard(const RAWKEYBOARD& key, bool device, std::uint32_t time, std::uint32_t late)
 {
     if (m_callbacks.dragMenu)
         onDragKey(key);
@@ -501,9 +511,14 @@ void KeyListener::onKeyboard(const RAWKEYBOARD& key, bool device, std::uint32_t 
             d.setMaxGap(maxGapMs());
             d.setSide(m_side.load());
         }
-        const bool fire = up ? d.keyUp(vk, time, pt.x, pt.y, sent) : d.keyDown(vk, time, pt.x, pt.y, sent);
+        bool fire = up ? d.keyUp(vk, time, pt.x, pt.y, sent, late) : d.keyDown(vk, time, pt.x, pt.y, sent, late);
         if (own && !up && mouseButtonHeld())
             d.mouseUsed();
+        // Some of that window's keys only (frontChanged): no tap is made of them.
+        if (m_frontUnseen) {
+            d.unseen();
+            fire = false;
+        }
         // While the UIAccess listener tells of the taps, this one's own word
         // waits for its (holdBackup).
         if (fire)
@@ -527,8 +542,8 @@ void KeyListener::onKeyboard(const RAWKEYBOARD& key, bool device, std::uint32_t 
                     : std::string());
     }
     if (m_keyLog)
-        log(std::format("{}; keys {}, side {}; service active {}, tells {}, used {}{}",
-            describeKey(key, vk, up, device, sent, time), keysName(keys), sideName(m_side.load()),
+        log(std::format("{}, {} ms late; keys {}, side {}; service active {}, tells {}, used {}{}",
+            describeKey(key, vk, up, device, sent, time), late, keysName(keys), sideName(m_side.load()),
             yesNo(serviceActive()), yesNo(serviceTells()), yesNo(m_usingService), states));
     // The UIAccess listener's word of it may be in already: a posted message
     // is taken before the input queued ahead of it. Then nothing is held for
@@ -691,6 +706,20 @@ void KeyListener::deliver(Tap tap)
             log(std::format("Key log: double {} passed over: not the key or side set", name));
         return;
     }
+    // Another window came to the front since the first Alt went down: the
+    // presses were Alt+Tab's (Alt+Esc's, a switcher's of any kind), whatever
+    // was seen of the other key. Its press is Windows' own and never told,
+    // and its release is not seen on every computer (GitHub #606: quick
+    // Alt+Tab, back and forth, opened the window about once a second). A
+    // double Alt that switches no window is one, as before.
+    const bool alt = tap.key == VK_LMENU || tap.key == VK_RMENU;
+    if (alt && tap.firstPress && m_foregroundHook && static_cast<std::int32_t>(m_foregroundAt - *tap.firstPress) > 0) {
+        if (m_keyLog)
+            log(std::format("Key log: double {} at {} passed over: a window came to the front {} ms before", name,
+                tap.time, tap.time - m_foregroundAt));
+        dropped({Note::Kind::Switched, tap.key, {}, tap.time - m_foregroundAt}, tap.time);
+        return;
+    }
     // Both sources can finish the same gesture: during a handover, and while
     // this process's own word stands in for the UIAccess listener's
     // (holdBackup). WM_INPUT uses the same event timestamp in both processes:
@@ -711,6 +740,7 @@ void KeyListener::deliver(Tap tap)
         break;
     }
     tap.toldAt = now;
+    tap.keys = recentTrace();
     if (m_keyLog)
         log(std::format("Key log: double {} at {} told{}, {}{}", name, tap.time,
             tap.from == Tap::From::Helper          ? " (UIAccess listener)"
@@ -735,10 +765,32 @@ bool KeyListener::quietSince(std::uint32_t time) const
         && static_cast<std::int32_t>(m_foregroundAt - time) < 0;
 }
 
-void CALLBACK KeyListener::onForeground(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD time)
+void CALLBACK KeyListener::onForeground(HWINEVENTHOOK, DWORD, HWND hwnd, LONG, LONG, DWORD, DWORD time)
 {
-    if (KeyListener* self = t_listener)
+    if (KeyListener* self = t_listener) {
         self->m_foregroundAt = time;
+        self->frontChanged(hwnd);
+    }
+}
+
+// A window whose keys this process is not given came to the front (one run
+// as administrator, over a listener with normal rights): from here on the
+// keys seen are not all there were. Half a gesture seen before it is not
+// joined to what is seen after: Alt+Tab to such a window, its Tab's release
+// gone there, and Alt+Tab from the next window were a double Alt (GitHub
+// #606). While it stays in front nothing seen is a tap either (onKeyboard):
+// the UIAccess listener, which sees every key, tells of the taps made there.
+void KeyListener::frontChanged(HWND front)
+{
+    const bool unseen = front && m_callbacks.keysUnseenIn && m_callbacks.keysUnseenIn(front);
+    if (unseen) {
+        for (DoubleTapDetector& d : m_detectors)
+            d.unseen();
+    }
+    if (m_keyLog && unseen != m_frontUnseen)
+        log(unseen ? "Key log: a window in front whose keys are not seen here: taps forgotten"
+                   : "Key log: the window in front gives its keys again");
+    m_frontUnseen = unseen;
 }
 
 // A tap dropped, noted once: both listeners may tell of it.
@@ -781,8 +833,13 @@ std::string KeyListener::sentTrace(Key key) const
             sent = sent || r.sent;
         }
     }
-    if (!sent)
-        return {};
+    return sent ? recentTrace() : std::string();
+}
+
+// The last keys, oldest first: "LAlt↓ +0, key↑ +31, LAlt↑ +47". Listener
+// thread only.
+std::string KeyListener::recentTrace() const
+{
     std::string trace;
     std::uint32_t first = 0;
     for (std::size_t i = 0; i < m_recent.size(); ++i) {

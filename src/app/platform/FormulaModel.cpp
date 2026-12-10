@@ -1,5 +1,6 @@
 #include "FormulaModel.h"
 
+#include "DiagnosticLog.h"
 #include "Download.h"
 #include "OcrFiles.h"
 #include "OcrPackage.h"
@@ -10,6 +11,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QLockFile>
 #include <QPointer>
 #include <QSaveFile>
@@ -71,20 +73,46 @@ qint64 Spec::size() const
     return std::accumulate(files.begin(), files.end(), qint64(0), [](qint64 sum, const File& file) { return sum + file.size; });
 }
 
-// breezedeus/pix2text-mfr-1.5 (MIT) at its commit of 2025-06-30; Hugging
-// Face's mirror in China first, Hugging Face itself after.
+// breezedeus/pix2text-mfr-1.5 (MIT) at its commit of 2025-06-30. First the
+// copy on CNB, where Win顺's own packages are mirrored for mainland China
+// (the same three files, release formula-mfr-1.5): hf-mirror.com sends a
+// request that comes from abroad (a proxy's) on to huggingface.co, which
+// sends it on to a CDN, and behind some proxies' rules one of the three
+// cannot be connected to (GitHub #594: error 12029 from both, while the
+// OCR model from modelscope.cn came down). Then Hugging Face's mirror in
+// China, and Hugging Face itself.
 Spec spec()
 {
     const QString path = u"breezedeus/pix2text-mfr-1.5/resolve/1cef9f0bdcd6a4c63df7de1311fb0894593340cc/"_s;
     return {QString(ocr::kFormulaVersion),
-        {u"https://hf-mirror.com/"_s + path, u"https://huggingface.co/"_s + path},
+        {u"https://cnb.cool/lcstp/WinShun/-/releases/download/formula-mfr-1.5/"_s, u"https://hf-mirror.com/"_s + path,
+            u"https://huggingface.co/"_s + path},
         {{QString(ocr::kFormulaFiles[0]), "080a3f660f08bc9ebcacdd96e34be6b6400f8c7e62d7cd0dd8251badc37f610b", 87510770},
          {QString(ocr::kFormulaFiles[1]), "917deb98e91a0453c5f234f58a0f32f9fb037de8527c7eb4ed394daf9e692f2a", 32026253},
          {QString(ocr::kFormulaFiles[2]), "4ffbeb2143e6a38324bb6111b7a8109530d38a076a8439aa5777535f0a32758a", 113168}}};
 }
 
+QString Spec::links() const
+{
+    QStringList lines;
+    if (!sources.isEmpty()) {
+        for (const File& file : files)
+            lines.append(sources.front() + file.name);
+    }
+    return lines.join(u'\n');
+}
+
+Fetcher webFetcher()
+{
+    return [](const QString& url, qint64 offset, qint64 maxBytes, const http::Sink& sink) {
+        if (offset > 0)
+            return http::download(url, {{u"Range"_s, u"bytes=%1-"_s.arg(offset)}}, 15000, maxBytes, sink, 206);
+        return http::download(url, {}, 15000, maxBytes, sink, 200);
+    };
+}
+
 QString install(const Spec& spec, const QStringList& sources, const Fetcher& fetch, const Progress& progress,
-    const std::atomic_bool& cancelled)
+    const std::atomic_bool& cancelled, const Report& report)
 {
     const QString cancelledText = tr("已取消，稍后可以重新下载。");
     if (spec.files.isEmpty() || sources.isEmpty())
@@ -107,42 +135,62 @@ QString install(const Spec& spec, const QStringList& sources, const Fetcher& fet
             if (cancelled.load())
                 return cancelledText;
             const QString from = sources[i] + file.name;
+            const bool web = isWeb(from);
             QFile out(staged.filePath(file.name));
             if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate))
                 return tr("无法保存公式识别模型，请检查磁盘空间。");
             QCryptographicHash hash(QCryptographicHash::Sha256);
             qint64 received = 0;
             bool full = false;
-            QElapsedTimer timer;
-            timer.start();
-            const bool another = i + 1 < sources.size();
-            const http::Sink sink = [&](const char* data, qsizetype size) {
-                if (cancelled.load() || (another && download::tooSlow(received, timer.elapsed())))
-                    return false;
-                if (out.write(data, size) != size) {
-                    full = true;
-                    return false;
-                }
-                hash.addData(QByteArrayView(data, size));
-                received += size;
-                if (progress)
-                    progress(done + received);
-                return true;
-            };
             bool whole = false;
-            if (isWeb(from)) {
-                const http::Response response = fetch(from, file.size, sink);
-                whole = response.status == 200 && response.error == 0;
-            } else {
-                whole = readLocal(from, file.size, sink);
+            const bool another = i + 1 < sources.size();
+            for (int resumes = 0;;) {
+                const qint64 offset = received;
+                bool slow = false;
+                QElapsedTimer timer;
+                timer.start();
+                const http::Sink sink = [&](const char* data, qsizetype size) {
+                    if (cancelled.load())
+                        return false;
+                    if (another && download::tooSlow(received - offset, timer.elapsed())) {
+                        slow = true;
+                        return false;
+                    }
+                    if (out.write(data, size) != size) {
+                        full = true;
+                        return false;
+                    }
+                    hash.addData(QByteArrayView(data, size));
+                    received += size;
+                    if (progress)
+                        progress(done + received);
+                    return true;
+                };
+                if (web) {
+                    const http::Response response = fetch(from, offset, file.size - offset, sink);
+                    whole = response.error == 0 && response.status == (offset > 0 ? 206 : 200);
+                    if (report && !cancelled.load())
+                        report({file.name, QUrl(from).host(), offset, received, response.status, response.error, timer.elapsed(), slow});
+                } else {
+                    whole = readLocal(from, file.size, sink);
+                }
+                // Broken off on its way (an error, or the connection closed
+                // before the end, which WinHTTP may call the end): on from
+                // where it stopped, while each try brings more.
+                if (!web || full || slow || cancelled.load() || received == offset || received >= file.size
+                    || ++resumes > kResumes)
+                    break;
             }
             out.close();
             if (full)
                 return tr("无法保存公式识别模型，请检查磁盘空间。");
-            if (whole && (received != file.size || hash.result().toHex() != file.sha256))
+            if (cancelled.load())
+                return cancelledText;
+            // Every byte of it there and right is the file, whatever the connection did at its end.
+            if (received == file.size && hash.result().toHex() == file.sha256)
+                fetched = true;
+            else if (whole)
                 wrong = true;
-            else
-                fetched = whole;
         }
         if (cancelled.load())
             return cancelledText;
@@ -345,10 +393,21 @@ void FormulaModel::start(const QStringList& sources, double done)
                 }
             }, Qt::QueuedConnection);
         };
-        const formula::Fetcher web = fetcher ? fetcher : [](const QString& url, qint64 maxBytes, const http::Sink& sink) {
-            return http::download(url, {}, 15000, maxBytes, sink);
+        const formula::Fetcher web = fetcher ? fetcher : formula::webFetcher();
+        // What each request came to, into the journal a diagnostics package
+        // carries: the newest of them, a long download's resumes included.
+        QJsonArray attempts;
+        const formula::Report report = [&attempts](const formula::Attempt& attempt) {
+            if (attempts.size() >= 24)
+                attempts.removeFirst();
+            attempts.append(QJsonObject {{u"file"_s, attempt.file}, {u"host"_s, attempt.host}, {u"offset"_s, attempt.offset},
+                {u"received"_s, attempt.received}, {u"status"_s, attempt.status}, {u"error"_s, static_cast<qint64>(attempt.error)},
+                {u"ms"_s, attempt.ms}, {u"slow"_s, attempt.slow}});
         };
-        const QString error = formula::install(spec, sources, web, progress, *cancel);
+        const QString error = formula::install(spec, sources, web, progress, *cancel, report);
+        if (!cancel->load())
+            diagnostics::record(u"model-download"_s, {{u"model"_s, u"formula"_s}, {u"ok"_s, error.isEmpty()},
+                {u"attempts"_s, attempts}, {u"proxy"_s, http::proxyFacts()}});
         if (self)
             QMetaObject::invokeMethod(self, [self, error] {
                 if (!self)

@@ -61,6 +61,11 @@ struct Favorite {
     QString pluginAction;
     // Optional single-level group (FavoriteGroup::id); empty: ungrouped.
     QString group;
+    // A shortcut of its own that works anywhere ("Ctrl+Alt+D", GitHub #619):
+    // a folder opens in the search box, the newest in it first; anything
+    // else is opened as Enter on its row opens it. Empty: none. Never for a
+    // favorite that presses keys itself (pressesKeys).
+    QString hotkey;
 
     bool isFileOrFolder() const noexcept { return kind == Kind::Folder || kind == Kind::File; }
     bool isPortableApp() const noexcept; // an app kept by its program file path rather than shell:AppsFolder
@@ -110,6 +115,13 @@ inline constexpr qsizetype kMaxPluginItemBytes = 16 * 1024; // compact JSON, as 
 // does and whether the plugin is there come from the plugin as it is now
 // (plugin::fillFavoriteRow).
 SearchResult pluginFavoriteRow(const Favorite& favorite);
+// A plugin row's link to a row of another plugin's command (capability
+// commandLinks): "winshun:plugin/<plugin id>/<command id>/<item id>", done
+// as Enter on that row is (Translate's 截图翻译, which is the screenshot
+// plugin's). The row as the favorites keep one (winshun-plugin:…), or empty
+// for a link that is not one.
+inline constexpr QStringView kPluginCommandLink = u"winshun:plugin/";
+QString pluginCommandLinkPath(QStringView url);
 
 // A file or folder at `path` as a favorite: the path as the store keeps it
 // (backslashes, none at the end but a drive's), named after its last part.
@@ -179,7 +191,8 @@ FavoriteSort favoriteSortNamed(QStringView name); // None for any other
 // favorites.json in the data folder, also used for export. Version 1 for
 // ordinary favorites, 2 for commands, 3 for commands with embedded icons,
 // 4 for commands run silently or as administrator, 5 for plugin favorites,
-// 6 for portable/program-file apps, 7 for single-level favorite groups.
+// 6 for portable/program-file apps, 7 for single-level favorite groups,
+// 8 for favorites with a shortcut of their own.
 // Older builds keep newer files read-only rather than dropping their data.
 
 // How they were put in order (the store's own file only, never an export):

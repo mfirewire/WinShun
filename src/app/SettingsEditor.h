@@ -92,8 +92,10 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(QString fileManagerProblem READ fileManagerProblem NOTIFY changed FINAL)
     Q_PROPERTY(bool explorerMenu READ explorerMenu WRITE setExplorerMenu NOTIFY changed FINAL)
     Q_PROPERTY(bool explorerPinPicture READ explorerPinPicture WRITE setExplorerPinPicture NOTIFY changed FINAL)
+    Q_PROPERTY(bool explorerHangPicture READ explorerHangPicture WRITE setExplorerHangPicture NOTIFY changed FINAL)
     Q_PROPERTY(bool uriProtocol READ uriProtocol WRITE setUriProtocol NOTIFY changed FINAL)
     Q_PROPERTY(bool explorerTyping READ explorerTyping WRITE setExplorerTyping NOTIFY changed FINAL)
+    Q_PROPERTY(bool explorerTypingFrame READ explorerTypingFrame WRITE setExplorerTypingFrame NOTIFY changed FINAL)
     Q_PROPERTY(bool desktopTyping READ desktopTyping WRITE setDesktopTyping NOTIFY changed FINAL)
     Q_PROPERTY(bool opusTyping READ opusTyping WRITE setOpusTyping NOTIFY changed FINAL)
     Q_PROPERTY(bool oneCommanderTyping READ oneCommanderTyping WRITE setOneCommanderTyping NOTIFY changed FINAL)
@@ -223,7 +225,8 @@ class SettingsEditor : public QObject {
     // The 运行状况 page's readings and charts (App's HealthMonitor).
     Q_PROPERTY(ws::HealthMonitor* monitor READ monitor NOTIFY monitorChanged FINAL)
     // 结果列表
-    Q_PROPERTY(bool foldersFirst READ foldersFirst WRITE setFoldersFirst NOTIFY changed FINAL)
+    // 文件和文件夹的顺序 as its tabs are: 0 files first, 1 folders first, 2 mixed.
+    Q_PROPERTY(int kindOrder READ kindOrder WRITE setKindOrder NOTIFY changed FINAL)
     // 优先显示的文件类型 as shown and typed: "exe; bat; cmd"; written, read as
     // Settings::fileExtensions does (dots, spaces, commas, any case).
     Q_PROPERTY(QString preferredTypes READ preferredTypes WRITE setPreferredTypes NOTIFY changed FINAL)
@@ -232,11 +235,13 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(bool showModifiedTime READ showModifiedTime WRITE setShowModifiedTime NOTIFY changed FINAL)
     Q_PROPERTY(bool showFileSize READ showFileSize WRITE setShowFileSize NOTIFY changed FINAL)
     Q_PROPERTY(bool typeCounts READ typeCounts WRITE setTypeCounts NOTIFY changed FINAL)
+    Q_PROPERTY(bool typeKeywordSpace READ typeKeywordSpace WRITE setTypeKeywordSpace NOTIFY changed FINAL)
     Q_PROPERTY(bool doubleClickToOpen READ doubleClickToOpen WRITE setDoubleClickToOpen NOTIFY changed FINAL)
     Q_PROPERTY(bool defaultSystemMenu READ defaultSystemMenu WRITE setDefaultSystemMenu NOTIFY changed FINAL)
     Q_PROPERTY(bool clickPreviews READ clickPreviews WRITE setClickPreviews NOTIFY changed FINAL)
     Q_PROPERTY(bool tabEntersFavoriteFolder READ tabEntersFavoriteFolder WRITE setTabEntersFavoriteFolder NOTIFY changed FINAL)
     Q_PROPERTY(bool searchApps READ searchApps WRITE setSearchApps NOTIFY changed FINAL)
+    Q_PROPERTY(bool searchWindows READ searchWindows WRITE setSearchWindows NOTIFY changed FINAL)
     Q_PROPERTY(bool searchSystem READ searchSystem WRITE setSearchSystem NOTIFY changed FINAL)
     Q_PROPERTY(bool regexMode READ regexMode WRITE setRegexMode NOTIFY changed FINAL)
     Q_PROPERTY(QString fuzzyMode READ fuzzyMode WRITE setFuzzyMode NOTIFY changed FINAL) // off | fallback | on
@@ -325,6 +330,7 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(QString clipboardScreenshots READ clipboardScreenshots WRITE setClipboardScreenshots NOTIFY changed FINAL) // all | copied | off
     Q_PROPERTY(bool clipboardClickToPaste READ clipboardClickToPaste WRITE setClipboardClickToPaste NOTIFY changed FINAL)
     Q_PROPERTY(bool clipboardPlainByDefault READ clipboardPlainByDefault WRITE setClipboardPlainByDefault NOTIFY changed FINAL)
+    Q_PROPERTY(bool clipboardTypeTextPaste READ clipboardTypeTextPaste WRITE setClipboardTypeTextPaste NOTIFY changed FINAL)
     Q_PROPERTY(QString clipboardUiSize READ clipboardUiSize WRITE setClipboardUiSize NOTIFY changed FINAL) // follow | dense | compact | standard | roomy
     Q_PROPERTY(QString clipboardPictureSize READ clipboardPictureSize WRITE setClipboardPictureSize NOTIFY changed FINAL)
     Q_PROPERTY(bool clipboardKeepPlace READ clipboardKeepPlace WRITE setClipboardKeepPlace NOTIFY changed FINAL)
@@ -332,6 +338,8 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(bool clipboardDuplicates READ clipboardDuplicates WRITE setClipboardDuplicates NOTIFY changed FINAL)
     Q_PROPERTY(QString clipboardOpenAt READ clipboardOpenAt WRITE setClipboardOpenAt NOTIFY changed FINAL) // caret | pointer | last
     Q_PROPERTY(bool clipboardPreviewRestore READ clipboardPreviewRestore WRITE setClipboardPreviewRestore NOTIFY changed FINAL)
+    Q_PROPERTY(bool clipboardLinkTitles READ clipboardLinkTitles WRITE setClipboardLinkTitles NOTIFY changed FINAL)
+    Q_PROPERTY(bool clipboardMaskSecrets READ clipboardMaskSecrets WRITE setClipboardMaskSecrets NOTIFY changed FINAL)
     // The tab the clipboard opens on (GitHub #404, Settings::clipboardOpenTab),
     // out of clipboardOpenTabs: [{value, text}] (Clipboard::openTabChoices, set by the app).
     Q_PROPERTY(QString clipboardOpenTab READ clipboardOpenTab WRITE setClipboardOpenTab NOTIFY changed FINAL)
@@ -408,6 +416,11 @@ class SettingsEditor : public QObject {
     // Shares the user opened in File Explorer or mapped, not added yet: [{path, drive}]
     Q_PROPERTY(QVariantList knownShares READ knownShares NOTIFY sharesChanged FINAL)
     Q_PROPERTY(QVariantList wslFolders READ wslFolders NOTIFY sharesChanged FINAL)
+    // Global automatic scan time window for all network/WSL locations following global.
+    Q_PROPERTY(bool networkScanScheduled READ networkScanScheduled NOTIFY changed FINAL)
+    Q_PROPERTY(QString networkScanFrom READ networkScanFrom NOTIFY changed FINAL)
+    Q_PROPERTY(QString networkScanUntil READ networkScanUntil NOTIFY changed FINAL)
+    Q_PROPERTY(int customShareScheduleCount READ customShareScheduleCount NOTIFY sharesChanged FINAL)
     Q_PROPERTY(QString renderer READ renderer WRITE setRenderer NOTIFY changed FINAL)
     Q_PROPERTY(QString proxyMode READ proxyMode WRITE setProxyMode NOTIFY changed FINAL) // system | none | manual
     Q_PROPERTY(QString proxyAddress READ proxyAddress WRITE setProxyAddress NOTIFY changed FINAL)
@@ -538,10 +551,14 @@ public:
     void setExplorerMenu(bool on);
     bool explorerPinPicture() const { return m_settings.explorerPinPicture; }
     void setExplorerPinPicture(bool on);
+    bool explorerHangPicture() const { return m_settings.explorerHangPicture; }
+    void setExplorerHangPicture(bool on);
     bool uriProtocol() const { return m_settings.uriProtocol; }
     void setUriProtocol(bool on);
     bool explorerTyping() const { return m_settings.explorerTyping; }
     void setExplorerTyping(bool on);
+    bool explorerTypingFrame() const { return m_settings.explorerTypingFrame; }
+    void setExplorerTypingFrame(bool on);
     bool desktopTyping() const { return m_settings.desktopTyping; }
     void setDesktopTyping(bool on);
     bool opusTyping() const { return m_settings.opusTyping; }
@@ -860,6 +877,8 @@ public:
     void setClipboardClickToPaste(bool on);
     bool clipboardPlainByDefault() const { return m_settings.clipboardPlainByDefault; }
     void setClipboardPlainByDefault(bool on);
+    bool clipboardTypeTextPaste() const { return m_settings.clipboardTypeTextPaste; }
+    void setClipboardTypeTextPaste(bool on);
     QString clipboardUiSize() const { return m_settings.clipboardUiSize; }
     void setClipboardUiSize(const QString& size);
     QString clipboardPictureSize() const { return m_settings.clipboardPictureSize; }
@@ -873,6 +892,10 @@ public:
     QString clipboardOpenAt() const { return m_settings.clipboardOpenAt; }
     bool clipboardPreviewRestore() const { return m_settings.clipboardPreviewRestore; }
     void setClipboardPreviewRestore(bool on);
+    bool clipboardLinkTitles() const { return m_settings.clipboardLinkTitles; }
+    void setClipboardLinkTitles(bool on);
+    bool clipboardMaskSecrets() const { return m_settings.clipboardMaskSecrets; }
+    void setClipboardMaskSecrets(bool on);
     QString clipboardOpenTab() const { return m_settings.clipboardOpenTab; }
     void setClipboardOpenTab(const QString& key);
     QVariantList clipboardOpenTabs() const { return m_clipboardOpenTabs; }
@@ -920,8 +943,8 @@ public:
     void setHotkeyProbe(std::function<bool(unsigned modifiers, unsigned vk)> probe) { m_hotkeyProbe = std::move(probe); }
     QString clipboardKeyConflict(QKeyCombination key, bool askSystem) const;
 
-    bool foldersFirst() const { return m_settings.foldersFirst; }
-    void setFoldersFirst(bool on);
+    int kindOrder() const { return static_cast<int>(m_settings.resultKindOrder()); }
+    void setKindOrder(int order);
     QString preferredTypes() const { return m_settings.preferredTypes.join(u"; "); }
     void setPreferredTypes(const QString& text);
     bool preferredTypesDefault() const { return m_settings.preferredTypes == Settings::defaultPreferredTypes(); }
@@ -934,6 +957,8 @@ public:
     void setShowFileSize(bool on);
     bool typeCounts() const { return m_settings.typeCounts; }
     void setTypeCounts(bool on);
+    bool typeKeywordSpace() const { return m_settings.typeKeywordSpace; }
+    void setTypeKeywordSpace(bool on);
     bool doubleClickToOpen() const { return m_settings.doubleClickToOpen; }
     void setDoubleClickToOpen(bool on);
     bool defaultSystemMenu() const { return m_settings.defaultSystemMenu; }
@@ -944,6 +969,8 @@ public:
     void setTabEntersFavoriteFolder(bool on);
     bool searchApps() const { return m_settings.searchApps; }
     void setSearchApps(bool on);
+    bool searchWindows() const { return m_settings.searchWindows; }
+    void setSearchWindows(bool on);
     bool searchSystem() const { return m_settings.searchSystem; }
     void setSearchSystem(bool on);
     bool regexMode() const { return m_settings.regexMode; }
@@ -1142,12 +1169,21 @@ public:
     QVariantList shares() const;
     QVariantList knownShares() const;
     QVariantList wslFolders() const;
+    bool networkScanScheduled() const { return m_settings.networkScanScheduled; }
+    QString networkScanFrom() const;
+    QString networkScanUntil() const;
+    int customShareScheduleCount() const;
+    Q_INVOKABLE void setNetworkScanSchedule(bool scheduled, const QString& from, const QString& until);
+    Q_INVOKABLE void resetAllShareSchedules();
     Q_INVOKABLE bool isWslPath(const QString& text) const;
+    Q_INVOKABLE bool shareCovered(const QString& text) const;
     Q_INVOKABLE void startWslShare(int index);
     void setShareStatuses(std::vector<ShareIndexer::Status> statuses); // set by the app
     void setShareContentStatuses(std::vector<remotecontent::Indexer::Status> statuses); // set by the app
     Q_INVOKABLE void setShareContent(int index, bool on); // its files' contents indexed too (GitHub #114)
     Q_INVOKABLE void setShareScan(int index, bool scheduled, const QString& from, const QString& until, int depth);
+    // mode: "global" (follow global schedule) | "always" (override: no window limit) | "custom" (override: from..until).
+    Q_INVOKABLE void setShareScanMode(int index, const QString& mode, const QString& from, const QString& until, int depth);
     // "\\host", "\\host\": a server, whose shares can be listed; its name, else empty.
     Q_INVOKABLE QString serverOf(const QString& text) const;
     // Adds a share typed or chosen ("\\host\share[\folder]", or a mapped "Z:\...").
@@ -1378,6 +1414,9 @@ signals:
     void indexAccessStateChanged();
     void elevatedRestartRequested();
     void indexServiceInstallRequested(bool install); // false: uninstall
+    // A favorite that is a page or an option of these settings, tried here
+    // (FavoritesSettings; GitHub #601): its command, "winshun:settings/…".
+    void settingsPlaceRequested(const QString& command);
 
 private:
     friend class PluginSettings; // edits m_settings' plugin sections and commits

@@ -48,10 +48,25 @@ SettingsSection {
     }
 
     SettingRow {
+        title: qsTr("搜索前缀后按空格直接筛选")
+        keywords: qsTr("空格;冒号;补全;前缀;关键字;Listary;space;colon;prefix;keyword").split(";")
+        description: qsTr("搜索框里先打类型或快捷筛选的搜索前缀，再按空格，就自动补上冒号开始筛选，例如 doc 加空格变成“doc: ”；不想筛选时再按一次空格，变回普通的字")
+
+        ToggleSwitch {
+            dpr: section.dpr
+            objectName: "typeKeywordSpaceToggle"
+            checked: section.editor.typeKeywordSpace
+            Accessible.name: qsTr("搜索前缀后按空格直接筛选")
+            onToggled: (on) => section.editor.typeKeywordSpace = on
+        }
+    }
+
+    SettingRow {
         id: fileTypesRow
         title: qsTr("文件类型")
         keywords: qsTr("类型;扩展名;后缀;筛选;前缀;快捷键;搜索范围;目录;顺序;排序;拖动;所有文件;只要文件;folder;filter;type;extension;order;all files").split(";")
-        values: section.editor.fileTypes.map(t => t.name + " :" + t.keyword + " " + t.folder)
+        // Every kind on show, 文件夹 too (its prefix is editor.folderKeyword, not among fileTypes).
+        values: section.chips.map(t => t.name + " :" + t.keyword + " " + t.folder)
         description: qsTr("扩展名填 * 表示所有文件（不含文件夹），只想分文件和文件夹时用。前缀不区分大小写，留空停用。点文件夹图标可绑定一个文件夹（含子文件夹）；例如 cw + csv，输入“cw:”直接列出该范围的 CSV。拖动左边的把手调整顺序（文件夹也能移动），搜索框下的类型条上按住类型左右拖动也可以。Ctrl+Tab 按这个顺序切换。")
 
         FlatButton {

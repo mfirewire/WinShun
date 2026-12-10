@@ -633,6 +633,123 @@ class TestAnnotate : public QObject {
     Q_OBJECT
 
 private slots:
+    // A bent arrow: one shape of shaft and head, the head on the last vertex
+    // and along the last segment; hollow, its inside is left open.
+    void polylineArrowShape()
+    {
+        Item bent = lineItem(Kind::Arrow, {20.5, 20.5}, {120.5, 20.5});
+        bent.style.lineMode = LineMode::Polyline;
+        bent.style.width = 6;
+        bent.points << QPointF(120.5, 140.5);
+        QVERIFY(isPolylineArrow(bent));
+        const QPainterPath path = arrowPath(bent, 1);
+        const qreal head = arrowHeadLength(6, 1);
+        QVERIFY(path.contains(QPointF(70.5, 20.5)));
+        QVERIFY(path.contains(QPointF(120.5, 20.5))); // the corner
+        QVERIFY(path.contains(QPointF(120.5, 80.5)));
+        QVERIFY(path.contains(QPointF(120, 139))); // the tip
+        QVERIFY(!path.contains(QPointF(120, 142))); // nothing past it
+        // Even width: its level and upright segments lie between two pixels, edges on pixel edges.
+        QCOMPARE(path.boundingRect().top(), 17.0);
+        QVERIFY(path.contains(QPointF(70.5, 17.25)) && path.contains(QPointF(70.5, 22.75)));
+        QVERIFY(path.contains(QPointF(117.25, 80.5)) && path.contains(QPointF(122.75, 80.5)));
+        QVERIFY(!path.contains(QPointF(70.5, 23.25)) && !path.contains(QPointF(123.25, 80.5)));
+        const qreal root = 140 - head + 1;
+        QVERIFY(path.contains(QPointF(120.5 + 0.4 * head, root))); // the head's width, across the last segment
+        QVERIFY(!path.contains(QPointF(120.5 + 0.4 * head, 80.5)));
+        QVERIFY(!path.contains(QPointF(70.5, 20.5 + 0.4 * head))); // no head along the first one
+        QVERIFY(bounds(bent, 1).contains(path.boundingRect()));
+        for (const QPointF& p : bent.points)
+            QVERIFY(bounds(bent, 1).contains(p));
+        // A last vertex put twice (a double click's second press): the head keeps its direction.
+        Item doubled = bent;
+        doubled.points << bent.points.last();
+        QVERIFY(arrowPath(doubled, 1).contains(QPointF(120.5 + 0.4 * head, root)));
+        Item hollow = bent;
+        hollow.style.hollowArrow = true;
+        const QPainterPath ring = arrowPath(hollow, 1);
+        QVERIFY(!ring.contains(QPointF(70.5, 20))); // the shaft's middle is open
+        QVERIFY(ring.contains(QPointF(70.5, 17.5))); // its edge is drawn
+        QVERIFY(path.boundingRect().adjusted(-0.01, -0.01, 0.01, 0.01).contains(ring.boundingRect()));
+    }
+
+    // A dimension line: a bar across each end, at right angles to the line
+    // there, crisp where the line is level or upright.
+    void dimensionLineBars()
+    {
+        Item line = lineItem(Kind::Line, {20.5, 50.5}, {120.5, 50.5});
+        line.style.width = 6;
+        QVERIFY(endBars(line, 1).isEmpty());
+        const QRectF plain = lineShape(line, 1).boundingRect();
+        QCOMPARE(plain, QRectF(17.5, 47, 106, 6)); // round ends, half the width past the points
+        line.style.endBars = true;
+        const qreal half = arrowHeadLength(6, 1) / 2;
+        QList<QLineF> bars = endBars(line, 1);
+        QCOMPARE(bars.size(), 2);
+        // Even width: the line between two pixel rows, each bar between two pixel columns.
+        QCOMPARE(bars[0], QLineF(QPointF(20, 50 - half), QPointF(20, 50 + half)));
+        QCOMPARE(bars[1], QLineF(QPointF(120, 50 - half), QPointF(120, 50 + half)));
+        const QPainterPath shape = lineShape(line, 1);
+        QCOMPARE(shape.boundingRect(), QRectF(17, 47 - half, 106, 6 + 2 * half)); // nothing shows past a bar
+        QVERIFY(shape.contains(QPointF(20, 50 - half)) && shape.contains(QPointF(120, 50 + half)));
+        QVERIFY(shape.contains(QPointF(70, 50)) && !shape.contains(QPointF(70, 50 - half)));
+        QVERIFY(bounds(line, 1).contains(shape.boundingRect()));
+        Document doc = emptyDoc(QSize(200, 200));
+        addItem(doc, line);
+        QVERIFY(hitTest(doc, QPointF(20, 50 + half), 0)); // a bar's end
+        QVERIFY(!hitTest(doc, QPointF(70, 50 + half), 0));
+        doc.items[0].style.endBars = false;
+        QVERIFY(!hitTest(doc, QPointF(20, 50 + half), 0));
+        doc.items[0].style.endBars = true;
+        const auto reopened = fromJson(toJson(doc), nullptr);
+        QVERIFY(reopened && reopened->items.first().style.endBars);
+
+        line.style.width = 3; // odd: on the pixel centres, where its edges are pixel edges already
+        bars = endBars(line, 1);
+        QCOMPARE(bars[0].x1(), 20.5);
+        QCOMPARE(bars[0].center(), QPointF(20.5, 50.5));
+
+        Item slanted = lineItem(Kind::Line, {10.5, 10.5}, {40.5, 50.5});
+        slanted.style.width = 6;
+        slanted.style.endBars = true;
+        bars = endBars(slanted, 1);
+        QCOMPARE(bars.size(), 2);
+        for (qsizetype i = 0; i < 2; ++i) {
+            const QPointF across = bars[i].p2() - bars[i].p1();
+            QVERIFY(qFuzzyIsNull(across.x() * 30 + across.y() * 40)); // at right angles to (30, 40)
+            QVERIFY(qFuzzyCompare(bars[i].length(), 2 * half));
+            QCOMPARE(bars[i].center(), slanted.points[i]);
+        }
+
+        Item curve = lineItem(Kind::Line, {20.5, 20.5}, {120.5, 20.5});
+        curve.style.lineMode = LineMode::Bezier;
+        curve.style.endBars = true;
+        curve.points << QPointF(20.5, 80.5) << QPointF(120.5, 80.5); // leaves downwards, arrives upwards
+        bars = endBars(curve, 1);
+        QCOMPARE(bars.size(), 2);
+        QCOMPARE(bars[0].dy(), 0.0);
+        QCOMPARE(bars[1].dy(), 0.0);
+        QVERIFY(bounds(curve, 1).contains(lineShape(curve, 1).boundingRect()));
+
+        Item path = lineItem(Kind::Line, {20.5, 20.5}, {120.5, 20.5});
+        path.style.lineMode = LineMode::Polyline;
+        path.style.endBars = true;
+        path.points << QPointF(120.5, 90.5);
+        bars = endBars(path, 1);
+        QCOMPARE(bars.size(), 2);
+        QCOMPARE(bars[0].dx(), 0.0); // across the first segment
+        QCOMPARE(bars[1].dy(), 0.0); // across the last one
+        path.closed = true;
+        QVERIFY(endBars(path, 1).isEmpty()); // a closed shape has no ends
+
+        Item none = lineItem(Kind::Line, {20.5, 20.5}, {20.5, 20.5});
+        none.style.endBars = true;
+        QVERIFY(endBars(none, 1).isEmpty());
+        Item arrow = lineItem(Kind::Arrow, {20.5, 20.5}, {120.5, 20.5});
+        arrow.style.endBars = true;
+        QVERIFY(endBars(arrow, 1).isEmpty());
+    }
+
     void pathModesRenderAcrossTileBoundaries()
     {
         const QImage base = plainImage(QSize(800, 600), kWhite);
@@ -648,6 +765,17 @@ private slots:
         polygon.points << QPointF(600.5, 480.5) << QPointF(100.5, 520.5);
         polygon.closed = true;
         addItem(doc, polygon);
+        Item measure = lineItem(Kind::Line, {450.5, 420.5}, {700.5, 470.5});
+        measure.style.endBars = true;
+        addItem(doc, measure);
+        measure.points = {QPointF(450.5, 520.5), QPointF(700.5, 520.5)};
+        addItem(doc, measure);
+        Item bent = lineItem(Kind::Arrow, {60.5, 560.5}, {300.5, 560.5});
+        bent.style.lineMode = LineMode::Polyline;
+        bent.points << QPointF(300.5, 330.5) << QPointF(720.5, 330.5);
+        addItem(doc, bent);
+        bent.style.hollowArrow = true;
+        addItem(doc, translated(bent, {30, -40}));
         Item marker = boxItem(Kind::Marker, {50, 40, 620, 45});
         marker.style.markerMode = MarkerMode::Rectangle;
         marker.style.color = qRgb(255, 255, 0);
@@ -712,6 +840,155 @@ private slots:
         QVERIFY(!parseColor(u"#1E88E"));
         QVERIFY(!parseColor(u"1E88E5A"));
         QVERIFY(!parseColor(u"#1E88G5"));
+    }
+
+    // A curved or hollow arrow's shape takes boolean path operations: every
+    // frame's bounds and every hover's hit test used to work it out again, so
+    // a page of curved arrows made each mouse move cost more.
+    void curvedArrowShapeWorkedOutOnce()
+    {
+        Document doc;
+        doc.dpr = 1.5;
+        doc.canvas = QSize(1200, 800);
+        for (int i = 0; i < 4; ++i) {
+            Item arrow = lineItem(Kind::Arrow, QPointF(15.5, 115.5 + 90 * i), QPointF(855.5 - 20 * i, 135.5 + 90 * i), kRed, 6);
+            arrow.style.lineMode = LineMode::Bezier;
+            arrow.style.hollowArrow = i % 2 == 1;
+            arrow.points << QPointF(275.5, 30.5 + 90 * i) << QPointF(575.5, 215.5 + 90 * i);
+            arrow.id = quint32(i + 1);
+            doc.items.append(arrow);
+        }
+        const qint64 before = arrowShapesBuilt();
+        const QImage base = plainImage(doc.canvas, kWhite);
+        Compositor compositor;
+        for (int round = 0; round < 5; ++round) {
+            for (const Item& item : std::as_const(doc.items))
+                (void)bounds(item, doc.dpr);
+            (void)hitTest(doc, QPointF(400.5 + round, 777.5), 4);
+            (void)hitTest(doc, QPointF(300.5, 120.5 + round), 4);
+            QImage tile;
+            compositor.render(doc, base, base.rect(), QRect(256, 0, 256, 256), &tile);
+        }
+        // Once each, the recipe's included: it is drawn relative to the same pixel.
+        QCOMPARE(arrowShapesBuilt() - before, qint64(doc.items.size()));
+        // Moved by whole pixels: the same shape, moved.
+        const QPainterPath moved = arrowPath(translated(doc.items[1], {7, -3}), doc.dpr);
+        QCOMPARE(arrowShapesBuilt() - before, qint64(doc.items.size()));
+        QCOMPARE(moved.boundingRect(), arrowPath(doc.items[1], doc.dpr).boundingRect().translated(7, -3));
+
+        // A long drag of one more arrow: a new shape at every move, kept a while
+        // only; the arrows standing still are asked for at every frame and stay.
+        const qint64 standing = arrowShapesBuilt();
+        Item dragged = doc.items[0];
+        dragged.id = 99;
+        for (int move = 1; move <= 600; ++move) {
+            dragged.points[3] = QPointF(575.5 + move, 215.5);
+            (void)bounds(dragged, doc.dpr);
+            for (const Item& item : std::as_const(doc.items))
+                (void)bounds(item, doc.dpr);
+        }
+        QCOMPARE(arrowShapesBuilt() - standing, qint64(600));
+
+        // The hit test answers as stroking the shape did (with round joins: a
+        // point near the head's tip is near the arrow, not only one beside an edge).
+        for (const Item& item : std::as_const(doc.items)) {
+            const QPainterPath shape = arrowPath(item, doc.dpr);
+            QPainterPathStroker reach;
+            reach.setWidth(8);
+            reach.setJoinStyle(Qt::RoundJoin); // a distance: round at the tip and the corners
+            const QPainterPath near = reach.createStroke(shape);
+            Document one = doc;
+            one.items = {item};
+            int checked = 0;
+            for (int y = 0; y < 800; y += 7) {
+                for (int x = 0; x < 900; x += 7) {
+                    const QPointF q(x + 0.5, y + 0.5); // hitTest() looks at pixel centres
+                    const bool stroked = shape.contains(q) || near.contains(q);
+                    const bool now = hitTest(one, q, 4).has_value();
+                    // Right at the reach's edge the flattened stroke and the exact distance may part.
+                    if (stroked != now) {
+                        QPainterPathStroker inner;
+                        inner.setWidth(7.5);
+                        inner.setJoinStyle(Qt::RoundJoin);
+                        QPainterPathStroker outer;
+                        outer.setWidth(8.5);
+                        outer.setJoinStyle(Qt::RoundJoin);
+                        QVERIFY2(inner.createStroke(shape).contains(q) != outer.createStroke(shape).contains(q),
+                            qPrintable(u"%1, %2"_s.arg(q.x()).arg(q.y())));
+                    }
+                    ++checked;
+                }
+            }
+            QVERIFY(checked > 0);
+        }
+    }
+
+    // A hollow curved arrow is the filled one less its inside (the head shrunk,
+    // the shaft stroked thinner), not the outline stroked and cut with the
+    // arrow, which took several ms at every move of a drag. The same ring: a
+    // pixel apart at most where the shaft meets the head.
+    void hollowCurvedArrowIsTheArrowLessItsInside_data()
+    {
+        QTest::addColumn<int>("width");
+        QTest::addColumn<QList<QPointF>>("points");
+        const QList<QPointF> wide {QPointF(15.5, 115.5), QPointF(1855.5, 915.5), QPointF(275.5, 30.5), QPointF(1575.5, 215.5)};
+        const QList<QPointF> tight {QPointF(100.5, 300.5), QPointF(160.5, 290.5), QPointF(400.5, 20.5), QPointF(-150.5, 40.5)};
+        const QList<QPointF> shortOne {QPointF(100.5, 100.5), QPointF(118.5, 104.5), QPointF(105.5, 90.5), QPointF(112.5, 120.5)};
+        for (int width : {1, 2, 4, 6, 10, 16, 30}) {
+            QTest::addRow("wide %d", width) << width << wide;
+            QTest::addRow("tight %d", width) << width << tight;
+            QTest::addRow("short %d", width) << width << shortOne;
+        }
+    }
+
+    void hollowCurvedArrowIsTheArrowLessItsInside()
+    {
+        QFETCH(int, width);
+        QFETCH(QList<QPointF>, points);
+        Item arrow = lineItem(Kind::Arrow, points[0], points[1], kRed, width);
+        arrow.style.lineMode = LineMode::Bezier;
+        arrow.points << points[2] << points[3];
+        const qreal dpr = 1.5;
+        const QPainterPath filled = arrowPath(arrow, dpr);
+        arrow.style.hollowArrow = true;
+        const QPainterPath hollow = arrowPath(arrow, dpr);
+        // As it was made before.
+        QPainterPathStroker outline;
+        outline.setWidth(2 * std::max(1.0, width / 5.0));
+        outline.setJoinStyle(Qt::RoundJoin);
+        const QPainterPath before = filled.intersected(outline.createStroke(filled));
+        const QRect area = filled.boundingRect().toAlignedRect().adjusted(-2, -2, 2, 2);
+        const auto draw = [&area](const QPainterPath& path) {
+            QImage image(area.size(), QImage::Format_Alpha8);
+            image.fill(0);
+            QPainter painter(&image);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.translate(-area.topLeft());
+            painter.fillPath(path, Qt::black);
+            painter.end();
+            return image;
+        };
+        const QImage now = draw(hollow);
+        const QImage was = draw(before);
+        const QImage solid = draw(filled);
+        int apart = 0;
+        int ink = 0;
+        for (int y = 0; y < area.height(); ++y) {
+            for (int x = 0; x < area.width(); ++x) {
+                const int a = now.constScanLine(y)[x];
+                const int b = was.constScanLine(y)[x];
+                ink += a > 127;
+                // Nothing outside the filled arrow (its edge antialiased a little differently).
+                QVERIFY(a <= solid.constScanLine(y)[x] + 127);
+                if (std::abs(a - b) > 127)
+                    ++apart;
+            }
+        }
+        QVERIFY(ink > 0);
+        // Only at the two corners where the shaft meets the head, about the outline's width each.
+        const int most = 2 * int(std::ceil(std::max(1.0, width / 5.0)) + 1) * int(std::ceil(std::max(1.0, width / 5.0)) + 1) + 4;
+        QVERIFY2(apart <= most, qPrintable(u"%1 pixels apart (of %2 inked), at most %3"_s.arg(apart).arg(ink).arg(most)));
+        QCOMPARE(hollow.boundingRect().toAlignedRect(), filled.boundingRect().toAlignedRect());
     }
 
     void hollowCurvedArrow()
@@ -1118,7 +1395,9 @@ private slots:
         Document doc = emptyDoc(base.size(), 1.5);
         addItem(doc, textItem(QPoint(10, 10), u"Win顺 截图 Annotate 123"_s, 14, false, false, 0xff000000u));
         addItem(doc, textItem(QPoint(10, 40), u"Win顺 截图 Annotate"_s, 27, true, false, 0xff000000u));
-        addItem(doc, textItem(QPoint(10, 90), u"顺 Wg"_s, 80, false, false, 0xff000000u));
+        // Above the raster engine's glyph-cache limit: its own layer, filled
+        // from outlines. It must draw as the smaller ones do.
+        const quint32 big = addItem(doc, textItem(QPoint(10, 90), u"顺 Wg"_s, 80, false, false, 0xff000000u));
         const QImage out = Compositor().exportImage(doc, base, base.rect());
         int inked = 0;
         int coloured = 0;
@@ -1133,6 +1412,15 @@ private slots:
         }
         QVERIFY(inked > 1000);
         QCOMPARE(coloured, 0);
+        const QRect bigBox = bounds(doc, *findItem(doc, big)).toAlignedRect();
+        int bigInked = 0;
+        for (int y = bigBox.top(); y <= bigBox.bottom(); ++y) {
+            for (int x = bigBox.left(); x <= bigBox.right(); ++x) {
+                if (out.valid(x, y) && out.pixel(x, y) != kWhite)
+                    ++bigInked;
+            }
+        }
+        QVERIFY2(bigInked > 500, qPrintable(u"%1 pixels of the 80 px text"_s.arg(bigInked)));
         // Whole-pixel baselines, glyphs on the 1/64 grid.
         const TextLayout layout = layoutText(u"Ab 你好\n第二行 xy\n😀 é"_s, 27, false);
         QVERIFY(!layout.runs.isEmpty());
@@ -2071,6 +2359,57 @@ private slots:
         Document lone = emptyDoc(QSize(100, 100));
         const quint32 stray = addItem(lone, numberItem(QPointF(10.5, 10.5), 42));
         QCOMPARE(numbers(lone).value(stray), 1);
+    }
+
+    // A number that points at something: its second point, an arrow from the
+    // disc's edge to it in the number's colour, under the disc.
+    void numberPointsAtItsSecondPoint()
+    {
+        const QPointF centre(60.5, 60.5);
+        Item number = numberItem(centre, 1, kRed, 27);
+        const NumberGeometry g = numberGeometry(number, 1, 1.0);
+        QVERIFY(!numberLeader(number, g)); // one point: only the disc
+        QVERIFY(handles(number).isEmpty());
+        number.points.append(QPointF(160.5, 60.5));
+        const std::optional<Item> leader = numberLeader(number, g);
+        QVERIFY(leader.has_value());
+        QCOMPARE(leader->kind, Kind::Arrow);
+        QCOMPARE(leader->style.color, number.style.color);
+        QCOMPARE(leader->points.last(), QPointF(160.5, 60.5));
+        // It leaves from the disc's edge, level with the centre here.
+        QCOMPARE(leader->points.first().y(), 60.5);
+        QVERIFY(qAbs(leader->points.first().x() - g.disc.right()) <= 1.5);
+        // In the disc: nothing to point at.
+        Item inside = number;
+        inside.points[1] = centre + QPointF(3, 2);
+        QVERIFY(!numberLeader(inside, g));
+
+        Document doc;
+        doc.canvas = QSize(220, 120);
+        doc.crop = QRect(QPoint(0, 0), doc.canvas);
+        number.id = doc.nextId++;
+        number.seq = doc.nextSeq++;
+        number.series = 1;
+        doc.items.append(number);
+        QImage base(doc.canvas, QImage::Format_RGB32);
+        base.fill(Qt::white);
+        const QImage out = Compositor().exportImage(doc, base, base.rect());
+        QCOMPARE(out.pixel(120, 60), kRed); // the shaft
+        QCOMPARE(out.pixel(155, 60), kRed); // the head
+        QCOMPARE(out.pixel(120, 90), qRgb(255, 255, 255));
+        QCOMPARE(out.pixel(190, 60), qRgb(255, 255, 255)); // past the tip
+        // Its box takes the arrow in, a click on the arrow picks the number, and the tip is its one handle.
+        QVERIFY(bounds(doc, number).contains(QPointF(159, 60)));
+        QCOMPARE(hitTest(doc, QPointF(120, 60), 2), std::optional<quint32>(number.id));
+        QCOMPARE(hitTest(doc, QPointF(120, 90), 2), std::nullopt);
+        QCOMPARE(handles(number), (QList<QPointF> {{160.5, 60.5}}));
+        const Item dragged = reshaped(number, 0, QPointF(100, 100), false);
+        QCOMPARE(dragged.points, (QList<QPointF> {centre, {100.5, 100.5}}));
+        // Saved and read back.
+        QString error;
+        const auto back = fromJson(toJson(doc), &error);
+        QVERIFY2(back.has_value(), qPrintable(error));
+        QCOMPARE(back->items[0].points, number.points);
     }
 
     void numbersLooks()
@@ -3085,6 +3424,143 @@ private slots:
             QTest::addRow("%s", qPrintable(redactModeName(m))) << int(m);
     }
 
+    // A brush stroke's coverage while it is drawn: its points only grow, and only
+    // the new segments are marked. The same pixels as a stroke worked out whole,
+    // and as the rule itself (every pixel centre within half the width of a segment).
+    void brushCoverageGrowsAsDrawn()
+    {
+        clearTextMetrics();
+        const auto reference = [](const Item& item) {
+            const QRect box = itemBox(item);
+            QImage mask(box.size(), QImage::Format_Grayscale8);
+            mask.fill(0);
+            const qreal r = item.style.width / 2.0;
+            for (int y = box.top(); y <= box.bottom(); ++y) {
+                for (int x = box.left(); x <= box.right(); ++x) {
+                    const QPointF c(x + 0.5, y + 0.5);
+                    for (qsizetype i = 0; i < std::max<qsizetype>(1, item.points.size() - 1); ++i) {
+                        const QPointF a = item.points[i];
+                        const QPointF b = item.points[std::min(i + 1, item.points.size() - 1)];
+                        const QPointF ab = b - a;
+                        const qreal l2 = QPointF::dotProduct(ab, ab);
+                        const qreal t = l2 > 0 ? std::clamp(QPointF::dotProduct(c - a, ab) / l2, 0.0, 1.0) : 0.0;
+                        const QPointF q = a + ab * t;
+                        const qreal d = std::hypot(c.x() - q.x(), c.y() - q.y());
+                        if (d * d <= r * r) {
+                            mask.scanLine(y - box.top())[x - box.left()] = 255;
+                            break;
+                        }
+                    }
+                }
+            }
+            return mask;
+        };
+        for (int width : {3, 24, 61}) {
+            Item stroke = brushItem({QPointF(300.5, 200.5)}, width, RedactMode::Mosaic, 8, 1);
+            QCOMPARE(brushCoverage(stroke), reference(stroke));
+            // Long slanted segments (a row sees only its part of them), short ones, back on itself.
+            for (const QPointF p : {QPointF(301.5, 200.5), QPointF(620.5, 380.5), QPointF(118.5, 433.5), QPointF(120.5, 431.5),
+                     QPointF(119.5, 60.5), QPointF(500.5, 61.5), QPointF(300.5, 200.5), QPointF(300.5, 520.5)}) {
+                stroke.points.append(p);
+                const QImage grown = brushCoverage(stroke);
+                clearTextMetrics(); // forgets the stroke: worked out whole
+                const QImage whole = brushCoverage(stroke);
+                QCOMPARE(grown, whole);
+                QCOMPARE(whole, reference(stroke));
+                // Drawn the other way round: the same pixels (each segment's box
+                // used to lose its edge pixels when its end was left of or above its start).
+                Item back = stroke;
+                std::reverse(back.points.begin(), back.points.end());
+                QCOMPARE(brushCoverage(back), whole);
+            }
+        }
+    }
+
+    // A smooth brush stroke: each pixel from the nearest readable pixel left,
+    // right, up and down of it within the reach (16-64 px, about the width),
+    // weighted by 1 / distance; the mean of all readable ones when none is.
+    // Readable: in the sample and under no redaction. Swept row by row, the
+    // same pixels as looking out from every pixel, also at the sample's edges.
+    void smoothBrushTakesTheNearestReadablePixels()
+    {
+        const QSize size(420, 300);
+        const QImage base = noiseImage(size, 77);
+        for (const QRect& sample : {QRect(QPoint(0, 0), size), QRect(30, 20, 330, 240)}) {
+            for (int width : {6, 40, 140}) {
+                Document doc = emptyDoc(size);
+                addItem(doc, redactItem(QRect(200, 120, 50, 30), RedactMode::Mosaic, 8, 1));
+                addItem(doc, brushItem({QPointF(2.5, 3.5), QPointF(150.5, 290.5), QPointF(415.5, 10.5)}, width, RedactMode::Smooth, 12, 3));
+                const Item& stroke = doc.items[1];
+                const QImage covered = coverageMask(doc, sample);
+                const QImage patch = redactionPatch(base, sample, covered, stroke);
+                const QRect box = itemBox(stroke);
+                const QImage on = brushCoverage(stroke);
+                const QRect inside = sample & base.rect();
+                const int reach = std::clamp(width, 16, 64);
+                const auto readable = [&](int x, int y) {
+                    return inside.contains(x, y) && !covered.constScanLine(y - sample.top())[x - sample.left()];
+                };
+                double mean[3] = {0, 0, 0};
+                int count = 0;
+                for (int y = inside.top(); y <= inside.bottom(); ++y) {
+                    for (int x = inside.left(); x <= inside.right(); ++x) {
+                        if (!readable(x, y))
+                            continue;
+                        const QRgb c = base.pixel(x, y);
+                        mean[0] += qRed(c);
+                        mean[1] += qGreen(c);
+                        mean[2] += qBlue(c);
+                        ++count;
+                    }
+                }
+                QVERIFY(count > 0);
+                int checked = 0;
+                for (int y = box.top(); y <= box.bottom(); ++y) {
+                    for (int x = box.left(); x <= box.right(); ++x) {
+                        if (!on.constScanLine(y - box.top())[x - box.left()])
+                            continue;
+                        double sum[3] = {0, 0, 0};
+                        double weights = 0;
+                        // From the next pixel on, which must be in the sample.
+                        const auto look = [&](int dx, int dy) {
+                            const int fx = x + dx;
+                            const int fy = y + dy;
+                            if (fx < inside.left() || fx > inside.right() || fy < inside.top() || fy > inside.bottom())
+                                return;
+                            for (int n = 1; n <= reach; ++n) {
+                                const int sx = x + dx * n;
+                                const int sy = y + dy * n;
+                                if (!inside.contains(sx, sy))
+                                    return;
+                                if (readable(sx, sy)) {
+                                    const QRgb c = base.pixel(sx, sy);
+                                    const double w = 1.0 / n;
+                                    sum[0] += w * qRed(c);
+                                    sum[1] += w * qGreen(c);
+                                    sum[2] += w * qBlue(c);
+                                    weights += w;
+                                    return;
+                                }
+                            }
+                        };
+                        look(-1, 0);
+                        look(1, 0);
+                        look(0, -1);
+                        look(0, 1);
+                        int want[3];
+                        for (int k = 0; k < 3; ++k)
+                            want[k] = std::clamp(int(std::lround(weights == 0 ? mean[k] / count : sum[k] / weights)), 0, 255);
+                        const QRgb got = patch.pixel(x - box.left(), y - box.top());
+                        if (qRed(got) != want[0] || qGreen(got) != want[1] || qBlue(got) != want[2])
+                            QFAIL(qPrintable(u"%1, %2 (width %3, sample at %4)"_s.arg(x).arg(y).arg(width).arg(sample.x())));
+                        ++checked;
+                    }
+                }
+                QVERIFY(checked > 500);
+            }
+        }
+    }
+
     void brushStrokeSpeed()
     {
         QFETCH(int, mode);
@@ -3363,6 +3839,70 @@ private slots:
         QCOMPARE(sizePresets(Kind::Rect), (QList<int>{2, 4, 7}));
     }
 
+    // 任意形状: a spotlight whose cutout is an outline drawn by hand. Its
+    // points are the outline (not a box's corners), closed from the last to
+    // the first; at 100 % only what it goes round is left of the picture.
+    void spotlightLassoLightsWhatItsOutlineGoesRound()
+    {
+        QImage base(200, 160, QImage::Format_RGB32);
+        base.fill(qRgb(200, 200, 200));
+        Document doc;
+        doc.canvas = base.size();
+        doc.crop = base.rect();
+        Item lasso;
+        lasso.id = doc.nextId++;
+        lasso.seq = doc.nextSeq++;
+        lasso.kind = Kind::Spotlight;
+        lasso.style.color = qRgb(0, 0, 0);
+        lasso.style.spotlightShape = SpotlightShape::Freehand;
+        lasso.style.spotlightOpacity = 100;
+        // A triangle: (30,20) (150,20) (30,140), pixel centres.
+        lasso.points = {{30.5, 20.5}, {150.5, 20.5}, {30.5, 140.5}};
+        QVERIFY(isLasso(lasso) && isStrokeItem(lasso) && !isBoxItem(lasso));
+        QCOMPARE(itemBox(lasso), QRect(30, 20, 121, 121));
+        QVERIFY(handles(lasso).isEmpty()); // moved as a whole, like a pen's stroke
+        doc.items.append(lasso);
+
+        Compositor comp;
+        const QImage out = comp.exportImage(doc, base, base.rect());
+        QCOMPARE(out.pixel(50, 40), qRgb(200, 200, 200)); // inside the triangle
+        QCOMPARE(out.pixel(140, 130), qRgb(0, 0, 0)); // in its box, beyond the slanted side
+        QCOMPARE(out.pixel(10, 10), qRgb(0, 0, 0)); // outside its box
+        QCOMPARE(out.pixel(180, 150), qRgb(0, 0, 0));
+
+        // A click picks it inside its outline only.
+        QCOMPARE(hitTest(doc, QPointF(50, 40), 2), std::optional<quint32>(lasso.id));
+        QCOMPARE(hitTest(doc, QPointF(140, 130), 2), std::nullopt);
+
+        // Under three points there is no area: the veil is whole.
+        doc.items[0].points.resize(2);
+        QVERIFY(lassoPath(doc.items[0]).isEmpty());
+        const QImage veiled = comp.exportImage(doc, base, base.rect());
+        QCOMPARE(veiled.pixel(50, 40), qRgb(0, 0, 0));
+        doc.items[0].points = lasso.points;
+
+        // Saved and read back with its outline; with another cutout the two light together.
+        Item box = boxItem(Kind::Spotlight, QRect(160, 100, 30, 40), qRgb(0, 0, 0));
+        box.id = doc.nextId++;
+        box.seq = doc.nextSeq++;
+        box.style.spotlightOpacity = 100;
+        doc.items.append(box);
+        QString error;
+        const auto back = fromJson(toJson(doc), &error);
+        QVERIFY2(back.has_value(), qPrintable(error));
+        QCOMPARE(back->items[0], doc.items[0]);
+        const QImage both = comp.exportImage(*back, base, base.rect());
+        QCOMPARE(both.pixel(50, 40), qRgb(200, 200, 200));
+        QCOMPARE(both.pixel(170, 120), qRgb(200, 200, 200));
+        QCOMPARE(both.pixel(140, 130), qRgb(0, 0, 0));
+
+        // The tool remembers the shape.
+        StyleMemory memory;
+        memory.remember(Kind::Spotlight, lasso.style, 1.0);
+        QCOMPARE(StyleMemory::fromJson(memory.toJson()).tool(Kind::Spotlight).spotlightShape, SpotlightShape::Freehand);
+        QCOMPARE(spotlightShapeFromName(u"freehand"), std::optional<SpotlightShape>(SpotlightShape::Freehand));
+    }
+
     void spotlightAndDiscontinuousMask()
     {
         // Base picture: uniform light grey #C8C8C8 (200, 200, 200).
@@ -3453,6 +3993,106 @@ private slots:
         QCOMPARE(restored.tool(Kind::Spotlight).spotlightShape, SpotlightShape::Ellipse);
         QCOMPARE(restored.tool(Kind::Spotlight).spotlightOpacity, 80);
         QCOMPARE(restored.tool(Kind::Spotlight).color, kWhite);
+    }
+
+    void lineStylesCornerRadiusAndMarkerOpacity()
+    {
+        QImage base(240, 160, QImage::Format_ARGB32_Premultiplied);
+        base.fill(Qt::white);
+
+        // 1) Rounded dashed rectangle: corners are unpainted (white), top edge has both ink and dash gaps.
+        Document doc;
+        doc.canvas = base.size();
+        doc.crop = base.rect();
+        doc.dpr = 1.0;
+
+        Item rect;
+        rect.id = 1;
+        rect.seq = 1;
+        rect.kind = Kind::Rect;
+        rect.points = {QPointF(20, 20), QPointF(200, 120)};
+        rect.style.color = kRed;
+        rect.style.width = 4;
+        rect.style.lineStyle = LineStyle::Dashed;
+        rect.style.cornerRadius = 16;
+        doc.items.append(rect);
+
+        Compositor comp;
+        const QImage outRect = comp.exportImage(doc, base, base.rect());
+        // Extreme corner (20, 20) is rounded away -> stays white!
+        QCOMPARE(outRect.pixel(20, 20), qRgb(255, 255, 255));
+        int redTop = 0, whiteTop = 0;
+        for (int x = 45; x <= 175; ++x) {
+            const QRgb px = outRect.pixel(x, 22);
+            if (qRed(px) > 200 && qGreen(px) < 100)
+                ++redTop;
+            else if (px == qRgb(255, 255, 255))
+                ++whiteTop;
+        }
+        QVERIFY2(redTop > 20 && whiteTop > 15, qPrintable(u"red=%1 white=%2"_s.arg(redTop).arg(whiteTop)));
+
+        // 2) Dotted straight arrow & dashed ellipse render without crashing and show distinct dash/dot gaps.
+        Item arrow;
+        arrow.id = 2;
+        arrow.seq = 2;
+        arrow.kind = Kind::Arrow;
+        arrow.points = {QPointF(20, 140), QPointF(210, 140)};
+        arrow.style.color = kRed;
+        arrow.style.width = 4;
+        arrow.style.lineStyle = LineStyle::Dotted;
+        const QPainterPath solidArrow = arrowPath(Item {.kind = Kind::Arrow, .points = arrow.points, .style = Style {.color = kRed, .width = 4, .lineStyle = LineStyle::Solid}}, 1.0);
+        const QPainterPath dottedArrow = arrowPath(arrow, 1.0);
+        QVERIFY(solidArrow != dottedArrow); // ArrowMemo distinguishes LineStyle
+
+        // 3) Marker opacity: 40% marker is visibly lighter than 100% marker over white.
+        Document mDoc;
+        mDoc.canvas = QSize(120, 60);
+        mDoc.crop = QRect(0, 0, 120, 60);
+        mDoc.dpr = 1.0;
+        Item mFull;
+        mFull.id = 1;
+        mFull.seq = 1;
+        mFull.kind = Kind::Marker;
+        mFull.points = {QPointF(10, 10), QPointF(50, 50)};
+        mFull.style.color = qRgb(0x1E, 0x88, 0xE5);
+        mFull.style.markerMode = MarkerMode::Rectangle;
+        mFull.style.markerOpacity = 100;
+        Item mSoft = mFull;
+        mSoft.id = 2;
+        mSoft.seq = 2;
+        mSoft.points = {QPointF(70, 10), QPointF(110, 50)};
+        mSoft.style.markerOpacity = 40;
+        mDoc.items = {mFull, mSoft};
+        QImage whiteCanvas(120, 60, QImage::Format_ARGB32_Premultiplied);
+        whiteCanvas.fill(Qt::white);
+        comp.clear();
+        const QImage outMarker = comp.exportImage(mDoc, whiteCanvas, whiteCanvas.rect());
+        QVERIFY(qRed(outMarker.pixel(90, 30)) > qRed(outMarker.pixel(30, 30)) + 80);
+
+        // 4) Format & StyleMemory round-trip.
+        mSoft.id = 3;
+        mSoft.seq = 3;
+        doc.items.append(arrow);
+        doc.items.append(mSoft);
+        const QByteArray zip = writeProject(doc, base);
+        QString err;
+        const auto loaded = readProject(zip, &err);
+        QVERIFY2(loaded.has_value(), qPrintable(err));
+        QCOMPARE(loaded->doc.items.size(), 3);
+        QCOMPARE(loaded->doc.items[0].style.lineStyle, LineStyle::Dashed);
+        QCOMPARE(loaded->doc.items[0].style.cornerRadius, 16);
+        QCOMPARE(loaded->doc.items[1].style.lineStyle, LineStyle::Dotted);
+        QCOMPARE(loaded->doc.items[2].style.markerOpacity, 40);
+
+        StyleMemory mem;
+        mem.remember(Kind::Rect, rect.style, 1.0);
+        mem.remember(Kind::Arrow, arrow.style, 1.0);
+        mem.remember(Kind::Marker, mSoft.style, 1.0);
+        const StyleMemory round = StyleMemory::fromJson(mem.toJson());
+        QCOMPARE(round.tool(Kind::Rect).lineStyle, LineStyle::Dashed);
+        QCOMPARE(round.tool(Kind::Rect).cornerRadius, 16);
+        QCOMPARE(round.tool(Kind::Arrow).lineStyle, LineStyle::Dotted);
+        QCOMPARE(round.tool(Kind::Marker).markerOpacity, 40);
     }
 };
 

@@ -256,6 +256,10 @@ std::vector<Entry> buildCatalog()
     add(boolean({"Launcher/ExplorerPinPicture", QT_TRANSLATE_NOOP("AiSettings", "资源管理器右键“贴到屏幕（Win顺）”"), "files_and_dialogs", 1,
                     "Adds 贴到屏幕（Win顺） to the right-click menu of picture files in File Explorer while the screenshot plugin is on."},
         &Settings::explorerPinPicture));
+    add(boolean({"Launcher/ExplorerHangPicture", QT_TRANSLATE_NOOP("AiSettings", "资源管理器右键“挂到晾衣绳（Win顺）”"), "files_and_dialogs", 1,
+                    "Adds 挂到晾衣绳（Win顺） under 贴到屏幕 in the right-click menu of picture files in File Explorer while the screenshot plugin is on: "
+                    "the picture hangs on the screenshot clothesline at the top of the screen."},
+        &Settings::explorerHangPicture));
     add(boolean({"Launcher/UriProtocol", QT_TRANSLATE_NOOP("AiSettings", "winshun:// 链接"), "files_and_dialogs", 1,
                     "Lets winshun:// links open Win顺: winshun://search/<words> opens the search box with the words typed, "
                     "winshun://settings opens the settings. Links never open or run files."},
@@ -263,6 +267,10 @@ std::vector<Entry> buildCatalog()
     add(boolean({"Launcher/ExplorerTyping", QT_TRANSLATE_NOOP("AiSettings", "在资源管理器里直接打字搜索"), "files_and_dialogs", 1,
                     "Typing in a File Explorer folder window searches that folder with Win顺, instead of Explorer's jump to a name by its first letters."},
         &Settings::explorerTyping));
+    add(boolean({"Launcher/ExplorerTypingFrame", QT_TRANSLATE_NOOP("AiSettings", "给选中的文件加框"), "files_and_dialogs", 1,
+                    "While typing in File Explorer, the file Explorer selects for the result picked with the arrow keys "
+                    "gets a thin line in the accent colour around it; off, only Explorer's own faint selection. On by default."},
+        &Settings::explorerTypingFrame));
     add(boolean({"Launcher/DesktopTyping", QT_TRANSLATE_NOOP("AiSettings", "在桌面上直接打字搜索"), "files_and_dialogs", 1,
                     "Typing with the desktop in front (its icons focused) opens Win顺 to search the whole PC, instead of the "
                     "desktop's jump to an icon by its first letters. Off by default."},
@@ -647,12 +655,13 @@ std::vector<Entry> buildCatalog()
             {u"largest"_s, u"largest files first"_s, QT_TRANSLATE_NOOP("AiSettings", "大的在前")},
             {u"smallest"_s, u"smallest files first"_s, QT_TRANSLATE_NOOP("AiSettings", "小的在前")},
             {u"opened"_s, u"most opened from WinShun first (by count), the rest best match"_s, QT_TRANSLATE_NOOP("AiSettings", "打开最多的在前")}}));
-    {
-        Entry& e = add(boolean({"Results/FoldersFirst", QT_TRANSLATE_NOOP("AiSettings", "文件夹排在文件前面"), "results", 0,
-                                   "全部 and 文件 list the folders found before the files (else after)."},
-            &Settings::foldersFirst));
-        e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "文件和文件夹的顺序");
-    }
+    add(choice({"Results/KindOrder", QT_TRANSLATE_NOOP("AiSettings", "文件和文件夹的顺序"), "results", 0,
+                   "Which of files and folders 全部 and 文件 list first, or both as one list."},
+        &Settings::kindOrder,
+        {{u"files"_s, u"the files found, then the folders"_s, QT_TRANSLATE_NOOP("AiSettings", "文件在前")},
+            {u"folders"_s, u"the folders found, then the files"_s, QT_TRANSLATE_NOOP("AiSettings", "文件夹在前")},
+            {u"mixed"_s, u"files and folders together, each where the chosen order puts it"_s,
+                QT_TRANSLATE_NOOP("AiSettings", "混合")}}));
     add(list({"Results/PreferredTypes", QT_TRANSLATE_NOOP("AiSettings", "优先显示的文件类型"), "results", 0,
                  "File extensions (without dot, like exe) listed before others that match about as well; the first among those named just what was typed."},
         &Settings::preferredTypes, ListKind::Extensions));
@@ -696,6 +705,11 @@ std::vector<Entry> buildCatalog()
     add(boolean({"Results/SearchApps", QT_TRANSLATE_NOOP("AiSettings", "搜索应用"), "results", 1,
                     "All also finds apps (Start menu programs, Store apps). Off: All finds files, folders and content only."},
         &Settings::searchApps));
+    add(boolean({"Results/SearchWindows", QT_TRANSLATE_NOOP("AiSettings", "列出已打开的窗口"), "results", 1,
+                    "All also lists open windows whose program or title matches (marked Open; Enter switches to the window). A window "
+                    "found by its program's name comes first, one found only by its title after the apps. Off: no window rows. "
+                    "Needs Results/SearchApps."},
+        &Settings::searchWindows));
     add(boolean({"Results/SearchSystem", QT_TRANSLATE_NOOP("AiSettings", "搜索系统设置"), "results", 1,
                     "All also finds Windows settings pages, Control Panel items and system switches (\"关蓝牙\", \"音量 30\"). Off: All finds files, folders and content only."},
         &Settings::searchSystem));
@@ -725,6 +739,11 @@ std::vector<Entry> buildCatalog()
                     "Each file type chip under the search box in Files says how many of the typed query's matches are "
                     "of that type. On by default."},
         &Settings::typeCounts));
+    add(boolean({"Results/TypeKeywordSpace", QT_TRANSLATE_NOOP("AiSettings", "搜索前缀后按空格直接筛选"), "results", 3,
+                    "Typing a space right after a file type's or a quick filter's search prefix, as the first word in the "
+                    "search box, puts its colon in (\"doc\" then space becomes \"doc: \") and so narrows the search to it; "
+                    "a second space takes the colon back. Off by default: a word that happens to be a prefix stays a word."},
+        &Settings::typeKeywordSpace));
     add(boolean({"Results/Thumbnails", QT_TRANSLATE_NOOP("AiSettings", "显示图片缩略图"), "results", 1,
                     "A picture, video or PDF shows its thumbnail as its icon."},
         &Settings::thumbnails));
@@ -936,6 +955,10 @@ std::vector<Entry> buildCatalog()
                     "Pasting words from the history (a click, Enter, Alt+1-9, the quick paste keys) drops their formatting; "
                     "Shift+Enter or the menu's keep-formatting entry keeps it. Files and pictures paste as they are."},
         &Settings::clipboardPlainByDefault));
+    add(boolean({"Clipboard/TypeTextPaste", QT_TRANSLATE_NOOP("AiSettings", "用模拟键盘逐字输入粘贴文字"), "clipboard", 0,
+                    "Type plain text into the target window keystroke by keystroke via SendInput instead of Ctrl+V "
+                    "(for paste-disabled fields, remote desktops, or VMs; up to 2000 characters)."},
+        &Settings::clipboardTypeTextPaste));
     add(boolean({"Clipboard/KeepPlace", QT_TRANSLATE_NOOP("AiSettings", "粘贴后保持位置"), "clipboard", 0,
                     "Pasting an entry from the history leaves it where it is in the list; off: it moves to the top."},
         &Settings::clipboardKeepPlace));
@@ -950,6 +973,17 @@ std::vector<Entry> buildCatalog()
     add(boolean({"Clipboard/PreviewRestore", QT_TRANSLATE_NOOP("AiSettings", "剪贴板再次打开时恢复预览"), "clipboard", 0,
                     "A side preview left open when the clipboard window closes opens again with it next time; off: it closes with the window."},
         &Settings::clipboardPreviewRestore));
+    add(boolean({"Clipboard/LinkTitles", QT_TRANSLATE_NOOP("AiSettings", "预览链接时读取网页标题"), "clipboard", 0,
+                    "Looking at a copied link's preview in the clipboard history asks that address for its page and shows the page's "
+                    "title and description; the link's row then lists the title. Nothing is asked for when a link is copied. "
+                    "Off: no page is asked for; titles already known stay."},
+        &Settings::clipboardLinkTitles));
+    add(boolean({"Clipboard/MaskSecrets", QT_TRANSLATE_NOOP("AiSettings", "自动遮住密钥和令牌"), "clipboard", 0,
+                    "A text copied that holds an API key or a token (sk-…, ghp_…, AKIA…, a JWT, a private key, NAME_KEY=value) is "
+                    "listed in the clipboard history with the key cut down to its first and last four characters, for a screen that "
+                    "is shared or recorded. It is still pasted whole; Show content on the entry shows it. Applies to what is copied "
+                    "from then on. Off by default."},
+        &Settings::clipboardMaskSecrets));
     add(integer({"Appearance/MaxRows", QT_TRANSLATE_NOOP("AiSettings", "搜索框显示行数"), "appearance", -1,
                     "The most result rows the search box shows before its list scrolls; fewer where the screen has no room below it."},
         &Settings::maxRows, 4, 20));
@@ -1127,7 +1161,8 @@ std::vector<Entry> buildCatalog()
 
     // ---- never seen: paths and shares (what leaves the PC), AI's own switches, plugins, bookkeeping ----
     for (const char* key : {"Backup/Folder", "Index/Folder", "Capture/PrintScreenBefore", "Launcher/DialogAutoJumpAsked", "Index/FolderHintDismissed",
-             "Launcher/AdminTapHinted", "Launcher/AdminDialogHinted", "Launcher/TessoaPickerHinted", "Launcher/ServiceUpdateHinted",
+             "Launcher/AdminTapHinted", "Launcher/AdminDialogHinted", "Launcher/TessoaPickerHinted", "Launcher/RustyfilesStateHinted", "Launcher/ServiceUpdateHinted",
+             "Launcher/NoGraphicsDriverHinted",
              "Favorites/DropPieKeyTakenTold",
              "Launcher/FolderMenuOpusBefore", "Launcher/FolderMenuOpusMiddleBefore",
              "Launcher/FolderMenuOpusSingleMiddleBefore", "Plugins/DeveloperMode",
@@ -1507,7 +1542,7 @@ QString applyChange(const Entry& e, State& s, const Change& c, const Env& env)
         if (e.type == Type::Hotkey && !text.isEmpty()) {
             // The settings window's recorder takes no more than this.
             if (!Settings::hotkeyAllowed(text))
-                return u"'%1' is not a shortcut AI may set: hold Ctrl, Alt or Win with a key (like Alt+Space, Ctrl+Alt+D or Win+V), or use a function key F1 to F24. Bare keys and Shift with a letter are refused."_s.arg(text);
+                return u"'%1' is not a shortcut AI may set: hold Ctrl, Alt or Win with a key (like Alt+Space, Ctrl+Alt+D or Win+V), use a function key F1 to F24, or Shift with a letter, a digit or Space (Shift+A; that capital is then no longer typed). Bare keys and Shift with Enter, Tab or a navigation key are refused."_s.arg(text);
             if (env.hotkeyValid && !env.hotkeyValid(text))
                 return u"'%1' is not a shortcut Win顺 can use; write one like Alt+Space, Ctrl+Alt+D or Win+V."_s.arg(text);
         }
@@ -1852,10 +1887,82 @@ const Section* sectionOf(const QString& id)
     return nullptr;
 }
 
+const std::vector<Section>& otherPages()
+{
+    static const std::vector<Section> all {
+        {u"plugins"_s, QT_TRANSLATE_NOOP("AiSettings", "插件"), u"plugins"_s},
+        {u"ai"_s, QT_TRANSLATE_NOOP("AiSettings", "AI 助手"), u"ai"_s},
+        {u"health"_s, QT_TRANSLATE_NOOP("AiSettings", "运行状况"), u"health"_s},
+    };
+    return all;
+}
+
 const std::vector<Entry>& catalog()
 {
     static const std::vector<Entry> all = buildCatalog();
     return all;
+}
+
+PlaceList settingsPlaces(const QString& settings, const QString& icon)
+{
+    // What else people call a page: the headings on it that are no option
+    // (更新, 备份), so that "备份设置" leads there. By the section's or page's id.
+    static constexpr std::pair<QStringView, QStringView> kWords[] {
+        {u"general", u"通用 更新 升级 开机启动 自启动 备份 恢复 还原 网络 代理 存储 诊断 日志 update startup backup restore proxy diagnostics"},
+        {u"shortcuts", u"快捷键 热键 双击 组合键 呼出 hotkey keyboard"},
+        {u"appearance", u"主题 皮肤 颜色 质感 尺寸 布局 字体 图标 语言 theme color font language"},
+        {u"scope", u"索引 文件夹 排除 磁盘 网络共享 WSL index folders drives"},
+        {u"content", u"全文搜索 内容索引 文件内容 content"},
+        {u"results", u"搜索结果 排序 预览 使用记录 历史 文件类型 筛选 sort preview history"},
+        {u"taskbar", u"任务栏 托盘 系统搜索 tray"},
+        {u"files_and_dialogs", u"资源管理器 文件夹菜单 对话框 explorer dialogs"},
+        {u"favorites", u"收藏 快捷访问 favorites"},
+        {u"clipboard", u"剪切板 粘贴板 复制 粘贴 clipboard"},
+        {u"web", u"搜索引擎 网址 web"},
+        {u"paste_file", u"粘贴成文件 paste"},
+        {u"plugins", u"扩展 插件库 plugins extensions"},
+        {u"ai", u"MCP 人工智能 命令行 ai"},
+        {u"health", u"性能 内存 资源 占用 health performance memory"},
+    };
+    // What asks for the settings at all (SearchEngine's pluginSettingsQuery).
+    const QStringList forSettings {u"设置"_s, u"配置"_s, u"settings"_s, u"config"_s};
+    PlaceList places;
+    const auto add = [&](const QString& key, const QString& name, const QString& origin, QStringList words, const QString& command) {
+        PlaceInfo place;
+        place.name = name;
+        place.key = u"winshun/settings/"_s + key;
+        place.command = command;
+        place.kind = AppKind::Tool;
+        place.icon = icon;
+        place.origin = origin;
+        words += forSettings;
+        words.removeAll(QString());
+        words.removeDuplicates();
+        place.ownKeywords = std::move(words);
+        places.push_back(std::move(place));
+    };
+    const auto area = [&](const Section& s) {
+        QStringList words {s.id, QString::fromUtf8(s.title)}; // the Chinese name, whatever the language
+        for (const auto& [id, more] : kWords) {
+            if (id == s.id)
+                words += more.toString().split(u' ');
+        }
+        add(s.id, u"%1 › %2"_s.arg(settings, s.titleText()), translated(QT_TRANSLATE_NOOP("AiSettings", "设置页")), std::move(words),
+            kSettingsPlaceCommand.toString() + s.id);
+    };
+    for (const Section& s : sections())
+        area(s);
+    for (const Section& s : otherPages())
+        area(s);
+    for (const Entry& e : catalog()) {
+        const Section* of = sectionOf(e.section);
+        if (!of || !visible(e) || !e.title || e.rowTitleText().isEmpty())
+            continue;
+        // Named by itself, its page said beside it: a row's name is cut short where it is long.
+        add(u"option/"_s + e.key, e.titleText(), u"%1 › %2"_s.arg(settings, of->titleText()), {QString::fromUtf8(e.title)},
+            kSettingsOptionCommand.toString() + e.key);
+    }
+    return places;
 }
 
 const Entry* find(const QString& key)

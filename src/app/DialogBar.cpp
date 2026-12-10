@@ -19,6 +19,7 @@
 #include <QScopeGuard>
 #include <QScreen>
 #include <QStyleHints>
+#include <QTimeZone>
 
 #include <dwmapi.h>
 #include <shellapi.h>
@@ -51,6 +52,7 @@ constexpr int kMaxExplorer = 5; // suggestions of each kind
 constexpr int kMaxAllRecent = 10; // recent folders shown in the mixed All view
 constexpr int kMaxRecent = 20; // recent folders gathered for the dedicated Recent view (matches FolderMenu)
 constexpr int kMaxListed = 200; // of a folder whose path is typed
+constexpr int kAppProgramsShown = 5; // the programs of the apps a name finds (dialogbar::appPrograms)
 
 int minimumPanelHeight()
 {
@@ -481,18 +483,15 @@ void DialogBar::dialogMoved()
 void DialogBar::dialogRestacked()
 {
     // Its thread put windows in another Z-order, which it does often (a click
-    // into it, a menu): a whole follow() only when the bar is no longer right
-    // above it, showing (the dialog came up over it, #95), or no longer in the
-    // band followDialog gives it (topmost only by an elevated or topmost
-    // dialog: the dialog may have left that band). Moves, shows and hides
-    // come as events of their own.
+    // into it, a menu, an editor raising its panels): the bar is topmost
+    // (win::followDialog) and stays where it is. A whole follow() only when it
+    // is not showing so, or when the dialog is topmost too and no longer right
+    // under it (it came up over the bar). Moves, shows and hides come as
+    // events of their own.
     const auto topmost = [](HWND hwnd) { return (::GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0; };
     const HWND bar = m_window ? reinterpret_cast<HWND>(m_window->winId()) : nullptr;
-    // Over the taskbar (#362) it is topmost: other topmost windows (the
-    // taskbar) lie between it and the dialog.
-    const bool stacked = m_overTaskbar
-        ? topmost(bar)
-        : ::GetWindow(m_dialog, GW_HWNDPREV) == bar && topmost(bar) == (m_elevated || topmost(m_dialog));
+    const bool stacked = bar && topmost(bar)
+        && (m_elevated || !topmost(m_dialog) || ::GetWindow(m_dialog, GW_HWNDPREV) == bar);
     if (m_inFront && bar && m_visibility.isRevealed() && !m_dragged && !m_movingTo && stacked)
         return;
     dialogMoved();
@@ -1052,7 +1051,32 @@ void DialogBar::onResults(quint64 id, const SearchResults& results)
     QStringList tags;
     for (const SearchResult& r : std::as_const(rows))
         tags.append(r.favorite ? favoriteTag(r.favoriteKeyword, r.favoriteGroup) : QString());
-    const ParsedQuery parsed = parseQuery(m_query);
+    // A dialog that takes programs (打开方式 › 在电脑上选择应用): an app's
+    // name finds its program, before all, tagged with what the app is called.
+    const dialogbar::KindQuery named = kinds();
+    if (const auto apps = m_apps ? m_apps->apps() : nullptr;
+        apps && (m_kind == filedialog::Kind::Open || m_kind == filedialog::Kind::Legacy) && !foldersOnly() && !named.named()
+        && m_extensions.contains(u"exe"_s)) {
+        dialogbar::AppPrograms programs = dialogbar::appPrograms(*apps, named.words, m_extensions, m_fuzzyMode, kAppProgramsShown);
+        for (qsizetype i = programs.rows.size() - 1; i >= 0; --i) {
+            SearchResult& program = programs.rows[i];
+            const QFileInfo file(program.path);
+            if (!file.isFile())
+                continue; // uninstalled since, its shortcut left behind
+            program.size = file.size();
+            program.modified = static_cast<std::uint32_t>(std::max<qint64>(0, file.lastModified(QTimeZone::UTC).toSecsSinceEpoch()));
+            for (qsizetype row = rows.size() - 1; row >= 0; --row) { // found by its own name too: once, as the app's
+                if (rows[row].path.compare(program.path, Qt::CaseInsensitive) == 0) {
+                    rows.removeAt(row);
+                    tags.removeAt(row);
+                }
+            }
+            rows.prepend(std::move(program));
+            tags.prepend(programs.names[i]);
+            ++m_foundAppPrograms;
+        }
+    }
+    const ParsedQuery parsed = parseQuery(named.words); // not its keywords: they name no part of a name
     setRows(std::move(rows), std::move(tags), parsed.highlights, false, parsed.fuzzyHighlights);
 }
 
@@ -1097,6 +1121,7 @@ void DialogBar::setRows(SearchResults rows, QStringList tags, const QStringList&
         }
     }
     // A look around that found nothing new: the selection stays.
+    const int appPrograms = std::exchange(m_foundAppPrograms, 0); // onResults': the first rows of these
     bool same = refresh && !m_nothingFound && tags == m_tags && rows.size() == m_results.count();
     for (qsizetype i = 0; same && i < rows.size(); ++i) {
         const SearchResult* shown = m_results.at(static_cast<int>(i));
@@ -1105,6 +1130,7 @@ void DialogBar::setRows(SearchResults rows, QStringList tags, const QStringList&
     if (same)
         return;
     m_nothingFound = rows.isEmpty();
+    m_appPrograms = appPrograms;
     m_tags = std::move(tags);
     m_results.assign(std::move(rows), highlights, fuzzyHighlights);
     emit resultsReplaced();
@@ -1574,7 +1600,7 @@ void DialogBar::prepareMenuWindow(QWindow* menu) const
 
 void DialogBar::showWindow()
 {
-    m_visibility.show(m_dialog, m_elevated, m_overTaskbar);
+    m_visibility.show(m_dialog, m_elevated);
 }
 
 void DialogBar::hideWindow()
@@ -1643,7 +1669,7 @@ void DialogBar::place()
     const int groupBar = showFavoriteGroupStrip() ? kGroupStripHeight : 0;
     const int wanted = m_window->isActive() && !m_listHeld ? std::min(m_results.count(), kMaxRows) : 0;
     const auto fit = [groupBar](int room) { return std::max(0, (room - kListChrome - groupBar) / s_metrics.barRow); };
-    // Over the taskbar: topmost, and down to the screen's bottom edge.
+    // Over the taskbar (#362; the bar is topmost, as the taskbar): down to the screen's bottom edge.
     const bool overTaskbar = barTop + bar > work.bottom;
     const int bottom = overTaskbar ? at->monitor.bottom : work.bottom;
     const int fitBelow = fit(logical(work.bottom - barTop - bar));
@@ -1684,11 +1710,6 @@ void DialogBar::place()
         geometry.translate(0, 1);
     if (m_window->geometry() != geometry)
         m_window->setGeometry(geometry);
-    if (overTaskbar != m_overTaskbar) {
-        m_overTaskbar = overTaskbar;
-        if (isShown())
-            showWindow(); // into the topmost band, or out of it
-    }
 }
 
 } // namespace ws

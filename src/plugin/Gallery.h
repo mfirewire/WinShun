@@ -165,12 +165,34 @@ using Progress = download::Progress;
 using Fetcher = download::Fetcher;
 // `source` an http(s) address (through `web`) or a file (a path or a
 // file: URL), read up to `maxBytes` (0: no limit). Blocking: run it off
-// the GUI thread.
-using download::fetch;
+// the GUI thread. As download::fetch, and for the library's own list and
+// its signature (kIndexUrl, and that with .sig) one source more, asked
+// last: their copy on CNB (see packageSources), a few hours old at most.
+// With GitHub and its relays out of reach there is still a library.
+using Validator = download::Validator;
+Fetched fetch(const QString& source, qint64 maxBytes, const Fetcher& web, const Progress& progress = {}, const Validator& accept = {});
+// Where `source` is asked for by fetch(), in order.
+QStringList listSources(const QString& source);
 
 enum class Problem { None, TooBig, SizeMismatch, HashMismatch };
 // The package against the list: not installed unless None.
 Problem check(const Item& item, const QByteArray& package);
+
+// The plugin library's packages have a copy on CNB (cnb.cool, in mainland
+// China), each under its own file name in one release there, kept by
+// tools/cnb-plugin-mirror (GitHub #603: GitHub and its relays are slow or
+// out of reach for some there). Where `item`'s package is asked for, in
+// order: with `nearby` (the computer is set up for mainland China) the copy
+// first, then what any GitHub file has (the relays, GitHub); elsewhere the
+// copy last, for when GitHub gives nothing. Only a package that is a file
+// of a GitHub release has a copy; any other is asked for where it is.
+// The copy may be missing or late: it is taken only if it passes check().
+QStringList packageSources(const Item& item, bool nearby);
+// Whether this computer is set up for mainland China (Windows' region).
+bool nearMirror();
+// The package, from packageSources() in turn, checked against the list.
+// Blocking, as fetch().
+Fetched fetchPackage(const Item& item, const Fetcher& web, const Progress& progress = {});
 
 // The package in a new temporary file the install can read
 // (<temp>\WinShun-<id>-XXXXXX.wsplugin); its path, or empty with `error`.

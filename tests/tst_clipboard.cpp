@@ -1,5 +1,7 @@
 #include "ClipMisread.h"
 #include "ClipStore.h"
+#include "LinkPage.h"
+#include "SecretText.h"
 
 #include <QDir>
 #include <QFile>
@@ -631,6 +633,37 @@ private slots:
         QCOMPARE(store.find({Category::All, 0, u"@wx"_s}).size(), std::size_t(1));
         QCOMPARE(store.find({Category::All, 0, u"@pixpin"_s}).size(), std::size_t(1));
 
+        // GitHub #598: the programs to choose from, the one copied from last first, each once
+        // whatever its case, with how many entries it has; an entry that names none is in no one's.
+        store.add(text(u"copied in Code"_s, u"Visual Studio Code"_s), kStart + 4);
+        store.add(text(u"再发一条"_s, u"微信"_s), kStart + 5);
+        store.add(text(u"edge again"_s, u"EDGE"_s), kStart + 6);
+        const std::vector<ClipSource> sources = clipSources(store.clips());
+        QStringList names;
+        QList<int> counts;
+        for (const ClipSource& source : sources) {
+            names.append(source.name);
+            counts.append(source.count);
+        }
+        QCOMPARE(names, (QStringList {u"EDGE"_s, u"微信"_s, u"Visual Studio Code"_s, u"PixPin"_s, u"记事本"_s}));
+        QCOMPARE(counts, (QList<int> {2, 2, 1, 1, 1}));
+        QVERIFY(clipSources({}).empty());
+        // What names one alone is one word, found with or without the name's spaces.
+        QCOMPARE(clipSourceWord(u"Visual Studio Code"), u"@VisualStudioCode"_s);
+        QCOMPARE(clipSourceWord(u"微信"), u"@微信"_s);
+        QCOMPARE(texts(store, store.find({Category::All, 0, u"@VisualStudioCode"_s})), (QStringList {u"copied in Code"_s}));
+        QCOMPARE(texts(store, store.find({Category::All, 0, u"@visual copied"_s})), (QStringList {u"copied in Code"_s}));
+        QCOMPARE(store.find({Category::All, 0, u"@微信 "_s}).size(), std::size_t(2));
+        QCOMPARE(store.find({Category::All, 0, u"@微信 再发"_s}).size(), std::size_t(1));
+        QCOMPARE(store.find({Category::All, 0, u"@nobody"_s}).size(), std::size_t(0));
+        // "@" alone names none yet: everything, and the programs are shown to choose from.
+        QCOMPARE(store.find({Category::All, 0, u"@"_s}).size(), store.find({}).size());
+        QVERIFY(ClipMatcher(u"@"_s).namesSource() && ClipMatcher(u"@"_s).empty());
+        QVERIFY(ClipMatcher(u"会议 @wx"_s).namesSource() && !ClipMatcher(u"会议"_s).namesSource());
+        QVERIFY(!ClipMatcher(u"a@b.com"_s).namesSource()); // an address is words
+        QVERIFY(ClipMatcher(u"@wx"_s).matchesSource(u"微信") && !ClipMatcher(u"@wx"_s).matchesSource(u"Edge"));
+        QVERIFY(ClipMatcher(u"会议"_s).matchesSource(u"Edge")); // none named: any
+
         const ClipMatcher matcher(u"hy 十点"_s);
         const QString line = u"下周三的会议改到十点"_s;
         QCOMPARE(matcher.spans(line), (QList<std::pair<qsizetype, qsizetype>> {{4, 2}, {8, 2}}));
@@ -913,6 +946,109 @@ private slots:
         ClipStore third(dir.path());
         QVERIFY(third.open(kStart + 40));
         QVERIFY(!third.clip(secret)->masked);
+    }
+
+    // Keys and tokens (GitHub #590), known by their own shape alone. The
+    // samples are put together here, never written out whole: a key's look
+    // in a public repository sets off the scanners.
+    static QString sample(const QString& prefix, int length)
+    {
+        static const QString letters = u"a1B2c3D4e5F6g7H8i9J0kLmNoPqRsTuVwXyZ"_s;
+        QString key = prefix;
+        for (int i = 0; i < length; ++i)
+            key += letters[i % letters.size()];
+        return key;
+    }
+
+    void secretsAreFoundByTheirShape()
+    {
+        using ws::secrets::Span;
+        const QString openAi = sample(u"sk-"_s + u"proj-"_s, 40);
+        const QString gitHub = sample(u"gh"_s + u"p_"_s, 36);
+        const QString aws = u"AK"_s + u"IA"_s + u"ABCDEFGHIJKLMNOP"_s;
+        const QString jwt = sample(u"ey"_s + u"J"_s, 20) + u'.' + sample(u"ey"_s + u"J"_s, 30) + u'.' + sample(QString(), 30);
+        for (const QString& key : {openAi, gitHub, aws, jwt, sample(u"hf"_s + u"_"_s, 34), sample(u"xox"_s + u"b-"_s, 24)}) {
+            QCOMPARE(ws::secrets::find(key), (QList<Span> {{0, key.size()}}));
+            const QString line = u"export KEY = "_s + key + u"  # 别外传"_s; // in a line of other words
+            QCOMPARE(ws::secrets::find(line), (QList<Span> {{13, key.size()}}));
+        }
+        // What follows a name that says so, and Bearer.
+        const QString value = sample(QString(), 24);
+        for (const QString& line : {u"OPENAI_API_KEY="_s + value, u"\"client_secret\": \""_s + value + u'"', u"password: "_s + value,
+                 u"Authorization: Bearer "_s + value, u"访问令牌："_s + value}) {
+            const QList<Span> found = ws::secrets::find(line);
+            QCOMPARE(found.size(), 1);
+            QCOMPARE(line.mid(found[0].start, found[0].length), value);
+        }
+        // A private key: what is between its two lines.
+        const QString body = sample(QString(), 64) + u'\n' + sample(QString(), 64);
+        const QString pem = u"-----BEGIN RSA PRIVATE "_s + u"KEY-----\n"_s + body + u"\n-----END RSA PRIVATE "_s + u"KEY-----"_s;
+        QCOMPARE(ws::secrets::find(pem).size(), 1);
+        QCOMPARE(pem.mid(ws::secrets::find(pem)[0].start, ws::secrets::find(pem)[0].length), body);
+        // Two in one text, in order; one that is also a name's value, once.
+        const QString two = u"A_TOKEN="_s + gitHub + u"\nB="_s + aws;
+        QCOMPARE(ws::secrets::find(two).size(), 2);
+        QVERIFY(ws::secrets::find(two)[0].start < ws::secrets::find(two)[1].start);
+
+        // Not keys: words, a hash, an id, a path, an address, code, a prefix inside a word, a long document.
+        for (const QString& plain : {u"hunter gatherers went out again"_s, u"da39a3ee5e6b4b0d3255bfef95601890afd80709"_s,
+                 u"550e8400-e29b-41d4-a716-446655440000"_s, u"C:\\Users\\me\\Documents\\report-2026-final-v2.docx"_s,
+                 u"https://example.com/docs/api-keys?page=2&sort=newest1"_s, u"token = read_token_from_env_2(config)"_s,
+                 u"password: 请联系管理员获取，不要发到群里1234"_s, u"tokenizer_path=./models/bert-base-uncased-v2"_s,
+                 u"task-"_s + sample(QString(), 30), u"secret=short1"_s, QString(5000, u'x') + u' ' + gitHub}) {
+            QVERIFY2(ws::secrets::find(plain).isEmpty(), qUtf8Printable(plain.left(60)));
+            QCOMPARE(ws::secrets::veiled(plain), plain);
+        }
+
+        // Down to its two ends, the rest as it is; a short one all dots.
+        const QString dots(6, QChar(0x2022));
+        QCOMPARE(ws::secrets::veiled(u"key: "_s + gitHub + u" (prod)"_s), u"key: "_s + gitHub.left(4) + dots + gitHub.right(4) + u" (prod)"_s);
+        QCOMPARE(ws::secrets::veiled(two), u"A_TOKEN="_s + gitHub.left(4) + dots + gitHub.right(4) + u"\nB="_s + aws.left(4) + dots + aws.right(4));
+    }
+
+    // 自动遮住密钥和令牌 (GitHub #590): a key copied comes in kept from view,
+    // with its two ends to tell it by; by hand it is dots, or shown for good.
+    void secretsCopiedAreKeptFromView()
+    {
+        QTemporaryDir dir;
+        const QString key = sample(u"gh"_s + u"p_"_s, 36);
+        qint64 off = 0;
+        qint64 found = 0;
+        qint64 plain = 0;
+        {
+            ClipStore store(dir.path());
+            QVERIFY(store.open(kStart));
+            off = store.add(text(u"old " + key), kStart); // the setting is off: as any text
+            QVERIFY(!store.clip(off)->masked);
+            store.setMaskSecrets(true);
+            QVERIFY(!store.clip(off)->masked); // what was there stays
+            found = store.add(text(u"GITHUB_TOKEN=" + key), kStart + 1);
+            plain = store.add(text(u"hunter gatherers"_s), kStart + 2);
+            QVERIFY(store.clip(found)->masked);
+            QVERIFY(store.clip(found)->secret);
+            QVERIFY(!store.clip(plain)->masked);
+            QVERIFY(!ClipMatcher(u"GITHUB"_s).matches(*store.clip(found))); // not found by what it says, as any kept from view
+            QCOMPARE(store.clip(found)->text, u"GITHUB_TOKEN=" + key); // pasted whole
+            QCOMPARE(store.add(text(u"old " + key), kStart + 3), off); // copied again: the entry it was, shown as it was
+            QVERIFY(!store.clip(off)->masked);
+            std::vector<ClipRecord> removed = store.remove(std::span(&found, 1));
+            store.restore(std::move(removed));
+            QVERIFY(store.clip(found)->masked && store.clip(found)->secret);
+            store.close();
+        }
+        {
+            ClipStore again(dir.path());
+            QVERIFY(again.open(kStart + 20));
+            QVERIFY(again.clip(found)->masked && again.clip(found)->secret); // over a restart, and one undone
+            again.setMasked(std::span(&found, 1), true); // 遮住内容 by hand: dots
+            QVERIFY(again.clip(found)->masked && !again.clip(found)->secret);
+            again.setMasked(std::span(&found, 1), false); // 显示内容: for good
+            QVERIFY(!again.clip(found)->masked && !again.clip(found)->secret);
+            again.close();
+        }
+        ClipStore third(dir.path());
+        QVERIFY(third.open(kStart + 40));
+        QVERIFY(!third.clip(found)->masked && !third.clip(found)->secret);
     }
 
     void persistsAndRestores()
@@ -1903,6 +2039,212 @@ private slots:
         b = bundle(onlyImage, whole, u"\n");
         QVERIFY(b.text.isEmpty() && b.files.isEmpty());
         QCOMPARE(b.skippedImages, 1);
+    }
+
+    // GitHub #573: what a copied address leads to, read from the page's HTML.
+    void linkPageRead()
+    {
+        // og:title before <title>, whichever way round its attributes are;
+        // entities read, runs of white space as one space.
+        const QByteArray article = "<!doctype html><html><head><meta charset=\"utf-8\">\n"
+                                   "<title>  站点 &amp; 首页\n  - Home </title>\n"
+                                   "<meta content=\"三步掌握标准平板支撑\" property=\"og:title\" />\n"
+                                   "<meta name='description' content='核心稳定训练，&quot;每天&quot; 3 组 &#215; 30&nbsp;秒 &gt; 够了'>\n"
+                                   "<meta property=\"og:description\" content=\"\">\n"
+                                   "</head><body><title>not this one</title></body></html>";
+        linkpage::Page page = linkpage::read(article, u"text/html"_s);
+        QCOMPARE(page.title, u"三步掌握标准平板支撑"_s);
+        QCOMPARE(page.summary, u"核心稳定训练，\"每天\" 3 组 × 30 秒 > 够了"_s);
+        QVERIFY(!page.empty());
+
+        // No og:title: the <title>, as one line; a '>' inside a quoted value ends no tag.
+        page = linkpage::read("<html><head><meta name=\"x\" content=\"a > b\"><TITLE lang=en>\r\n Qt Documentation |\tHome\r\n</TITLE>"
+                              "<meta name=\"twitter:description\" content=\"All about Qt\"></head></html>",
+            u"text/html; charset=UTF-8"_s);
+        QCOMPARE(page.title, u"Qt Documentation | Home"_s);
+        QCOMPARE(page.summary, u"All about Qt"_s);
+
+        // A Chinese page in GBK: named by the answer, by the page itself, or by nobody.
+        const QByteArray gbkTitle = QByteArray::fromHex("cfd4bfa8"); // 显卡
+        const QByteArray gbkPage = "<html><head><title>" + gbkTitle + "</title></head></html>";
+        QCOMPARE(linkpage::read(gbkPage, u"text/html; charset=GBK"_s).title, u"显卡"_s);
+        QCOMPARE(linkpage::read("<meta http-equiv=\"Content-Type\" content=\"text/html; charset=gb2312\">" + gbkPage, u"text/html"_s).title,
+            u"显卡"_s);
+        QCOMPARE(linkpage::read(gbkPage, QString()).title, u"显卡"_s);
+        // UTF-8 named by nobody, with a byte order mark, and cut in the middle of a character by the read.
+        QCOMPARE(linkpage::read("<title>显卡</title>", QString()).title, u"显卡"_s);
+        QCOMPARE(linkpage::read("\xEF\xBB\xBF<title>显卡</title>", u"text/html; charset=gbk"_s).title, u"显卡"_s);
+        QCOMPARE(linkpage::read(QByteArray("<title>显卡</title><p>正文").chopped(1), QString()).title, u"显卡"_s);
+
+        // No longer than a row can use; the same words twice are said once; markup is no part of them.
+        page = linkpage::read("<title>" + QByteArray(1000, 'a') + "</title><meta name=description content=\"" + QByteArray(1000, 'b') + "\">",
+            QString());
+        QCOMPARE(page.title.size(), linkpage::kTitleLength);
+        QVERIFY(page.title.endsWith(u"…"_s));
+        QCOMPARE(page.summary.size(), linkpage::kSummaryLength);
+        page = linkpage::read("<title>Same <b>words</b></title><meta name=description content=\"Same words\">", QString());
+        QCOMPARE(page.title, u"Same words"_s);
+        QVERIFY(page.summary.isEmpty());
+
+        // Nothing to read: no title anywhere, an empty answer.
+        QVERIFY(linkpage::read("<html><body><p>hello</p></body></html>", u"text/html"_s).empty());
+        QVERIFY(linkpage::read({}, u"text/html"_s).empty());
+        QVERIFY(linkpage::read("<title>   </title>", QString()).empty());
+    }
+
+    void linkAddresses()
+    {
+        QCOMPARE(linkpage::address(u" https://example.com/a?b=1#c \r\n"), u"https://example.com/a?b=1#c"_s);
+        QCOMPARE(linkpage::address(u"HTTP://Example.com"), u"HTTP://Example.com"_s);
+        QCOMPARE(linkpage::address(u"www.example.com/x"), u"https://www.example.com/x"_s);
+        QVERIFY(linkpage::address(u"ftp://example.com/file").isEmpty()); // not a page
+        QVERIFY(linkpage::address(u"https://").isEmpty());
+        QVERIFY(linkpage::address(u"just words").isEmpty());
+        QVERIFY(linkpage::address(u"").isEmpty());
+        QCOMPARE(linkpage::host(u"https://mp.weixin.qq.com/s?__biz=abc"), u"mp.weixin.qq.com"_s);
+        QCOMPARE(linkpage::host(u"www.example.com/x"), u"example.com"_s);
+        QCOMPARE(linkpage::host(u"https://WWW.Example.com:8080/"), u"example.com"_s);
+        QVERIFY(linkpage::host(u"ftp://example.com").isEmpty());
+    }
+
+    // Edge copies an address from its bar with the page's title in the HTML Format.
+    void linkCopiedTitle()
+    {
+        const auto html = [](const QByteArray& fragment) {
+            return QByteArray("Version:0.9\r\nStartHTML:0000000105\r\nEndHTML:0000000300\r\nStartFragment:0000000141\r\n"
+                              "EndFragment:0000000264\r\n<html>\r\n<body>\r\n<!--StartFragment-->")
+                + fragment + "<!--EndFragment-->\r\n</body>\r\n</html>";
+        };
+        const QString link = u"https://example.com/news?id=1&lang=zh"_s;
+        QCOMPARE(linkpage::copiedTitle(html("<a href=\"https://example.com/news?id=1&amp;lang=zh\">今日要闻 &amp; 快讯</a>"), link),
+            u"今日要闻 & 快讯"_s);
+        // However the link is written: single quotes, other attributes, a last slash.
+        QCOMPARE(linkpage::copiedTitle(html("<A class=x HREF='https://example.com/'>Example <b>Domain</b></A>"), u"https://example.com"),
+            u"Example Domain"_s);
+        // Its words are the address again (a browser's "copy link"): no title.
+        QVERIFY(linkpage::copiedTitle(html("<a href=\"https://example.com/\">https://example.com/</a>"), u"https://example.com/").isEmpty());
+        QVERIFY(linkpage::copiedTitle(html("<a href=\"https://example.com/\">www.example.org/other</a>"), u"https://example.com/").isEmpty());
+        // A link to somewhere else, more than the link, two links, no link, no fragment.
+        QVERIFY(linkpage::copiedTitle(html("<a href=\"https://example.org/\">Title</a>"), u"https://example.com/").isEmpty());
+        QVERIFY(linkpage::copiedTitle(html("See <a href=\"https://example.com/\">Title</a>"), u"https://example.com/").isEmpty());
+        QVERIFY(linkpage::copiedTitle(html("<a href=\"https://example.com/\">One</a><a href=\"https://example.com/\">Two</a>"),
+            u"https://example.com/").isEmpty());
+        QVERIFY(linkpage::copiedTitle(html("<span>https://example.com/</span>"), u"https://example.com/").isEmpty());
+        QVERIFY(linkpage::copiedTitle("<a href=\"https://example.com/\">Title</a>", u"https://example.com/").isEmpty());
+        QVERIFY(linkpage::copiedTitle({}, u"https://example.com/").isEmpty());
+    }
+
+    // GitHub #573: a link keeps the title and the summary of its page.
+    void linkPages()
+    {
+        QTemporaryDir dir;
+        qint64 link = 0;
+        qint64 words = 0;
+        qint64 fromEdge = 0;
+        {
+            ClipStore store(dir.path());
+            QVERIFY(store.open(kStart));
+            link = store.add(text(u"https://mp.weixin.qq.com/s?__biz=MjM5&mid=2650999898"_s), kStart);
+            words = store.add(text(u"核心稳定训练动作"_s), kStart + 1);
+            QCOMPARE(store.clip(link)->kind, ClipKind::Link);
+            QVERIFY(store.clip(link)->title.isEmpty());
+            QVERIFY(!ClipMatcher(u"平板支撑"_s).matches(*store.clip(link)));
+            // Each as one line, no longer than a row and a preview use; only a link has a page.
+            QVERIFY(store.setPage(link, u"  三步掌握\n标准平板支撑 "_s, QString(1000, u'简')));
+            QCOMPARE(store.clip(link)->title, u"三步掌握 标准平板支撑"_s);
+            QCOMPARE(store.clip(link)->summary.size(), linkpage::kSummaryLength);
+            QVERIFY(store.setPage(link, u"三步掌握标准平板支撑"_s, u"每天 3 组，每组 30 秒"_s));
+            QVERIFY(!store.setPage(words, u"标题"_s, QString()));
+            QVERIFY(store.clip(words)->title.isEmpty());
+            QVERIFY(!store.setPage(987654, u"nobody's"_s, QString()));
+            // Found by the title as by the address, by a word in each, by the title's pinyin; not by the summary.
+            QVERIFY(ClipMatcher(u"平板支撑"_s).matches(*store.clip(link)));
+            QVERIFY(ClipMatcher(u"weixin"_s).matches(*store.clip(link)));
+            QVERIFY(ClipMatcher(u"平板 weixin"_s).matches(*store.clip(link)));
+            QVERIFY(ClipMatcher(u"pbzc"_s).matches(*store.clip(link)));
+            QVERIFY(!ClipMatcher(u"每组"_s).matches(*store.clip(link)));
+            ClipFilter filter;
+            filter.query = u"平板支撑"_s;
+            QCOMPARE(texts(store, store.find(filter)), QStringList {u"https://mp.weixin.qq.com/s?__biz=MjM5&mid=2650999898"_s});
+            // Kept from view, it is not found by its title either.
+            store.setMasked(std::span(&link, 1), true);
+            QVERIFY(!ClipMatcher(u"平板支撑"_s).matches(*store.clip(link)));
+            store.setMasked(std::span(&link, 1), false);
+            // Copied again, the entry and its page come to the top.
+            QCOMPARE(store.add(text(u"https://mp.weixin.qq.com/s?__biz=MjM5&mid=2650999898"_s), kStart + 5), link);
+            QCOMPARE(store.clip(link)->title, u"三步掌握标准平板支撑"_s);
+
+            // An address copied in Edge comes with its title: known at once.
+            ClipCapture edge = text(u"https://example.com/"_s, u"Microsoft Edge"_s);
+            edge.html = "Version:0.9\r\n<html><body><!--StartFragment--><a href=\"https://example.com/\">Example Domain</a>"
+                        "<!--EndFragment--></body></html>";
+            fromEdge = store.add(edge, kStart + 6);
+            QCOMPARE(store.clip(fromEdge)->title, u"Example Domain"_s);
+            // Words copied with a link in them are words: no title.
+            ClipCapture sentence = text(u"Example Domain"_s);
+            sentence.html = edge.html;
+            QVERIFY(store.clip(store.add(sentence, kStart + 7))->title.isEmpty());
+        }
+        {
+            ClipStore store(dir.path());
+            QVERIFY(store.open(kStart + 10));
+            QCOMPARE(store.clip(link)->title, u"三步掌握标准平板支撑"_s);
+            QCOMPARE(store.clip(link)->summary, u"每天 3 组，每组 30 秒"_s);
+            QCOMPARE(store.clip(fromEdge)->title, u"Example Domain"_s);
+            // Removed and put back (undo): with its page.
+            std::vector<ClipRecord> removed = store.remove(std::span(&link, 1));
+            QCOMPARE(removed.size(), std::size_t(1));
+            store.restore(std::move(removed));
+            QCOMPARE(store.clip(link)->title, u"三步掌握标准平板支撑"_s);
+            // One copied without its title first learns it from a later copy that has one.
+            const qint64 plain = store.add(text(u"https://example.org/"_s), kStart + 11);
+            ClipCapture again = text(u"https://example.org/"_s);
+            again.html = "<!--StartFragment--><a href=\"https://example.org/\">Example Org</a><!--EndFragment-->";
+            QCOMPARE(store.add(again, kStart + 12), plain);
+            QCOMPARE(store.clip(plain)->title, u"Example Org"_s);
+        }
+        ClipStore store(dir.path());
+        QVERIFY(store.open(kStart + 20));
+        QCOMPARE(store.clip(link)->title, u"三步掌握标准平板支撑"_s);
+        QCOMPARE(store.clip(link)->summary, u"每天 3 组，每组 30 秒"_s);
+        // Its words changed to another address: that page is not this one's.
+        QCOMPARE(store.setText(link, u"https://example.net/other"_s), ClipStore::TextChange::Changed);
+        QVERIFY(store.clip(link)->title.isEmpty());
+        QVERIFY(store.clip(link)->summary.isEmpty());
+        // Both taken away.
+        QVERIFY(store.setPage(fromEdge, QString(), QString()));
+        store.close();
+        QVERIFY(store.open(kStart + 30));
+        QVERIFY(store.clip(link)->title.isEmpty());
+        QVERIFY(store.clip(fromEdge)->title.isEmpty());
+    }
+
+    void pageColumnsAddedToAnOldHistory()
+    {
+        QTemporaryDir dir;
+        qint64 id = 0;
+        {
+            ClipStore store(dir.path());
+            QVERIFY(store.open(kStart));
+            id = store.add(text(u"https://example.com/old"_s), kStart);
+        }
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase(u"QSQLITE"_s, u"oldpage"_s);
+            db.setDatabaseName(dir.filePath(u"clipboard.db"_s));
+            QVERIFY(db.open());
+            QVERIFY(QSqlQuery(db).exec(u"ALTER TABLE clips DROP COLUMN title"_s));
+            QVERIFY(QSqlQuery(db).exec(u"ALTER TABLE clips DROP COLUMN summary"_s));
+            db.close();
+        }
+        QSqlDatabase::removeDatabase(u"oldpage"_s);
+        ClipStore store(dir.path());
+        QVERIFY(store.open(kStart + 1));
+        QVERIFY(store.clip(id)->title.isEmpty());
+        QVERIFY(store.setPage(id, u"旧链接的标题"_s, u"简介"_s));
+        store.close();
+        QVERIFY(store.open(kStart + 2));
+        QCOMPARE(store.clip(id)->title, u"旧链接的标题"_s);
+        QCOMPARE(store.clip(id)->summary, u"简介"_s);
     }
 
     // A remote-desktop sync (UU Remote, GitHub #181) turns the ANSI bytes of a

@@ -54,10 +54,13 @@ inline int sortIndex(QStringView name)
 
 // A network share searched with the local disks (ShareIndexer).
 struct NetworkShare {
-    QString path; // "\\host\share", or a folder in it (unc::normalize)
+    QString path; // "\\host" (all SMB shares), "\\host\share", or a folder in it
     QString name; // shown instead of the path; empty: the path
     bool content = false; // its files' contents indexed too ([Shares] N\Content; GitHub #114)
     ShareScan scan;
+    // false: use Settings::networkScanScheduled/From/Until (keeping scan.maxDepth);
+    // true: use this location's own scan.scheduled/fromMinute/untilMinute.
+    bool customScanSchedule = false;
 
     bool operator==(const NetworkShare&) const = default;
 };
@@ -111,6 +114,11 @@ struct Settings {
     // Told once that Tessoa's own Open and Save windows cannot be taken
     // anywhere (App::tessoaPickerFront), the bar being off to say so.
     bool tessoaPickerHinted = false;
+    // Told once how Rustyfiles' open folders can be read (App::rustyfilesStateOff, GitHub #549).
+    bool rustyfilesStateHinted = false;
+    // Told once that this PC has no graphics driver, so Win顺 is drawn by the
+    // processor and may be slow (App::noGraphicsDriverHint).
+    bool noGraphicsDriverHinted = false;
     // The Win顺 version that last said its index service is older and can be
     // updated in one click (a portable copy, ServiceUpdate.h): once a version.
     QString serviceUpdateHinted;
@@ -165,8 +173,9 @@ struct Settings {
     // standing for it (pathtext::customCommand).
     QString fileManagerOpenCommand;
     QString fileManagerRevealCommand;
-    bool explorerMenu = false; // "用 Win顺 搜索此处" in Explorer's right-click menu (shellmenu::)
-    bool explorerPinPicture = false; // "贴到屏幕（Win顺）" on pictures in Explorer's right-click menu (shellmenu::applyPinPicture)
+    bool explorerMenu = true; // "用 Win顺 搜索此处" in Explorer's right-click menu (shellmenu::)
+    bool explorerPinPicture = true; // "贴到屏幕（Win顺）" on pictures in Explorer's right-click menu (shellmenu::applyPinPicture)
+    bool explorerHangPicture = true; // "挂到晾衣绳（Win顺）" under it (shellmenu::applyHangPicture)
     // winshun:// links (GitHub #358) open Win顺 with a search typed, or its settings (shellmenu::applyUriProtocol).
     bool uriProtocol = true;
     // Typing in a File Explorer folder window searches there with Win顺
@@ -174,6 +183,10 @@ struct Settings {
     // letters, as Listary does: on for new installs (GitHub #372); an ini
     // from before without the key keeps it off, so an upgrade changes nothing.
     bool explorerTyping = true;
+    // ... and the file Explorer selects for the row picked framed by a line
+    // in the accent colour (win::SelectionMark, GitHub #548); off, only
+    // Explorer's own faint selection (#556).
+    bool explorerTypingFrame = true;
     bool opusTyping = false; // opt in per manager: typing in an Opus file display (GitHub #82)
     bool oneCommanderTyping = false; // ... in a OneCommander file list
     // Win顺 answers where programs look for Everything (GitHub #40: Directory
@@ -261,7 +274,12 @@ struct Settings {
     bool dropPieKeyTakenTold = false;
 
     // [Results]
-    bool foldersFirst = false; // 全部 and 文件 list the folders found before the files (else after)
+    // 文件和文件夹的顺序 in 全部 and 文件 (Results/KindOrder): "files" before
+    // the folders found, "folders" before the files, or "mixed" (#600): one
+    // list, each where the order puts it. Read from Results/FoldersFirst
+    // while there is none, which is still written for an older version.
+    QString kindOrder = QStringLiteral("files");
+    KindOrder resultKindOrder() const;
     // 优先显示的文件类型 (forum #104, #116): ranked by match, files of these
     // types (lower case, no dot) go before others that match about as well,
     // and first among those named just what was typed: "curl" lists
@@ -272,6 +290,10 @@ struct Settings {
     bool showModifiedTime = false; // include the time on older dates too
     bool showFileSize = false; // compact results too; size sorting always shows it (GitHub #80)
     bool typeCounts = true; // 文件's type chips say how many of what is typed each kind has
+    // A space typed right after a kind's or a quick filter's keyword puts its
+    // colon in ("doc" + space: "doc: "; a second space takes it back). Off:
+    // a word that happens to be a keyword stays a word (GitHub #599).
+    bool typeKeywordSpace = false;
     QString folderKeyword = QStringLiteral("folder"); // :folder in the search box
     // Where 文件夹 stands among the kinds in 文件's strip, after 不限: 0
     // before the first kind … fileTypes.size() after the last (Results/FolderChipAt).
@@ -297,6 +319,10 @@ struct Settings {
     // and switches; off, it finds names and content only (SearchEngine::Request).
     bool searchApps = true;
     bool searchSystem = true;
+    // 全部 also lists the windows that are open, to switch to (已打开);
+    // off for who types a program's name to start it anew (GitHub #591).
+    // Only with searchApps.
+    bool searchWindows = true;
     bool regexMode = false; // the search box's (Launcher::regexMode, Ctrl+R)
     // Independent FZF subsequence matching policy: off | fallback | on.
     // fallback (default): normal search untouched; falls back to FZF (>=3 chars)
@@ -647,6 +673,9 @@ struct Settings {
     // The usual paste of words (a click, Enter, Alt+1…9, the quick paste keys) drops their formatting;
     // Shift+Enter and 保留格式粘贴 keep it. Off: the other way round. Files and pictures go as they are.
     bool clipboardPlainByDefault = false;
+    // Type plain text into the target window keystroke-by-keystroke via SendInput
+    // instead of Ctrl+V (for remote desktops, VMs, or paste-disabled inputs; #624).
+    bool clipboardTypeTextPaste = false;
     QString clipboardUiSize = QStringLiteral("follow"); // follow (界面大小) | dense | compact | standard | roomy: its own type and row heights
     // A picture's thumbnail in the list: "small" on a row as high as any other (GitHub #328),
     // "standard" on a taller one, "large" enough to make out its details (forum #137).
@@ -667,6 +696,17 @@ struct Settings {
     // A side preview left open comes back with the window next time (as before
     // GitHub #174); off: it closes with the window, as the hover preview does.
     bool clipboardPreviewRestore = false;
+    // A link's preview reads its page, for the title and what the page says
+    // of itself (GitHub #573, Clipboard::setLinkTitles): asked when the user
+    // looks at the preview, never when the link is copied. Off: no page is
+    // asked for.
+    bool clipboardLinkTitles = true;
+    // A text copied that holds a key or a token (secrets::find: sk-…,
+    // ghp_…, a JWT, API_KEY=…) goes into the history kept from view, the
+    // key down to its first and last four characters (GitHub #590: for a
+    // screen shared or recorded). Pasted whole as ever; 显示内容 shows one.
+    // Off by default: most people want to see what they copied.
+    bool clipboardMaskSecrets = false;
     // The tab the window opens on (GitHub #404): "all", "last" (the one it
     // was left on), a kind ("text", "links", "images", "files"), "pinned"
     // (固定) or a group of the user's, "group:<id>". A group since removed
@@ -762,6 +802,10 @@ struct Settings {
     int networkThreads = 16; // folders read at a time from a server (half that when verifying)
     QStringList networkExcludedNames; // folders NAS boxes and Macs keep for themselves; on top of [Index]
     QStringList networkExcludedFiles; // file names left out on shares; '*' at the start only
+    // Global automatic scan window for all network/WSL locations unless overridden per location.
+    bool networkScanScheduled = false;
+    int networkScanFrom = 22 * 60;
+    int networkScanUntil = 7 * 60;
 
     // [Plugins]: the plugin system's own (the plugin design, §5.5).
     bool pluginDeveloperMode = false; // DeveloperMode=: the log pane, scripts reloaded as they change
@@ -811,6 +855,7 @@ struct Settings {
     CrawlRules crawlRules() const;
     CrawlRules hiddenRules() const; // only its excluded paths and names; none without everythingCompat
     ShareIndexer::Options shareOptions() const;
+    ShareScan effectiveShareScan(const NetworkShare& share) const noexcept;
     ContentSizeLimits contentSizeLimits() const;
     QString indexDir() const; // indexFolder expanded, with native separators; dataDir() when it is empty
     // indexFolders as IndexService takes them (Options::folders): expanded,
@@ -900,8 +945,9 @@ struct Settings {
     static bool windowsClipboardHistory(); // Windows' own clipboard history is on (Settings > System > Clipboard)
     static bool hasClipboardSettings(); // the file has a [Clipboard] section: written by a version with the clipboard history
     static QString resolveLanguage(const QString& language); // "system" -> zh with a Chinese Windows, else en
-    // What is typed or written for a share, as it is kept: "\\host\share[\folder]"
-    // (a mapped drive's share instead of the letter); empty when it is no share.
+    // What is typed or written for a share, as it is kept: "\\host" (all SMB
+    // shares on that server) or "\\host\share[\folder]" (a mapped drive's share
+    // instead of the letter); empty when it is no share or SMB server.
     static QString sharePath(const QString& text);
 };
 

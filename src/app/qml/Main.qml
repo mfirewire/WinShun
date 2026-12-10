@@ -330,6 +330,8 @@ Window {
 
     // Nothing found: under the search box, or in the list area at full height.
     readonly property string emptyTitle: launcher.queryError.length > 0 ? launcher.queryError
+        : launcher.runPrompt && launcher.runFolder.length > 0 ? qsTr("在 %1 中运行命令，按 Enter 运行").arg(launcher.runFolder)
+        : launcher.runPrompt ? qsTr("输入要运行的命令，按 Enter 运行")
         : contentMode && launcher.whereMissing.length > 0
         ? qsTr("%1 不在索引里，没法在里面搜").arg(launcher.whereMissing)
         : contentMode && launcher.contentWhere.length > 0 && launcher.contentWords.length === 0
@@ -341,7 +343,10 @@ Window {
         ? qsTr("没有 %1包含“%2”").arg(launcher.contentFilesLabel).arg(shownQuery)
         : launcher.pluginKeyword.length > 0 ? qsTr("%1 没有找到“%2”").arg(launcher.pluginLabel).arg(shownQuery)
         : qsTr("没有找到“%1”").arg(shownQuery)
-    readonly property string emptyHint: contentMode && launcher.contentWhere.length > 0
+    readonly property string emptyHint: launcher.runPrompt && launcher.runFolder.length > 0
+        ? qsTr("例如 mkdir folder01、code .、git status；运行过的命令会列在这里")
+        : launcher.runPrompt ? qsTr("例如 ipconfig /all、regedit、shell:startup；运行过的命令会列在这里")
+        : contentMode && launcher.contentWhere.length > 0
         ? qsTr("按 Ctrl+Tab 换个文件夹，Tab 切换范围")
         : contentMode && launcher.folderChips.length > 1 ? qsTr("按 Ctrl+Tab 只搜某个文件夹，Tab 切换范围")
         : contentMode ? qsTr("按 Tab 回到文件名搜索")
@@ -1322,6 +1327,18 @@ Window {
     // which row the key took and the arrows go on from it.
     PointerAfterKeys {
         id: pointerKeys
+        onKeysTookOver: window.launcher.pointRow(-1)
+    }
+    // The mouse moved on a result's row: the launcher hears which row the
+    // keys are for now (takePointerRow's own conditions), so a folder typed
+    // in shows that file as chosen while the mouse is there (Launcher.pointRow).
+    function rowPointed(index) {
+        const taken = pointerKeys.moved() !== undefined && homeIndex < 0 && hintIndex < 0 && selectedCount === 0
+        window.launcher.pointRow(taken ? index : -1)
+    }
+    function rowUnpointed(index) {
+        if (window.launcher.pointedRow === index)
+            window.launcher.pointRow(-1)
     }
     // `single`: a key for one row (the preview), which takes the pointer's
     // row out of the picked ones; the others stay with the picked rows.
@@ -1709,6 +1726,7 @@ Window {
                 shown: (window.launcher.mergeFileScope || window.launcher.scope === Launcher.Files || window.launcher.scope === Launcher.Folders
                         || window.launcher.scope === Launcher.Content || window.appsMode)
                        && !window.pureEmpty && !window.clipboardBelow && !window.folderMode && window.launcher.pluginKeyword.length === 0
+                       && !window.launcher.runTyped
             }
         }
 
@@ -2249,7 +2267,11 @@ Window {
                     onMenuRequested: (index, globalPos, modifiers) => window.rowMenuRequested(index, globalPos, modifiers)
                     onDragRequested: (index) => window.launcher.dragOut(index)
                     onPreviewRequested: (index) => window.rowPreviewRequested(index)
-                    onHoverMoved: (index, globalPos) => window.rowHoverMoved(index, globalPos)
+                    onHoverMoved: (index, globalPos) => {
+                        window.rowPointed(index)
+                        window.rowHoverMoved(index, globalPos)
+                    }
+                    onHoverLeft: (index) => window.rowUnpointed(index)
                 }
             }
 
@@ -2401,6 +2423,7 @@ Window {
             frame: window.frame
             dpr: window.dpr
             positionText: window.scrollPositionText
+            tipTop: layout.y + chrome.y + chrome.height
         }
     }
 

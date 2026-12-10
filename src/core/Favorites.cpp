@@ -27,7 +27,7 @@ namespace ws {
 namespace {
 
 constexpr auto kFileFormat = "winshun-favorites";
-constexpr int kFileVersion = 7;
+constexpr int kFileVersion = 8;
 constexpr qint64 kMaxFile = 16 << 20;
 constexpr QStringView kPluginPrefix = u"winshun-plugin:"; // plugin::pluginPath's
 
@@ -222,6 +222,14 @@ PluginFavoritePath pluginFavoritePath(QStringView path)
     const qsizetype first = rest.indexOf(u'/');
     const qsizetype second = rest.indexOf(u'/', first + 1);
     return {rest.first(first).toString(), rest.sliced(first + 1, second - first - 1).toString(), rest.sliced(second + 1).toString()};
+}
+
+QString pluginCommandLinkPath(QStringView url)
+{
+    if (!url.startsWith(kPluginCommandLink, Qt::CaseInsensitive))
+        return {};
+    const QString path = kPluginPrefix.toString() + url.sliced(kPluginCommandLink.size());
+    return isPluginFavoritePath(path) ? path : QString();
 }
 
 SearchResult pluginFavoriteRow(const Favorite& favorite)
@@ -625,6 +633,10 @@ QByteArray writeFavoritesFile(const FavoriteList& favorites, const FavoritesOrde
         }
         if (f.isPortableApp()) // version 6: older copies reject non-shell:AppsFolder app paths
             version = std::max(version, 6);
+        if (!f.hotkey.isEmpty() && !f.pressesKeys()) { // version 8: an older copy would drop it on its next save
+            version = std::max(version, 8);
+            entry.insert(u"hotkey"_s, f.hotkey);
+        }
         list.append(entry);
     }
     QJsonArray groupArray;
@@ -738,6 +750,10 @@ std::optional<FavoritesFile> readFavoritesFile(QByteArrayView json, bool* newer)
         const QString group = entry.value(u"group"_s).toString().trimmed();
         if (!group.isEmpty() && indexOfFavoriteGroup(result.groups, group) >= 0)
             f.group = group;
+        // Its own shortcut, as written; whether Windows takes it is the app's to say.
+        if (const QString hotkey = entry.value(u"hotkey"_s).toString().trimmed();
+            !f.pressesKeys() && hotkey.size() <= 64 && !hotkey.contains(QChar::Null))
+            f.hotkey = hotkey;
         result.favorites.append(f);
     }
     result.order.sort = favoriteSortNamed(file.value(u"sort"_s).toString());

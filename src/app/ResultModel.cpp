@@ -15,6 +15,7 @@
 #include "Query.h"
 #include "SwitchBackend.h"
 #include "Switches.h"
+#include "RunLine.h"
 #include "SystemCatalog.h"
 #include "TextUtil.h"
 #include "WebShortcut.h"
@@ -193,8 +194,19 @@ QString appOrigin(const SearchResult& r)
         return ResultModel::tr("外观、快捷键与插件");
     if (r.isPluginSettings())
         return ResultModel::tr("Win顺 设置 › 插件");
+    if (r.isPlace() && !r.origin.isEmpty()) // a page or an option of Win顺's settings (GitHub #601): where it is
+        return r.origin;
     if (r.isCommand() && keychord::isCommand(r.target)) // a shortcut to press: which one
         return ResultModel::tr("快捷键 · %1").arg(r.target.mid(keychord::kCommandPrefix.size()));
+    if (runline::isPath(r.path)) {
+        if (!r.workingDirectory.isEmpty()) {
+            const QFileInfo dir(r.workingDirectory);
+            const QString where = dir.fileName().isEmpty() ? r.workingDirectory : dir.fileName();
+            return r.recent ? ResultModel::tr("在 %1 中运行 · 运行过").arg(where)
+                            : ResultModel::tr("在 %1 中运行").arg(where);
+        }
+        return r.recent ? ResultModel::tr("运行过的命令") : ResultModel::tr("运行命令");
+    }
     if (r.isCommand())
         return ResultModel::tr("自定义命令 · %1").arg(r.words.isEmpty() ? r.target : r.words);
     switch (r.app) {

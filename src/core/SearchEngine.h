@@ -122,6 +122,14 @@ struct LeftOutDrive {
 };
 using LeftOutDrives = QList<LeftOutDrive>;
 
+// The open windows that match (Request::openWindows) into a search's rows.
+// One found by its program's name goes first: typing "word" asks for Word,
+// and it is open. One found only by words of its caption (SearchResult::
+// windowByTitle: a browser's tab that happens to say them) goes after the
+// programs that lead the list, so that a program typed for is not behind a
+// tab (GitHub #591), and first as before when no program leads.
+void placeWindows(SearchResults& results, SearchResults windows);
+
 class SearchEngine : public QObject {
     Q_OBJECT
 
@@ -378,7 +386,9 @@ private:
     bool isStale(quint64 id) const noexcept { return m_latest.load(std::memory_order_relaxed) != id; }
 
     IndexService* m_index;
-    std::unique_ptr<DocExtractor> m_documents; // reads documents the content index has no text of
+    std::unique_ptr<DocExtractor> m_documents; // made lazily on first document read
+    std::once_flag m_docsOnce;
+    DocExtractor& documents();
     AppCatalog* m_apps;
     SystemCatalog* m_places;
     std::unique_ptr<RecentOnDisk> m_onDisk; // whether recent items are still there
@@ -392,12 +402,14 @@ private:
     // is read from it), the drives thread only.
     LeftOutDrives m_leftOutDrives;
     std::chrono::steady_clock::time_point m_leftOutDrivesAt {};
-    WorkerPool m_pool {WorkerPool::defaultThreadCount()}; // the names lane's
+    WorkerPool& m_pool {WorkerPool::sharedNamesPool()}; // shared across engines
     // The scans lane's own, made at its first scan (most engines never scan):
     // a scan's walk over the whole index must not keep a name search typed
     // meanwhile from its parallel loops (one parallelFor at a time per pool).
     std::unique_ptr<WorkerPool> m_scanPool;
     WorkerPool& scanPool();
+    void ensureWorkerLocked(Lane lane);
+    void ensureDrivesWorkerLocked();
     // In every engine of the process (the launcher's, MCP's, the file
     // dialog's): how many name searches and content scans are running, for
     // a slow search's log line.
@@ -422,7 +434,8 @@ private:
     // it behind (steady_clock ticks).
     quint64 m_scanRunning = 0;
     std::atomic<std::int64_t> m_scanLeftBehindAt {0};
-    // Last: started after everything above exists.
+    bool m_destroying = false;
+    // Last: started lazily on first use, joined before everything above is destroyed.
     std::jthread m_drivesWorker;
     std::jthread m_scanWorker;
     std::jthread m_nameWorker;

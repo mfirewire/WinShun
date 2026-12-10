@@ -4,6 +4,7 @@
 #include "PhosphorIcons.generated.h"
 #include "Settings.h"
 #include "PhosphorGlyph.h"
+#include "StyleHook.h"
 #include "PopupReveal.h"
 #include "SystemTheme.h"
 #include "WindowFrame.h"
@@ -48,6 +49,7 @@ QUrl qmlFolder()
         qmlRegisterSingletonType<SystemTheme>("WinShun", 1, 0, "SystemTheme",
             [](QQmlEngine*, QJSEngine*) -> QObject* { return new SystemTheme; });
         qmlRegisterType<PhosphorGlyph>("WinShun", 1, 0, "PhosphorGlyph");
+        qmlRegisterType<StyleHook>("WinShun", 1, 0, "StyleHook");
         const QUrl url = QUrl::fromLocalFile(QStringLiteral(WINSHUN_QML_DIR) + u'/');
         qmlRegisterSingletonType(url.resolved(QUrl(u"Theme.qml"_s)), "WinShun", 1, 0, "Theme");
         qmlRegisterSingletonType(url.resolved(QUrl(u"SearchKeys.qml"_s)), "WinShun", 1, 0, "SearchKeys");
@@ -813,6 +815,37 @@ private slots:
                     QCOMPARE(pixels.pixelColor(left + int(std::ceil(scale)) + 1, middleY), window.color());
             }
         }
+    }
+
+    // Start with words typed: the first Esc clears them, the search stays in
+    // front; pressed again after its time, and not for ever.
+    void flyoutEscPressedAgain()
+    {
+        using foreground::FlyoutStep;
+        using foreground::flyoutStep;
+        QCOMPARE(flyoutStep(false, 0, 1), FlyoutStep::Done); // closed by the first
+        QCOMPARE(flyoutStep(true, 0, 1), FlyoutStep::Wait);
+        QCOMPARE(flyoutStep(true, foreground::kFlyoutEscWaitMs - 1, 1), FlyoutStep::Wait);
+        QCOMPARE(flyoutStep(true, foreground::kFlyoutEscWaitMs, 1), FlyoutStep::PressAgain);
+        QCOMPARE(flyoutStep(true, 10, 2), FlyoutStep::Wait);
+        QCOMPARE(flyoutStep(false, 200, 2), FlyoutStep::Done); // the second closed it
+        QCOMPARE(flyoutStep(true, foreground::kFlyoutEscWaitMs, foreground::kFlyoutEscPresses), FlyoutStep::Done);
+    }
+
+    // Task View and its kind are told by their band; the taskbar, which the
+    // Start menu takes into its own band, and Explorer's cloaked helpers are
+    // none (the launcher waited 1.6 s on the taskbar after the Start menu).
+    void shellViewIsNotTheTaskbar()
+    {
+        using foreground::ShellWindowFacts;
+        using foreground::isShellView;
+        QVERIFY(isShellView(ShellWindowFacts {.explorer = true, .visible = true, .band = 5})); // Task View
+        QVERIFY(!isShellView(ShellWindowFacts {.explorer = true, .visible = true, .taskbar = true, .band = 6}));
+        QVERIFY(!isShellView(ShellWindowFacts {.explorer = true, .visible = true, .cloaked = true, .band = 3}));
+        QVERIFY(!isShellView(ShellWindowFacts {.explorer = true, .visible = true, .band = foreground::kDesktopBand}));
+        QVERIFY(!isShellView(ShellWindowFacts {.explorer = true, .visible = true, .band = 0})); // not known
+        QVERIFY(!isShellView(ShellWindowFacts {.explorer = true, .visible = false, .band = 16})); // ForegroundStaging
+        QVERIFY(!isShellView(ShellWindowFacts {.explorer = false, .visible = true, .band = 6})); // a flyout's host
     }
 
     void shellHosts()

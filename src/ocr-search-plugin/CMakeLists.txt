@@ -19,7 +19,7 @@ target_link_options(WinShunOcrSearch PRIVATE /ENTRY:wmainCRTStartup)
 set_target_properties(WinShunOcrSearch PROPERTIES AUTOMOC OFF MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 set(ocr_qml)
-foreach(name IN ITEMS Theme Hook UiScale WindowEdge HoverTip DropMenu Glyph GlyphFont TitleBar ToggleSwitch ToggleGlow FlatButton FocusRing InputBox Caret
+foreach(name IN ITEMS Theme Hook UiScale WindowEdge HoverTip HoverTipBody HoverTipWindow DropMenu Glyph GlyphFont TitleBar ToggleSwitch ToggleGlow FlatButton FocusRing InputBox Caret
     ListScrollBar ListWheelScroll ScrollPixelAlignment)
     list(APPEND ocr_qml "${app_dir}/qml/${name}.qml")
 endforeach()
@@ -47,6 +47,7 @@ qt_add_library(WinShunOcrSearchApp SHARED OcrMain.cpp OcrController.cpp OcrContr
     ${PROJECT_SOURCE_DIR}/src/capture-plugin/Protocol.cpp
     ${app_dir}/SystemTheme.cpp ${app_dir}/SystemTheme.h
     ${app_dir}/PhosphorGlyph.cpp ${app_dir}/PhosphorGlyph.h
+    ${app_dir}/StyleHook.cpp ${app_dir}/StyleHook.h
     ${app_dir}/WindowFrame.cpp ${app_dir}/WindowFrame.h
     ${app_dir}/SavedWindowSize.cpp ${app_dir}/SavedWindowSize.h
     ${app_dir}/platform/IniStore.cpp ${app_dir}/platform/IniStore.h

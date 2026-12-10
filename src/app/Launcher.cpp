@@ -27,6 +27,7 @@
 #include "ShareReach.h"
 #include "SwitchBackend.h"
 #include "Switches.h"
+#include "RunLine.h"
 #include "SystemCatalog.h"
 #include "ToastPolicy.h"
 #include "Unc.h"
@@ -36,6 +37,7 @@
 #include "platform/DragOut.h"
 #include "platform/FileManagers.h"
 #include "platform/IniStore.h"
+#include "platform/Integrity.h"
 #include "platform/Power.h"
 #include "platform/Shell.h"
 #include "platform/ShellContextMenu.h"
@@ -280,6 +282,33 @@ bool onServer(const QString& path)
     return unc::isUnc(p) && unc::wslDistribution(p).empty();
 }
 
+// A mapped network drive letter ("Z:\work") whose backing UNC share is known:
+// checked off the UI thread via checkServersThen, and reachable even when
+// WinShun runs elevated without EnableLinkedConnections (GitHub #627).
+QString mappedNetworkPath(const QString& path)
+{
+    if (path.size() < 2 || path[1] != u':' || !path[0].isLetter() || (path.size() > 2 && path[2] != u'\\'))
+        return {};
+    const wchar_t root[] {static_cast<wchar_t>(path[0].unicode()), L':', L'\\', L'\0'};
+    const UINT type = ::GetDriveTypeW(root);
+    if (type != DRIVE_REMOTE && type != DRIVE_NO_ROOT_DIR)
+        return {};
+    const std::wstring mapped = unc::fromMappedDrive(path.toStdWString());
+    return !mapped.empty() && unc::wslDistribution(mapped).empty() ? QString::fromStdWString(mapped) : QString();
+}
+
+// Elevated processes do not see non-persistent or virtual drive letters mapped
+// in the user's normal logon session; avoid rejecting them with elevated
+// QFileInfo::exists() so unelevated shell::open() can still reach them.
+bool hiddenDriveWhileElevated(const QString& path)
+{
+    if (!integrity::processElevated() || path.size() < 2 || path[1] != u':' || !path[0].isLetter()
+        || (path.size() > 2 && path[2] != u'\\'))
+        return false;
+    const wchar_t root[] {static_cast<wchar_t>(path[0].unicode()), L':', L'\\', L'\0'};
+    return ::GetDriveTypeW(root) == DRIVE_NO_ROOT_DIR;
+}
+
 // How the footer names the server of a path: "nas", "nas:5006" (WebDAV).
 QString serverName(const QString& path)
 {
@@ -431,7 +460,7 @@ void tellShares(ShareIndexer& shares, const QHash<QString, share::Reach>& found)
 {
     std::vector<std::pair<std::wstring, ShareIndexer::Status>> roots;
     for (ShareIndexer::Status& s : shares.statuses())
-        roots.emplace_back(unc::canonical(s.path), std::move(s));
+        roots.emplace_back(unc::canonicalRoot(s.path), std::move(s));
     for (auto it = found.cbegin(); it != found.cend(); ++it) {
         if (*it == share::Reach::NoService)
             continue; // Windows did not get as far as the server
@@ -839,6 +868,17 @@ void Launcher::setFolderKeyword(const QString& keyword)
         m_shownStale = true;
 }
 
+void Launcher::setSearchWindows(bool on)
+{
+    if (on == m_searchWindows)
+        return;
+    m_searchWindows = on;
+    if (m_window && m_window->isVisible())
+        search();
+    else
+        m_shownStale = true;
+}
+
 void Launcher::setSearchKinds(bool apps, bool places)
 {
     if (apps == m_searchApps && places == m_searchPlaces)
@@ -993,6 +1033,15 @@ void Launcher::removeQuery(int index)
         emit queryHistoryChanged();
         emit historyChanged();
     }
+}
+
+void Launcher::clearQueryHistory()
+{
+    if (!m_queryHistory.clear())
+        return;
+    m_queryRecorded = true; // what is in the box now is not put back as it is left
+    emit queryHistoryChanged();
+    emit historyChanged();
 }
 
 void Launcher::setScope(Scope scope)
@@ -1932,37 +1981,7 @@ QString Launcher::contentFilesLabel() const
 
 QString Launcher::placeholder() const
 {
-    switch (m_scope) {
-    case Apps:
-        return tr("搜索应用");
-    case Files:
-        if (m_fileType >= 0) {
-            QStringList names;
-            for (int type : selectedFileTypes())
-                names.append(m_fileTypes[type].name);
-            return tr("搜索%1", "a kind of file, as 图片").arg(names.join(tr("、")));
-        }
-        return tr("搜索文件和文件夹");
-    case Folders:
-        return tr("搜索文件夹");
-    case Content:
-        if (!m_contentTypes.isEmpty()) { // GitHub #447: the kinds chosen, 图片 or 文档
-            QStringList names;
-            for (int type : m_contentTypes)
-                names.append(m_fileTypes[type].name);
-            return m_contentFolder.isEmpty()
-                ? tr("搜索%1中的文字", "kinds of file, as 图片").arg(names.join(tr("、")))
-                : tr("在 %1 里搜索%2中的文字", "a folder, then kinds of file").arg(folderLabel(m_contentFolder), names.join(tr("、")));
-        }
-        if (!m_contentFolder.isEmpty())
-            return tr("搜索 %1 里的文字").arg(folderLabel(m_contentFolder));
-        if (m_contentDocuments)
-            return tr("搜索 Word、Excel、PDF 和 %1 等文件中的文字").arg(u'.' + m_contentExtensions.first());
-        return m_contentExtensions.size() > kShownExtensions ? tr("搜索 %1 等文件中的文字").arg(shownExtensions())
-                                                             : tr("搜索 %1 文件中的文字").arg(shownExtensions());
-    default:
-        return m_contentEnabled ? tr("搜索应用、文件和文件内容") : tr("搜索应用和文件");
-    }
+    return tr("搜点什么...");
 }
 
 void Launcher::setContentIndex(bool on)
@@ -2054,7 +2073,7 @@ std::optional<SearchResult> Launcher::webFallbackRow() const
     const QString words = m_query.trimmed();
     if (!m_webFallback || m_scope != All || m_panel || m_folderSearch || m_keyword || m_filePrefix || m_regexMode
         || words.isEmpty() || !m_queryError.isEmpty() || !m_typingPrefix.isEmpty() || !typedQuick().filters.isEmpty()
-        || typedKeyword(m_web, m_query) || words.contains(QDir::separator()) || words.contains(u'/'))
+        || typedKeyword(m_web, m_query) || words.contains(QDir::separator()) || words.contains(u'/') || runLine())
         return std::nullopt;
     const qsizetype first = defaultWebSearch(m_web);
     if (first < 0)
@@ -2077,7 +2096,8 @@ std::optional<SearchResult> Launcher::webFallbackRow() const
 std::optional<SearchResult> Launcher::webAddressRow() const
 {
     if (m_web.isEmpty() || m_scope != All || m_panel || m_folderSearch || m_keyword || m_filePrefix || m_regexMode
-        || !m_queryError.isEmpty() || !m_typingPrefix.isEmpty() || !typedQuick().filters.isEmpty() || typedKeyword(m_web, m_query))
+        || !m_queryError.isEmpty() || !m_typingPrefix.isEmpty() || !typedQuick().filters.isEmpty() || typedKeyword(m_web, m_query)
+        || runLine())
         return std::nullopt;
     const QString words = m_query.trimmed();
     const std::optional<QString> address = typedWebAddress(words);
@@ -2092,6 +2112,89 @@ std::optional<SearchResult> Launcher::webAddressRow() const
     r.exact = true;
     r.score = 1000; // as a typed keyword's row (SearchEngine's kTypedKeywordScore)
     return r;
+}
+
+std::optional<Launcher::RunTarget> Launcher::runLine() const
+{
+    if (m_scope != All || m_panel || m_filePrefix || m_regexMode)
+        return std::nullopt;
+    if (typedInFolder()) {
+        const QString words = typingWords();
+        if (const std::optional<QString> line = runline::typed(words)) {
+            const bool signedRun = runline::hasSign(words);
+            return RunTarget {*line, signedRun ? m_typingFolder : QString(), signedRun};
+        }
+        return std::nullopt;
+    }
+    if (!m_typingPrefix.isEmpty())
+        return std::nullopt;
+    if (const std::optional<QString> line = runline::typed(m_query)) {
+        const bool signedRun = runline::hasSign(m_query);
+        return RunTarget {*line, signedRun ? m_contextFolder : QString(), signedRun};
+    }
+    if (const std::optional<runline::TypedInFolder> inFolder = runline::typedInFolder(m_query))
+        return RunTarget {inFolder->line, inFolder->folder, true};
+    return std::nullopt;
+}
+
+bool Launcher::runPrompt() const
+{
+    if (m_keyword)
+        return false;
+    const std::optional<RunTarget> target = runLine();
+    return target && target->line.isEmpty();
+}
+
+QString Launcher::runFolder() const
+{
+    if (m_keyword)
+        return {};
+    const std::optional<RunTarget> target = runLine();
+    return target && !target->folder.isEmpty() ? folderLabel(target->folder) : QString();
+}
+
+void Launcher::resetContextFolder()
+{
+    m_contextFolderAsked = false;
+    setContextFolder({});
+}
+
+void Launcher::setContextFolder(const QString& folder)
+{
+    const QString clean = folder.trimmed().isEmpty() ? QString() : pathtext::pathFromText(folder);
+    if (m_contextFolder == clean)
+        return;
+    m_contextFolder = clean;
+    if (const std::optional<RunTarget> target = m_keyword ? std::nullopt : runLine()) {
+        showRows(runRows(*target), {});
+        refreshStatus();
+        refreshKeyHints();
+    }
+}
+
+SearchResults Launcher::runRows(const RunTarget& target) const
+{
+    constexpr qsizetype kBefore = 8; // lines run before, under the one typed
+    constexpr qsizetype kBeforeAlone = 20; // with the sign alone
+    SearchResults rows;
+    if (!target.line.isEmpty()) {
+        rows.append(runline::row(target.line, target.folder));
+        rows.last().exact = true;
+        rows.last().score = 1000; // as a typed keyword's row (SearchEngine's kTypedKeywordScore)
+    }
+    if (!m_recordHistory)
+        return rows;
+    const qsizetype limit = rows.size() + (target.line.isEmpty() ? kBeforeAlone : kBefore);
+    for (const QString& path : m_history->ranked({}, QDateTime::currentMSecsSinceEpoch())) {
+        if (rows.size() >= limit)
+            break;
+        const QString before = runline::lineOf(path);
+        if (before.isEmpty() || before == target.line || !before.contains(target.line, Qt::CaseInsensitive))
+            continue;
+        rows.append(runline::row(before, target.folder));
+        rows.last().recent = true;
+    }
+    return rows;
 }
 
 void Launcher::setWebSuggestions(bool on)
@@ -2316,6 +2419,23 @@ void Launcher::openMenuFavorite(const QString& path)
     perform(row, Open, false, OpenSource::FavoritesMenu);
 }
 
+void Launcher::openFavoriteAway(const QString& path)
+{
+    const QString before = m_flash;
+    openMenuFavorite(path);
+    if (!m_flash.isEmpty() && m_flash != before && !(m_window && m_window->isVisible()))
+        emit unseenNotice(tr("收藏夹"), m_flash);
+}
+
+void Launcher::browseNewest(const QString& folder)
+{
+    m_newestIn = navigation::browseQuery(folder);
+    if (m_scope != All)
+        setScope(All);
+    setQuery(m_newestIn); // follows the order, when the words change
+    followFilterSort(); // and when they were these already
+}
+
 void Launcher::setSwitches(Switches* switches, const QString& stateFile)
 {
     if (m_switches)
@@ -2500,6 +2620,14 @@ void Launcher::setKeyboardHints(bool help, bool footer)
     m_shortcutHelp = help;
     m_footerHints = footer;
     emit resultOptionsChanged();
+}
+
+void Launcher::setUpdateVersion(const QString& version)
+{
+    if (m_updateVersion == version)
+        return;
+    m_updateVersion = version;
+    emit updateVersionChanged();
 }
 
 void Launcher::setMaxRows(int rows)
@@ -3389,7 +3517,8 @@ void Launcher::search(bool more)
     // (the first is selected). So is a plugin command's list in place of
     // the names' (or back): "=" and "= " are the same text trimmed.
     std::optional<KeywordMode> keyword = m_filePrefix || m_scope == Apps ? std::nullopt : matchKeyword(m_query);
-    const QString error = keyword || typedKeyword(m_web, m_query) ? QString()
+    const std::optional<RunTarget> line = keyword ? std::nullopt : runLine();
+    const QString error = keyword || line || typedKeyword(m_web, m_query) ? QString()
         : m_scope == Content ? contentPattern(splitContentQuery(text, m_regexMode).words, m_regexMode).error
         : parseQuery(nameText(), regexTerms()).error;
     if (m_queryError != error) {
@@ -3434,6 +3563,27 @@ void Launcher::search(bool more)
     }
     if (m_scope == Apps) {
         showApps();
+        return;
+    }
+    if (line) {
+        // A line to run: its row and the lines run before. Nothing is
+        // searched for it, and no plugin or site asked.
+        startPluginQuery(m_query, std::nullopt);
+        suggest();
+        m_withContent = false;
+        m_unconfirmed.clear();
+        m_quiet = false;
+        m_engine->cancel();
+        m_requestId = 0;
+        m_pending = false;
+        m_contentRunning = false;
+        showRows(runRows(*line), {});
+        refreshStatus();
+        emit namesShown();
+        if (line->explicitSign && line->folder.isEmpty() && !typedInFolder() && !m_contextFolderAsked) {
+            m_contextFolderAsked = true;
+            emit contextFolderNeeded();
+        }
         return;
     }
     // The plugins are asked first: a keyword makes the list theirs, and
@@ -3563,7 +3713,7 @@ void Launcher::search(bool more)
     }
     request.web = m_web;
     request.apps = m_searchApps;
-    if (m_searchApps && !m_folderSearch && !typedKeyword(m_web, m_query)) {
+    if (m_searchApps && m_searchWindows && !m_folderSearch && !typedKeyword(m_web, m_query)) {
         request.openWindows = [query = request.text, regex = regexTerms()] {
             return windowsearch::matching(windowsearch::snapshot(), query, regex);
         };
@@ -4424,6 +4574,14 @@ QString Launcher::countLabel(qint64 count) const
     return QString::number(count);
 }
 
+QString Launcher::keywordSpaceCompletion(const QString& text) const
+{
+    // Not where a keyword is none: a plugin's own box, a folder's search, the apps.
+    if (!m_typeKeywordSpace || m_keyword || m_folderSearch || m_scope == Apps)
+        return {};
+    return keywordCompleted(text, m_fileTypes, m_folderKeyword, m_quickFilters);
+}
+
 void Launcher::setTypeCounts(bool on)
 {
     if (on == m_typeCounts)
@@ -4663,6 +4821,16 @@ void Launcher::followFilterSort()
         if (isSortName(f.sort) && ((m_panel && m_quickFiltersOn.contains(f.name)) || typed.contains(int(i)))) {
             from = f.sort + u'|' + f.name; // no '|' in a sort's name
             wanted = static_cast<Sort>(sortIndex(f.sort));
+        }
+    }
+    // A favorite folder opened by its shortcut (browseNewest): the newest in
+    // it first, until the box leaves the folder. A quick filter's order first.
+    if (!m_newestIn.isEmpty()) {
+        if (!m_query.startsWith(m_newestIn, Qt::CaseInsensitive)) {
+            m_newestIn.clear();
+        } else if (!wanted) {
+            from = u"newest|"_s + m_newestIn; // no '|' in a path
+            wanted = NewestFirst;
         }
     }
     if (from == m_filterSortFrom)
@@ -5173,6 +5341,16 @@ void Launcher::setCurrentRow(int row)
     followPreview();
 }
 
+void Launcher::pointRow(int row)
+{
+    if (row < 0 || row >= m_results.count())
+        row = -1;
+    if (row == m_pointedRow)
+        return;
+    m_pointedRow = row;
+    emit pointedRowChanged();
+}
+
 // What the keys do on the row the keyboard is on (keyHints), from the same
 // cases as menuItems(). Enter on a plugin's row is its first action by
 // name, else what its default does; the second key is its second action,
@@ -5230,7 +5408,9 @@ void Launcher::refreshKeyHints()
                     second = p.actions[1].title;
                 }
             } else {
-                enter = p.openKind == PluginRow::OpenKind::Url ? (!settingsCardOf(p.openTarget, p.pluginId).isEmpty() ? tr("打开设置") : tr("打开网址"))
+                enter = p.openKind == PluginRow::OpenKind::Url ? (!settingsCardOf(p.openTarget, p.pluginId).isEmpty() ? tr("打开设置")
+                                                                     : !pluginCommandLinkPath(p.openTarget).isEmpty()                ? tr("开始")
+                                                                                                                               : tr("打开网址"))
                     : p.openKind == PluginRow::OpenKind::Path ? tr("打开")
                     : !p.searchQuery.isEmpty()                ? tr("搜索")
                     : plugin::isHintRow(*r)                   ? tr("进入")
@@ -5255,6 +5435,8 @@ void Launcher::refreshKeyHints()
                   : tr("执行");
         } else if (r->isCommand() && keychord::isCommand(r->target)) {
             enter = tr("按下快捷键"); // which one, the row says (快捷键 · Ctrl+Shift+N)
+        } else if (runline::isPath(r->path)) {
+            enter = r->workingDirectory.isEmpty() ? tr("运行") : tr("在此文件夹运行");
         } else {
             enter = ws::isOwnCommand(r->target) ? tr("打开设置") : tr("打开");
         }
@@ -6650,8 +6832,9 @@ bool Launcher::stepSwitch(int row, int steps)
         return false;
     const SearchResult stepped = *r;
     const SwitchState state = m_switches->state(stepped.switchId);
-    const SwitchIntent resolved = state.level >= 0 ? Switches::stepped(state.level, steps)
-                                                   : SwitchIntent {SwitchIntent::Kind::StepLevel, steps * 5};
+    const int step = m_switches->levelStep();
+    const SwitchIntent resolved = state.level >= 0 ? Switches::stepped(state.level, steps, step)
+                                                   : SwitchIntent {SwitchIntent::Kind::StepLevel, steps * step};
     // Not remembered as a use (Enter is): a key held down would count dozens.
     // Nor are the words selected: the keys go on with the same row.
     switch (m_switches->step(stepped.switchId, steps)) {
@@ -6898,14 +7081,15 @@ void Launcher::perform(const SearchResult& result, Action action, bool fileCheck
         }).detach();
         return;
     }
-    if (needsFile && !fileChecked && onServer(r.path)) {
-        // Never asked on the UI thread (GitHub #116): an online server
+    const QString serverCheckPath = onServer(r.path) ? r.path : mappedNetworkPath(r.path);
+    if (needsFile && !fileChecked && !serverCheckPath.isEmpty()) {
+        // Never asked on the UI thread (GitHub #116, #627): an online server
         // answers in milliseconds, but one gone away holds Windows up for
         // half a minute (even seconds after it last answered), and a NAS just
         // started takes seconds. The probe and Windows at once; the action
         // once they answered.
-        checkServersThen({r.path}, [this, r, action, source](const ServerFound& found) {
-            switch (found.value(r.path, share::Reach::Unreachable)) {
+        checkServersThen({serverCheckPath}, [this, r, action, source, serverCheckPath](const ServerFound& found) {
+            switch (found.value(serverCheckPath, share::Reach::Unreachable)) {
             case share::Reach::There:
                 perform(r, action, true, source);
                 break;
@@ -6915,7 +7099,7 @@ void Launcher::perform(const SearchResult& result, Action action, bool fileCheck
             case share::Reach::ShareAway: // nothing forgotten: it comes back
             case share::Reach::NoService:
             case share::Reach::Unreachable:
-                flash(whyNot({r.path}, found));
+                flash(whyNot({serverCheckPath}, found));
                 break;
             }
         });
@@ -6945,7 +7129,7 @@ void Launcher::perform(const SearchResult& result, Action action, bool fileCheck
         emit folderChipsChanged();
         return;
     }
-    if (needsFile && !fileChecked && !QFileInfo::exists(r.path)) {
+    if (needsFile && !fileChecked && !hiddenDriveWhileElevated(r.path) && !QFileInfo::exists(r.path)) {
         forgetMissing(r, action);
         return;
     }
@@ -7077,6 +7261,16 @@ void Launcher::performApp(const SearchResult& app, Action action, bool fromSearc
 // A place in Windows opens by its command, with the user's normal rights
 // (Settings and Control Panel ask for more themselves when they need it).
 // It has no file of its own to reveal or copy: copying takes the command.
+void Launcher::openOwnPlace(const QString& command)
+{
+    if (command == ws::kSettingsCommand)
+        openSettings();
+    else if (command.startsWith(ws::kPluginSettingsCommand))
+        emit pluginSettingsRequested(command.mid(ws::kPluginSettingsCommand.size()));
+    else
+        emit settingsPlaceRequested(command);
+}
+
 void Launcher::performPlace(const SearchResult& place, Action action, bool fromSearch)
 {
     if (fromSearch && !place.switchId.isEmpty() && performSwitch(place, action))
@@ -7116,15 +7310,14 @@ void Launcher::performPlace(const SearchResult& place, Action action, bool fromS
         }
         remember(place.path, fromSearch ? m_shownText : QString());
         if (own) {
-            if (place.target == ws::kSettingsCommand)
-                openSettings();
-            else
-                emit pluginSettingsRequested(place.target.mid(ws::kPluginSettingsCommand.size()));
+            openOwnPlace(place.target);
             emit dismissRequested();
             return;
         }
         if (place.isCommand() && keychord::isCommand(place.target)) // a shortcut: as administrator means nothing
             emit keysRequested(place.target, place.name);
+        else if (runline::isPath(place.path))
+            shell::runLine(place.target, place.runAsAdmin || action == RunAsAdmin, reportFailure(place.name), place.workingDirectory);
         else if (place.isCommand())
             shell::runCustom(place.target, place.workingDirectory, place.words, reportFailure(place.name),
                 {place.silent, place.runAsAdmin || action == RunAsAdmin});
@@ -7489,10 +7682,8 @@ void Launcher::performMany(const SearchResults& items, Action action, const Serv
             if (r.isPlace()) {
                 if (admin || drawsSwitch(r) || ws::isPowerCommand(r.target) || r.target == ws::kRestartElevatedCommand)
                     continue; // switches and power/elevation actions are never batch-opened with others
-                if (r.target == ws::kSettingsCommand) // Win顺's own (GitHub #389, #390): never the shell
-                    openSettings();
-                else if (r.target.startsWith(ws::kPluginSettingsCommand))
-                    emit pluginSettingsRequested(r.target.mid(ws::kPluginSettingsCommand.size()));
+                if (ws::isOwnCommand(r.target)) // Win顺's own (GitHub #389, #390, #601): never the shell
+                    openOwnPlace(r.target);
                 else
                     shell::run(r.target, reportFailure(r.name));
             } else if (r.isApp()) {
@@ -8925,6 +9116,9 @@ bool Launcher::typedCommand(const QString& text) const
 {
     if (keywordOf(text, true))
         return true;
+    if (!m_panel && !m_folderSearch && !m_filePrefix && !m_regexMode
+        && (runline::typed(text) || runline::typedInFolder(text)))
+        return true; // a line to run is 全部's, whichever tab it is typed in
     // A site's search, from the space after its keyword on ("baidu ", then
     // "baidu 天气"). Not a page's: its keyword and more words are a name.
     const std::optional<TypedKeyword> typed = typedKeyword(m_web, text);
@@ -8969,7 +9163,7 @@ void Launcher::startPluginQuery(const QString& text, std::optional<KeywordMode> 
     m_pluginWait.stop();
     m_pluginSlow = false;
     m_pluginProgress.clear();
-    if (!m_queryError.isEmpty()) {
+    if (!m_queryError.isEmpty() || (!keyword && runLine())) {
         ++m_pluginQueryId;
         if (m_plugins)
             m_plugins->cancelAll();
@@ -9226,6 +9420,29 @@ void Launcher::fillPluginFavorites(SearchResults& rows) const
     }
 }
 
+bool Launcher::performPluginLink(const QString& url)
+{
+    const QString path = pluginCommandLinkPath(url);
+    if (path.isEmpty())
+        return false;
+    Favorite link;
+    link.kind = Favorite::Kind::Plugin;
+    link.path = path;
+    const PluginFavoritePath parts = pluginFavoritePath(path);
+    link.pluginItem = QJsonObject {{u"id"_s, parts.itemId}};
+    SearchResults rows {pluginFavoriteRow(link)};
+    fillPluginFavorites(rows);
+    if (rows.first().missing) {
+        // Not installed, or off: where that is put right, not a word that it cannot be done.
+        emit pluginSettingsRequested(parts.pluginId);
+        emit dismissRequested();
+        return true;
+    }
+    if (const QString words = performPluginFavorite(rows.first()); !words.isEmpty())
+        setQuery(words);
+    return true;
+}
+
 QString Launcher::performPluginFavorite(const SearchResult& row)
 {
     if (!row.isPlugin() || !row.plugin)
@@ -9329,6 +9546,9 @@ void Launcher::performPlugin(const SearchResult& result, Action action)
                 emit dismissRequested();
                 return;
             }
+            // Another plugin's row (Translate's 截图翻译): done by that plugin, as its own Enter.
+            if (performPluginLink(p.openTarget))
+                return;
             if (!pluginOpenAllowed(p.pluginId))
                 return;
             shell::openUrl(p.openTarget);

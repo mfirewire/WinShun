@@ -372,25 +372,19 @@ std::shared_ptr<const TextLayer> makeTextLayer(const QString& text, int pixelSiz
     painter.setRenderHint(QPainter::TextAntialiasing);
     painter.setPen(QColor::fromRgb(color));
     for (const QGlyphRun& run : layout.runs) {
-        if (!outlines) {
-            painter.drawGlyphRun(QPointF(-ink.topLeft()), run);
-            continue;
+        // Qt's FreeType engine shares one FT_Face between all sizes of a font,
+        // and drawing from the glyph cache leaves the last glyph's sub-pixel
+        // offset set on that face (FT_Set_Transform); outlines are loaded with
+        // it, so the same text came out a level apart on some edge pixels,
+        // depending on what small text was drawn before. A new engine for the
+        // face sets the offset back to zero: each run is preceded by a fresh
+        // copy of its font, 1/4096 px larger, which is the same 26.6 size.
+        // Qt 6.12 paints nothing with that copy, so only the reset is kept.
+        if (outlines) {
+            QRawFont reset = run.rawFont();
+            reset.setPixelSize(reset.pixelSize() + 1.0 / 4096);
         }
-        // Larger text is filled from outlines. Qt's FreeType engine shares
-        // one FT_Face between all sizes of a font, and drawing from the glyph
-        // cache leaves the last glyph's sub-pixel offset set on that face
-        // (FT_Set_Transform); outlines are loaded with it, so the same text
-        // came out a level apart on some edge pixels, depending on what small
-        // text was drawn before. A new engine for the face sets the offset
-        // back to zero (QFontEngineFT::init): each run is drawn with a fresh
-        // copy of its font, 1/4096 px larger, which is the same 26.6 size
-        // (an engine that cannot be copied leaves the font as it was).
-        QRawFont font = run.rawFont();
-        font.setPixelSize(font.pixelSize() + 1.0 / 4096);
-        QGlyphRun fresh = run;
-        if (font.isValid())
-            fresh.setRawFont(font);
-        painter.drawGlyphRun(QPointF(-ink.topLeft()), fresh);
+        painter.drawGlyphRun(QPointF(-ink.topLeft()), run);
     }
     painter.end();
     made->offset = ink.topLeft();
@@ -429,19 +423,56 @@ std::shared_ptr<const Recipe> buildRecipe(const Item& item, qreal dpr, int numbe
         const QRect box = itemBox(item);
         if (box.isEmpty())
             break;
-        if (item.style.fill == Fill::Solid || box.width() <= 2 * w || box.height() <= 2 * w) {
-            addRects(*recipe, {box}, color);
+        const qreal radius = std::clamp<qreal>(item.style.cornerRadius, 0.0, std::min(box.width(), box.height()) / 2.0);
+        const bool plain = radius <= 0.0 && item.style.lineStyle == LineStyle::Solid;
+        if (plain) {
+            if (item.style.fill == Fill::Solid || box.width() <= 2 * w || box.height() <= 2 * w) {
+                addRects(*recipe, {box}, color);
+                break;
+            }
+            if (item.style.fill == Fill::Soft)
+                addRects(*recipe, {box.adjusted(w, w, -w, -w)}, softColor(item.style.color));
+            // The stroke inside the box (3.4, rule 4): whole pixels, so its
+            // outer edge is exactly the edge that was drawn.
+            const int innerHeight = box.height() - 2 * w;
+            addRects(*recipe,
+                {QRect(box.x(), box.y(), box.width(), w), QRect(box.x(), box.y() + box.height() - w, box.width(), w),
+                    QRect(box.x(), box.y() + w, w, innerHeight), QRect(box.x() + box.width() - w, box.y() + w, w, innerHeight)},
+                color);
             break;
         }
-        if (item.style.fill == Fill::Soft)
-            addRects(*recipe, {box.adjusted(w, w, -w, -w)}, softColor(item.style.color));
-        // The stroke inside the box (3.4, rule 4): whole pixels, so its
-        // outer edge is exactly the edge that was drawn.
-        const int innerHeight = box.height() - 2 * w;
-        addRects(*recipe,
-            {QRect(box.x(), box.y(), box.width(), w), QRect(box.x(), box.y() + box.height() - w, box.width(), w),
-                QRect(box.x(), box.y() + w, w, innerHeight), QRect(box.x() + box.width() - w, box.y() + w, w, innerHeight)},
-            color);
+        const QPoint anchor = box.topLeft();
+        const QRectF outer(QPointF(0, 0), QSizeF(box.size()));
+        if (item.style.fill == Fill::Solid || box.width() <= 2 * w || box.height() <= 2 * w) {
+            QPainterPath path;
+            if (radius > 0.0)
+                path.addRoundedRect(outer, radius, radius);
+            else
+                path.addRect(outer);
+            addFill(*recipe, path, anchor, color);
+            break;
+        }
+        const qreal half = w / 2.0;
+        const QRectF mid = outer.adjusted(half, half, -half, -half);
+        const qreal midRadius = std::max<qreal>(0.0, radius - half);
+        if (item.style.fill == Fill::Soft) {
+            QPainterPath soft;
+            if (midRadius > 0.0)
+                soft.addRoundedRect(mid, midRadius, midRadius);
+            else
+                soft.addRect(mid);
+            addFill(*recipe, soft, anchor, softColor(item.style.color));
+        }
+        QPainterPath centre;
+        if (midRadius > 0.0)
+            centre.addRoundedRect(mid, midRadius, midRadius);
+        else
+            centre.addRect(mid);
+        QPainterPathStroker stroker;
+        stroker.setWidth(w);
+        stroker.setJoinStyle(radius > 0.0 ? Qt::RoundJoin : Qt::MiterJoin);
+        applyLineStyle(stroker, item.style.lineStyle);
+        addFill(*recipe, stroker.createStroke(centre), anchor, color);
         break;
     }
     case Kind::Ellipse: {
@@ -456,19 +487,28 @@ std::shared_ptr<const Recipe> buildRecipe(const Item& item, qreal dpr, int numbe
             addFill(*recipe, path, anchor, color);
             break;
         }
+        const qreal half = w / 2.0;
         if (item.style.fill == Fill::Soft) {
             // To the stroke's middle: its edge is under the opaque ring.
-            const qreal half = w / 2.0;
             QPainterPath soft;
             soft.addEllipse(outer.adjusted(half, half, -half, -half));
             addFill(*recipe, soft, anchor, softColor(item.style.color));
         }
-        // The stroke inside the box: its outer edge is the ellipse drawn.
-        QPainterPath ring;
-        ring.setFillRule(Qt::OddEvenFill);
-        ring.addEllipse(outer);
-        ring.addEllipse(outer.adjusted(w, w, -w, -w));
-        addFill(*recipe, ring, anchor, color);
+        if (item.style.lineStyle == LineStyle::Solid) {
+            // The stroke inside the box: its outer edge is the ellipse drawn.
+            QPainterPath ring;
+            ring.setFillRule(Qt::OddEvenFill);
+            ring.addEllipse(outer);
+            ring.addEllipse(outer.adjusted(w, w, -w, -w));
+            addFill(*recipe, ring, anchor, color);
+        } else {
+            QPainterPath centre;
+            centre.addEllipse(outer.adjusted(half, half, -half, -half));
+            QPainterPathStroker stroker;
+            stroker.setWidth(w);
+            applyLineStyle(stroker, item.style.lineStyle);
+            addFill(*recipe, stroker.createStroke(centre), anchor, color);
+        }
         break;
     }
     case Kind::Arrow: {
@@ -483,8 +523,7 @@ std::shared_ptr<const Recipe> buildRecipe(const Item& item, qreal dpr, int numbe
         if (item.points.size() < 2)
             break;
         const QPoint anchor = pixelAt(item.points[0]);
-        const QPainterPath centre = linePath(translated(item, -anchor));
-        addFill(*recipe, strokeOf(centre, w), anchor, color);
+        addFill(*recipe, lineShape(translated(item, -anchor), dpr), anchor, color);
         break;
     }
     case Kind::Pen:
@@ -505,7 +544,10 @@ std::shared_ptr<const Recipe> buildRecipe(const Item& item, qreal dpr, int numbe
             path = strokeOf(strokeCentreline(points), w);
         // A marker multiplies, one path per stroke: where the stroke crosses
         // itself it does not get darker.
-        addFill(*recipe, path, anchor, color,
+        QColor strokeColor = color;
+        if (item.kind == Kind::Marker && item.style.markerOpacity < 100)
+            strokeColor.setAlpha(static_cast<int>(std::lround(std::clamp(item.style.markerOpacity, 10, 100) * 2.55)));
+        addFill(*recipe, path, anchor, strokeColor,
             item.kind == Kind::Marker ? QPainter::CompositionMode_Multiply : QPainter::CompositionMode_SourceOver);
         break;
     }
@@ -533,6 +575,9 @@ std::shared_ptr<const Recipe> buildRecipe(const Item& item, qreal dpr, int numbe
             break;
         const NumberGeometry g = numberGeometry(item, number, dpr, format);
         const QPoint anchor = pixelAt(item.points[0]);
+        // What it points at first, under the disc.
+        if (const std::optional<Item> leader = numberLeader(item, g))
+            addFill(*recipe, arrowPath(translated(*leader, -anchor), dpr), anchor, color);
         const QRectF disc = g.disc.translated(-QPointF(anchor));
         const qreal radius = disc.height() / 2;
         QPainterPath shape;
@@ -580,7 +625,9 @@ std::shared_ptr<const Recipe> buildRecipe(const Item& item, qreal dpr, int numbe
         const QRect box = itemBox(item);
         if (box.isEmpty())
             break;
-        if (item.style.spotlightShape == SpotlightShape::Ellipse) {
+        if (isLasso(item)) {
+            addFill(*recipe, lassoPath(item).translated(-QPointF(box.topLeft())), box.topLeft(), Qt::black);
+        } else if (item.style.spotlightShape == SpotlightShape::Ellipse) {
             QPainterPath path;
             path.addEllipse(QRectF(QPointF(0, 0), QSizeF(box.size())));
             addFill(*recipe, path, box.topLeft(), Qt::black);
@@ -757,6 +804,107 @@ public:
         return {sum[0] / weights, sum[1] / weights, sum[2] / weights};
     }
 
+    // smooth() for a brush stroke: every pixel of `stroke` (over the box)
+    // from the same four readable pixels fill() would find, at the same
+    // weights, but each row and column is swept once instead of scanned out
+    // from every pixel (a stroke across a screen: 1.6 s, now tens of ms).
+    void smoothStroke(QImage& patch, const QImage& stroke)
+    {
+        Q_ASSERT(m_exact);
+        const int width = m_box.width();
+        const int height = m_box.height();
+        const int reach = m_reach;
+        // Down: the nearest readable pixel below, within reach, per pixel of
+        // the box, from a sweep up the rows (0: none).
+        std::vector<quint8> down(std::size_t(width) * std::size_t(height), 0);
+        std::vector<int> next(std::size_t(width), kNone);
+        for (int y = m_box.bottom() + reach; y >= m_box.top(); --y) {
+            if (y <= m_box.bottom()) {
+                quint8* row = down.data() + std::size_t(y - m_box.top()) * std::size_t(width);
+                // scanColumn() starts at y + 1, inside the sample's rows, and looks `reach` far.
+                const bool from = y + 1 >= m_sample.top() && y + 1 <= m_sample.bottom();
+                for (int i = 0; from && i < width; ++i) {
+                    const int x = m_box.left() + i;
+                    if (next[std::size_t(i)] != kNone && next[std::size_t(i)] - y <= reach && x >= m_sample.left() && x <= m_sample.right())
+                        row[i] = quint8(next[std::size_t(i)] - y);
+                }
+            }
+            for (int i = 0; i < width; ++i) {
+                if (readable(m_box.left() + i, y))
+                    next[std::size_t(i)] = y;
+            }
+        }
+        std::vector<int> above(std::size_t(width), kNone); // the last readable row per column
+        const int span = width + 2 * reach;
+        std::vector<char> line(std::size_t(span), 0); // readable along the row, from box.left - reach
+        std::vector<int> left(std::size_t(width), kNone);
+        for (int y = m_box.top() - reach; y <= m_box.bottom(); ++y) {
+            if (y >= m_box.top()) {
+                const int ry = y - m_box.top();
+                const uchar* covered = stroke.constScanLine(ry);
+                QRgb* out = reinterpret_cast<QRgb*>(patch.scanLine(ry));
+                for (int k = 0; k < span; ++k)
+                    line[std::size_t(k)] = readable(m_box.left() - reach + k, y);
+                // Left: the last readable pixel before each one.
+                int last = kNone;
+                for (int k = 0; k < reach; ++k) {
+                    if (line[std::size_t(k)])
+                        last = m_box.left() - reach + k;
+                }
+                for (int i = 0; i < width; ++i) {
+                    left[std::size_t(i)] = last;
+                    if (line[std::size_t(reach + i)])
+                        last = m_box.left() + i;
+                }
+                // Right: swept back, the first readable pixel after each one.
+                int first = kNone;
+                for (int k = span - 1; k >= reach + width; --k) {
+                    if (line[std::size_t(k)])
+                        first = m_box.left() - reach + k;
+                }
+                const quint8* belowRow = down.data() + std::size_t(ry) * std::size_t(width);
+                const bool rows = y >= m_sample.top() && y <= m_sample.bottom();
+                const bool fromAbove = y - 1 >= m_sample.top() && y - 1 <= m_sample.bottom();
+                for (int i = width - 1; i >= 0; --i) {
+                    const int x = m_box.left() + i;
+                    const int right = first;
+                    if (line[std::size_t(reach + i)])
+                        first = x;
+                    if (!covered[i])
+                        continue;
+                    Rgb sum {0, 0, 0};
+                    double weights = 0;
+                    const auto add = [&](int sx, int sy, int distance) {
+                        const QRgb c = pixel(sx, sy);
+                        const double w = 1.0 / distance;
+                        sum[0] += w * qRed(c);
+                        sum[1] += w * qGreen(c);
+                        sum[2] += w * qBlue(c);
+                        weights += w;
+                    };
+                    // As scanRow() and scanColumn(): from the next pixel, which must be in the sample, `reach` far.
+                    const bool columns = x >= m_sample.left() && x <= m_sample.right();
+                    const int l = left[std::size_t(i)];
+                    if (rows && x - 1 >= m_sample.left() && x - 1 <= m_sample.right() && l != kNone && x - l <= reach)
+                        add(l, y, x - l);
+                    if (rows && x + 1 >= m_sample.left() && x + 1 <= m_sample.right() && right != kNone && right - x <= reach)
+                        add(right, y, right - x);
+                    const int u = above[std::size_t(i)];
+                    if (columns && fromAbove && u != kNone && y - u <= reach)
+                        add(x, u, y - u);
+                    if (const int d = belowRow[i]; d != 0)
+                        add(x, y + d, d);
+                    const Rgb c = weights == 0 ? mean() : Rgb {sum[0] / weights, sum[1] / weights, sum[2] / weights};
+                    out[i] = qRgb(channel(c[0], 0), channel(c[1], 0), channel(c[2], 0));
+                }
+            }
+            for (int i = 0; i < width; ++i) {
+                if (readable(m_box.left() + i, y))
+                    above[std::size_t(i)] = y;
+            }
+        }
+    }
+
 private:
     static constexpr int kUnknown = std::numeric_limits<int>::min();
     static constexpr int kNone = std::numeric_limits<int>::min() + 1;
@@ -884,6 +1032,10 @@ void mosaic(QImage& patch, Sampler& sampler, const QRect& box, int cell, quint64
 // looks as if it was rubbed out.
 void smooth(QImage& patch, Sampler& sampler, const QRect& box, const QImage* stroke = nullptr)
 {
+    if (stroke) {
+        sampler.smoothStroke(patch, *stroke);
+        return;
+    }
     for (int y = box.top(); y <= box.bottom(); ++y) {
         QRgb* line = reinterpret_cast<QRgb*>(patch.scanLine(y - box.top()));
         const uchar* covered = stroke ? stroke->constScanLine(y - box.top()) : nullptr;

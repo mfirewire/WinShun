@@ -19,8 +19,10 @@ namespace ws {
 enum class Scope : int { All = 0, Files = 1, Content = 2, Folders = 3 };
 
 // Which of files and folders a name search lists first. Each kind keeps its
-// own best matches, so the second is not crowded out by the first.
-enum class KindOrder : std::uint8_t { FilesFirst, FoldersFirst };
+// own best matches, so the second is not crowded out by the first. Or
+// neither (Mixed, #600): one list in the order asked, a folder where its
+// match, time or name puts it among the files.
+enum class KindOrder : std::uint8_t { FilesFirst, FoldersFirst, Mixed };
 
 // How files and folders rank, found by name or content: by how well they match (a tie goes to the one
 // written last), or by when they were last written, newest or oldest first.
@@ -239,6 +241,7 @@ struct SearchResult {
     bool silent = false; // a custom command: no console window (GitHub #112)
     bool runAsAdmin = false; // a custom command: as administrator
     QString icon; // places: PlaceInfo::icon; web: home page; commands: embedded PNG data URL
+    QString origin; // places: PlaceInfo::origin, where it is, for its row to say; empty: what kind of place it is
 
     // Places only: the system switch the row stands for (PlaceInfo::switchId,
     // "bluetooth"), else empty, and what is asked of it: Toggle for a plain
@@ -285,11 +288,17 @@ struct SearchResult {
     quintptr windowHandle = 0;
     quint32 windowProcess = 0;
     quint32 windowThread = 0;
+    // A window found by words of its caption alone, not by its program's
+    // name (a browser's tab that happens to say them): listed after the
+    // programs that lead the list, not before them (placeWindows, GitHub #591).
+    bool windowByTitle = false;
 
     // An app or a place: something to start, not a file (no deleting it).
     bool isApp() const noexcept { return app != AppKind::None; }
     bool isPlace() const noexcept { return app >= AppKind::Setting && app != AppKind::Window; }
     bool isWindow() const noexcept { return app == AppKind::Window; }
+    // A program to start: of the Start menu or a package, not a place, a plugin's row or a window.
+    bool isProgram() const noexcept { return app >= AppKind::Desktop && app <= AppKind::Package; }
     bool isCommand() const noexcept { return path.startsWith(u"winshun-command:"); }
     bool isSettings() const noexcept { return app == AppKind::Tool && path == u"winshun-place:winshun/settings"; }
     // A plugin's settings (GitHub #390; SystemCatalog's own places).

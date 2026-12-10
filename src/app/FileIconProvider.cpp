@@ -26,17 +26,23 @@
 #include <QFont>
 #include <QFontMetrics>
 #include <QFontMetricsF>
+#include <QElapsedTimer>
+#include <QHash>
+#include <QMutex>
 #include <QPainter>
 #include <QPainterPath>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QThreadPool>
+#include <QTimer>
 #include <QUrl>
 
 #include <windows.h>
 // commctrl.h must precede commoncontrols.h (IImageList types).
 #include <commctrl.h>
 #include <commoncontrols.h>
+#include <propkey.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
@@ -45,6 +51,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <mutex>
 
 using namespace Qt::StringLiterals;
 using Microsoft::WRL::ComPtr;
@@ -91,6 +99,47 @@ QImage fitTo(QImage image, int size)
     return image;
 }
 
+// Whether a picture has anything to see. One from Windows may have none: an
+// icon file whose pictures are empty, an entry of its icon cache gone bad.
+// Shown, the row has a hole where its icon is; so it counts as no picture,
+// and what comes next is tried (make).
+bool hasInk(const QImage& image)
+{
+    if (image.isNull())
+        return false;
+    if (!image.hasAlphaChannel())
+        return true;
+    const bool argb = image.format() == QImage::Format_ARGB32 || image.format() == QImage::Format_ARGB32_Premultiplied;
+    const QImage pixels = argb ? image : image.convertToFormat(QImage::Format_ARGB32);
+    constexpr int kFaintest = 16; // of 255: fainter than any icon's edge
+    for (int y = 0; y < pixels.height(); ++y) {
+        const auto* line = reinterpret_cast<const QRgb*>(pixels.constScanLine(y));
+        if (std::any_of(line, line + pixels.width(), [](QRgb p) { return qAlpha(p) > kFaintest; }))
+            return true;
+    }
+    return false;
+}
+
+// What Windows did not give while an icon was made, for the log when the
+// icon ends up its type's (make): "apps folder: 0x80070002", "file: empty".
+thread_local QStringList t_missed;
+
+constexpr qsizetype kMostMissed = 8; // an icon has a few sources; callers outside make() never read them
+
+void missed(const char* where, HRESULT hr)
+{
+    if (t_missed.size() >= kMostMissed)
+        t_missed.clear();
+    t_missed.append(QString::asprintf("%s: 0x%08lX", where, static_cast<unsigned long>(hr)));
+}
+
+void missedEmpty(const char* where)
+{
+    if (t_missed.size() >= kMostMissed)
+        t_missed.clear();
+    t_missed.append(QLatin1StringView(where) + u": empty"_s);
+}
+
 int imageListSize(int which)
 {
     ComPtr<IImageList> list;
@@ -110,6 +159,10 @@ QImage imageListIcon(int which, int index)
         return {};
     QImage image = QImage::fromHICON(icon);
     ::DestroyIcon(icon);
+    if (!hasInk(image)) {
+        missedEmpty("icon list");
+        return {};
+    }
     return image;
 }
 
@@ -150,8 +203,11 @@ QImage shellIcon(const std::wstring& target, DWORD attributes, bool byAttributes
     return {};
 }
 
-// A 32-bit DIB from IShellItemImageFactory (fromShellPixels).
-QImage fromShellBitmap(HBITMAP bitmap)
+// A 32-bit DIB from IShellItemImageFactory (fromShellPixels). `icon`: asked
+// for as an icon, which comes with its transparency; one without any is an
+// icon with nothing in it (every pixel masked out, scaled or not), not the
+// opaque picture a thumbnail without alpha is. Null then.
+QImage fromShellBitmap(HBITMAP bitmap, bool icon = false)
 {
     BITMAP bm {};
     if (!::GetObjectW(bitmap, sizeof bm, &bm) || bm.bmWidth <= 0 || bm.bmHeight <= 0)
@@ -169,23 +225,110 @@ QImage fromShellBitmap(HBITMAP bitmap)
     ::ReleaseDC(nullptr, dc);
     if (lines != bm.bmHeight)
         return {};
+    // Not one bit set: nothing was drawn into it. (No alpha but colours is a
+    // thumbnail without transparency: fromShellPixels.)
+    const auto* pixels = reinterpret_cast<const QRgb*>(image.constBits());
+    if (std::all_of(pixels, pixels + static_cast<qsizetype>(bm.bmWidth) * bm.bmHeight,
+            [icon](QRgb p) { return icon ? qAlpha(p) == 0 : p == 0; }))
+        return {};
     return fromShellPixels(std::move(image));
 }
 
 // A shell item's icon at exactly `size` pixels, which Windows draws from the
 // icon's nearest size (an .exe usually has 16 to 256 px pictures). No
 // overlays such as the shortcut arrow.
-QImage shellItemIcon(const std::wstring& parsingName, int size)
+QImage shellItemIconNow(const std::wstring& parsingName, int size, const char* where);
+
+// The first icon this process asks Windows for is asked for alone. A new list
+// asks for its icons together, on a few threads; while Windows sets up its
+// icon cache for the first of them it answers the others "not yet" or, worse,
+// "here" with the blank page every file without an icon gets (on Windows 10,
+// with nothing in it), and that was kept as the program's icon for the rest
+// of the run: started again, the same search lost the same icon (a 0.69.0
+// report: 网易云音乐's row; tst_commandicons, theFirstIconsAskedTogetherAreTheirOwn).
+// The others wait for the first one, a second at most: it may be the lookup
+// that never comes back.
+QImage shellItemIcon(const std::wstring& parsingName, int size, const char* where = "item")
 {
+    static std::atomic<bool> ready {false};
+    static std::timed_mutex* const first = new std::timed_mutex; // never destroyed: a lookup may outlast the exit
+    if (ready.load(std::memory_order_acquire))
+        return shellItemIconNow(parsingName, size, where);
+    const bool mine = first->try_lock_for(std::chrono::seconds(1));
+    if (!mine) // the first one is not coming back: no one else waits for it
+        ready.store(true, std::memory_order_release);
+    QImage image = shellItemIconNow(parsingName, size, where);
+    if (mine) {
+        ready.store(true, std::memory_order_release);
+        first->unlock();
+    }
+    return image;
+}
+
+QImage shellItemIconNow(const std::wstring& parsingName, int size, const char* where)
+{
+    // "Not yet" (E_PENDING) is no answer: Windows gives it while it sets up
+    // its icon cache for another thread, as for the first icons after a start
+    // that a new list asks for together, and whenever it is still reading
+    // the icon. Taken as "none", a program showed as any program (on Windows
+    // 10 with no icon at all) for the rest of the run. Asked again until it
+    // has one, within what a person would wait for a row's icon.
+    const auto asked = [](auto&& ask) {
+        constexpr DWORD kLongestMs = 3000;
+        HRESULT hr = ask();
+        for (DWORD pause = 2, waited = 0; hr == E_PENDING && waited < kLongestMs; waited += pause, pause = std::min<DWORD>(pause * 2, 64)) {
+            ::Sleep(pause);
+            hr = ask();
+        }
+        return hr;
+    };
     ComPtr<IShellItemImageFactory> factory;
-    if (FAILED(::SHCreateItemFromParsingName(parsingName.c_str(), nullptr, IID_PPV_ARGS(&factory))))
+    if (const HRESULT hr = asked([&] { return ::SHCreateItemFromParsingName(parsingName.c_str(), nullptr, IID_PPV_ARGS(&factory)); });
+        FAILED(hr)) {
+        missed(where, hr);
         return {};
+    }
     HBITMAP bitmap = nullptr;
-    if (FAILED(factory->GetImage({size, size}, SIIGBF_ICONONLY, &bitmap)) || !bitmap)
+    if (const HRESULT hr = asked([&] { return factory->GetImage({size, size}, SIIGBF_ICONONLY, &bitmap); }); FAILED(hr) || !bitmap) {
+        missed(where, FAILED(hr) ? hr : E_POINTER);
         return {};
-    QImage image = fromShellBitmap(bitmap);
+    }
+    QImage image = fromShellBitmap(bitmap, true);
     ::DeleteObject(bitmap);
+    if (!hasInk(image)) {
+        missedEmpty(where);
+        return {};
+    }
     return fitTo(image, size);
+}
+
+// A shortcut whose icon file is gone (a browser's web app whose profile
+// moved, a program's taken away by hand): Windows draws it as the blank page
+// of a file of no known type, in the Start menu too, and its row says nothing
+// of what it starts (GitHub #597: "GitHub" over firefox.exe's path, taken
+// for an open window). The icon of what it points to then; null for a
+// shortcut drawn as anything else, and for one that points nowhere to be read.
+QImage linkTargetIcon(const std::wstring& parsingName, int size)
+{
+    PIDLIST_ABSOLUTE pidl = nullptr;
+    if (FAILED(::SHParseDisplayName(parsingName.c_str(), nullptr, &pidl, 0, nullptr)) || !pidl)
+        return {};
+    const auto freed = qScopeGuard([pidl] { ::CoTaskMemFree(pidl); });
+    SHFILEINFOW drawn {};
+    SHSTOCKICONINFO blank {sizeof blank};
+    if (!::SHGetFileInfoW(reinterpret_cast<LPCWSTR>(pidl), 0, &drawn, sizeof drawn, SHGFI_PIDL | SHGFI_SYSICONINDEX)
+        || FAILED(::SHGetStockIconInfo(SIID_DOCNOASSOC, SHGSI_SYSICONINDEX, &blank)) || drawn.iIcon != blank.iSysImageIndex)
+        return {};
+    ComPtr<IShellItem2> item;
+    wchar_t* text = nullptr;
+    if (FAILED(::SHCreateItemFromIDList(pidl, IID_PPV_ARGS(&item))) || FAILED(item->GetString(PKEY_Link_TargetParsingPath, &text)))
+        return {};
+    const QString target = QString::fromWCharArray(text);
+    ::CoTaskMemFree(text);
+    // A file on this PC: one on a server that went away is not waited for (iconUrl).
+    if (!QDir::isAbsolutePath(target) || target.startsWith(u"\\\\") || target.toStdWString() == parsingName)
+        return {};
+    return shellItemIcon(target.toStdWString(), size, "shortcut's target");
 }
 
 // A file's thumbnail as Explorer shows it, at most `size` pixels on its
@@ -230,8 +373,10 @@ QImage placeIcon(const QString& icon, int size)
             && handle) {
             QImage image = QImage::fromHICON(handle);
             ::DestroyIcon(handle);
-            return fitTo(image, size);
+            if (hasInk(image))
+                return fitTo(image, size);
         }
+        missedEmpty("module");
         return {};
     }
     return shellItemIcon(win32::expandEnvironment(icon.toStdWString()), size);
@@ -261,8 +406,10 @@ QImage packagedAppLogo(const QString& appId, int size, bool dark)
     if (!logo)
         return {};
     QImage image(logo->path);
-    if (image.isNull())
+    if (!hasInk(image)) {
+        missedEmpty("logo");
         return {};
+    }
     image = fitTo(image.convertToFormat(QImage::Format_ARGB32_Premultiplied), size);
     const QColor plate = QColor::fromString(logo->background);
     if (!logo->plated || !plate.isValid() || plate.alpha() == 0)
@@ -372,7 +519,8 @@ bool localIconPath(const QString& path)
         return false;
     if (native.size() >= 2 && native[1] == u':') {
         const wchar_t root[] {static_cast<wchar_t>(native[0].unicode()), L':', L'\\', L'\0'};
-        return ::GetDriveTypeW(root) != DRIVE_REMOTE;
+        const UINT type = ::GetDriveTypeW(root);
+        return type != DRIVE_REMOTE && type != DRIVE_NO_ROOT_DIR;
     }
     return true;
 }
@@ -592,11 +740,11 @@ QImage FileIconProvider::thumbnail(const QString& path, int px, bool cachedOnly)
     return shellThumbnail(path.toStdWString(), px, cachedOnly);
 }
 
-QImage FileIconProvider::largeImage(const QString& path, int px)
+QImage FileIconProvider::largeImage(const QString& path, int px, bool cachedOnly)
 {
     thread_local ComApartment com;
     // Its thumbnail (its handler run in the thumbnail host), else its icon drawn that large.
-    if (QImage thumbnail = shellThumbnail(QDir::toNativeSeparators(path).toStdWString(), px); !thumbnail.isNull())
+    if (QImage thumbnail = shellThumbnail(QDir::toNativeSeparators(path).toStdWString(), px, cachedOnly); !thumbnail.isNull())
         return thumbnail;
     ComPtr<IShellItemImageFactory> factory;
     if (FAILED(::SHCreateItemFromParsingName(reinterpret_cast<const wchar_t*>(path.utf16()), nullptr, IID_PPV_ARGS(&factory))))
@@ -651,6 +799,12 @@ QString FileIconProvider::webIconUrl(const QString& homeUrl, bool dark)
 
 namespace {
 
+constexpr int kIconThreads = 3;
+constexpr int kMostIconThreads = 12; // with those in place of lookups that do not come back
+constexpr qint64 kStuckMs = 1000; // an icon takes milliseconds; a program's own, its file read, tens
+constexpr int kLookAfterMs = 1500; // after a lookup began: is it back?
+constexpr int kMostTold = 40; // lookups named in the log in one run
+
 // Where icons are made. Never destroyed: at exit one may still be inside a
 // shell call that does not come back, and nothing should wait for it.
 QThreadPool& iconThreads()
@@ -659,10 +813,139 @@ QThreadPool& iconThreads()
         auto* made = new QThreadPool;
         // A new list asks for its icons together. Most are by type and take
         // a millisecond; a program's own reads its file.
-        made->setMaxThreadCount(3);
+        made->setMaxThreadCount(kIconThreads);
+        made->setExpiryTimeout(15'000);
         return made;
     }();
     return *pool;
+}
+
+// An icon's address as a person reads it: `app "Microsoft.WindowsCalculator…"`,
+// `file "C:\…\x.exe"`, "color #ff8800" (its parts are Base64 in the address).
+QString described(const QString& id)
+{
+    const QStringList parts = id.split(u'/');
+    const QString kind = parts.value(0);
+    if (parts.size() < 2 || kind == u"pdata")
+        return id;
+    if (kind == u"color" || kind == u"glyph" || kind == u"ph")
+        return kind + u' ' + decode(parts[1]);
+    return kind + u" \""_s + decode(parts[1]) + u'"';
+}
+
+// The lookups under way and when each began. One that has not come back for
+// kStuckMs is in a shell call that may never (Windows' thumbnail cache behind
+// a hung Explorer window, another program's icon handler, a share that is
+// gone): its row has no icon until it does. Three of those took all the
+// threads: no icon came any more, the rows of every list blank until Win顺
+// was started again (GitHub #552's comment on 0.64.0). For each one stuck
+// another thread makes icons, kMostIconThreads at most; they are given back
+// as the stuck ones return. Each is named in the log, when it is found stuck
+// and when it comes back: a missing icon is then no riddle. Never destroyed,
+// as the threads are not.
+struct IconsUnderWay {
+    struct Lookup {
+        qint64 began = 0; // clock's ms
+        QString id;
+        bool stuck = false; // found so by a look
+        bool told = false; // and named in the log
+    };
+    QMutex mutex;
+    QElapsedTimer clock;
+    QHash<quint64, Lookup> lookups; // by a running number
+    quint64 last = 0;
+    bool watched = false; // a look at them is on its way (relieveIconThreads)
+    int told = 0;
+};
+
+IconsUnderWay& iconsUnderWay()
+{
+    static IconsUnderWay* const kept = [] {
+        auto* made = new IconsUnderWay;
+        made->clock.start();
+        return made;
+    }();
+    return *kept;
+}
+
+void relieveIconThreads();
+
+// A look at the lookups under way in kLookAfterMs, on the application's thread
+// (the one sure to have an event loop); one at a time. Any thread.
+void watchIconThreads()
+{
+    IconsUnderWay& icons = iconsUnderWay();
+    QCoreApplication* const app = QCoreApplication::instance();
+    {
+        const QMutexLocker lock(&icons.mutex);
+        if (icons.watched || !app)
+            return;
+        icons.watched = true;
+    }
+    QMetaObject::invokeMethod(app, [app] { QTimer::singleShot(kLookAfterMs, app, &relieveIconThreads); }, Qt::QueuedConnection);
+}
+
+void relieveIconThreads()
+{
+    IconsUnderWay& icons = iconsUnderWay();
+    QThreadPool& pool = iconThreads();
+    int stuck = 0;
+    int young = 0;
+    QStringList found; // stuck since the last look
+    {
+        const QMutexLocker lock(&icons.mutex);
+        icons.watched = false;
+        const qint64 now = icons.clock.elapsed();
+        for (IconsUnderWay::Lookup& lookup : icons.lookups) {
+            if (now - lookup.began < kStuckMs) {
+                ++young;
+                continue;
+            }
+            ++stuck;
+            // Not a large preview (thumb/): its type's handler may well take that long.
+            if (!lookup.stuck && icons.told < kMostTold && !lookup.id.startsWith(u"thumb/")) {
+                ++icons.told;
+                lookup.told = true;
+                found.append(u"%1 ms: %2"_s.arg(now - lookup.began).arg(described(lookup.id)));
+            }
+            lookup.stuck = true;
+        }
+    }
+    pool.setMaxThreadCount(kIconThreads + std::min(stuck, kMostIconThreads - kIconThreads));
+    for (const QString& one : std::as_const(found))
+        qWarning("Icons: not back after %s (%d not back, %d thread(s) make the icons now)", qUtf8Printable(one), stuck,
+            pool.maxThreadCount());
+    // Those too young to count are looked at again. The stuck ones are not
+    // waited for: one that returns asks for a look itself (startIconLookup).
+    if (young > 0)
+        watchIconThreads();
+}
+
+// Runs `make` on the icon threads, counted among the lookups under way as the one for `id`.
+template <typename Make> void startIconLookup(const QString& id, Make&& make)
+{
+    iconThreads().start([id, make = std::forward<Make>(make)]() mutable {
+        IconsUnderWay& icons = iconsUnderWay();
+        quint64 number = 0;
+        {
+            const QMutexLocker lock(&icons.mutex);
+            number = ++icons.last;
+            icons.lookups.insert(number, {icons.clock.elapsed(), id});
+        }
+        make();
+        IconsUnderWay::Lookup lookup;
+        qint64 took = 0;
+        {
+            const QMutexLocker lock(&icons.mutex);
+            lookup = icons.lookups.take(number);
+            took = icons.clock.elapsed() - lookup.began;
+        }
+        if (lookup.told)
+            qWarning("Icons: back after %lld ms: %s", took, qUtf8Printable(described(id)));
+        if (lookup.stuck)
+            watchIconThreads(); // its thread is given back
+    });
+    watchIconThreads();
 }
 
 } // namespace
@@ -674,7 +957,7 @@ QQuickImageResponse* FileIconProvider::requestImageResponse(const QString& id, c
         response->finish(std::move(kept)); // Qt picks this up although it came before it listened
         return response;
     }
-    iconThreads().start([response = response->handle(), cache = m_cache, id, requestedSize] {
+    startIconLookup(id, [response = response->handle(), cache = m_cache, id, requestedSize] {
         // One Qt no longer wants (its row scrolled away or reused) is not made.
         response.finish(response.cancelled() ? QImage() : load(*cache, id, requestedSize, false));
     });
@@ -707,6 +990,8 @@ QImage FileIconProvider::load(Cache& cache, const QString& id, const QSize& requ
         return shellThumbnail(decode(QStringView(id).mid(6)).toStdWString(), px);
     QImage image = make(id, px);
     shell::prepareMenuHooks(); // the shell has loaded its icon handlers into the process by now
+    if (image.isNull()) // not even its type's: asked again the next time, not kept as nothing
+        return image;
     QMutexLocker lock(&cache.mutex);
     cache.images.insert(key, new QImage(image), std::max(kCacheBytes / kCacheIcons, image.sizeInBytes()));
     return image;
@@ -714,6 +999,9 @@ QImage FileIconProvider::load(Cache& cache, const QString& id, const QSize& requ
 
 QImage FileIconProvider::make(const QString& id, int px)
 {
+    t_missed.clear();
+    bool typeShown = false; // not its own: what any file of its kind gets
+    bool listShown = false; // its own, but as the system's icon list has it: another size scaled, drawn a little differently
     QImage image;
     if (id.startsWith(u"command/")) {
         image = commandImage(id.mid(8).split(u'/'), px);
@@ -724,23 +1012,41 @@ QImage FileIconProvider::make(const QString& id, int px)
         image = shellIcon((u"file."_s + suffix).toStdWString(), FILE_ATTRIBUTE_NORMAL, true, px);
     } else if (id.startsWith(u"file/")) {
         const std::wstring path = decode(QStringView(id).mid(5)).toStdWString();
-        image = shellItemIcon(path, px);
-        if (image.isNull())
+        image = shellItemIcon(path, px, "file");
+        if (image.isNull()) {
             image = shellIcon(path, 0, false, px);
-        if (image.isNull()) // file vanished or unreadable: fall back to the type icon
-            image = shellIcon(L"file.exe", FILE_ATTRIBUTE_NORMAL, true, px);
+            listShown = !image.isNull();
+        } else if (path.ends_with(L".lnk") || path.ends_with(L".LNK")) {
+            if (const QImage program = linkTargetIcon(path, px); !program.isNull())
+                image = program; // its own icon is gone
+        }
+        if (image.isNull()) { // file vanished or unreadable: fall back to the type icon
+            typeShown = true;
+            const QString suffix = QFileInfo(QString::fromStdWString(path)).suffix();
+            image = shellIcon((u"file."_s + (suffix.isEmpty() ? u"exe"_s : suffix)).toStdWString(), FILE_ATTRIBUTE_NORMAL, true, px);
+        }
     } else if (id.startsWith(u"app/")) {
         // "app/<id>" for a desktop program, "app/<id>/dark" or ".../light" for a package.
         const QStringList parts = id.mid(4).split(u'/');
         const QString appId = decode(parts.value(0));
         if (parts.size() > 1)
             image = packagedAppLogo(appId, px, parts.value(1) == u"dark");
-        if (image.isNull()) // a desktop program, or a package whose files cannot be read
-            image = shellItemIcon((u"shell:AppsFolder\\"_s + appId).toStdWString(), px);
-        if (image.isNull() && QDir::isAbsolutePath(appId)) // a portable program (#505): no AppsFolder item, its file
-            image = shellItemIcon(QDir::toNativeSeparators(appId).toStdWString(), px);
-        if (image.isNull()) // uninstalled meanwhile
+        if (image.isNull()) { // a desktop program, or a package whose files cannot be read
+            std::wstring item = (u"shell:AppsFolder\\"_s + appId).toStdWString();
+            image = shellItemIcon(item, px, "apps folder");
+            if (image.isNull() && QDir::isAbsolutePath(appId)) { // a portable program (#505): no AppsFolder item, its file
+                item = QDir::toNativeSeparators(appId).toStdWString();
+                image = shellItemIcon(item, px, "file");
+            }
+            if (!image.isNull()) {
+                if (const QImage program = linkTargetIcon(item, px); !program.isNull())
+                    image = program; // a shortcut whose own icon is gone
+            }
+        }
+        if (image.isNull()) { // uninstalled meanwhile
+            typeShown = true;
             image = shellIcon(L"file.exe", FILE_ATTRIBUTE_NORMAL, true, px);
+        }
     } else if (id.startsWith(u"place/")) {
         image = placeIcon(decode(QStringView(id).mid(6)), px);
         if (image.isNull()) // Control Panel's own
@@ -763,8 +1069,19 @@ QImage FileIconProvider::make(const QString& id, int px)
         if (image.isNull()) // a picture that is not there, a colour that is none
             image = glyphIcon(u"U+EA86"_s, px, id.endsWith(u"/dark"));
     }
-    if (image.isNull())
+    if (image.isNull()) {
+        typeShown = true;
         image = shellIcon(L"file", FILE_ATTRIBUTE_NORMAL, true, px);
+    }
+    // Why a program shows as any program: once per icon, a run's first few.
+    if (typeShown || listShown || image.isNull()) {
+        static QBasicAtomicInt told = Q_BASIC_ATOMIC_INITIALIZER(0);
+        if (told.fetchAndAddRelaxed(1) < kMostTold)
+            qWarning("Icons: Windows has no picture for %s at %d px (%s); %s", qUtf8Printable(described(id)), px,
+                qUtf8Printable(t_missed.join(u"; "_s)),
+                image.isNull() ? "none shown" : listShown ? "the icon list's shown" : "its type's shown");
+    }
+    t_missed.clear();
     return image;
 }
 

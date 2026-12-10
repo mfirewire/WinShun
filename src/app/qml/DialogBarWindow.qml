@@ -954,6 +954,9 @@ Window {
                 if (window.bar.elevatedJump && rowItem.current && !rowItem.isDir)
                     return qsTr("Enter 转到所在文件夹")
                 if (window.typed && rowItem.current) {
+                    // An app's program (scalc.exe): which app it is says more than the keys, the same on every file.
+                    if (rowItem.index < window.bar.appPrograms)
+                        return window.bar.tags[rowItem.index] ?? ""
                     if (!rowItem.isDir && window.bar.canOpen)
                         return qsTr("Enter 打开 · Ctrl+Enter 转到")
                     if (rowItem.isDir && rowItem.path !== window.bar.browsedFolder)
@@ -961,7 +964,7 @@ Window {
                 }
                 return window.bar.tags[rowItem.index] ?? ""
             }
-            onClicked: (index) => window.bar.choose(index)
+            onClicked: (index, goOnly) => window.bar.choose(index, !goOnly) // as Enter, as Ctrl+Enter
             onMenuRequested: (index, globalPos) => window.openMenu(index, globalPos)
         }
     }

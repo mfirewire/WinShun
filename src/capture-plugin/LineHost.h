@@ -1,0 +1,141 @@
+#pragma once
+
+#include "Clothesline.h"
+#include "platform/Shell.h"
+
+#include "LineWindow.h"
+
+#include <QByteArray>
+#include <QImage>
+#include <QObject>
+#include <QRect>
+#include <QString>
+#include <QElapsedTimer>
+#include <QTimer>
+
+#include <windows.h>
+
+#include <functional>
+#include <optional>
+#include <vector>
+
+namespace ws::captureplugin {
+
+// 晾衣绳 for the plugin: what hangs (line::Store), its window (LineWindow, a
+// native layered one along the top of the monitor the pointer is on, there
+// only while the line is down) and when it comes and goes. While it is up
+// nothing of it is on the screen: the pointer is looked at a few times a
+// second (less often while nobody is at the computer), and its resting at
+// the middle of the top edge brings the line down (line::EdgeWatch; with a
+// key to hold, only while it is down). Down,
+// the mouse goes through the window everywhere but on a card, and the
+// pointer's leaving takes it back up (line::AwayWatch). What a card does
+// goes back to the app through Callbacks.
+class LineHost : public QObject {
+    Q_OBJECT
+
+public:
+    struct Callbacks {
+        // Onto the clipboard and into the history, as a screenshot copied.
+        std::function<void(const QImage&, const QByteArray& project)> copy;
+        // Into the editing window, with its annotations when it has them.
+        std::function<void(quint64 id, const QString& file, const QByteArray& project)> edit;
+        // 贴到屏幕, its top left at `at` (physical).
+        std::function<void(const QImage&, const QByteArray& project, QPoint at)> pin;
+        std::function<void(const QImage&, double dpr, const QRect& where)> ocr;
+        std::function<void(const QImage&)> saveAs;
+        std::function<void(const QImage&)> savePdf;
+        std::function<int(HWND, const std::vector<shell::MenuItem>&, POINT)> popupMenu;
+        // A capture is under way, or a program is in full screen: the line keeps away.
+        std::function<bool()> blocked;
+        std::function<void()> settled; // files written or removed, the window hidden: memory can go back
+        std::function<LineWindow::Look()> look; // the 界面风格's colours and font, each time it comes down
+    };
+
+    LineHost(QString folder, Callbacks callbacks, QObject* parent = nullptr);
+    ~LineHost() override;
+
+    // [Capture] Line, LineEdge, LinePeek, LineCount.
+    void setOptions(bool on, bool edge, bool peek, int count);
+    // The edge brings it down only while this key is held ([Capture] LineKey).
+    void setKey(capture::line::Key key);
+    // What a double click on a picture does ([Capture] LineDoubleClick): into the
+    // editing window (the default), onto the screen as a pin, or its words read.
+    enum class DoubleClick { Edit, Pin, Ocr };
+    void setDoubleClick(DoubleClick action) { m_doubleClick = action; }
+    // The pointer resting on a picture shows it at its own size ([Capture] LineZoom, GitHub #596).
+    void setZoom(bool on) { m_window.setZoom(on); }
+    // 玻璃丝 or 麻绳木夹 ([Capture] LineStyle).
+    void setStyle(capture::line::Style style) { m_window.setStyle(style); }
+    const LineWindow& window() const { return m_window; } // for the preview's checks
+    bool on() const { return m_on; }
+    int count() const { return m_store.count(); }
+    // A screenshot copied, saved or pinned: onto the line. `show`: asked for
+    // by the user (Explorer's 挂到晾衣绳), so the line comes down to show it
+    // even with [Capture] LinePeek off.
+    void hang(const QImage& image, const QByteArray& project, bool show = false);
+    // The tray menu's: down until the pointer has been on it and left, or up again.
+    void toggle();
+    // A capture starts: off the screen at once, not in the picture.
+    bool hideNow(); // whether it was there
+
+    bool revealed() const { return m_revealed; }
+    bool busy() const { return m_dragging || m_menuOpen; }
+    HWND handle() const { return m_window.handle(); } // for the preview's checks
+    void onFrame(std::function<void()> frame) { m_frame = std::move(frame); }
+    // How many times the pointer was looked at, and how long that took in all (the preview measures it).
+    struct Watched {
+        qint64 looks = 0;
+        qint64 ns = 0;
+    };
+    Watched watched() const { return m_watched; }
+
+    void copy(quint64 id);
+    void edit(quint64 id);
+    void activate(quint64 id); // a double click
+    void menu(quint64 id);
+    void takeDown(quint64 id);
+
+private:
+    enum class Why { Edge, Peek, Asked };
+    void tick();
+    void look(); // at the pointer: what tick() does
+    void pace();
+    void reveal(HMONITOR monitor, Why why);
+    void tuck();
+    void place(HMONITOR monitor);
+    void refresh(quint64 fresh = 0);
+    void pinToScreen(quint64 id);
+    void readText(quint64 id, QRect card);
+    QRect cardAt(QPoint at) const; // the card under a point of the screen, or the point itself
+    // The picture and its project read off this thread, then `then` here.
+    void withPicture(quint64 id, std::function<void(const QImage&, const QByteArray& project, const capture::line::Item&)> then);
+
+    Callbacks m_callbacks;
+    capture::line::Store m_store;
+    LineWindow m_window;
+    std::function<void()> m_frame;
+    Watched m_watched;
+    QTimer m_timer;
+    capture::line::EdgeWatch m_edgeWatch;
+    capture::line::AwayWatch m_awayWatch;
+    capture::line::TakenWatch m_takenWatch;
+    HMONITOR m_monitor = nullptr; // where the line is down
+    QRect m_monitorRect; // physical
+    double m_scale = 1.0;
+    bool m_on = true;
+    bool m_edge = true;
+    bool m_peek = true;
+    capture::line::Key m_key = capture::line::Key::None;
+    bool m_revealed = false;
+    bool m_asked = false; // brought down on purpose: it waits for the pointer
+    bool m_visited = false; // the pointer has been on it since
+    std::optional<QPoint> m_calledFrom; // the edge brought it down with the pointer here; taken at the next look
+    qint64 m_askedUntil = 0;
+    bool m_dragging = false;
+    bool m_menuOpen = false;
+    bool m_loaded = false;
+    DoubleClick m_doubleClick = DoubleClick::Edit;
+};
+
+} // namespace ws::captureplugin

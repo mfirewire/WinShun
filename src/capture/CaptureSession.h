@@ -2,6 +2,7 @@
 
 #include "AnnotationModel.h"
 #include "CaptureTools.h"
+#include "CodeMarks.h"
 #include "Geometry.h"
 #include "KeyHintPolicy.h"
 #include "SizePresets.h"
@@ -18,6 +19,7 @@
 
 #include <functional>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace ws::capture {
@@ -136,6 +138,7 @@ private:
     friend class CaptureSession;
     void setState(const QRect& hover, const QRect& selection, bool dimmed, bool adjusting, bool magnifierShown,
         bool home = false, const QRect& annotationArea = {});
+    void setMagnifierShown(bool shown); // alone, between two setState()
     void setCursor(bool here, QPoint at, int shape, qreal brushSize = 0, QRgb brushColor = 0);
     void setFlash(const QString& text);
     void setNotice(const QString& text);
@@ -205,13 +208,21 @@ class CaptureSession : public QObject {
     Q_PROPERTY(bool active READ active NOTIFY activeChanged FINAL)
     // The OCR models are there: 识别文字 can read; else it says why not.
     Q_PROPERTY(bool ocrAvailable READ ocrAvailable NOTIFY ocrAvailableChanged FINAL)
+    // The 晾衣绳 is on: 挂到晾衣绳 has its button, its key and its row in the hints.
+    Q_PROPERTY(bool lineAvailable READ lineAvailable NOTIFY lineAvailableChanged FINAL)
     // The annotations of this capture (always there; active() once a selection is).
     Q_PROPERTY(AnnotationModel* annotation READ annotation CONSTANT FINAL)
+    // The QR codes in the selection, found without being asked (CodeMarks):
+    // each {x, y, width, height} in the annotations' picture's pixels, its
+    // `text`, and `link` when that is a web address. A button by each reads it.
+    Q_PROPERTY(QVariantList codeMarks READ codeMarks NOTIFY codeMarksChanged FINAL)
     // H hides the toolbar (the selection may sit under it).
     Q_PROPERTY(bool toolbarHidden READ toolbarHidden NOTIFY toolbarHiddenChanged FINAL)
-    // The action buttons left off the toolbar (settings; ids as Settings::captureToolbarButtonIds):
-    // their keys still work.
+    // The buttons left off the toolbar (settings; ids as ToolbarLayout.h has
+    // them, the tools' too): their keys still work.
     Q_PROPERTY(QStringList hiddenButtons READ hiddenButtons NOTIFY hiddenButtonsChanged FINAL)
+    // The toolbar's two rows, each its buttons' ids in their order, "undo,redo,…" (settings, GitHub #579).
+    Q_PROPERTY(QStringList toolbarRows READ toolbarRows NOTIFY toolbarRowsChanged FINAL)
     // The hint about the tool keys has been shown (once per run).
     Q_PROPERTY(bool toolHintSeen READ toolHintSeen WRITE setToolHintSeen NOTIFY toolHintSeenChanged FINAL)
     Q_PROPERTY(int selectionHistoryCount READ selectionHistoryCount NOTIFY selectionHistoryChanged FINAL)
@@ -222,6 +233,8 @@ class CaptureSession : public QObject {
     // now, by KeyHintPolicy's rules (timers, presses, ? and F1); keyHints:
     // the ids of the rows for what can be done now (keyHintRows), none while
     // a drag, a stroke or a text is under way.
+    // 选区显示三分线: two lines each way over the selection, to frame a picture by (CaptureOverlay.qml).
+    Q_PROPERTY(bool gridLines READ gridLines NOTIFY gridLinesChanged FINAL)
     Q_PROPERTY(bool keyHintsEnabled READ keyHintsEnabled NOTIFY keyHintsChanged FINAL)
     Q_PROPERTY(bool keyHintsShown READ keyHintsShown NOTIFY keyHintsChanged FINAL)
     Q_PROPERTY(QStringList keyHints READ keyHints NOTIFY keyHintsChanged FINAL)
@@ -254,17 +267,22 @@ public:
     // one at least kLongMinimum px each way. Qr: the QR codes in it are read
     // (Q); Delay: this capture ends and the next begins after the countdown (Ctrl+Shift+D).
     // Save: into the chosen save folder, or Save As when none was chosen (#194);
-    // SavePrevious: into the folder without a picker; SaveAs: always the picker.
+    // SavePrevious: into the folder without a picker; SaveAs: always the picker;
+    // SavePdf: always the picker, preselected to PDF.
     // OcrTranslate: pinned where it is, its words translated in place (GitHub #191).
+    // OcrTable: read table structure and copy directly as TSV+HTML (Excel/WPS).
     // Formula: the formula in it read as LaTeX (Shift+F; CaptureFormula).
-    enum class Action { Copy, Save, Cancel, Pin, Ocr, OcrCopy, OcrSearch, OcrWeb, Long, Qr, Delay, CopyPin, Record, SavePrevious, SaveAs, OcrTranslate, Formula };
+    // Hang: onto the 晾衣绳 (F4), the clipboard left alone: where a picture goes
+    // because the user sent it there, whether or not the others hang by themselves.
+    enum class Action { Copy, Save, Cancel, Pin, Ocr, OcrCopy, OcrSearch, OcrWeb, Long, Qr, Delay, CopyPin, Record, SavePrevious, SaveAs, OcrTranslate, Formula, Hang, SavePdf, OcrTable };
     Q_ENUM(Action)
     // One-shot picking modes: a drag or click finishes immediately without the toolbar.
-    // Ocr: 识别屏幕文字 / 截图翻译 (#198, #356); Pin: 截图并直接贴图 (#450).
+    // Ocr: 识别屏幕文字 / 截图翻译 (#198, #356); Pin: 截图并直接贴图 (#450);
+    // Copy: 截图并直接复制 (#612), 选好就复制 for this capture alone.
     // Not a Q_ENUM: QML reads enum keys unscoped (CaptureSession.Pin), so its
     // Ocr and Pin took over the toolbar's Action ones (1.1.33: 识别文字 saved,
     // 贴图 cancelled). Every Q_ENUM key here must be unique (tst_capture).
-    enum class QuickMode { None, Ocr, Pin };
+    enum class QuickMode { None, Ocr, Pin, Copy };
     static constexpr int kLongMinimum = 48;
     static constexpr int kSelectionHistoryLimit = 10;
     // The "screen" of a selection over more than one monitor (GitHub #409):
@@ -314,6 +332,8 @@ public:
     bool ocrAvailable() const { return m_ocrAvailable; }
     void setSmartHooks(SmartHooks hooks) { m_annot.setSmartHooks(std::move(hooks)); }
     void setOcrAvailable(bool on);
+    bool lineAvailable() const { return m_lineAvailable; }
+    void setLineAvailable(bool on);
     // The colour's format (C copies it, Shift alone changes it): kept between captures.
     void setColorFormat(ColorFormat format);
     ColorFormat colorFormat() const { return m_colorFormat; }
@@ -324,6 +344,8 @@ public:
     int recalledSelection() const { return m_recalledSelection; }
     QStringList hiddenButtons() const { return m_hiddenButtons; }
     void setHiddenButtons(const QStringList& ids);
+    QStringList toolbarRows() const { return m_toolbarRows; }
+    void setToolbarOrder(const QString& order); // as the settings keep it (toolbar::normalizedOrder)
     bool active() const { return m_active; }
     bool hasSelection() const { return m_selection.screen >= 0; }
     int selectionScreen() const { return m_selection.screen; } // a monitor's index, or kDesktop
@@ -356,7 +378,29 @@ public:
     }
     qint64 msSinceRelease() const { return m_releaseClock.isValid() ? m_releaseClock.elapsed() : -1; }
     QRect hoverRect() const;
-    void setCopyOnSelect(bool on) { m_copyOnSelect = on; } // a drag or a click on a window copies at once
+    void setCopyOnSelect(bool on); // a drag or a click on a window copies at once
+    bool copyOnSelect() const { return m_copyOnSelect; }
+    // A selection made for the user as the capture begins (截当前窗口, 截当前屏幕):
+    // `global` on the virtual desktop, physical, on the monitor with most of
+    // it and cut to that monitor. False (and nothing chosen) when it touches
+    // no monitor, or the capture is past choosing.
+    bool selectGlobal(const QRect& global);
+    // 选好区域后直接拿起上次的工具: a selection made has the tool last in hand
+    // on at once, with no trip to the toolbar. A tool put down in a capture
+    // stays down for the rest of it, and Esc on the tool nobody took up or
+    // drew with leaves at once, as on a bare selection.
+    void setKeepTool(bool on) { m_keepTool = on; }
+    bool gridLines() const { return m_gridLines; }
+    void setGridLines(bool on)
+    {
+        if (std::exchange(m_gridLines, on) != on)
+            emit gridLinesChanged();
+    }
+    // The tool last in hand, by its name in the settings (annot::kindName();
+    // empty: none yet). Kept whether the switch is on or not, so turning it
+    // on brings the tool the user had just now.
+    void setLastTool(const QString& name);
+    QString lastTool() const;
     void setMagnifier(bool on) { m_magnifier = on; } // takes effect with the next publish()
     void setPinOnCopy(bool on) { m_pinOnCopy = on; }
     // One-shot picking (set before begin(), cleared on end()): a drag let go
@@ -431,7 +475,7 @@ public:
     //   choosing: wheel, tab (windowsOnly), wasd, size, recall (some remembered),
     //             history (setHistoryAvailable), ocr (ocrAvailable), quit
     //             (识别屏幕文字: wheel, tab, wasd, quit)
-    //   selected: copy, save, pin, arrows, ocr, long, recalled (R brought it back)
+    //   selected: copy, save, pin, hang (lineAvailable), arrows, ocr, long, recalled (R brought it back)
     //   tool:     shift (shapes, lines and strokes), width, undo, delete, toolOff, hide
     // and none while busy.
     QStringList keyHintRows() const;
@@ -475,6 +519,11 @@ public:
     Q_INVOKABLE bool keyPressed(int key, int modifiers, bool autoRepeat = false);
     Q_INVOKABLE void keyReleased(int key); // a Shift alone, let go of: the colour's next format
     Q_INVOKABLE void act(int action); // the toolbar's buttons: an Action
+    // The button by a code (codeMarks[index]): the capture ends as 二维码 does, with that code alone.
+    Q_INVOKABLE void readCode(int index);
+    QVariantList codeMarks() const;
+    // The code readCode() chose for the Qr action just finished; empty for the toolbar's and Q (read the selection).
+    QString takePickedCode() { return std::exchange(m_pickedCode, {}); }
     // The 贴图 hotkey, the same key as 贴到屏幕 here (#469): as that key does.
     void pinByHotkey();
 
@@ -488,11 +537,15 @@ signals:
     void colorFormatChanged(ws::capture::ColorFormat format);
     void cursorMoveRequested(const QPoint& global); // WASD, and the arrow keys with no selection: the pointer
     void selectionChanged();
+    void codeMarksChanged();
     void activeChanged();
     void ocrAvailableChanged();
+    void lineAvailableChanged();
     void hiddenButtonsChanged();
+    void toolbarRowsChanged();
     void toolbarHiddenChanged();
     void toolHintSeenChanged();
+    void gridLinesChanged();
     void selectionHistoryChanged();
     void keyHintsChanged();
     void keyHintsKept(bool on); // the panel's button: [Capture] KeyHints
@@ -536,7 +589,16 @@ private:
     void updateCursor(int screen, QPoint p);
     void refreshCursor();
     void publish(); // the state onto the screens
+    bool magnifierWanted() const; // by the pointer now
+    CaptureScreen* colorScreen() const; // where C and a Shift alone have a colour shown
+    void refreshMagnifier(); // that alone onto the screens: the model changed (a tool, the eyedropper)
     void finish(Action action);
+    // What the picking under way does with what is picked (QuickMode); none
+    // in a capture that is not one.
+    std::optional<Action> quickAction() const;
+    // What a selection just made does by itself: that, or a copy where the
+    // user asked for it (选好就复制). None: it stays to be worked on.
+    std::optional<Action> actionOnSelect() const;
     void recallSelection(bool previous); // R: older; Shift+R: newer
     void nudgeSelection(int dx, int dy, bool shift); // Shift: resize a selection, ten pixels for the pointer
     void movePointer(int dx, int dy); // WASD: the mouse pointer, whatever the phase
@@ -546,15 +608,19 @@ private:
     void placeSize(QSize size); // setSize's, the shape already seen to
     void setRatio(QSize ratio); // empty: none held
     bool resting() const { return m_phase == Phase::Hover || m_phase == Phase::Selected; } // no button held
-    void back(); // Esc, right click
-    enum class MouseAct { None, Copy, Save, Pin, Ocr, Cancel, Back, OcrCopy, OcrSearch, OcrWeb, CopyPin, OcrTranslate };
+    // A step back: the right button; `leave`, Esc, which ends the capture
+    // where the step would only take a bare selection back to picking.
+    void back(bool leave = false);
+    enum class MouseAct { None, Copy, Save, Pin, Ocr, Cancel, Back, OcrCopy, OcrSearch, OcrWeb, CopyPin, OcrTranslate, Hang };
     static MouseAct parseMouseAct(const QString& name, MouseAct fallback);
+    static QStringList toolbarRowsOf(const QString& order);
     bool buttonMayAct() const; // a mouse button's action from the settings may run now
     void mouseButton(Qt::MouseButton button, int screen, QPoint p); // right, middle, X1, X2
     void perform(MouseAct act);
     void syncAnnotation(); // the model follows the selection
     void retireAnnotation(); // the model ended, its styles kept
     void dropParked(); // a new selection: the annotations put down with Esc are gone
+    void growTo(int screen, QPoint p); // a click beside the selection: out to that pixel
     void showNotice(const QString& text);
     // keyHints follows keyHintRows, keyHintsShown the policy (its stage, its
     // timers); told only when either changed.
@@ -572,8 +638,16 @@ private:
     QRect m_flyout; // over all of m_windows.tops
     bool m_active = false;
     bool m_ocrAvailable = false;
+    bool m_lineAvailable = false;
     QStringList m_hiddenButtons;
+    QStringList m_toolbarRows = toolbarRowsOf({});
     bool m_copyOnSelect = false;
+    bool m_keepTool = false;
+    bool m_gridLines = false;
+    int m_lastTool = -1; // index into annot::tools(): the tool last in hand, in this capture or an earlier one
+    int m_handTool = -1; // what a new selection of this capture starts with (m_keepTool)
+    bool m_toolArmed = false; // the tool on is the one we put there, not yet changed by the user
+    bool m_toolQuiet = false; // our own setTool() and the model's begin and end: not the user's choice
     bool m_magnifier = true; // off: no magnifier, so no colour picking either
     bool m_pinOnCopy = false;
     QuickMode m_quickMode = QuickMode::None;
@@ -615,6 +689,8 @@ private:
     std::size_t m_level = 0;
 
     AnnotationModel m_annot;
+    CodeMarks m_codes;
+    QString m_pickedCode;
     int m_annotScreen = -1;
     annot::StyleMemory m_styles; // before the model began, and after it ended
     bool m_stylesChanged = false;
@@ -635,6 +711,7 @@ private:
     int m_recalledSelection = -1;
     QTimer m_noticeTimer;
     QElapsedTimer m_releaseClock; // the left button's last release (diagnostics)
+    bool m_grewByClick = false; // the last click grew the selection (growTo): its double click does nothing
 };
 
 } // namespace ws::capture

@@ -144,6 +144,43 @@ Window {
         }
 
         Repeater {
+            // 选区显示三分线: the lines at its thirds, each one screen pixel of
+            // white beside one of black so that it shows on any picture. Not
+            // on a selection too small to divide, nor with a tool in hand.
+            model: overlay.session.gridLines && overlay.selection.width >= 48 && overlay.selection.height >= 48
+                   && (overlay.annotation === null || overlay.annotation.tool < 0) ? [[1, 0], [2, 0], [0, 1], [0, 2]] : []
+
+            delegate: Item {
+                id: third
+
+                required property var modelData
+                readonly property bool upright: modelData[0] > 0
+                // Whole picture pixels from the selection's corner.
+                readonly property int at: Math.round((upright ? overlay.selection.width * modelData[0]
+                                                              : overlay.selection.height * modelData[1]) / 3)
+
+                objectName: "captureGridLine"
+                x: upright ? overlay.px(at - 1) : 0
+                y: upright ? 0 : overlay.py(at - 1)
+                width: upright ? overlay.px(2) : frame.width
+                height: upright ? frame.height : overlay.py(2)
+
+                Rectangle {
+                    width: third.upright ? overlay.px(1) : parent.width
+                    height: third.upright ? parent.height : overlay.py(1)
+                    color: Qt.rgba(0, 0, 0, 0.35)
+                }
+                Rectangle {
+                    x: third.upright ? overlay.px(1) : 0
+                    y: third.upright ? 0 : overlay.py(1)
+                    width: third.upright ? overlay.px(1) : parent.width
+                    height: third.upright ? parent.height : overlay.py(1)
+                    color: Qt.rgba(1, 1, 1, 0.7)
+                }
+            }
+        }
+
+        Repeater {
             // Corners and edge middles, as fractions of the selection.
             model: [[0, 0], [0.5, 0], [1, 0], [0, 0.5], [1, 0.5], [0, 1], [0.5, 1], [1, 1]]
 
@@ -181,6 +218,15 @@ Window {
         keyHintsShowing: keyHints.showing
     }
 
+    CaptureCodeMarks { // a button by each QR code found in the selection
+        anchors.fill: parent
+        session: overlay.session
+        screenModel: overlay.screenModel
+        area: overlay.annotationArea
+        shown: overlay.selectedHere && !overlay.screenModel.adjusting && !overlay.session.sizeEditing
+               && overlay.annotation !== null && overlay.annotation.tool < 0 && !overlay.annotation.gestureActive
+    }
+
     CaptureKeyHints { // the keys for now, in a bottom corner (under the toolbar and the magnifier)
         id: keyHints
         anchors.fill: parent
@@ -194,8 +240,8 @@ Window {
         blockers: overlay.homeSelected
             ? [Qt.rect(overlay.px(overlay.selection.x), overlay.py(overlay.selection.y),
                        overlay.px(overlay.selection.width), overlay.py(overlay.selection.height)),
-               toolbar.visible && smartHint.visible
-                   ? Qt.rect(toolbar.x + smartHint.x, toolbar.y + smartHint.y, smartHint.width, smartHint.height)
+               toolbar.visible && toolbar.smartHint !== null && toolbar.smartHint.visible
+                   ? Qt.rect(toolbar.x + toolbar.smartHint.x, toolbar.y + toolbar.smartHint.y, toolbar.smartHint.width, toolbar.smartHint.height)
                    : Qt.rect(0, 0, 0, 0),
                sizeLabel.visible ? Qt.rect(sizeLabel.x, sizeLabel.y, sizeLabel.width, sizeLabel.height) : Qt.rect(0, 0, 0, 0)
               ].concat(toolbar.visible ? toolbar.visibleRects : [])
@@ -218,6 +264,29 @@ Window {
         property point manualPosition: Qt.point(0, 0)
         property point dragOrigin: Qt.point(0, 0)
         property string manualSide: "below"
+        // The shorter rows (the toolbar's second card, the style panel) at the
+        // end of the first one where the pointer is as the toolbar comes up for
+        // a selection: its right end after a drag down to the right, its left
+        // end after one to the left, so they are not a toolbar's length away
+        // (GitHub #586). Kept until another selection is made: showing and
+        // hiding the toolbar moves nothing.
+        property bool atEnd: true
+        property string sidedFor: ""
+        function chooseEnd() {
+            const s = overlay.selection
+            const picked = s.x + "," + s.y + "," + s.width + "," + s.height
+            if (!visible || manuallyPlaced || sidedFor === picked)
+                return
+            sidedFor = picked
+            if (overlay.screenModel.cursorHere)
+                atEnd = overlay.px(overlay.screenModel.cursor.x) >= x + width / 2
+        }
+        onVisibleChanged: chooseEnd()
+        Component.onCompleted: chooseEnd()
+        // The x of a row `wide` in this item: at the chosen end, kept on the screen when it is wider than the toolbar.
+        function rowX(wide) {
+            return Math.round(Math.max(4 - x, Math.min(atEnd ? width - wide : 0, overlay.width - 4 - x - wide)) * overlay.dpr) / overlay.dpr
+        }
         // Placed as two rows always, so the toolbar stays put when the panel comes and goes.
         readonly property point place: overlay.screenModel.placeToolbar(overlay.selection, bar.width, bar.height + gap + panelHeight)
         // Where placeToolbar put it: below the selection, above it, or inside at its bottom.
@@ -225,6 +294,11 @@ Window {
                                       : place.y >= overlay.py(overlay.selection.y + overlay.selection.height) ? "below"
                                       : place.y + height <= overlay.py(overlay.selection.y) ? "above" : "inside"
         readonly property bool panelShown: overlay.annotation !== null && overlay.annotation.panelVisible
+        readonly property real panelY: side === "below" ? bar.height + gap : 0
+        property bool panelMade: false
+        onPanelShownChanged: if (panelShown) panelMade = true
+        readonly property AnnotateStylePanel panel: stylePanelLoader.item as AnnotateStylePanel
+        readonly property AnnotateSmartHint smartHint: smartHintLoader.item as AnnotateSmartHint
         // A drawing, moving or reshaping gesture reaching the rows in view
         // (3.5): the toolbar fades out of the way until it ends.
         readonly property bool stepAside: {
@@ -236,7 +310,7 @@ Window {
             return meets(g, visibleRows)
         }
         // The rows on the screen now (logical px, window): the toolbar, and the panel when shown.
-        readonly property rect visibleRows: panel.visible
+        readonly property rect visibleRows: panel !== null && panel.visible
             ? Qt.rect(x + Math.min(bar.x, panel.x), y + Math.min(bar.y, panel.y),
                       Math.max(bar.x + bar.width, panel.x + panel.width) - Math.min(bar.x, panel.x),
                       Math.max(bar.y + bar.height, panel.y + panel.height) - Math.min(bar.y, panel.y))
@@ -247,7 +321,7 @@ Window {
             const list = []
             for (const r of bar.rowRects)
                 list.push(Qt.rect(x + bar.x + r.x, y + bar.y + r.y, r.width, r.height))
-            if (panel.visible)
+            if (panel !== null && panel.visible)
                 list.push(Qt.rect(x + panel.x, y + panel.y, panel.width, panel.height))
             return list
         }
@@ -295,6 +369,7 @@ Window {
             dpr: overlay.dpr
             blockRect: toolbar.visibleRows
             opensDown: toolbar.side === "below"
+            atEnd: toolbar.atEnd
             onKeyForwarded: (event) => keys.handleKey(event)
             onKeyReleased: (event) => keys.handleRelease(event)
             onMoveStarted: {
@@ -304,25 +379,32 @@ Window {
             onMoveBy: (dx, dy) => toolbar.moveBy(dx, dy)
         }
 
-        AnnotateSmartHint { // 智能打码's offer, in the style panel's place while no tool is on
-            id: smartHint
-            annot: overlay.annotation
-            dpr: overlay.dpr
-            visible: !toolbar.panelShown && found > 0
-            x: Math.round(Math.max(4 - toolbar.x, Math.min(0, overlay.width - 4 - toolbar.x - width)) * overlay.dpr) / overlay.dpr
-            y: panel.y + Math.round((toolbar.panelHeight - height) / 2 * overlay.dpr) / overlay.dpr
+        Loader { // 智能打码's offer, loaded only when smart redact finds items
+            id: smartHintLoader
+            active: !toolbar.panelShown && overlay.annotation !== null && overlay.annotation.smartFound > 0
+            sourceComponent: AnnotateSmartHint {
+                annot: overlay.annotation
+                dpr: overlay.dpr
+                visible: !toolbar.panelShown && found > 0
+                x: toolbar.rowX(width)
+                y: toolbar.panelY + Math.round((toolbar.panelHeight - height) / 2 * overlay.dpr) / overlay.dpr
+            }
         }
 
-        AnnotateStylePanel {
-            id: panel
-            visible: toolbar.panelShown
-            // Left edges together; kept on the screen when it is wider than the toolbar.
-            x: Math.round(Math.max(4 - toolbar.x, Math.min(0, overlay.width - 4 - toolbar.x - width)) * overlay.dpr) / overlay.dpr
-            y: toolbar.side === "below" ? bar.height + toolbar.gap : 0
-            height: toolbar.panelHeight
-            annot: overlay.annotation
-            dpr: overlay.dpr
-            direction: toolbar.side === "below" ? 1 : -1
+        Loader { // built on first annotation tool pick and kept for instant tool switching
+            id: stylePanelLoader
+            active: toolbar.panelMade || toolbar.panelShown
+            sourceComponent: AnnotateStylePanel {
+                objectName: "captureStylePanel"
+                visible: toolbar.panelShown
+                // Its edge and the toolbar's together, at the second card's end.
+                x: toolbar.rowX(width)
+                y: toolbar.panelY
+                height: toolbar.panelHeight
+                annot: overlay.annotation
+                dpr: overlay.dpr
+                direction: toolbar.side === "below" ? 1 : -1
+            }
         }
     }
 
@@ -433,7 +515,9 @@ Window {
             Text {
                 id: hint
                 width: parent.width
-                text: overlay.screenModel.flash.length > 0 ? overlay.screenModel.flash : qsTr("C 复制 · Shift 换格式")
+                // With the eyedropper on (I) the magnifier is its: a click takes the colour for the tool.
+                text: overlay.annotation !== null && overlay.annotation.picking ? qsTr("单击取色 · Esc 取消")
+                    : overlay.screenModel.flash.length > 0 ? overlay.screenModel.flash : qsTr("C 复制 · Shift 换格式")
                 color: Theme.subtext
                 font.pixelSize: Theme.fontCaption
                 elide: Text.ElideRight

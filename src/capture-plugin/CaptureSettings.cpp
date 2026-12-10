@@ -1,6 +1,7 @@
 #include "CaptureSettings.h"
 
 #include "RecordingFolder.h"
+#include "ToolbarLayout.h"
 #include "platform/HotkeyText.h"
 #include "platform/IniStore.h"
 #include "platform/Shell.h"
@@ -10,6 +11,7 @@
 #include <QSettings>
 #include <QWindow>
 
+#include <algorithm>
 #include <utility>
 #include <vector>
 
@@ -38,7 +40,7 @@ template <typename T> T readOrDefault(QSettings& s, const QString& key, const T&
 const QStringList& mouseActions()
 {
     static const QStringList known {u"none"_s, u"copy"_s, u"copypin"_s, u"save"_s, u"pin"_s, u"ocr"_s, u"ocrcopy"_s,
-        u"ocrsearch"_s, u"ocrweb"_s, u"ocrtranslate"_s, u"cancel"_s};
+        u"ocrsearch"_s, u"ocrweb"_s, u"ocrtranslate"_s, u"hang"_s, u"cancel"_s};
     return known;
 }
 
@@ -80,9 +82,11 @@ enum class HotkeySlot : std::size_t {
     PinsRestore,
     Present,
     Ocr,
+    OcrTable,
     Translate,
     PinCapture,
     PinGroup,
+    CopyCapture,
 };
 
 std::vector<std::pair<QString, const char*>> ownHotkeys(const CaptureOptions& o)
@@ -95,9 +99,11 @@ std::vector<std::pair<QString, const char*>> ownHotkeys(const CaptureOptions& o)
         {o.pinsRestoreHotkey, QT_TRANSLATE_NOOP("ws::captureplugin::CaptureSettings", "找回穿透贴图")},
         {o.presentHotkey, QT_TRANSLATE_NOOP("ws::captureplugin::CaptureSettings", "演示 / 白板")},
         {o.ocrHotkey, QT_TRANSLATE_NOOP("ws::captureplugin::CaptureSettings", "识别屏幕文字")},
+        {o.ocrTableHotkey, QT_TRANSLATE_NOOP("ws::captureplugin::CaptureSettings", "识别屏幕表格")},
         {o.translateHotkey, QT_TRANSLATE_NOOP("ws::captureplugin::CaptureSettings", "截图翻译")},
         {o.pinCaptureHotkey, QT_TRANSLATE_NOOP("ws::captureplugin::CaptureSettings", "截图并直接贴图")},
         {o.pinGroupHotkey, QT_TRANSLATE_NOOP("ws::captureplugin::CaptureSettings", "切换贴图分组")},
+        {o.copyCaptureHotkey, QT_TRANSLATE_NOOP("ws::captureplugin::CaptureSettings", "截图并直接复制")},
     };
 }
 
@@ -118,22 +124,14 @@ QString clashBefore(const std::vector<std::pair<QString, const char*>>& own, std
 
 } // namespace
 
-QStringList CaptureOptions::toolbarButtonIds()
-{
-    return {u"undo"_s, u"redo"_s, u"copy"_s, u"save"_s, u"pin"_s, u"ocr"_s, u"formula"_s, u"translate"_s, u"long"_s, u"record"_s, u"qr"_s, u"delay"_s, u"cancel"_s, u"help"_s};
-}
-
 QString CaptureOptions::normalizedToolbarHidden(const QString& text)
 {
-    QStringList asked;
-    for (const QString& part : text.split(u',', Qt::SkipEmptyParts))
-        asked.append(part.trimmed().toLower());
-    QStringList kept;
-    for (const QString& id : toolbarButtonIds()) {
-        if (asked.contains(id))
-            kept.append(id);
-    }
-    return kept.join(u',');
+    return capture::toolbar::normalizedHidden(text);
+}
+
+QString CaptureOptions::normalizedToolbarOrder(const QString& text)
+{
+    return capture::toolbar::normalizedOrder(text);
 }
 
 // Words separated by commas (also the Chinese ones, semicolons, line breaks),
@@ -158,14 +156,35 @@ CaptureOptions CaptureOptions::load(const QString& file)
     QSettings s(file, QSettings::IniFormat);
     o.hotkey = readOrDefault(s, u"Capture/Hotkey"_s, d.hotkey).trimmed();
     o.printScreen = readOrDefault(s, u"Capture/PrintScreen"_s, d.printScreen);
-    o.pauseInFullScreen = readOrDefault(s, u"Capture/PauseInFullScreen"_s, d.pauseInFullScreen);
+    o.guardedKeys = s.contains(u"Capture/GuardedKeys"_s)
+        ? std::clamp(readOrDefault(s, u"Capture/GuardedKeys"_s, d.guardedKeys), 0, 2)
+        : readOrDefault(s, u"Capture/PauseInFullScreen"_s, false) ? 2 : d.guardedKeys; // the switch it was
     o.printScreenBefore = readOrDefault(s, u"Capture/PrintScreenBefore"_s, d.printScreenBefore).trimmed();
     o.copyOnSelect = readOrDefault(s, u"Capture/CopyOnSelect"_s, d.copyOnSelect);
+    o.keepTool = readOrDefault(s, u"Capture/KeepTool"_s, d.keepTool);
+    o.gridLines = readOrDefault(s, u"Capture/GridLines"_s, d.gridLines);
+    o.windowAction = normalizedWholeAction(readOrDefault(s, u"Capture/WindowAction"_s, d.windowAction));
+    o.screenAction = normalizedWholeAction(readOrDefault(s, u"Capture/ScreenAction"_s, d.screenAction));
+    o.lastTool = readOrDefault(s, u"Capture/LastTool"_s, d.lastTool).trimmed();
     o.magnifier = readOrDefault(s, u"Capture/Magnifier"_s, d.magnifier);
     o.keyHints = readOrDefault(s, u"Capture/KeyHints"_s, d.keyHints);
     o.ocrBubble = readOrDefault(s, u"Capture/OcrBubble"_s, d.ocrBubble);
+    o.ocrPicture = readOrDefault(s, u"Capture/OcrPicture"_s, d.ocrPicture);
     const int bubbleSeconds = readOrDefault(s, u"Capture/OcrBubbleSeconds"_s, d.ocrBubbleSeconds);
     o.ocrBubbleSeconds = bubbleSeconds == 0 || bubbleSeconds == 2 || bubbleSeconds == 4 ? bubbleSeconds : d.ocrBubbleSeconds;
+    o.ocrMergeLines = readOrDefault(s, u"Capture/OcrMergeLines"_s, d.ocrMergeLines);
+    o.line = readOrDefault(s, u"Capture/Line"_s, d.line);
+    o.lineAuto = readOrDefault(s, u"Capture/LineAuto"_s, d.lineAuto);
+    o.lineEdge = readOrDefault(s, u"Capture/LineEdge"_s, d.lineEdge);
+    const QString lineKey = readOrDefault(s, u"Capture/LineKey"_s, d.lineKey).trimmed().toLower();
+    o.lineKey = lineKey == u"ctrl" || lineKey == u"shift" ? lineKey : u"none"_s;
+    o.linePeek = readOrDefault(s, u"Capture/LinePeek"_s, d.linePeek);
+    o.lineZoom = readOrDefault(s, u"Capture/LineZoom"_s, d.lineZoom);
+    const int lineCount = readOrDefault(s, u"Capture/LineCount"_s, d.lineCount);
+    o.lineCount = lineCount == 6 || lineCount == 12 || lineCount == 20 ? lineCount : d.lineCount;
+    const QString lineAction = readOrDefault(s, u"Capture/LineDoubleClick"_s, d.lineDoubleClick).trimmed().toLower();
+    o.lineDoubleClick = lineAction == u"pin" || lineAction == u"ocr" ? lineAction : u"edit"_s;
+    o.lineStyle = readOrDefault(s, u"Capture/LineStyle"_s, d.lineStyle).trimmed().toLower() == u"twine" ? u"twine"_s : u"glass"_s;
     o.pinOnCopy = readOrDefault(s, u"Capture/PinOnCopy"_s, d.pinOnCopy);
     const auto mouse = [&](const QString& key, const QString& fallback, bool allowBack) {
         const QString v = readOrDefault(s, key, fallback).trimmed().toLower();
@@ -177,6 +196,7 @@ CaptureOptions CaptureOptions::load(const QString& file)
     o.mouseBack = mouse(u"Capture/MouseBack"_s, d.mouseBack, false);
     o.mouseForward = mouse(u"Capture/MouseForward"_s, d.mouseForward, false);
     o.toolbarHidden = normalizedToolbarHidden(listOrText(s, u"Capture/ToolbarHidden"_s, d.toolbarHidden));
+    o.toolbarOrder = normalizedToolbarOrder(listOrText(s, u"Capture/ToolbarOrder"_s, d.toolbarOrder));
     o.annotateStyles = readOrDefault(s, u"Capture/AnnotateStyles"_s, d.annotateStyles).trimmed();
     o.smartPrescan = readOrDefault(s, u"Capture/SmartPrescan"_s, d.smartPrescan);
     o.smartIpMac = readOrDefault(s, u"Capture/SmartIpMac"_s, d.smartIpMac);
@@ -189,8 +209,9 @@ CaptureOptions CaptureOptions::load(const QString& file)
     const int seconds = readOrDefault(s, u"Capture/DelaySeconds"_s, d.delay);
     o.delay = seconds == 3 || seconds == 5 || seconds == 10 ? seconds : d.delay;
     o.historyCount = std::clamp(readOrDefault(s, u"Capture/HistoryCount"_s, d.historyCount), 0, 100);
+    // capture::colorFormatName's names; one it does not know is hex.
     const QString format = readOrDefault(s, u"Capture/ColorFormat"_s, d.colorFormat).trimmed().toLower();
-    o.colorFormat = format == u"rgb" || format == u"hsl" ? format : u"hex"_s;
+    o.colorFormat = format == u"rgb" || format == u"hsl" || format == u"hexbare" ? format : u"hex"_s;
     const QString formula = readOrDefault(s, u"Formula/Format"_s, d.formulaFormat).trimmed().toLower();
     o.formulaFormat = formula == u"markdown" || formula == u"word" || formula == u"typst" ? formula : u"latex"_s;
     o.sizePresets = capture::sizePresetsText(capture::parseSizePresets(listOrText(s, u"Capture/SizePresets"_s, d.sizePresets)));
@@ -199,8 +220,10 @@ CaptureOptions CaptureOptions::load(const QString& file)
     o.lastPinHotkey = readOrDefault(s, u"Capture/LastPinHotkey"_s, d.lastPinHotkey).trimmed();
     o.presentHotkey = readOrDefault(s, u"Capture/PresentHotkey"_s, d.presentHotkey).trimmed();
     o.ocrHotkey = readOrDefault(s, u"Capture/OcrHotkey"_s, d.ocrHotkey).trimmed();
+    o.ocrTableHotkey = readOrDefault(s, u"Capture/OcrTableHotkey"_s, d.ocrTableHotkey).trimmed();
     o.translateHotkey = readOrDefault(s, u"Capture/TranslateHotkey"_s, d.translateHotkey).trimmed();
     o.pinCaptureHotkey = readOrDefault(s, u"Capture/PinCaptureHotkey"_s, d.pinCaptureHotkey).trimmed();
+    o.copyCaptureHotkey = readOrDefault(s, u"Capture/CopyCaptureHotkey"_s, d.copyCaptureHotkey).trimmed();
     o.pinGroupHotkey = readOrDefault(s, u"Capture/PinGroupHotkey"_s, d.pinGroupHotkey).trimmed();
     capture::PinGroupStore groups;
     groups.loadGroups(listOrText(s, u"Capture/PinGroups"_s, d.pinGroups));
@@ -229,10 +252,17 @@ CaptureOptions CaptureOptions::load(const QString& file)
     if (o.recordingKeys != u"shortcuts" && o.recordingKeys != u"all")
         o.recordingKeys = d.recordingKeys;
     o.recordingMouseButtons = readOrDefault(s, u"Capture/RecordingMouseButtons"_s, d.recordingMouseButtons);
+    // keycaps::placeName's names (said here again: this file is built without the recorder).
+    o.recordingKeysPlace = readOrDefault(s, u"Capture/RecordingKeysPlace"_s, d.recordingKeysPlace).trimmed().toLower();
+    if (!QStringList {u"bottom-right"_s, u"bottom-center"_s, u"bottom-left"_s, u"top-left"_s, u"top-center"_s, u"top-right"_s}
+             .contains(o.recordingKeysPlace))
+        o.recordingKeysPlace = d.recordingKeysPlace;
     o.recordingCursorTrail = readOrDefault(s, u"Capture/RecordingCursorTrail"_s, d.recordingCursorTrail);
     const QString action = readOrDefault(s, u"Capture/PinDoubleClick"_s, d.pinDoubleClick).trimmed().toLower();
     o.pinDoubleClick = action == u"close" || action == u"collapse" || action == u"none" ? action : u"reset"_s;
     o.pinAutoOcr = readOrDefault(s, u"Capture/PinAutoOcr"_s, d.pinAutoOcr);
+    o.pinFrame = readOrDefault(s, u"Capture/PinFrame"_s, d.pinFrame);
+    o.pinKeep = readOrDefault(s, u"Capture/PinKeep"_s, d.pinKeep);
     o.pinHistoryCount = std::clamp(readOrDefault(s, u"Capture/PinHistoryCount"_s, d.pinHistoryCount), 0, 100);
     const QString order = readOrDefault(s, u"Capture/PinHistoryOrder"_s, d.pinHistoryOrder).trimmed().toLower();
     o.pinHistoryOrder = order == u"created" ? u"created"_s : u"closed"_s;
@@ -265,13 +295,30 @@ void CaptureOptions::writeTo(QSettings& s) const
 {
     s.setValue(u"Capture/Hotkey"_s, hotkey);
     s.setValue(u"Capture/PrintScreen"_s, printScreen);
-    s.setValue(u"Capture/PauseInFullScreen"_s, pauseInFullScreen);
+    s.setValue(u"Capture/GuardedKeys"_s, guardedKeys);
+    s.setValue(u"Capture/PauseInFullScreen"_s, guardedKeys == 2); // for a version before the three choices
     s.setValue(u"Capture/PrintScreenBefore"_s, printScreenBefore);
     s.setValue(u"Capture/CopyOnSelect"_s, copyOnSelect);
+    s.setValue(u"Capture/KeepTool"_s, keepTool);
+    s.setValue(u"Capture/GridLines"_s, gridLines);
+    s.setValue(u"Capture/WindowAction"_s, windowAction);
+    s.setValue(u"Capture/ScreenAction"_s, screenAction);
+    s.setValue(u"Capture/LastTool"_s, lastTool);
     s.setValue(u"Capture/Magnifier"_s, magnifier);
     s.setValue(u"Capture/KeyHints"_s, keyHints);
     s.setValue(u"Capture/OcrBubble"_s, ocrBubble);
+    s.setValue(u"Capture/OcrPicture"_s, ocrPicture);
     s.setValue(u"Capture/OcrBubbleSeconds"_s, ocrBubbleSeconds);
+    s.setValue(u"Capture/OcrMergeLines"_s, ocrMergeLines);
+    s.setValue(u"Capture/Line"_s, line);
+    s.setValue(u"Capture/LineAuto"_s, lineAuto);
+    s.setValue(u"Capture/LineEdge"_s, lineEdge);
+    s.setValue(u"Capture/LineKey"_s, lineKey);
+    s.setValue(u"Capture/LinePeek"_s, linePeek);
+    s.setValue(u"Capture/LineZoom"_s, lineZoom);
+    s.setValue(u"Capture/LineCount"_s, lineCount);
+    s.setValue(u"Capture/LineDoubleClick"_s, lineDoubleClick);
+    s.setValue(u"Capture/LineStyle"_s, lineStyle);
     s.setValue(u"Capture/PinOnCopy"_s, pinOnCopy);
     s.setValue(u"Capture/MouseDoubleLeft"_s, mouseDoubleLeft);
     s.setValue(u"Capture/MouseRight"_s, mouseRight);
@@ -279,6 +326,7 @@ void CaptureOptions::writeTo(QSettings& s) const
     s.setValue(u"Capture/MouseBack"_s, mouseBack);
     s.setValue(u"Capture/MouseForward"_s, mouseForward);
     s.setValue(u"Capture/ToolbarHidden"_s, toolbarHidden);
+    s.setValue(u"Capture/ToolbarOrder"_s, toolbarOrder);
     s.setValue(u"Capture/AnnotateStyles"_s, annotateStyles);
     s.setValue(u"Capture/SmartPrescan"_s, smartPrescan);
     s.setValue(u"Capture/SmartIpMac"_s, smartIpMac);
@@ -298,8 +346,10 @@ void CaptureOptions::writeTo(QSettings& s) const
     s.setValue(u"Capture/LastPinHotkey"_s, lastPinHotkey);
     s.setValue(u"Capture/PresentHotkey"_s, presentHotkey);
     s.setValue(u"Capture/OcrHotkey"_s, ocrHotkey);
+    s.setValue(u"Capture/OcrTableHotkey"_s, ocrTableHotkey);
     s.setValue(u"Capture/TranslateHotkey"_s, translateHotkey);
     s.setValue(u"Capture/PinCaptureHotkey"_s, pinCaptureHotkey);
+    s.setValue(u"Capture/CopyCaptureHotkey"_s, copyCaptureHotkey);
     s.setValue(u"Capture/PinGroupHotkey"_s, pinGroupHotkey);
     s.setValue(u"Capture/PinGroups"_s, pinGroups);
     s.setValue(u"Capture/ActivePinGroup"_s, activePinGroup);
@@ -315,9 +365,12 @@ void CaptureOptions::writeTo(QSettings& s) const
     s.setValue(u"Capture/RecordingFormat"_s, recordingFormat);
     s.setValue(u"Capture/RecordingKeys"_s, recordingKeys);
     s.setValue(u"Capture/RecordingMouseButtons"_s, recordingMouseButtons);
+    s.setValue(u"Capture/RecordingKeysPlace"_s, recordingKeysPlace);
     s.setValue(u"Capture/RecordingCursorTrail"_s, recordingCursorTrail);
     s.setValue(u"Capture/PinDoubleClick"_s, pinDoubleClick);
     s.setValue(u"Capture/PinAutoOcr"_s, pinAutoOcr);
+    s.setValue(u"Capture/PinFrame"_s, pinFrame);
+    s.setValue(u"Capture/PinKeep"_s, pinKeep);
     s.setValue(u"Capture/PinHistoryCount"_s, pinHistoryCount);
     s.setValue(u"Capture/PinHistoryOrder"_s, pinHistoryOrder);
     // Only the keys changed: a default changed later reaches whoever never set one.
@@ -358,16 +411,66 @@ void CaptureSettings::setMouse(QString& field, const QString& action, bool allow
     commit();
 }
 
+QString CaptureSettings::captureToolbarOrder() const
+{
+    return capture::toolbar::joined(capture::toolbar::rowsFrom(m_options.toolbarOrder));
+}
+
+void CaptureSettings::resetCaptureToolbar()
+{
+    if (!captureToolbarChanged())
+        return;
+    m_options.toolbarOrder.clear();
+    m_options.toolbarHidden.clear();
+    commit();
+}
+
 void CaptureSettings::setCaptureDelay(int seconds)
 {
     if (seconds == 3 || seconds == 5 || seconds == 10)
         change(m_options.delay, seconds);
 }
 
+void CaptureSettings::setCaptureGuardedKeys(int mode)
+{
+    if (mode >= 0 && mode <= 2)
+        change(m_options.guardedKeys, mode);
+}
+
 void CaptureSettings::setCaptureOcrBubbleSeconds(int seconds)
 {
     if (seconds == 0 || seconds == 2 || seconds == 4)
         change(m_options.ocrBubbleSeconds, seconds);
+}
+
+void CaptureSettings::setCaptureLineDoubleClick(const QString& action)
+{
+    if (action == u"edit" || action == u"pin" || action == u"ocr")
+        change(m_options.lineDoubleClick, action);
+}
+
+void CaptureSettings::setCaptureLineKey(const QString& key)
+{
+    if (key == u"none" || key == u"ctrl" || key == u"shift")
+        change(m_options.lineKey, key);
+}
+
+void CaptureSettings::setCaptureLineStyle(const QString& style)
+{
+    if (style == u"glass" || style == u"twine")
+        change(m_options.lineStyle, style);
+}
+
+void CaptureSettings::setCaptureLineCount(int count)
+{
+    if (count == 6 || count == 12 || count == 20)
+        change(m_options.lineCount, count);
+}
+
+QString CaptureOptions::normalizedWholeAction(const QString& text)
+{
+    const QString action = text.trimmed().toLower();
+    return action == u"save" || action == u"pin" || action == u"none" ? action : u"copy"_s;
 }
 
 void CaptureSettings::setCapturePinDoubleClick(const QString& action)
@@ -385,22 +488,9 @@ void CaptureSettings::setCapturePinHistoryOrder(const QString& order)
 
 void CaptureSettings::setProblems(const Problems& p)
 {
-    if (p.hotkey == m_hotkeyError && p.pinsHotkey == m_pinsHotkeyError && p.pinsRestoreHotkey == m_pinsRestoreHotkeyError
-        && p.lastPinHotkey == m_lastPinHotkeyError && p.presentHotkey == m_presentHotkeyError
-        && p.ocrHotkey == m_ocrHotkeyError && p.translateHotkey == m_translateHotkeyError
-        && p.pinCaptureHotkey == m_pinCaptureHotkeyError && p.pinGroupHotkey == m_pinGroupHotkeyError
-        && p.note == m_note)
+    if (p == m_problems)
         return;
-    m_hotkeyError = p.hotkey;
-    m_pinsHotkeyError = p.pinsHotkey;
-    m_pinsRestoreHotkeyError = p.pinsRestoreHotkey;
-    m_lastPinHotkeyError = p.lastPinHotkey;
-    m_presentHotkeyError = p.presentHotkey;
-    m_ocrHotkeyError = p.ocrHotkey;
-    m_translateHotkeyError = p.translateHotkey;
-    m_pinCaptureHotkeyError = p.pinCaptureHotkey;
-    m_pinGroupHotkeyError = p.pinGroupHotkey;
-    m_note = p.note;
+    m_problems = p;
     emit problemsChanged();
 }
 
@@ -505,6 +595,11 @@ QString CaptureSettings::ocrHotkeyClash() const
     return clashBefore(ownHotkeys(m_options), static_cast<std::size_t>(HotkeySlot::Ocr));
 }
 
+QString CaptureSettings::ocrTableHotkeyClash() const
+{
+    return clashBefore(ownHotkeys(m_options), static_cast<std::size_t>(HotkeySlot::OcrTable));
+}
+
 QString CaptureSettings::translateHotkeyClash() const
 {
     return clashBefore(ownHotkeys(m_options), static_cast<std::size_t>(HotkeySlot::Translate));
@@ -518,6 +613,11 @@ QString CaptureSettings::pinCaptureHotkeyClash() const
 QString CaptureSettings::pinGroupHotkeyClash() const
 {
     return clashBefore(ownHotkeys(m_options), static_cast<std::size_t>(HotkeySlot::PinGroup));
+}
+
+QString CaptureSettings::copyCaptureHotkeyClash() const
+{
+    return clashBefore(ownHotkeys(m_options), static_cast<std::size_t>(HotkeySlot::CopyCapture));
 }
 
 QVariantList CaptureSettings::capturePinGroups() const

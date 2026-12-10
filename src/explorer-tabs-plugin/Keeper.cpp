@@ -8,7 +8,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <ctime>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <utility>
 
@@ -16,7 +18,13 @@ namespace tabs {
 
 namespace {
 
-constexpr DWORD kLookEveryMs = 3000;
+// A change is kept once two looks running are the same: a folder gone to
+// and the window closed within that time is kept as it was before.
+constexpr DWORD kLookEveryMs = 1500;
+// With no window open and the tabs to come back with the next one: looked at
+// this often, so that they come soon after it (one FindWindowEx a look).
+constexpr DWORD kLookForFirstMs = 500;
+constexpr long long kNothingAsked = -1;
 constexpr DWORD kShellWaitMs = 60000; // at a logon: until Explorer answers
 constexpr DWORD kWindowWaitMs = 8000; // a window asked for, until it is there
 constexpr DWORD kTabWaitMs = 5000;
@@ -120,13 +128,15 @@ Pidl parse(const std::wstring& place)
 } // namespace
 
 struct Keeper::Impl {
-    explicit Impl(KeeperOptions o) : options(std::move(o)) {}
+    explicit Impl(KeeperOptions o) : options(std::move(o)), reopenOn(options.reopenWithExplorer) {}
 
     KeeperOptions options;
     std::thread thread;
     HANDLE wake = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);
     std::atomic<bool> stopping {false};
-    std::atomic<bool> restoreAsked {false};
+    std::atomic<long long> asked {kNothingAsked}; // 0: what the logon before left; else a closed window's `at`
+    std::atomic<int> latestAsked {0}; // times what was closed last was asked for (the key, pressed again before the first is back)
+    std::atomic<bool> reopenOn {false}; // options.reopenWithExplorer, as set since
     std::atomic<bool> busy {false};
     mutable std::mutex mutex;
     Session session; // under mutex
@@ -135,6 +145,7 @@ struct Keeper::Impl {
     ComPtr<IShellWindows> shellWindows;
     ComPtr<IUIAutomation> automation; // made for the first window with several tabs
     std::string lastLook; // what the windows looked like at the last look
+    std::optional<std::vector<HWND>> lastTops; // and which there were; nothing before the first look
     std::string keptLook; // and at the look the file was last brought up to date from
     std::string written; // the file's text
 
@@ -144,6 +155,49 @@ struct Keeper::Impl {
     {
         if (options.log)
             options.log(text);
+    }
+
+    bool anyAsked() const { return asked != kNothingAsked || latestAsked > 0; }
+
+    // What was closed and is not open again, the latest first. Asked right
+    // after a window or a tab was closed, before the next look: the windows
+    // of the last look that are no windows any more, and the tabs whose own
+    // windows are gone, are closed by now (no call into Explorer; the look
+    // that follows finds nothing more to note).
+    std::vector<ClosedWindows> closedNow()
+    {
+        const std::lock_guard lock(mutex);
+        if (session.open && !::GetSystemMetrics(SM_SHUTTINGDOWN) && ::GetShellWindow()) {
+            std::vector<std::uintptr_t> openTabs; // in whichever window (a tab dragged to another)
+            for (HWND top : explorerWindows()) {
+                for (HWND tab : tabsOf(top))
+                    openTabs.push_back(reinterpret_cast<std::uintptr_t>(tab));
+            }
+            std::vector<SavedWindow> still;
+            bool changed = false;
+            for (const SavedWindow& window : session.windows) {
+                if (window.id && !isExplorerTop(reinterpret_cast<HWND>(window.id))) {
+                    changed = true;
+                    continue;
+                }
+                still.push_back(window);
+                if (!window.id || window.tabIds.size() != window.tabs.size())
+                    continue;
+                SavedWindow& kept = still.back();
+                kept.tabs.clear();
+                kept.tabIds.clear();
+                for (std::size_t i = 0; i < window.tabs.size(); ++i) {
+                    if (std::ranges::find(openTabs, window.tabIds[i]) == openTabs.end())
+                        continue;
+                    kept.tabs.push_back(window.tabs[i]);
+                    kept.tabIds.push_back(window.tabIds[i]);
+                }
+                changed = changed || kept.tabs.size() != window.tabs.size();
+            }
+            if (changed)
+                session = noted(std::move(session), std::move(still), std::time(nullptr));
+        }
+        return closedToOpen(session);
     }
 
     // Waits, answering what Windows sends this thread meanwhile (an STA);
@@ -156,7 +210,7 @@ struct Keeper::Impl {
             if (now >= until)
                 return true;
             if (::MsgWaitForMultipleObjects(1, &wake, FALSE, static_cast<DWORD>(until - now), QS_ALLINPUT) == WAIT_OBJECT_0) {
-                if (restoreAsked && !busy)
+                if (anyAsked() && !busy)
                     return true; // asked for meanwhile: the loop takes it
                 continue;
             }
@@ -309,14 +363,19 @@ struct Keeper::Impl {
             SavedWindow saved;
             OpenWindow open;
             open.id = reinterpret_cast<std::uintptr_t>(top);
+            saved.id = open.id;
             const HWND front = activeTab(top);
             for (Tab& tab : tabs) {
                 open.tabs.push_back(tab.place);
-                if (tab.place.empty())
-                    continue; // no folder yet (or one above our rights)
+                const auto id = reinterpret_cast<std::uintptr_t>(tab.window);
+                if (tab.place.empty()) {
+                    saved.unplaced.push_back(id); // no folder yet (or one above our rights)
+                    continue;
+                }
                 if (tab.window == front)
                     saved.active = static_cast<int>(saved.tabs.size());
                 saved.tabs.push_back(std::move(tab.place));
+                saved.tabIds.push_back(id);
             }
             WINDOWPLACEMENT placement {sizeof placement};
             if (::GetWindowPlacement(top, &placement)) {
@@ -331,6 +390,20 @@ struct Keeper::Impl {
                 result.saved.push_back(std::move(saved));
         }
         return result;
+    }
+
+    // The windows that count, the one in front first: all of them, or (dev)
+    // the test's own, which Explorer has to be asked about.
+    std::vector<HWND> countedWindows()
+    {
+        std::vector<HWND> tops = explorerWindows();
+        if (!options.restriction.active())
+            return tops;
+        const std::vector<OpenWindow> counted = snapshot().open;
+        std::erase_if(tops, [&](HWND top) {
+            return std::ranges::none_of(counted, [&](const OpenWindow& w) { return w.id == reinterpret_cast<std::uintptr_t>(top); });
+        });
+        return tops;
     }
 
     void save(const Session& next)
@@ -352,8 +425,22 @@ struct Keeper::Impl {
         if (::GetSystemMetrics(SM_SHUTTINGDOWN) || !::GetShellWindow())
             return;
         const std::string now = look();
-        const bool settled = !now.empty() && now == lastLook;
+        if (now.empty()) {
+            lastLook.clear();
+            return; // in between: looked at again next time
+        }
+        const std::vector<HWND> tops = countedWindows();
+        // A window where the look before had none: File Explorer opened anew.
+        // (Closed and opened again between two looks is not told from a new
+        // window that took the place of an old one: left alone.)
+        const bool anew = lastTops && lastTops->empty() && !tops.empty();
+        const bool settled = now == lastLook;
         lastLook = now;
+        lastTops = tops;
+        if (anew && reopenOn) {
+            reopenClosed(tops.front());
+            return;
+        }
         if (!settled || now == keptLook || !connect())
             return;
         Snapshot shot = snapshot();
@@ -363,10 +450,29 @@ struct Keeper::Impl {
         Session next;
         {
             const std::lock_guard lock(mutex);
-            session = noted(std::move(session), std::move(shot.saved));
+            session = noted(std::move(session), std::move(shot.saved), std::time(nullptr));
             next = session;
         }
         save(next);
+    }
+
+    // File Explorer opened anew with `top` (GitHub #565): the window closed
+    // last gets its tabs back in it, behind the one it opened with.
+    void reopenClosed(HWND top)
+    {
+        std::vector<SavedWindow> wanted;
+        Session next;
+        {
+            const std::lock_guard lock(mutex);
+            // The closing may not have been looked at yet: nothing was open in between.
+            session = noted(std::move(session), {}, std::time(nullptr));
+            next = session;
+            if (!session.closed.empty())
+                wanted = session.closed.front().windows;
+        }
+        save(next);
+        if (!wanted.empty())
+            restoreNow(wanted, false, top);
     }
 
     // A new Explorer window on `pidl`; null when none came.
@@ -433,7 +539,10 @@ struct Keeper::Impl {
         return tab;
     }
 
-    void restoreNow(bool atLogon)
+    // Opens what is not open of `wanted`. `into`: the window that gets all of
+    // it as tabs behind its own (File Explorer opened anew), else each window
+    // comes as it was, or joins the window that still shows a tab of it.
+    void restoreNow(const std::vector<SavedWindow>& wanted, bool atLogon, HWND into = nullptr)
     {
         struct Held {
             Impl& self;
@@ -455,18 +564,26 @@ struct Keeper::Impl {
             return;
         if (atLogon && explorerRestoresItsOwn())
             waitFor([] { return shellAgeMs() >= kOwnRestoreMs; }, static_cast<DWORD>(kOwnRestoreMs));
-        std::vector<SavedWindow> wanted;
-        {
-            const std::lock_guard lock(mutex);
-            wanted = session.previous;
+        if (into) {
+            // Just opened: until Explorer lists its tab and says where it is
+            // (a tab of `wanted` it shows itself is then left out).
+            waitFor([&] {
+                return std::ranges::any_of(entries(), [&](const TabEntry& e) { return e.top == into && !placeOf(e.web.Get()).name.empty(); });
+            }, kWindowWaitMs);
         }
-        const std::vector<Reopen> plan = planRestore(wanted, snapshot().open);
+        std::vector<Reopen> plan = planRestore(wanted, snapshot().open);
+        if (into) {
+            for (Reopen& reopen : plan)
+                reopen.into = reinterpret_cast<std::uintptr_t>(into);
+        }
         int windows = 0;
         int tabs = 0;
         for (const Reopen& reopen : plan) {
             if (stopping)
                 break;
             HWND top = reinterpret_cast<HWND>(reopen.into);
+            // The user's window: the tab in front there stays in front.
+            const HWND own = top ? activeTab(top) : nullptr;
             HWND front = nullptr;
             for (std::size_t i = 0; i < reopen.window.tabs.size() && !stopping; ++i) {
                 const std::wstring& place = reopen.window.tabs[i];
@@ -494,15 +611,46 @@ struct Keeper::Impl {
                     continue;
                 }
                 ++tabs;
-                if (static_cast<int>(i) == reopen.window.active)
+                if ((static_cast<int>(i) == reopen.window.active && !own) || (reopen.front && !front))
                     front = tab;
             }
-            if (top && front && ::IsWindow(top))
-                selectTab(top, front);
+            if (top && ::IsWindow(top) && (front || own))
+                selectTab(top, front ? front : own);
         }
         log("opened again " + std::to_string(tabs) + " tab(s), " + std::to_string(windows) + " new window(s)"
-            + (atLogon ? " after the logon" : ""));
-        wait(kHoldAfterMs);
+            + (atLogon ? " after the logon" : into ? " with File Explorer" : ""));
+        if (windows > 0)
+            wait(kHoldAfterMs); // (tabs alone made no window for the engine to hear of)
+        // Its own doing: not File Explorer opened anew at the next look.
+        lastLook = look();
+        lastTops = countedWindows();
+    }
+
+    // What the user asked for: `at` names a closed window, 0 what the logon before left.
+    void restoreAsked(long long at)
+    {
+        std::vector<SavedWindow> wanted;
+        {
+            const std::lock_guard lock(mutex);
+            if (at == 0)
+                wanted = session.previous;
+            else if (const auto it = std::ranges::find(session.closed, at, &ClosedWindows::at); it != session.closed.end())
+                wanted = it->windows;
+        }
+        if (wanted.empty())
+            return;
+        restoreNow(wanted, false);
+        if (at == 0)
+            return;
+        // Opened again: no longer what was closed last (asked once more
+        // before the next look, it is the one closed before it that comes).
+        Session next;
+        {
+            const std::lock_guard lock(mutex);
+            session = withoutClosed(std::move(session), at);
+            next = session;
+        }
+        save(next);
     }
 
     void run()
@@ -518,7 +666,7 @@ struct Keeper::Impl {
         Session stored = parseSession(readFile(options.file));
         const bool wasOpen = stored.open;
         if (firstInLogon)
-            stored = newLogon(std::move(stored));
+            stored = newLogon(std::move(stored), std::time(nullptr));
         {
             const std::lock_guard lock(mutex);
             session = stored;
@@ -530,12 +678,24 @@ struct Keeper::Impl {
         if (firstInLogon && options.restoreAtLogon && wasOpen) {
             const bool shellThere = waitFor([] { return shellAgeMs() > 0; }, kShellWaitMs);
             if (shellThere && (options.asIfLogon || shellAgeMs() <= kLogonMs))
-                restoreNow(true);
+                restoreNow(stored.previous, true);
         }
-        while (wait(kLookEveryMs)) {
-            if (restoreAsked.exchange(false))
-                restoreNow(false);
-            else
+        while (!stopping) {
+            // What was asked for first, also while the last was being opened
+            // (the wake for it is spent by then).
+            if (const long long at = asked.exchange(kNothingAsked); at != kNothingAsked) {
+                restoreAsked(at);
+                continue;
+            }
+            if (latestAsked > 0) {
+                --latestAsked;
+                if (const std::vector<ClosedWindows> closed = closedNow(); !closed.empty())
+                    restoreAsked(closed.front().at);
+                else
+                    latestAsked = 0;
+                continue;
+            }
+            if (wait(reopenOn && lastTops && lastTops->empty() ? kLookForFirstMs : kLookEveryMs) && !anyAsked())
                 keep();
         }
         shellWindows.Reset();
@@ -578,10 +738,26 @@ bool Keeper::restoring() const
     return m->busy;
 }
 
-void Keeper::restore()
+std::vector<ClosedWindows> Keeper::closed()
 {
-    m->restoreAsked = true;
+    return m->closedNow();
+}
+
+void Keeper::reopenLatest()
+{
+    ++m->latestAsked;
     ::SetEvent(m->wake);
+}
+
+void Keeper::restore(long long at)
+{
+    m->asked = at;
+    ::SetEvent(m->wake);
+}
+
+void Keeper::setReopenWithExplorer(bool on)
+{
+    m->reopenOn = on;
 }
 
 } // namespace tabs

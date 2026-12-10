@@ -49,6 +49,8 @@ class Recorder : public QObject {
     Q_PROPERTY(bool cursorTrail READ cursorTrail WRITE setCursorTrail NOTIFY changed FINAL)
     Q_PROPERTY(KeyDisplay keys READ keys WRITE setKeys NOTIFY changed FINAL)
     Q_PROPERTY(bool mouseButtons READ mouseButtons WRITE setMouseButtons NOTIFY changed FINAL)
+    Q_PROPERTY(KeyPlace keysPlace READ keysPlace WRITE setKeysPlace NOTIFY changed FINAL)
+    Q_PROPERTY(bool canDraw READ canDraw CONSTANT FINAL)
 
 public:
     enum Stage { Ready, Counting, Starting, Recording, Paused, Saving, Done, Failed };
@@ -62,6 +64,9 @@ public:
     // GitHub #98's keycaps; keycaps::Mode's order, persisted by its names.
     enum KeyDisplay { KeysOff, KeysShortcuts, KeysAll };
     Q_ENUM(KeyDisplay)
+    // Where the keycap rows go in the frame (GitHub #628); keycaps::Place's order, persisted by its names.
+    enum KeyPlace { KeysBottomRight, KeysBottomCenter, KeysBottomLeft, KeysTopLeft, KeysTopCenter, KeysTopRight };
+    Q_ENUM(KeyPlace)
 
     struct Preferences {
         QString folder;
@@ -76,6 +81,7 @@ public:
         bool mouseButtons = false;
         int frameRate = 30; // an MP4's: 15, 30 or 60; a GIF's goes with its quality
         bool cursorTrail = false; // recorded only with the pointer
+        KeyPlace keysPlace = KeysBottomRight;
     };
     struct Hooks {
         std::function<Preferences()> preferences;
@@ -86,6 +92,9 @@ public:
         // Win顺's hotkeys that end a recording: never shown in it.
         std::function<std::vector<keycaps::Hotkey>()> ownKeys;
         std::function<void()> graphicsReleased;
+        // 画笔 on the control bar: drawing on the screen being recorded (the
+        // presenter, opened or closed). None: the bar has no such button.
+        std::function<void()> draw;
     };
 
     Recorder(QQmlEngine* engine, Hooks hooks, QObject* parent = nullptr);
@@ -121,6 +130,7 @@ public:
     bool cursorTrail() const { return m_preferences.cursorTrail; }
     KeyDisplay keys() const { return m_preferences.keys; }
     bool mouseButtons() const { return m_preferences.mouseButtons; }
+    KeyPlace keysPlace() const { return m_preferences.keysPlace; }
     void setSystemAudio(bool on);
     void setMicrophone(bool on);
     void setQuality(Quality value);
@@ -132,6 +142,7 @@ public:
     void setCursorTrail(bool on);
     void setKeys(KeyDisplay value);
     void setMouseButtons(bool on);
+    void setKeysPlace(KeyPlace value);
     void setFullScreen(bool on);
 
     Q_INVOKABLE void start();
@@ -139,6 +150,12 @@ public:
     Q_INVOKABLE void pause();
     Q_INVOKABLE void finish(); // also the screenshot hotkey while recording
     Q_INVOKABLE void discard(); // cancel in-progress recording without saving
+    bool canDraw() const { return bool(m_hooks.draw); }
+    Q_INVOKABLE void draw() // the pen on the control bar (Hooks::draw)
+    {
+        if (m_hooks.draw)
+            m_hooks.draw();
+    }
     Q_INVOKABLE void close();
     Q_INVOKABLE void chooseFolder();
     Q_INVOKABLE void play();
@@ -180,6 +197,7 @@ private:
     QPointer<QQuickWindow> m_panel;
     std::unique_ptr<Border> m_border;
     QRect m_region;
+    int m_panelShadow = 0; // the panel's shadow's reach, logical px (panelShadowReach)
     QRect m_selectedRegion; // restored when leaving full-screen mode
     bool m_fullScreen = false;
     HMONITOR m_monitor = nullptr;

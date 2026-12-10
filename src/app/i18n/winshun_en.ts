@@ -55,6 +55,14 @@
 <context>
     <name>AiSettings</name>
     <message>
+        <source>自动遮住密钥和令牌</source>
+        <translation>Hide keys and tokens automatically</translation>
+    </message>
+    <message>
+        <source>列出已打开的窗口</source>
+        <translation>List open windows</translation>
+    </message>
+    <message>
         <source>自动直达延迟（毫秒）</source>
         <translation>Automatic letter jump delay (milliseconds)</translation>
     </message>
@@ -287,12 +295,20 @@
         <translation>“Pin to screen (WinShun)” in Explorer’s right-click menu</translation>
     </message>
     <message>
+        <source>资源管理器右键“挂到晾衣绳（Win顺）”</source>
+        <translation>“Hang on clothesline (WinShun)” in Explorer’s right-click menu</translation>
+    </message>
+    <message>
         <source>winshun:// 链接</source>
         <translation>winshun:// links</translation>
     </message>
     <message>
         <source>在资源管理器里直接打字搜索</source>
         <translation>Type to search in File Explorer</translation>
+    </message>
+    <message>
+        <source>给选中的文件加框</source>
+        <translation>Frame the selected file</translation>
     </message>
     <message>
         <source>双击空白处弹出文件夹菜单</source>
@@ -691,8 +707,16 @@
         <translation>Most opened first</translation>
     </message>
     <message>
-        <source>文件夹排在文件前面</source>
-        <translation>Folders before files</translation>
+        <source>文件在前</source>
+        <translation>Files first</translation>
+    </message>
+    <message>
+        <source>文件夹在前</source>
+        <translation>Folders first</translation>
+    </message>
+    <message>
+        <source>混合</source>
+        <translation>Mixed</translation>
     </message>
     <message>
         <source>文件和文件夹的顺序</source>
@@ -947,6 +971,10 @@
         <translation>Paste as plain text by default</translation>
     </message>
     <message>
+        <source>用模拟键盘逐字输入粘贴文字</source>
+        <translation>Type text keystroke by keystroke</translation>
+    </message>
+    <message>
         <source>粘贴后保持位置</source>
         <translation>Keep place after pasting</translation>
     </message>
@@ -961,6 +989,10 @@
     <message>
         <source>剪贴板再次打开时恢复预览</source>
         <translation>Restore the clipboard preview on reopening</translation>
+    </message>
+    <message>
+        <source>预览链接时读取网页标题</source>
+        <translation>Read the page title when previewing a link</translation>
     </message>
     <message>
         <source>剪贴板大小</source>
@@ -1361,6 +1393,26 @@
         <source>搜索框显示 Logo</source>
         <translation>Show the Logo in the search box</translation>
     </message>
+    <message>
+        <source>搜索前缀后按空格直接筛选</source>
+        <translation>Space after a search prefix filters</translation>
+    </message>
+    <message>
+        <source>设置页</source>
+        <translation>Settings page</translation>
+    </message>
+    <message>
+        <source>插件</source>
+        <translation>Plugins</translation>
+    </message>
+    <message>
+        <source>AI 助手</source>
+        <translation>AI assistants</translation>
+    </message>
+    <message>
+        <source>运行状况</source>
+        <translation>Health</translation>
+    </message>
 </context>
 <context>
     <name>AppearancePreview</name>
@@ -1481,6 +1533,14 @@
 </context>
 <context>
     <name>ClipPreview</name>
+    <message>
+        <source>正在读取网页标题…</source>
+        <translation>Reading the page title…</translation>
+    </message>
+    <message>
+        <source>在浏览器中打开</source>
+        <translation>Open in browser</translation>
+    </message>
     <message>
         <source>播放动图</source>
         <translation>Play animation</translation>
@@ -1623,6 +1683,25 @@
     </message>
 </context>
 <context>
+    <name>ClipSources</name>
+    <message>
+        <source>%1，%2 条</source>
+        <translation>%1, %2 entries</translation>
+    </message>
+    <message>
+        <source>没有从这个程序复制的内容</source>
+        <translation>Nothing was copied from such an app</translation>
+    </message>
+    <message>
+        <source>正在只看从“%1”复制的 %2 条，点一下取消</source>
+        <translation>Showing only the %2 entries copied from “%1”; click to show all</translation>
+    </message>
+    <message>
+        <source>只看从“%1”复制的 %2 条</source>
+        <translation>Only the %2 entries copied from “%1”</translation>
+    </message>
+</context>
+<context>
     <name>ClipTabs</name>
     <message>
         <source>分组名称</source>
@@ -1713,10 +1792,6 @@
     <message>
         <source>分组名称</source>
         <translation>Group name</translation>
-    </message>
-    <message>
-        <source>搜索剪贴板</source>
-        <translation>Search the clipboard</translation>
     </message>
     <message>
         <source>拼音搜索，点这里用输入法</source>
@@ -1860,6 +1935,14 @@
     <message>
         <source>↑ ↓ 选择 · Enter 进入 · Esc 返回</source>
         <translation>↑ ↓ Select · Enter Open · Esc Back</translation>
+    </message>
+    <message>
+        <source>搜索剪贴板，@ 按来源筛选</source>
+        <translation>Search the clipboard, @ for a source app</translation>
+    </message>
+    <message>
+        <source>来源</source>
+        <translation>Source</translation>
     </message>
 </context>
 <context>
@@ -2442,6 +2525,18 @@
         <source>选择文件夹…</source>
         <translation>Choose folder…</translation>
     </message>
+    <message>
+        <source>搜索前缀后按空格直接筛选</source>
+        <translation>Space after a search prefix filters</translation>
+    </message>
+    <message>
+        <source>空格;冒号;补全;前缀;关键字;Listary;space;colon;prefix;keyword</source>
+        <translation>space;colon;complete;prefix;keyword;Listary</translation>
+    </message>
+    <message>
+        <source>搜索框里先打类型或快捷筛选的搜索前缀，再按空格，就自动补上冒号开始筛选，例如 doc 加空格变成“doc: ”；不想筛选时再按一次空格，变回普通的字</source>
+        <translation>In the search box, type the search prefix of a file type or a quick filter and then a space: the colon is added and the filter applies, as doc and a space become “doc: ”. Press space once more to keep it an ordinary word</translation>
+    </message>
 </context>
 <context>
     <name>FileViewSwitch</name>
@@ -2595,12 +2690,35 @@
         <translation>Clear recent items</translation>
     </message>
     <message>
+        <source>新版本</source>
+        <translation>Update</translation>
+    </message>
+    <message>
+        <source>Win顺 %1 可以更新了，点这里看更新内容</source>
+        <translation>WinShun %1 is available. Click to see what’s new</translation>
+    </message>
+    <message>
         <source>确认清除</source>
         <translation>Clear</translation>
     </message>
 </context>
 <context>
+    <name>CopyLinkButton</name>
+    <message>
+        <source>复制下载地址</source>
+        <translation>Copy download address</translation>
+    </message>
+    <message>
+        <source>已复制</source>
+        <translation>Copied</translation>
+    </message>
+</context>
+<context>
     <name>FormulaModelRow</name>
+    <message>
+        <source>这台电脑连不上网时：复制到的是三个文件的地址，在能上网的电脑上逐个打开下载，放进同一个文件夹拷过来，再点“从本地安装模型文件”选其中任意一个。</source>
+        <translation>For a computer that cannot go online: this copies the addresses of the three files. Open each on a computer that is online, put the downloads in one folder, bring it over, then choose any of them with “Install from local files…”.</translation>
+    </message>
     <message>
         <source>公式识别模型</source>
         <translation>Formula recognition model</translation>
@@ -2846,6 +2964,22 @@
         <translation>Press Tab to switch scope, or search file contents</translation>
     </message>
     <message>
+        <source>输入要运行的命令，按 Enter 运行</source>
+        <translation>Type what to run, then press Enter</translation>
+    </message>
+    <message>
+        <source>在 %1 中运行命令，按 Enter 运行</source>
+        <translation>Type a command to run in %1, then press Enter</translation>
+    </message>
+    <message>
+        <source>例如 ipconfig /all、regedit、shell:startup；运行过的命令会列在这里</source>
+        <translation>Such as ipconfig /all, regedit or shell:startup. What you ran before is listed here</translation>
+    </message>
+    <message>
+        <source>例如 mkdir folder01、code .、git status；运行过的命令会列在这里</source>
+        <translation>Such as mkdir folder01, code . or git status. What you ran before is listed here</translation>
+    </message>
+    <message>
         <source>按 Tab 切换范围</source>
         <translation>Press Tab to switch scope</translation>
     </message>
@@ -2975,6 +3109,10 @@
 <context>
     <name>OcrModelRow</name>
     <message>
+        <source>这台电脑连不上网时：在能上网的电脑上打开这个地址下载，把文件拷过来，再点“从本地安装模型文件”选它。</source>
+        <translation>For a computer that cannot go online: open this address on a computer that is online, bring the downloaded file over, then choose it with “Install a local model file…”.</translation>
+    </message>
+    <message>
         <source>正在使用你自己的模型 %1：截图识别、剪贴板图片和图片搜索都用它。移除后回到原来的模型。</source>
         <translation>Using your own model %1 for screenshot recognition, clipboard pictures and picture search. Remove it to go back to the built-in model.</translation>
     </message>
@@ -3029,6 +3167,10 @@
 </context>
 <context>
     <name>OcrPackageRow</name>
+    <message>
+        <source>这台电脑连不上网时：在能上网的电脑上打开这个地址下载，把文件拷过来，再点“从本地安装增强识别包”选它。</source>
+        <translation>For a computer that cannot go online: open this address on a computer that is online, bring the downloaded file over, then choose it with “Install a local recognition package…”.</translation>
+    </message>
     <message>
         <source>增强文字识别</source>
         <translation>Enhanced text recognition</translation>
@@ -3540,6 +3682,10 @@
         <translation>Keywords (several: put spaces between). A shortcut, pressed anywhere, opens the search box with the keyword typed (Backspace while recording clears it)</translation>
     </message>
     <message>
+        <source>官方</source>
+        <translation>Official</translation>
+    </message>
+    <message>
         <source>设置</source>
         <translation>Settings</translation>
     </message>
@@ -3883,6 +4029,10 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
     <message>
         <source>（仅声明）</source>
         <translation> (declared only)</translation>
+    </message>
+    <message>
+        <source>官方</source>
+        <translation>Official</translation>
     </message>
     <message>
         <source>随包</source>
@@ -5232,6 +5382,42 @@ Double-click grip: expand/collapse search panel</translation>
 <context>
     <name>SettingsWindow</name>
     <message>
+        <source>列出已打开的窗口</source>
+        <translation>List open windows</translation>
+    </message>
+    <message>
+        <source>窗口;已打开;切换;切换到窗口;标签;浏览器;应用;window;switch</source>
+        <translation>window;open;switch;switch to window;tab;browser;app</translation>
+    </message>
+    <message>
+        <source>开着的窗口也会列出（标着“已打开”），Enter 切换过去。按程序名找到的排最前，只是标题里碰巧有这几个字的排在应用后面</source>
+        <translation>Open windows are listed too (marked “Open”); Enter switches to one. A window found by its program’s name comes first; one whose title only happens to hold the words comes after the apps</translation>
+    </message>
+    <message>
+        <source>不列出开着的窗口：输入程序名总是启动这个程序</source>
+        <translation>Open windows are not listed: typing a program’s name always starts it</translation>
+    </message>
+    <message>
+        <source>自动遮住密钥和令牌</source>
+        <translation>Hide keys and tokens automatically</translation>
+    </message>
+    <message>
+        <source>密钥;令牌;Token;API Key;密码;脱敏;遮住;隐藏;打码;直播;录屏;共享屏幕;会议;secret;mask</source>
+        <translation>secret;key;token;API key;password;mask;hide;redact;stream;recording;screen share;meeting</translation>
+    </message>
+    <message>
+        <source>复制到密钥、令牌时，列表和预览只显示它的头 4 位和尾 4 位，中间用圆点代替；粘贴出去仍是完整内容</source>
+        <translation>A key or token you copy shows only its first and last four characters in the list and the preview, dots between; it is still pasted whole</translation>
+    </message>
+    <message>
+        <source>复制的密钥、令牌和其他文字一样照常显示</source>
+        <translation>Keys and tokens you copy are shown like any other text</translation>
+    </message>
+    <message>
+        <source>适合直播、录屏、共享屏幕时用。只认格式明确的：sk-、ghp_、AKIA 这类开头的密钥，JWT，私钥，以及 API_KEY=、token: 后面的值。想看某一条的完整内容，右键选“显示内容”；只对打开之后复制的内容生效</source>
+        <translation>For streaming, recording or sharing your screen. Only what is a key by its form: keys that begin sk-, ghp_, AKIA and the like, JWTs, private keys, and the value after API_KEY= or token:. To see one in full, right-click it and choose “Show content”. Applies to what is copied after this is turned on</translation>
+    </message>
+    <message>
         <source>备份与还原</source>
         <translation>Back up and restore</translation>
     </message>
@@ -5538,8 +5724,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>automatic updates;upgrade;new version;reminder;update</translation>
     </message>
     <message>
-        <source>启动后和每隔 10 分钟检查 Win顺 新版本，在托盘提示</source>
-        <translation>Checks for new versions of WinShun at startup and every 10 minutes and shows them in the tray</translation>
+        <source>启动后和每隔 10 分钟检查 Win顺 新版本，在托盘和搜索框底部提示</source>
+        <translation>Checks for new versions of WinShun at startup and every 10 minutes and shows them in the tray and at the bottom of the search box</translation>
     </message>
     <message>
         <source>自动更新插件</source>
@@ -5927,7 +6113,7 @@ Double-click grip: expand/collapse search panel</translation>
     </message>
     <message>
         <source>终端;命令行;命令提示符;PowerShell;pwsh;Windows Terminal;Git Bash;WSL;MSYS2;bash;shell;terminal</source>
-        <translation>terminal;command line;command prompt;PowerShell;pwsh;Windows Terminal;Git Bash;WSL;MSYS2;bash;shell;console</translation>
+        <translation>terminal;command line;command prompt;PowerShell;pwsh;Windows Terminal;Git Bash;WSL;MSYS2;bash;shell;console;终端</translation>
     </message>
     <message>
         <source>结果上的“在终端中打开”用哪个。选“Windows 终端”就用它里面设的默认配置</source>
@@ -5976,6 +6162,22 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>右键图片文件直接贴到屏幕上置顶；需先在“插件”里启用“截图”插件才会显示</source>
         <translation>Right-click a picture file to pin it on top of the screen; enable the “Screenshot” plugin in Plugins for it to appear</translation>
+    </message>
+    <message>
+        <source>资源管理器右键“挂到晾衣绳（Win顺）”</source>
+        <translation>“Hang on clothesline (WinShun)” in Explorer’s right-click menu</translation>
+    </message>
+    <message>
+        <source>挂到晾衣绳;晾衣绳;晾衣架;图片;右键;右键菜单;上下文菜单;资源管理器;截图;clothesline;hang;picture;context menu</source>
+        <translation>hang on clothesline;clothesline;hang;picture;image;right-click;context menu;Explorer;screenshot</translation>
+    </message>
+    <message>
+        <source>右键图片文件，把它挂到屏幕顶部的截图晾衣绳上，之后随手复制或拖出去；排在“贴到屏幕”下面</source>
+        <translation>Right-click a picture file to hang it on the screenshot clothesline along the top of the screen, to copy or drag out later; listed under “Pin to screen”</translation>
+    </message>
+    <message>
+        <source>右键图片文件，把它挂到屏幕顶部的截图晾衣绳上；需先在“插件”里启用“截图”插件才会显示</source>
+        <translation>Right-click a picture file to hang it on the screenshot clothesline along the top of the screen; enable the “Screenshot” plugin in Plugins for it to appear</translation>
     </message>
     <message>
         <source>winshun:// 链接</source>
@@ -6466,12 +6668,12 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>auto jump;come back;last location;dialog</translation>
     </message>
     <message>
-        <source>对话框先停在 Windows 记住的上次位置，从文件管理器切回来时再转过去</source>
-        <translation>A dialog first opens where Windows left it, and goes there when you come back from the file manager</translation>
+        <source>对话框先停在程序或 Windows 原本选的位置，从文件管理器切回来时再转过去</source>
+        <translation>A dialog first opens where the program or Windows put it, and goes there when you come back from the file manager</translation>
     </message>
     <message>
-        <source>对话框一出现就转过去</source>
-        <translation>As soon as a dialog opens</translation>
+        <source>对话框一出现就转过去，不停在程序或 Windows 原本选的位置；想回去，点对话框搜索框上的“回到…”</source>
+        <translation>As soon as a dialog opens, instead of where the program or Windows put it; to return there, click “Back to …” on the bar under the dialog</translation>
     </message>
     <message>
         <source>打开时</source>
@@ -6554,8 +6756,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Files and folders</translation>
     </message>
     <message>
-        <source>排序;顺序;文件夹在前;目录;sort;folder</source>
-        <translation>sort;order;folders first;directories</translation>
+        <source>排序;顺序;文件夹在前;混合;混排;一起排;目录;sort;folder;mixed</source>
+        <translation>sort;order;folders first;mixed;together;directories</translation>
     </message>
     <message>
         <source>文件在前</source>
@@ -6564,6 +6766,10 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>文件夹在前</source>
         <translation>Folders first</translation>
+    </message>
+    <message>
+        <source>混合</source>
+        <translation>Mixed</translation>
     </message>
     <message>
         <source>显示修改日期</source>
@@ -6779,6 +6985,22 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>打字;输入;直接搜索;当前文件夹;资源管理器;Listary;type to search;explorer</source>
         <translation>typing;type;type to search;current folder;File Explorer;Listary;explorer</translation>
+    </message>
+    <message>
+        <source>给选中的文件加框</source>
+        <translation>Frame the selected file</translation>
+    </message>
+    <message>
+        <source>框;边框;选中;高亮;强调色;细线;资源管理器;frame;highlight;selection</source>
+        <translation>frame;border;selected;highlight;accent colour;line;File Explorer;frame;highlight;selection</translation>
+    </message>
+    <message>
+        <source>用上下键挑结果时，资源管理器里对应的文件加一圈强调色细线</source>
+        <translation>While you pick a result with the arrow keys, its file in File Explorer gets a thin line in the accent colour</translation>
+    </message>
+    <message>
+        <source>资源管理器在搜索框后面时，它自己的选中只是一层很淡的灰色；关掉后就只有资源管理器自己的选中样子</source>
+        <translation>With File Explorer behind the search box, its own selection is a faint grey; turned off, only that selection shows</translation>
     </message>
     <message>
         <source>在文件夹里打字时</source>
@@ -7449,6 +7671,22 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>A click, a double click, Enter, Alt+number and the quick paste keys all paste plain text; files and pictures paste as they are</translation>
     </message>
     <message>
+        <source>用模拟键盘逐字输入粘贴文字</source>
+        <translation>Type text keystroke by keystroke</translation>
+    </message>
+    <message>
+        <source>逐字输入;模拟键盘;打字;禁用粘贴;无法粘贴;密码框;远程桌面;虚拟机;type;keyboard</source>
+        <translation>type;keyboard;keystroke;simulate;paste disabled;password;remote desktop;vm</translation>
+    </message>
+    <message>
+        <source>适合禁止 Ctrl+V 的密码框、远程桌面或虚拟机；只对 2000 字以内的纯文本生效，更长文字、图片和文件仍用常规粘贴。不开启时也可在列表右键菜单选“逐字输入”</source>
+        <translation>For password fields, remote desktops or VMs that block Ctrl+V; applies to plain text up to 2000 characters, while longer text, pictures and files still paste normally. Even when off, you can choose “Type text” from an entry&apos;s right-click menu</translation>
+    </message>
+    <message>
+        <source>输入中途按 Esc 或切换窗口会立即停止，且不会覆盖系统剪贴板；管理员身份运行的程序里无法模拟输入</source>
+        <translation>Pressing Esc or switching windows stops typing at once and leaves the system clipboard untouched; cannot type into programs run as administrator</translation>
+    </message>
+    <message>
         <source>单击;点击;点一下;直接粘贴;双击;远程;手机;触屏</source>
         <translation>click;single click;one click;paste directly;double click;remote;phone;touch</translation>
     </message>
@@ -8112,8 +8350,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Search history, clipboard history and logs</translation>
     </message>
     <message>
-        <source>文件和文件夹分两组排，选哪组在前</source>
-        <translation>Files and folders are listed apart; choose which comes first</translation>
+        <source>分两组排时选哪组在前；“混合”不分组，文件夹和文件一起按下面的排序排</source>
+        <translation>Two groups, either one first; or mixed: one list in the order chosen below</translation>
     </message>
     <message>
         <source>文件索引和内容索引，共 %1；可以移到其他内置硬盘</source>
@@ -9064,16 +9302,71 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Only file and folder names are indexed, unless “Search file contents” is on: then contents are read while the PC is idle. Previously indexed items remain searchable when the server is offline or WSL is stopped, and update automatically when it returns.</translation>
     </message>
     <message>
+        <source>全局自动扫描时段</source>
+        <translation>Global automatic scan window</translation>
+    </message>
+    <message>
+        <source>网络;共享;扫描;时段;时间;全局;计划;定时;夜间;自动;network;share;schedule;window;global</source>
+        <translation>network;share;scan;schedule;window;hours;global;night;automatic</translation>
+    </message>
+    <message>
+        <source>统一限制所有网络与 WSL 位置的自动扫描时段；时段外暂停后台核对与内容读取，已有结果照常可搜，下方各位置也可单独覆盖</source>
+        <translation>Limit automatic scanning for all network and WSL locations to these hours. Background checks and content reads pause outside this window while cached results remain searchable. Any location below can override this.</translation>
+    </message>
+    <message>
+        <source>全局扫描开始时间，24 小时制</source>
+        <translation>Global scan start time, 24-hour clock</translation>
+    </message>
+    <message>
+        <source>全局扫描结束时间，24 小时制</source>
+        <translation>Global scan end time, 24-hour clock</translation>
+    </message>
+    <message>
+        <source>本地时间，可跨午夜；相同时间表示全天</source>
+        <translation>Local time; may cross midnight. Equal times mean all day.</translation>
+    </message>
+    <message>
+        <source>请输入 00:00–23:59 之间的时间</source>
+        <translation>Enter a time from 00:00 to 23:59</translation>
+    </message>
+    <message numerus="yes">
+        <source>当前有 %n 个位置使用单独时段，不受全局设置控制</source>
+        <translation>
+            <numerusform>%n location uses a custom schedule and does not follow the global setting</numerusform>
+            <numerusform>%n locations use custom schedules and do not follow the global setting</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>全部改为跟随全局</source>
+        <translation>Follow global for all</translation>
+    </message>
+    <message>
         <source>网络与 WSL 文件夹</source>
         <translation>Network and WSL folders</translation>
     </message>
     <message>
-        <source>添加 NAS、共享文件夹或 WSL 中的项目、用户目录，和本机文件一起搜索</source>
-        <translation>Add a NAS, shared folder, or WSL project or home folder to search alongside local files</translation>
+        <source>添加整台服务器（如 \\192.168.1.10）、共享文件夹或 WSL 目录，和本机文件一起搜索</source>
+        <translation>Add a whole server (such as \\192.168.1.10), a shared folder, or a WSL folder to search alongside local files</translation>
     </message>
     <message>
-        <source>粘贴网络路径、WebDAV 网址或 WSL 文件夹</source>
-        <translation>Network path, WebDAV URL or WSL folder</translation>
+        <source>粘贴服务器、共享路径、WebDAV 或 WSL 路径</source>
+        <translation>Server, shared path, WebDAV or WSL path</translation>
+    </message>
+    <message>
+        <source>添加整台服务器</source>
+        <translation>Add whole server</translation>
+    </message>
+    <message>
+        <source>已添加整台服务器</source>
+        <translation>Whole server added</translation>
+    </message>
+    <message>
+        <source>选择共享文件夹</source>
+        <translation>Choose shared folders</translation>
+    </message>
+    <message>
+        <source>%1 上共享的文件夹，点一下单独添加，或直接添加整台服务器：</source>
+        <translation>Shared folders on %1. Click one to add it alone, or add the whole server:</translation>
     </message>
     <message>
         <source>查看 WSL 发行版</source>
@@ -9606,6 +9899,26 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>预览开着时关闭剪贴板，下次打开预览也跟着回来</source>
         <translation>Close the clipboard with the preview open, and the preview comes back with it next time</translation>
+    </message>
+    <message>
+        <source>预览链接时读取网页标题</source>
+        <translation>Read the page title when previewing a link</translation>
+    </message>
+    <message>
+        <source>链接;网址;网页;标题;摘要;简介;联网;预览;link;url;title;summary</source>
+        <translation>link;url;address;web page;title;summary;description;network;preview</translation>
+    </message>
+    <message>
+        <source>看链接的预览时访问这个网址，显示网页的标题和简介，之后列表里也按标题显示</source>
+        <translation>Previewing a link visits its address and shows the page&apos;s title and description; the list then shows the title too</translation>
+    </message>
+    <message>
+        <source>不访问链接的网址，列表和预览只显示网址</source>
+        <translation>Link addresses are not visited; the list and the preview show the address only</translation>
+    </message>
+    <message>
+        <source>只在你看某条链接的预览时才访问它，复制时不会。读到的标题也能被搜索找到</source>
+        <translation>A link is visited only when you look at its preview, never when you copy it. The search finds links by the titles read</translation>
     </message>
     <message>
         <source>关闭剪贴板时预览一起收起，下次打开从列表开始</source>
@@ -10206,6 +10519,46 @@ Double-click grip: expand/collapse search panel</translation>
 <context>
     <name>ShareScanControls</name>
     <message>
+        <source>跟随全局</source>
+        <translation>Follow global</translation>
+    </message>
+    <message>
+        <source>始终不限时段</source>
+        <translation>Always allow</translation>
+    </message>
+    <message>
+        <source>自定义时段</source>
+        <translation>Custom window</translation>
+    </message>
+    <message>
+        <source>每天 %1–%2（单独）</source>
+        <translation>Daily %1–%2 (custom)</translation>
+    </message>
+    <message>
+        <source>始终不限时段（单独）</source>
+        <translation>Always allow (custom)</translation>
+    </message>
+    <message>
+        <source>跟随全局（每天 %1–%2）</source>
+        <translation>Follow global (daily %1–%2)</translation>
+    </message>
+    <message>
+        <source>跟随全局（不限时段）</source>
+        <translation>Follow global (any time)</translation>
+    </message>
+    <message>
+        <source>自动扫描时段</source>
+        <translation>Automatic scan window</translation>
+    </message>
+    <message>
+        <source>当前全局：每天 %1–%2</source>
+        <translation>Current global: daily %1–%2</translation>
+    </message>
+    <message>
+        <source>当前全局：不限时段</source>
+        <translation>Current global: any time</translation>
+    </message>
+    <message>
         <source>每天 %1–%2</source>
         <translation>Daily %1–%2</translation>
     </message>
@@ -10262,8 +10615,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Enter a depth from 0 to 1024; 0 means unlimited</translation>
     </message>
     <message>
-        <source>1 层只读取当前文件夹，不进入子文件夹。时段外暂停后台读取，已有结果保留；“立即核对”可临时扫描一次文件名。</source>
-        <translation>Depth 1 lists this folder without entering subfolders. Background reads pause outside these hours; cached results stay available. Check now runs one manual scan of file names.</translation>
+        <source>1 层只读取顶层目录，不进入子文件夹。时段外暂停后台读取，已有结果保留；“立即核对”可临时扫描一次文件名。</source>
+        <translation>Depth 1 lists only the top level without entering subfolders. Background reads pause outside these hours; cached results stay available. Check now runs one manual scan of file names.</translation>
     </message>
 </context>
 <context>
@@ -10469,6 +10822,10 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>第几条保留格式粘贴</source>
         <translation>Paste that row with formatting</translation>
+    </message>
+    <message>
+        <source>逐字输入（模拟键盘）</source>
+        <translation>Type text (simulated keyboard)</translation>
     </message>
     <message>
         <source>按住连按往下选，松开粘贴</source>
@@ -10978,6 +11335,22 @@ Double-click grip: expand/collapse search panel</translation>
 <context>
     <name>ws::App</name>
     <message>
+        <source>%1 已用于收藏夹里的一项，请换一个。</source>
+        <translation>%1 is a favorite&apos;s hotkey. Choose another.</translation>
+    </message>
+    <message>
+        <source>%1 已用于一个插件命令，请换一个。</source>
+        <translation>%1 is a plugin command&apos;s shortcut. Choose another.</translation>
+    </message>
+    <message>
+        <source>最多 %1 个收藏可以设快捷键，这一个没有生效。</source>
+        <translation>At most %1 favorites can have a hotkey; this one is not in effect.</translation>
+    </message>
+    <message>
+        <source>收藏的快捷键不可用</source>
+        <translation>A favorite&apos;s hotkey does not work</translation>
+    </message>
+    <message>
         <source>写不进 %1</source>
         <translation>Cannot write to %1</translation>
     </message>
@@ -11362,6 +11735,14 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Update the Screenshot and recording plugin to its latest version to pin text to the screen.</translation>
     </message>
     <message>
+        <source>挂到晾衣绳</source>
+        <translation>Hang on clothesline</translation>
+    </message>
+    <message>
+        <source>请把截图插件更新到最新版本，就能把图片挂到晾衣绳。</source>
+        <translation>Update the Screenshot and recording plugin to its latest version to hang pictures on the clothesline.</translation>
+    </message>
+    <message>
         <source>、</source>
         <translation>, </translation>
     </message>
@@ -11494,6 +11875,22 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>Tessoa 的窗口不能自动跳转</source>
         <translation>Tessoa’s window can’t jump by itself</translation>
+    </message>
+    <message>
+        <source>读取 Rustyfiles 打开的文件夹</source>
+        <translation>Reading the folders open in Rustyfiles</translation>
+    </message>
+    <message>
+        <source>在 Rustyfiles 的“设置 › 高级”里打开“Let scripts read the open folders”，Ctrl+G 和对话框的建议就能用上它打开的文件夹。</source>
+        <translation>Turn on “Let scripts read the open folders” in Rustyfiles (Settings › Advanced), and Ctrl+G and the dialog suggestions can use the folders open in it.</translation>
+    </message>
+    <message>
+        <source>这台电脑没有装显卡驱动</source>
+        <translation>This PC has no graphics driver</translation>
+    </message>
+    <message>
+        <source>界面只能由处理器来画，Win顺 可能卡顿、处理器占用偏高。装上显卡驱动后会顺畅很多；在虚拟机里可以忽略。</source>
+        <translation>Windows are drawn by the processor, so WinShun may feel slow and keep the processor busy. Installing the graphics driver makes it much smoother; in a virtual machine you can ignore this.</translation>
     </message>
     <message>
         <source>正在加载索引…</source>
@@ -12693,6 +13090,42 @@ Double-click grip: expand/collapse search panel</translation>
         <source>保留格式粘贴</source>
         <translation>Paste with formatting</translation>
     </message>
+    <message>
+        <source>逐字输入</source>
+        <translation>Type text</translation>
+    </message>
+    <message>
+        <source>请松开修饰键后再逐字输入</source>
+        <translation>Release modifier keys before typing text</translation>
+    </message>
+    <message>
+        <source>那个窗口没有回到前面，未能逐字输入</source>
+        <translation>The window did not come back to the front; text was not typed</translation>
+    </message>
+    <message>
+        <source>那个程序以管理员身份运行，无法模拟键盘输入</source>
+        <translation>That program runs as administrator and cannot receive simulated keyboard input</translation>
+    </message>
+    <message>
+        <source>窗口已切换，已停止逐字输入</source>
+        <translation>Window switched; stopped typing</translation>
+    </message>
+    <message>
+        <source>模拟键盘输入失败</source>
+        <translation>Simulated keyboard typing failed</translation>
+    </message>
+    <message>
+        <source>这一条没有可输入的文字</source>
+        <translation>This entry has no text to type</translation>
+    </message>
+    <message>
+        <source>文字超过 %1 字，请改用普通粘贴</source>
+        <translation>Text exceeds %1 characters; use regular paste instead</translation>
+    </message>
+    <message>
+        <source>没有找到要输入文字的窗口</source>
+        <translation>No target window found to type into</translation>
+    </message>
     <message numerus="yes">
         <source>复制 %Ln 条</source>
         <translation>
@@ -12943,6 +13376,14 @@ Double-click grip: expand/collapse search panel</translation>
         <source>剪贴板里没有文字，无法粘贴为纯文本</source>
         <translation>There is no text on the clipboard to paste as plain text</translation>
     </message>
+    <message>
+        <source>不再只看“%1”</source>
+        <translation>Stop showing only “%1”</translation>
+    </message>
+    <message>
+        <source>只看从“%1”复制的</source>
+        <translation>Only what was copied from “%1”</translation>
+    </message>
 </context>
 <context>
     <name>ws::ClipboardKeys</name>
@@ -12981,6 +13422,10 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>遮住 / 显示内容</source>
         <translation>Mask / reveal content</translation>
+    </message>
+    <message>
+        <source>逐字输入（模拟键盘）</source>
+        <translation>Type text (simulated keyboard)</translation>
     </message>
     <message>
         <source>已被面板内数字键粘贴（Alt+1–9）使用</source>
@@ -13643,6 +14088,10 @@ Content index: %5</translation>
 <context>
     <name>ws::FavoritesSettings</name>
     <message>
+        <source>%1 已用于收藏“%2”，请换一个，或先去掉那一项的快捷键。</source>
+        <translation>%1 is the hotkey of the favorite “%2”. Choose another, or remove that one first.</translation>
+    </message>
+    <message>
         <source>此电脑</source>
         <translation>This PC</translation>
     </message>
@@ -14129,8 +14578,8 @@ Content index: %5</translation>
         <translation>Open PowerShell here</translation>
     </message>
     <message>
-        <source>Win顺 设置…</source>
-        <translation>WinShun settings…</translation>
+        <source>菜单设置…</source>
+        <translation>Menu settings…</translation>
     </message>
     <message>
         <source>无法打开“%1”</source>
@@ -14349,16 +14798,56 @@ Content index: %5</translation>
         <translation>quits 30 seconds after it is done</translation>
     </message>
     <message>
-        <source>还没有归还过</source>
-        <translation>Nothing given back yet</translation>
+        <source>还没有归还过，闲置约 20 秒后自动归还</source>
+        <translation>Nothing given back yet; it goes back by itself after about 20 seconds unused</translation>
     </message>
     <message>
         <source>上次归还：%1，还了 %2 MB</source>
         <translation>Last given back: %1, %2 MB</translation>
     </message>
     <message>
-        <source>系统内存已用 %1%：下次呼出和搜索要用的先留着，其余照常归还</source>
-        <translation>%1% of the PC&apos;s memory is in use: what the next opening and search need stays, the rest is given back as usual</translation>
+        <source>上次归还：%1，还了 %2 MB，留下 %3 MB</source>
+        <translation>Last given back: %1, %2 MB; %3 MB stayed</translation>
+    </message>
+    <message>
+        <source>%1 起没有归还：%2</source>
+        <translation>Not given back since %1: %2</translation>
+    </message>
+    <message>
+        <source>电脑唤醒后先留 10 分钟，免得第一次呼出变慢</source>
+        <translation>kept for 10 minutes after the PC wakes, so that the first opening is not slow</translation>
+    </message>
+    <message>
+        <source>有窗口还开着（固定的搜索框、剪贴板或对话框搜索栏）</source>
+        <translation>a window is still open (a pinned search box, the clipboard or a file dialog&apos;s search bar)</translation>
+    </message>
+    <message>
+        <source>正在载入文件索引，完成后归还</source>
+        <translation>the file index is loading; given back when it is done</translation>
+    </message>
+    <message>
+        <source>正在更新文件索引，完成后归还</source>
+        <translation>the file index is being updated; given back when it is done</translation>
+    </message>
+    <message>
+        <source>正在读文件内容，读完后归还</source>
+        <translation>file contents are being read; given back when that is done</translation>
+    </message>
+    <message>
+        <source>正在搬移索引文件，完成后归还</source>
+        <translation>the index files are being moved; given back when it is done</translation>
+    </message>
+    <message>
+        <source>后台正在工作，完成后归还</source>
+        <translation>work is under way in the background; given back when it is done</translation>
+    </message>
+    <message>
+        <source>系统可用内存只剩 %1 GB：下次呼出和搜索要用的 %2 MB 先留着，内存宽裕后归还</source>
+        <translation>Only %1 GB of the PC&apos;s memory is left: the %2 MB the next opening and search need stay until there is room again</translation>
+    </message>
+    <message>
+        <source>系统可用内存只剩 %1 GB：下次呼出和搜索要用的先留着，内存宽裕后归还</source>
+        <translation>Only %1 GB of the PC&apos;s memory is left: what the next opening and search need stays until there is room again</translation>
     </message>
     <message>
         <source>正在建立内容索引</source>
@@ -14936,6 +15425,10 @@ Content index: %5</translation>
         <translation>Search text in %1 files</translation>
     </message>
     <message>
+        <source>搜点什么...</source>
+        <translation>Search...</translation>
+    </message>
+    <message>
         <source>搜索应用、文件和文件内容</source>
         <translation>Search apps, files and text</translation>
     </message>
@@ -14957,6 +15450,10 @@ Content index: %5</translation>
     <message>
         <source>在此文件夹打开</source>
         <translation>Open in this folder</translation>
+    </message>
+    <message>
+        <source>在此文件夹运行</source>
+        <translation>Run in this folder</translation>
     </message>
     <message>
         <source>以管理员身份在此文件夹打开</source>
@@ -15153,6 +15650,10 @@ Content index: %5</translation>
     <message>
         <source>打开网址</source>
         <translation>Open address</translation>
+    </message>
+    <message>
+        <source>开始</source>
+        <translation>Start</translation>
     </message>
     <message>
         <source>填入搜索框</source>
@@ -15794,6 +16295,10 @@ Content index: %5</translation>
     <message>
         <source>按下快捷键</source>
         <translation>Press shortcut</translation>
+    </message>
+    <message>
+        <source>运行</source>
+        <translation>Run</translation>
     </message>
 </context>
 <context>
@@ -17138,6 +17643,22 @@ Content index: %5</translation>
         <translation>%1 · keyword %2</translation>
     </message>
     <message>
+        <source>运行命令</source>
+        <translation>Run command</translation>
+    </message>
+    <message>
+        <source>运行过的命令</source>
+        <translation>Run before</translation>
+    </message>
+    <message>
+        <source>在 %1 中运行</source>
+        <translation>Run in %1</translation>
+    </message>
+    <message>
+        <source>在 %1 中运行 · 运行过</source>
+        <translation>Run in %1 · Run before</translation>
+    </message>
+    <message>
         <source>自定义命令 · %1</source>
         <translation>Custom command · %1</translation>
     </message>
@@ -17749,13 +18270,28 @@ Content index: %5</translation>
         <source>这次核对少了 %1（原有 %2），先不删除：可能是服务器的磁盘还没准备好。半小时后再核对一次；确实删掉了，就点“按现在的内容更新”</source>
         <translation>This check found %1 fewer (of %2), so nothing is removed yet: the server&apos;s disks may not be ready. It checks again in half an hour; if they were deleted indeed, click “Update to what is there now”</translation>
     </message>
+    <message numerus="yes">
+        <source>%n 个共享</source>
+        <translation>
+            <numerusform>%n share</numerusform>
+            <numerusform>%n shares</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>暂无共享文件夹</source>
+        <translation>No shared folders</translation>
+    </message>
     <message>
         <source>%1 不是映射的网络驱动器</source>
         <translation>%1 is not a mapped network drive</translation>
     </message>
     <message>
-        <source>还要写上共享文件夹的名字，例如 \\%1\资料</source>
-        <translation>Add the shared folder&apos;s name too, such as \\%1\Documents</translation>
+        <source>还要写上 WSL 发行版和目录名，例如 %1</source>
+        <translation>Add the WSL distribution and folder name too, such as %1</translation>
+    </message>
+    <message>
+        <source>服务器地址格式不正确，请检查名称或 IP，例如 \\192.168.1.10</source>
+        <translation>Invalid server address: check the name or IP, such as \\192.168.1.10</translation>
     </message>
     <message>
         <source>WebDAV 网址要以 http:// 或 https:// 开头，例如 https://192.168.1.10:5006/资料</source>
@@ -17770,8 +18306,8 @@ Content index: %5</translation>
         <translation>This WebDAV address is not right: check the server name and the port, such as https://192.168.1.10:5006/Documents</translation>
     </message>
     <message>
-        <source>请输入网络路径或 WebDAV 网址，例如 \\192.168.1.10\资料、https://192.168.1.10:5006/资料</source>
-        <translation>Enter a network path or a WebDAV address, such as \\192.168.1.10\Documents or https://192.168.1.10:5006/Documents</translation>
+        <source>请输入服务器、共享路径或 WebDAV 网址，例如 \\192.168.1.10、\\192.168.1.10\资料、https://192.168.1.10:5006/资料</source>
+        <translation>Enter a server, shared path, or WebDAV address, such as \\192.168.1.10, \\192.168.1.10\Documents, or https://192.168.1.10:5006/Documents</translation>
     </message>
     <message>
         <source>已经添加过了</source>

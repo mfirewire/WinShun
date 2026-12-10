@@ -41,6 +41,7 @@
 #include <deque>
 #include <limits>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <ranges>
 #include <tuple>
@@ -227,21 +228,19 @@ private:
 
             std::optional<Item> item;
             bool gone = false;
-            WIN32_FILE_ATTRIBUTE_DATA data {};
             const auto wide = path.toStdWString();
             const bool canRead = unc::wslDistribution(wide).empty() || wsl::probe(wide) == wsl::State::Running;
-            if (canRead && ::GetFileAttributesExW(longPath(path).c_str(), GetFileExInfoStandard, &data)) {
-                const auto written = (static_cast<std::uint64_t>(data.ftLastWriteTime.dwHighDateTime) << 32) | data.ftLastWriteTime.dwLowDateTime;
-                const auto seconds = static_cast<qint64>(written / 10'000'000) - 11'644'473'600; // since 1601 → since 1970
-                const bool isDir = data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY;
-                item = Item {isDir,
-                    static_cast<std::uint32_t>(std::clamp<qint64>(seconds, 0, std::numeric_limits<std::uint32_t>::max())),
-                    isDir ? -1 : static_cast<std::int64_t>((static_cast<std::uint64_t>(data.nFileSizeHigh) << 32) | data.nFileSizeLow),
-                    knownTime(fileTimeOf(win32::ticks(data.ftCreationTime)))};
-            } else if (canRead) {
-                // Not "the server is not there" (ERROR_BAD_NETPATH and the like), "access denied", "no disk".
-                const DWORD error = ::GetLastError();
-                gone = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+            if (canRead) {
+                const unc::PathProbeResult probed = unc::probePath(wide, unc::DiskProbe::windows());
+                if (probed.found) {
+                    const auto seconds = static_cast<qint64>(probed.writtenTicks / 10'000'000) - 11'644'473'600; // since 1601 → since 1970
+                    item = Item {probed.isDir,
+                        static_cast<std::uint32_t>(std::clamp<qint64>(seconds, 0, std::numeric_limits<std::uint32_t>::max())),
+                        probed.isDir ? -1 : probed.size,
+                        knownTime(fileTimeOf(probed.createdTicks))};
+                } else {
+                    gone = probed.gone;
+                }
             }
             const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - began);
 
@@ -498,6 +497,7 @@ SearchResult fromPlace(const PlaceInfo& place, bool recent)
     r.app = place.kind;
     r.target = place.command;
     r.icon = place.icon;
+    r.origin = place.origin;
     r.recent = recent;
     r.switchId = place.switchId;
     return r;
@@ -905,11 +905,20 @@ SearchResults::iterator exactFirst(SearchResults::iterator begin, SearchResults:
     return exactEnd;
 }
 
+// Whether a name search keeps the best files and the best folders apart,
+// each up to the limit: when one kind is listed before the other. Not for the
+// panel in a column's order, nor for KindOrder::Mixed: those are one list.
+bool kindsApart(const SearchEngine::Request& request)
+{
+    return request.kindOrder != KindOrder::Mixed && (!request.browse || request.order.key == SortKey::Rank);
+}
+
 // The files and folders found, in their order: by match, a few opened
 // lately first (promoteHistory), then those named just what was typed
 // ("readme" finds README.md and the folder readme; programs and scripts
 // first: exactFirst), then the files and the folders apart, as asked, each
-// best first. By time, the two kinds apart, newest first. The recent items
+// best first. By time, the two kinds apart, newest first. KindOrder::Mixed
+// keeps them one list, as the search ordered it. The recent items
 // put first are those of `part` (of `folder`: promoteHistory).
 void arrangePart(SearchResults& results, const SearchEngine::Request& request, const NameMatcher& matcher, RankBy rankBy,
     RecentOnDisk& onDisk, const QString& folder, RecentPart part)
@@ -942,14 +951,18 @@ void arrangePart(SearchResults& results, const SearchEngine::Request& request, c
         markRecent(results, request.history);
     }
     const bool foldersFirst = request.kindOrder == KindOrder::FoldersFirst;
+    const auto apart = [&](SearchResults::iterator begin, SearchResults::iterator end) {
+        if (request.kindOrder != KindOrder::Mixed)
+            std::stable_partition(begin, end, [&](const SearchResult& r) { return r.isDir == foldersFirst; });
+    };
     if (rankBy == RankBy::Match && !ordered) {
         // Keep all normal hits (both files and folders) ahead of fuzzy-only hits,
         // applying kindOrder independently inside each tier.
         const auto fuzzyBegin = std::stable_partition(rest, results.end(), [](const SearchResult& r) { return !r.fuzzy; });
-        std::stable_partition(rest, fuzzyBegin, [&](const SearchResult& r) { return r.isDir == foldersFirst; });
-        std::stable_partition(fuzzyBegin, results.end(), [&](const SearchResult& r) { return r.isDir == foldersFirst; });
+        apart(rest, fuzzyBegin);
+        apart(fuzzyBegin, results.end());
     } else {
-        std::stable_partition(rest, results.end(), [&](const SearchResult& r) { return r.isDir == foldersFirst; });
+        apart(rest, results.end());
     }
     if (results.size() > request.limit)
         results.resize(request.limit);
@@ -987,6 +1000,20 @@ void arrange(SearchResults& results, const SearchEngine::Request& request, const
 
 // Whether the list is in an order the user chose: by time, or the launcher's
 // sorts (#44). Else it is ranked, best match first.
+// Mark results under unreachable shares using a single lock over ShareIndexer.
+void markOfflineShares(SearchResults& results, const IndexService& indexService)
+{
+    const std::vector<std::wstring> offline = indexService.shares().offlineRoots();
+    if (offline.empty())
+        return;
+    for (SearchResult& r : results) {
+        if (!r.path.startsWith(u"\\\\"))
+            continue;
+        const std::wstring wide = r.path.toStdWString();
+        r.offline = std::ranges::any_of(offline, [&](const std::wstring& root) { return unc::contains(root, wide); });
+    }
+}
+
 bool sortedByChoice(const SearchEngine::Request& request)
 {
     return request.rankBy != RankBy::Match || request.order.key != SortKey::Rank;
@@ -1045,7 +1072,7 @@ public:
     explicit ResultOrder(const SearchEngine::Request& request)
         : m_key(request.order.key == SortKey::Rank ? SortKey::Modified : request.order.key)
         , m_descending(request.order.key == SortKey::Rank ? request.rankBy == RankBy::Newest : request.order.descending)
-        , m_apart(!request.browse)
+        , m_apart(!request.browse && request.kindOrder != KindOrder::Mixed)
         , m_foldersFirst(request.kindOrder == KindOrder::FoldersFirst)
     {
     }
@@ -1145,7 +1172,9 @@ SearchResults favoriteRows(const QList<const Favorite*>& favorites, const AppLis
             || (f.kind == Favorite::Kind::Place && !windowsPlacesRead(places))))
             continue; // its catalog has not been read yet
         if (f.isFileOrFolder()) {
-            if (index && r.path.startsWith(u"\\\\") && index->shares().offline(r.path.toStdWString())) {
+            const std::wstring wide = r.path.toStdWString();
+            const std::wstring share = r.path.startsWith(u"\\\\") ? wide : unc::fromMappedDrive(wide);
+            if (index && !share.empty() && index->shares().offline(share)) {
                 r.offline = true;
             } else {
                 paths.push_back(f.path);
@@ -1398,7 +1427,6 @@ bool rankedBefore(const SearchResult& a, const SearchResult& b, RankBy by) noexc
 SearchEngine::SearchEngine(IndexService* index, AppCatalog* apps, SystemCatalog* places, QObject* parent)
     : QObject(parent)
     , m_index(index)
-    , m_documents(std::make_unique<DocExtractor>(4, DocExtractor::Priority::Normal))
     , m_apps(apps)
     , m_places(places)
     , m_onDisk(std::make_unique<RecentOnDisk>())
@@ -1410,15 +1438,13 @@ SearchEngine::SearchEngine(IndexService* index, AppCatalog* apps, SystemCatalog*
     qRegisterMetaType<ws::NameLeftOut>();
     qRegisterMetaType<ws::NameTypeCounts>();
     qRegisterMetaType<ws::LeftOutDrives>();
-    m_drivesWorker = std::jthread([this](std::stop_token stop) { drivesLoop(stop); });
-    m_scanWorker = std::jthread([this](std::stop_token stop) { workerLoop(stop, Lane::Scans); });
-    m_nameWorker = std::jthread([this](std::stop_token stop) { workerLoop(stop, Lane::Names); });
 }
 
 SearchEngine::~SearchEngine()
 {
     {
         std::lock_guard lock(m_mutex);
+        m_destroying = true;
         for (std::optional<Job>& pending : m_pending)
             pending.reset();
         m_drivesFor.reset();
@@ -1437,6 +1463,41 @@ SearchEngine::~SearchEngine()
 
 std::atomic<int> SearchEngine::s_namesRunning {0};
 std::atomic<int> SearchEngine::s_scansRunning {0};
+
+DocExtractor& SearchEngine::documents()
+{
+    std::call_once(m_docsOnce, [this] {
+        m_documents = std::make_unique<DocExtractor>(4, DocExtractor::Priority::Normal);
+    });
+    return *m_documents;
+}
+
+void SearchEngine::ensureWorkerLocked(Lane lane)
+{
+    if (m_destroying)
+        return;
+    std::jthread& slot = (lane == Lane::Scans) ? m_scanWorker : m_nameWorker;
+    if (!slot.joinable()) {
+        slot = std::jthread([this, lane](std::stop_token stop) {
+            try {
+                workerLoop(stop, lane);
+            } catch (...) {
+            }
+        });
+    }
+}
+
+void SearchEngine::ensureDrivesWorkerLocked()
+{
+    if (m_destroying || m_drivesWorker.joinable())
+        return;
+    m_drivesWorker = std::jthread([this](std::stop_token stop) {
+        try {
+            drivesLoop(stop);
+        } catch (...) {
+        }
+    });
+}
 
 WorkerPool& SearchEngine::scanPool()
 {
@@ -1461,6 +1522,7 @@ quint64 SearchEngine::submit(Request request)
     for (std::optional<Job>& pending : m_pending)
         pending.reset(); // one waiting on the other lane is old now too
     m_pending[static_cast<std::size_t>(lane)] = Job {id, std::move(request), now};
+    ensureWorkerLocked(lane);
     m_cv.notify_all();
     return id;
 }
@@ -1786,7 +1848,7 @@ void SearchEngine::runNameSearch(const Job& job)
             NameSearchOptions options {.limit = static_cast<std::size_t>(request.limit),
                 .foldersOnly = foldersOnly,
                 .rankBy = rankBy,
-                .kindsApart = !request.browse || request.order.key == SortKey::Rank,
+                .kindsApart = kindsApart(request),
                 .filter = filter,
                 .typeFolders = typeFolders,
                 .insideFirst = insideFirst ? folder : kNoEntry, // one not in the index: everything is elsewhere
@@ -1848,10 +1910,7 @@ void SearchEngine::runNameSearch(const Job& job)
         phase = "putting recent items first";
         arrange(results, request, matcher, rankBy, *m_onDisk, typedPath.folder);
         if (request.nameSet != NameSet::Shown) {
-            for (SearchResult& r : results) {
-                if (r.path.startsWith(u"\\\\"))
-                    r.offline = m_index->shares().offline(r.path.toStdWString());
-            }
+            markOfflineShares(results, *m_index);
             phase = "done";
             if (!isStale(job.id)) {
                 if (!results.isEmpty())
@@ -1952,10 +2011,7 @@ void SearchEngine::runNameSearch(const Job& job)
             }
         }
         // On a share that cannot be reached now: shown all the same, dimmed.
-        for (SearchResult& r : results) {
-            if (r.path.startsWith(u"\\\\"))
-                r.offline = m_index->shares().offline(r.path.toStdWString());
-        }
+        markOfflineShares(results, *m_index);
 
         // 全部: a web shortcut's keyword typed first ("gh", "gh WinShun")
         // puts its site or search on top. Then every app found, the best few
@@ -1969,28 +2025,34 @@ void SearchEngine::runNameSearch(const Job& job)
                 bool askedInPinyin = false; // a power command asked for by its whole name, in pinyin ("gj")
             };
             std::vector<Ranked> ranked;
-            // Win顺's own places (GitHub #389, #390), whether or not places
-            // are searched, remembered as any place: its settings as a place
-            // is found; a plugin's only for its name with a word for settings
-            // ("截图设置", "translate settings"), so that 设置 alone does not
-            // list every plugin.
+            // Win顺's own places (GitHub #389, #390, #601), whether or not
+            // places are searched, remembered as any place: its settings as a
+            // place is found; a plugin's, a page's and an option's only for
+            // their name with a word for settings ("截图设置", "translate
+            // settings", "备份设置"), so that 设置 alone does not list them
+            // all. The few hundred of them are copied only when asked for.
             if (request.ownPlaces) {
+                const QString asked = pluginSettingsQuery(request.text);
                 PlaceList settings;
-                PlaceList plugins;
+                PlaceList within; // a plugin's, a page, an option
                 for (const PlaceInfo& place : *places) {
-                    if (isOwnPlace(place))
-                        (place.command == kSettingsCommand ? settings : plugins).push_back(place);
+                    if (!isOwnPlace(place))
+                        continue;
+                    if (place.command == kSettingsCommand)
+                        settings.push_back(place);
+                    else if (!asked.isEmpty())
+                        within.push_back(place);
                 }
                 for (const PlaceHit& hit : searchPlaces(settings, query, matcher, request.history, request.historyAffinity))
                     ranked.push_back({hit.score + 50, fromPlace(settings[hit.index], false)});
-                if (const QString asked = pluginSettingsQuery(request.text); !asked.isEmpty() && !plugins.empty()) {
-                    const ParsedQuery pluginQuery = parseQuery(asked);
-                    const NameMatcher pluginMatcher(pluginQuery);
-                    std::size_t shownPlugins = 0;
-                    for (const PlaceHit& hit : searchPlaces(plugins, pluginQuery, pluginMatcher, request.history, request.historyAffinity)) {
-                        if (shownPlugins++ >= kPlacesShown)
+                if (!within.empty()) {
+                    const ParsedQuery withinQuery = parseQuery(asked);
+                    const NameMatcher withinMatcher(withinQuery);
+                    std::size_t shownWithin = 0;
+                    for (const PlaceHit& hit : searchPlaces(within, withinQuery, withinMatcher, request.history, request.historyAffinity)) {
+                        if (shownWithin++ >= kPlacesShown)
                             break;
-                        ranked.push_back({hit.score + 50, fromPlace(plugins[hit.index], false)});
+                        ranked.push_back({hit.score + 50, fromPlace(within[hit.index], false)});
                     }
                 }
             }
@@ -2264,7 +2326,7 @@ void SearchEngine::runNameSearch(const Job& job)
                 const NameSearchOptions options {.limit = static_cast<std::size_t>(request.limit),
                     .foldersOnly = foldersOnly,
                     .rankBy = rankBy,
-                    .kindsApart = !request.browse || request.order.key == SortKey::Rank,
+                    .kindsApart = kindsApart(request),
                     .filter = filter,
                     .typeFolders = typeFolders,
                     .insideFirst = insideFirst ? insideFolder : kNoEntry,
@@ -2337,7 +2399,7 @@ void SearchEngine::runNameSearch(const Job& job)
                 const NameSearchOptions options {.limit = static_cast<std::size_t>(request.limit),
                     .foldersOnly = foldersOnly,
                     .rankBy = rankBy,
-                    .kindsApart = !request.browse || request.order.key == SortKey::Rank,
+                    .kindsApart = kindsApart(request),
                     .filter = filter,
                     .typeFolders = typeFolders,
                     .insideFirst = insideFirst ? insideFolder : kNoEntry,
@@ -2367,9 +2429,8 @@ void SearchEngine::runNameSearch(const Job& job)
             for (SearchResult& r : results) {
                 r.approximate = true;
                 r.fuzzy = true;
-                if (r.path.startsWith(u"\\\\"))
-                    r.offline = m_index->shares().offline(r.path.toStdWString());
             }
+            markOfflineShares(results, *m_index);
         }
     }
 
@@ -2423,8 +2484,7 @@ void SearchEngine::runNameSearch(const Job& job)
         SearchResults windows = request.openWindows();
         windowsTime = Clock::now() - windowsBegan;
         total += windows.size();
-        windows.append(std::move(results));
-        results = std::move(windows);
+        placeWindows(results, std::move(windows));
     }
 
     // The rows of the query before stay on screen (dimmed) until these come;
@@ -2456,8 +2516,24 @@ void SearchEngine::runNameSearch(const Job& job)
     if (!query.isEmpty() && results.size() < request.limit) {
         std::lock_guard lock(m_mutex);
         m_drivesFor = job.id;
+        ensureDrivesWorkerLocked();
         m_cv.notify_all();
     }
+}
+
+void placeWindows(SearchResults& results, SearchResults windows)
+{
+    // Stable: each group keeps the order it came in (best match first, then front to back).
+    const auto byTitle = std::stable_partition(windows.begin(), windows.end(),
+        [](const SearchResult& window) { return !window.windowByTitle; });
+    const auto programs = std::ranges::find_if_not(results, &SearchResult::isProgram) - results.begin();
+    SearchResults placed;
+    placed.reserve(windows.size() + results.size());
+    std::move(windows.begin(), byTitle, std::back_inserter(placed));
+    std::move(results.begin(), results.begin() + programs, std::back_inserter(placed));
+    std::move(byTitle, windows.end(), std::back_inserter(placed));
+    std::move(results.begin() + programs, results.end(), std::back_inserter(placed));
+    results = std::move(placed);
 }
 
 LeftOutDrives SearchEngine::unindexedDrives()
@@ -3307,12 +3383,12 @@ void SearchEngine::runContentSearch(const Job& job)
                         } else if (!text && intake.wants(path)) {
                             const std::uint64_t since = intake.since();
                             ContentIndexer::FileText read
-                                = ContentIndexer::readFile(path, maxBytes, stale, m_documents.get());
+                                = ContentIndexer::readFile(path, maxBytes, stale, &documents());
                             intake.take(candidate.id, read, since);
                             text = std::move(read.document);
                             overLimit = read.large;
                         } else if (!text) {
-                            DocExtractor::Result read = m_documents->extractFile(path, maxBytes, stale);
+                            DocExtractor::Result read = documents().extractFile(path, maxBytes, stale);
                             if (read.status == extractproto::Status::Ok)
                                 text = std::move(read.text);
                             overLimit = read.large;
@@ -3428,6 +3504,7 @@ void SearchEngine::runContentSearch(const Job& job)
         && found.load() < request.maxContentResults) {
         std::lock_guard lock(m_mutex);
         m_drivesFor = job.id;
+        ensureDrivesWorkerLocked();
         m_cv.notify_all();
     }
     enter("giving its memory back");

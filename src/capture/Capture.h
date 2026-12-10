@@ -52,8 +52,19 @@ void saveImage(std::jthread& thread, QObject* context, const QImage& image, cons
     std::function<void(const QString& path, const QString& error)> done, const QString& folder = {},
     std::shared_ptr<const HdrPixels> hdr = {});
 
-// Native Save As, with an automatically named PNG. Empty means cancelled.
-QString chooseScreenshotSavePath(QQuickWindow* owner);
+// Output format preselected in the native Save As dialog (the user can still
+// switch to any other listed format in the dialog's type dropdown).
+enum class SaveFormat { Png, Pdf, Jpeg, Bmp, Tiff };
+
+// Native Save As dialog offering PNG, PDF, JPEG, BMP, and TIFF.
+// `suggestedBaseName` is an optional stem (without extension); when empty, a
+// timestamped screenshot name (WinShun_yyyyMMdd_HHmmss) is generated.
+QString choosePictureSavePath(HWND owner, const QString& title, SaveFormat defaultFormat = SaveFormat::Png,
+    const QString& suggestedBaseName = {});
+
+// Native Save As for a screenshot window. Empty means cancelled.
+QString chooseScreenshotSavePath(QQuickWindow* owner, SaveFormat defaultFormat = SaveFormat::Png,
+    const QString& suggestedBaseName = {});
 
 // The screen capture (docs/design-capture.md; docs/architecture.md, 截图):
 // the grabber thread and per-monitor overlay windows (CaptureOverlay.qml)
@@ -89,12 +100,19 @@ public:
         // Ctrl+S and F3 also put the picture in the screenshot history,
         // leaving the system clipboard alone.
         std::function<void(const QImage&, const QByteArray& project, const Read& read)> record;
+        // F4, 挂到晾衣绳: in the screenshot history as record() puts it, and on
+        // the line whether or not the others hang by themselves.
+        std::function<void(const QImage&, const QByteArray& project, const Read& read)> hang;
         // Any completed regular capture or restored draft: fed into PinHistory (#446).
         std::function<void(CapturedShot)> captured;
         // What the annotation tools remember ([Capture] AnnotateStyles, JSON):
         // read when a capture starts, written when one ends with a change.
         std::function<QString()> annotateStyles;
         std::function<void(const QString&)> annotateStylesChanged;
+        // The annotation tool last in hand ([Capture] LastTool, annot::kindName()):
+        // read when a capture starts, written when one ends with another.
+        std::function<QString()> lastTool;
+        std::function<void(const QString&)> lastToolChanged;
         std::function<void(const QString&)> copyColor; // C: "#RRGGBB"
         std::function<QString()> saveFolder;
         std::function<void(const QString& path, const QString& error)> saved; // Ctrl+S
@@ -169,6 +187,8 @@ public:
     ~Capture() override;
 
     void setCopyOnSelect(bool on) { m_session.setCopyOnSelect(on); }
+    void setKeepTool(bool on) { m_session.setKeepTool(on); }
+    void setGridLines(bool on) { m_session.setGridLines(on); }
     void setMagnifier(bool on)
     {
         m_session.setMagnifier(on);
@@ -177,6 +197,9 @@ public:
     void setPinOnCopy(bool on) { m_session.setPinOnCopy(on); }
     void setMouseActions(const CaptureSession::MouseActions& actions) { m_session.setMouseActions(actions); }
     void setHiddenButtons(const QStringList& ids) { m_session.setHiddenButtons(ids); }
+    // The 晾衣绳 is on: 挂到晾衣绳 is offered (its button, its key, its hint).
+    void setLineAvailable(bool on) { m_session.setLineAvailable(on); }
+    void setToolbarOrder(const QString& order) { m_session.setToolbarOrder(order); }
     // The shortcut hints in a corner of the capture ([Capture] KeyHints).
     void setKeyHints(bool on) { m_session.setKeyHints(on); }
     void setKeys(const CaptureKeys& keys) { m_session.setKeys(keys); } // the pin and save keys (#187)
@@ -224,13 +247,25 @@ public:
     // Callbacks::ocrThen with OcrTranslate, translated in place, no button
     // pressed. The key of the other purpose while one is up: this one's picking
     // goes on with the other purpose (it is not closed).
-    enum class OcrPurpose { Read, Translate };
+    enum class OcrPurpose { Read, Translate, ReadTable };
     void triggerOcr(OcrPurpose purpose = OcrPurpose::Read);
     // 截图并直接贴图 (#450): drag or click a window to pin immediately with no
     // toolbar. Again while it is up: it ends. While a capture is already open
     // with a selection, pins that selection immediately; with no selection (or in
     // OCR/translate picking), switches to quick pin picking.
     void triggerPin();
+    // 截图并直接复制 (#612): the same picking, what is picked copied and the
+    // capture closed, as 选好就复制 does for every capture; for one key beside
+    // the capture's own, which goes on to the toolbar. Again, during a
+    // capture and during another picking: as triggerPin().
+    void triggerCopy();
+    // 截当前窗口, 截当前屏幕: a capture that begins with its selection made,
+    // the window in front (as the picture has it) or the monitor the pointer
+    // is on, and then does `after` by itself: "copy", "save", "pin", or
+    // anything else to stay in the capture, where the selection is adjusted
+    // and annotated as any other. Nothing while a capture is up already.
+    enum class Whole { None, Window, Screen };
+    void triggerWhole(Whole what, const QString& after);
     // The 贴图 hotkey pressed while a capture is open (#469): what its 贴到屏幕
     // key does there, the selection (or the window under the pointer) pinned.
     // False when no capture is open, and the hotkey pins the clipboard as ever.
@@ -244,10 +279,15 @@ public:
     // else is under way, nor over overlays already made.
     void prewarm(std::chrono::milliseconds after);
     // How long the overlays' graphics devices are kept after the last
-    // capture (or the prewarm): captures until then show in 0.1 s; after it
-    // the devices go too (two monitors, NVIDIA: 65 MB of commit) and the
-    // next capture makes them again (0.35 s).
-    void setGraphicsKeptFor(std::chrono::milliseconds idle) { m_release.setInterval(idle); }
+    // capture: captures until then show in 0.1 s; after it the devices go too
+    // (two monitors, NVIDIA: 65 MB of commit) and the next capture makes them
+    // again. Startup prewarm without a capture releases much sooner (15 s).
+    void setGraphicsKeptFor(std::chrono::milliseconds idle)
+    {
+        m_graphicsKeptFor = idle;
+        m_graphicsKeptCustom = true;
+        m_release.setInterval(idle);
+    }
 
     // 贴上最近一次截图 (the tray menu). When PinHistory is enabled the app
     // already keeps a compressed history and never calls pinLast(), so the
@@ -289,7 +329,13 @@ private:
         int closingFrames = 0; // frames to draw without the picture, shrunk, before hiding
     };
 
-    enum class QuickPurpose { None, ReadText, Translate, Pin };
+    enum class QuickPurpose { None, ReadText, ReadTable, Translate, Pin, Copy };
+    // The picking a purpose is in the session.
+    static CaptureSession::QuickMode quickMode(QuickPurpose purpose);
+    // What a purpose that takes the picture as it is (Pin, Copy) does with
+    // it, a selection made in a capture before its key too; none for those
+    // that read words.
+    static std::optional<CaptureSession::Action> pictureAction(QuickPurpose purpose);
 
     Grabber& grabber();
     void buildOverlays(bool warmWithGrab = false);
@@ -303,6 +349,8 @@ private:
     void finish(CaptureSession::Action action, int screen, const QRect& rect);
     void hideAll(); // once the frames without the pictures are drawn
     void findFlyout(); // the Start menu closed: where it was in the picture
+    void shellViewTick(); // m_shellView closed (Esc, once the shortcut's keys are up): the overlay to the front
+    QQuickWindow* overlayForKeys() const; // the one under the pointer, else the first shown
     void fullScreenTick(); // m_fullScreen out of full screen: then show()
     void putBackTick(); // the overlays gone: m_fullScreen back into full screen
     void exitFullScreenTick(); // a Band-1 result (pin/OCR/long/record) needs m_fullScreen out of Band 8
@@ -372,13 +420,17 @@ private:
     bool m_delayAfter = false; // Ctrl+Shift+D in the overlay: countdown once it is gone
     std::unique_ptr<CountdownWindow> m_countdown;
     bool m_quietStart = false; // start() by the countdown: no key hints by themselves
-    QuickPurpose m_quickPurpose = QuickPurpose::None; // this capture is triggerOcr()'s or triggerPin()'s
+    QuickPurpose m_quickPurpose = QuickPurpose::None; // this capture is triggerOcr()'s, triggerPin()'s or triggerCopy()'s
+    Whole m_whole = Whole::None; // the capture about to start is triggerWhole()'s
+    std::optional<CaptureSession::Action> m_wholeAfter; // what it does once its selection is on the screen
     QElapsedTimer m_countClock;
     QTimer m_countTimer;
     int m_countTotal = 0;
     qint64 m_grabMs = 0;
     qint64 m_listMs = 0;
     qint64 m_flyoutMs = -1;
+    qint64 m_flyoutEscMs = 0; // the last Esc into the flyout, and how many so far
+    int m_flyoutPresses = 0;
     qint64 m_beginMs = 0; // the session begun
     qint64 m_showMs = 0; // show() back: the windows asked to show
     quint64 m_faultsBefore = 0; // the process's page faults at the hotkey
@@ -392,10 +444,20 @@ private:
     bool m_prewarmWanted = false; // prewarm() was asked for: the monitors changing asks again
     QTimer m_trim; // a moment after the overlays are hidden: trimOverlayGraphics
     QTimer m_release; // setGraphicsKeptFor after the trim: releaseOverlayGraphics
+    std::chrono::milliseconds m_graphicsKeptFor {std::chrono::minutes(2)};
+    bool m_graphicsKeptCustom = false;
+    bool m_capturedOnce = false;
     bool m_builtAtHotkey = false; // this capture made its overlays (none prewarmed): the diagnostics
     bool m_graphicsMade = false; // this capture made the overlays' graphics devices again: the diagnostics
     HWND m_flyout = nullptr; // the Start menu or a shell flyout in front at the hotkey, closing
     HMONITOR m_flyoutMonitor = nullptr;
+    // Task View (Win+Tab) or its kind in front at the hotkey (win::isShellView):
+    // over every window of ours, the overlays' too. In the picture all the
+    // same; the overlays come up under it, Esc closes it once the shortcut's
+    // keys are up, and then they take the front (shellViewTick).
+    HWND m_shellView = nullptr;
+    qint64 m_shellViewEscMs = -1; // on m_clock; -1: not sent yet
+    qint64 m_shellViewMs = -1; // the hotkey to the overlay in front over it, for the diagnostics
     // A Store app in full screen at the hotkey (a video in the Media Player):
     // normally covered directly by a Band-2 UIAccess DWM mirror surface
     // (m_surface) without changing the player's state; if the service is
@@ -467,6 +529,7 @@ private:
     bool m_scanRunning = false;
     int m_scanTicket = 0;
     QTimer m_flyoutWait;
+    QTimer m_shellViewWait;
     QTimer m_fullScreenWait;
     QTimer m_putBackWait;
     QTimer m_exitFullScreenWait;

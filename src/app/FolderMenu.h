@@ -79,6 +79,7 @@ public:
     ~FolderMenu() override;
 
     void setWindow(QWindow* window); // FolderMenuWindow
+    void setWindowFactory(std::function<QWindow*()> makeWindow) { m_makeWindow = std::move(makeWindow); }
     void setRecordHistory(bool on);
     void setCatalogs(AppCatalog* apps, SystemCatalog* places) { m_apps = apps; m_places = places; }
     // auto | on (Settings::folderMenu); Explorer and the desktop each on or off.
@@ -224,8 +225,10 @@ signals:
     void hideRequested();
     void keyPressed(int key, const QString& text); // taken on its way to File Explorer
     void searchRequested(const QString& folder); // 在此搜索
-    void settingsRequested();
+    void settingsRequested(); // a favorite that is Win顺's settings (GitHub #389)
+    void menuSettingsRequested(); // the menu's own 菜单设置…: the settings of this menu
     void pluginSettingsRequested(const QString& pluginId); // a favorite that is a plugin's settings (GitHub #390)
+    void settingsPlaceRequested(const QString& command); // ... a page or an option of Win顺's settings (GitHub #601)
     void notice(const QString& text);
     // A favorite shortcut chosen (Favorite::pressesKeys): its "winshun:keys/…",
     // to press in `window`, the File Explorer (or desktop) the menu was over.
@@ -319,6 +322,7 @@ private:
     QStringList m_recent;
     bool m_recentKnown = false;
     QSet<QString> m_journaled; // the double clicks' stories told this run (worker thread only)
+    std::function<QWindow*()> m_makeWindow;
     ComWorker m_worker; // last: its tasks use the members above
 };
 

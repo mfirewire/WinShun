@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Effects
 import WinShun
 
 // Segmented control: 全部 / 文件 / 内容. Tab and Shift+Tab switch too.
@@ -39,7 +38,8 @@ Rectangle {
 
     // Read by all the tabs: one Screen attached object, not one per item
     // (GitHub #111; docs/pitfalls.md); a host that has the window's passes it.
-    property real dpr: Screen.devicePixelRatio
+    property real dpr: 0
+    readonly property real pixelRatio: track.dpr
     // Where it stands, for the style's segmented part (Hook.role): "scope" in
     // the launcher's search field; "" elsewhere (the settings' choices).
     property string role
@@ -63,7 +63,7 @@ Rectangle {
     // Labels on whole device pixels (see SearchBar.onPixel): centred, at 150 %
     // they sat on half ones, and came out a pixel taller on some frames while
     // the launcher slid in.
-    function onPixel(v) { return Math.round(v * tabs.dpr) / tabs.dpr }
+    function onPixel(v) { return Math.round(v * tabs.pixelRatio) / tabs.pixelRatio }
 
 
     // In the launcher: as large as 界面大小 says (Theme.tabHeight); in the
@@ -133,10 +133,36 @@ Rectangle {
                 // Whole device pixels (at 150 % a whole logical one can still be half): a half one would leave the labels to its right blurred.
                 // Where the words start: after the lamp's room where the part has one (tactile's scope keys), else 12.
                 readonly property real lead: tabs.segmentedPart && track.out("leadingInset", 0) > 0 ? track.out("leadingInset", 0) : 12
-                readonly property real labelWidth: Theme.snapUp(label.implicitWidth + (tabs.multiSelect ? 38 : lead + 12), tabs.dpr)
+                readonly property real labelWidth: Theme.snapUp(label.implicitWidth + (tabs.multiSelect ? 38 : lead + 12), tabs.pixelRatio)
 
                 // A chip after the words sits as far from the tab's end as from its top and bottom (4): the sub's width is 8 more than that.
-                width: labelWidth + (open ? sub.fullWidth - 8 : 0) + (pluginOpen ? pluginSub.fullWidth - 8 : 0)
+                property Item checkGlyph: null
+                property Item subItem: null
+                property Item pluginSubItem: null
+                readonly property bool needsCheck: tabs.multiSelect
+                onNeedsCheckChanged: {
+                    if (needsCheck && !checkGlyph) {
+                        checkGlyph = Qt.createComponent("Glyph.qml").createObject(tab, {
+                            x: 8,
+                            size: 14,
+                            visible: Qt.binding(() => tabs.multiSelect),
+                            glyph: Qt.binding(() => tab.isChecked ? "\uE73E" : "\uE739"),
+                            color: Qt.binding(() => tab.off ? Theme.faint : tab.isChecked ? Theme.accent : Theme.subtext)
+                        }) as Item
+                        if (checkGlyph)
+                            checkGlyph.anchors.verticalCenter = tab.verticalCenter
+                    }
+                }
+                onHasSubChanged: {
+                    if (hasSub && !subItem)
+                        subItem = Qt.createComponent("ScopeTabSub.qml").createObject(tab, { tabs: tabs, tab: tab }) as Item
+                }
+                onHasPluginChanged: {
+                    if (hasPlugin && !pluginSubItem)
+                        pluginSubItem = Qt.createComponent("ScopeTabPluginSub.qml").createObject(tab, { tabs: tabs, tab: tab }) as Item
+                }
+
+                width: labelWidth + (open && subItem ? subItem.fullWidth - 8 : 0) + (pluginOpen && pluginSubItem ? pluginSubItem.fullWidth - 8 : 0)
                 height: tabs.shownTabHeight
                 radius: Theme.largeControlRadius
                 clip: true
@@ -149,20 +175,11 @@ Rectangle {
                 }
                 // One choice: the segmented part draws the chip under the words.
                 color: tabs.segmentedPart ? "transparent" : active ? Theme.chipActive : area.containsMouse ? Theme.chipHover : "transparent"
-                border.width: active && !tabs.segmentedPart ? Theme.edge(tabs.dpr) : 0
+                border.width: active && !tabs.segmentedPart ? Theme.edge(tabs.pixelRatio) : 0
                 border.color: Theme.chipBorder
                 Behavior on width { enabled: tabs.animate; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
                 onWidthChanged: tabs.placeSegments()
                 onXChanged: tabs.placeSegments()
-
-                Glyph {
-                    visible: tabs.multiSelect
-                    x: 8
-                    anchors.verticalCenter: parent.verticalCenter
-                    glyph: tab.isChecked ? "\uE73E" : "\uE739" // CheckMark / Checkbox
-                    size: 14
-                    color: tab.off ? Theme.faint : tab.isChecked ? Theme.accent : Theme.subtext
-                }
 
                 Text {
                     id: label
@@ -196,165 +213,6 @@ Rectangle {
                             tabs.pressedIndex = tab.index
                         else if (tabs.pressedIndex === tab.index)
                             tabs.pressedIndex = -1
-                    }
-                }
-
-                // 文件 › 文件夹: a chevron, then the smaller tab. Made only in the tab
-                // that has one: the settings window's choices (some 270 tabs) have
-                // none, and each carried these twenty objects unseen.
-                Loader {
-                    id: sub
-
-                    readonly property int fullWidth: item ? item.fullWidth : 0
-
-                    active: tab.hasSub
-                    x: tab.labelWidth - 8
-                    height: parent.height
-
-                    sourceComponent: Item {
-                        readonly property int fullWidth: chevron.width + subChip.width + 6
-
-                        width: fullWidth
-                        opacity: tab.open ? 1 : 0
-                        Behavior on opacity { enabled: tabs.animate; NumberAnimation { duration: 150 } }
-
-                        Glyph {
-                            id: chevron
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 14
-                            glyph: "\uE76C" // ChevronRight
-                            size: 12
-                            color: Theme.faint
-                        }
-
-                        Rectangle {
-                            id: subChip
-                            anchors.left: chevron.right
-                            anchors.leftMargin: 2
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: Math.ceil(subText.implicitWidth) + 16
-                            height: tabs.tabHeight - 8
-                            radius: Theme.controlRadius
-                            color: tab.subCurrent ? Theme.accentFill : subArea.containsMouse ? Theme.chipHover : "transparent"
-
-                            Text {
-                                id: subText
-                                x: tabs.onPixel((subChip.width - width) / 2)
-                                y: tabs.onPixel((subChip.height - height) / 2)
-                                text: tabs.subLabel
-                                color: tab.subCurrent ? Theme.accentText : subArea.containsMouse ? Theme.text : Theme.subtext
-                                font.pixelSize: tabs.captionSize
-                                font.weight: tab.subCurrent ? Theme.fontStrong : Font.Normal
-                            }
-
-                            MouseArea {
-                                id: subArea
-                                anchors.fill: parent
-                                anchors.margins: -4 // easier to hit than the chip itself
-                                enabled: tab.open
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: tabs.activated(tab.subCurrent ? tab.index : tabs.subValue)
-                            }
-                        }
-                    }
-                }
-
-                // 全部 › [icon] 结束进程: the plugin command whose keyword has the list
-                // (made while there is one).
-                Loader {
-                    id: pluginSub
-
-                    readonly property int fullWidth: item ? item.fullWidth : 0
-
-                    active: tab.hasPlugin
-                    x: tab.labelWidth - 8
-                    height: parent.height
-
-                    sourceComponent: Item {
-                        readonly property int fullWidth: pluginChevron.width + pluginChip.width + 6
-
-                        width: fullWidth
-                        opacity: tab.pluginOpen ? 1 : 0
-                        Behavior on opacity { enabled: tabs.animate; NumberAnimation { duration: 150 } }
-
-                        Glyph {
-                            id: pluginChevron
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 14
-                            glyph: "" // ChevronRight
-                            size: 12
-                            color: Theme.faint
-                        }
-
-                        Rectangle { // current as long as it shows: the accent, as the smaller tab when current
-                            id: pluginChip
-                            anchors.left: pluginChevron.right
-                            anchors.leftMargin: 2
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 8 + pluginIconSlot.width + 6 + Math.ceil(pluginText.implicitWidth) + 8
-                            height: tabs.tabHeight - 8
-                            radius: Theme.controlRadius
-                            color: Theme.accentFill
-
-                            Item {
-                                id: pluginIconSlot
-                                x: 8
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 16
-                                height: 16
-
-                                Image { // as a row's icon (ResultRow.qml): its own device pixels, unsmoothed
-                                    id: pluginImage
-                                    // A glyph (Segoe or Phosphor) is drawn grey for a row: on the accent fill it must be white as the words are (a logo keeps its own).
-                                    readonly property bool mono: tabs.pluginIcon.startsWith("image://fileicon/glyph/")
-                                                               || tabs.pluginIcon.startsWith("image://fileicon/ph/")
-                                    readonly property real dpr: tabs.dpr
-                                    readonly property int pixels: Math.round(pluginIconSlot.width * dpr)
-
-                                    x: 1 / 64
-                                    y: 1 / 64
-                                    width: pixels / dpr
-                                    height: pixels / dpr
-                                    source: tabs.pluginIcon
-                                    visible: !mono
-                                    sourceSize.width: pixels / dpr
-                                    sourceSize.height: pixels / dpr
-                                    smooth: false
-                                    asynchronous: true
-                                    fillMode: Image.PreserveAspectFit
-                                }
-                                MultiEffect {
-                                    visible: pluginImage.mono
-                                    x: pluginImage.x
-                                    y: pluginImage.y
-                                    width: pluginImage.width
-                                    height: pluginImage.height
-                                    source: pluginImage
-                                    colorization: 1 // exact accentText regardless of source luminance; shape is the glyph's alpha
-                                    colorizationColor: Theme.accentText
-                                }
-                            }
-
-                            Text {
-                                id: pluginText
-                                x: 8 + pluginIconSlot.width + 6
-                                y: tabs.onPixel((pluginChip.height - height) / 2)
-                                text: tabs.pluginLabel
-                                color: Theme.accentText
-                                font.pixelSize: tabs.captionSize
-                                font.weight: Theme.fontStrong
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                anchors.margins: -4
-                                enabled: tab.pluginOpen
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: tabs.pluginClicked()
-                            }
-                        }
                     }
                 }
             }

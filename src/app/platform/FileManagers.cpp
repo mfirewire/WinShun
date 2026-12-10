@@ -6,6 +6,7 @@
 #include "FolderViewHit.h"
 #include "IniStore.h"
 #include "Integrity.h"
+#include "JumpTargets.h"
 #include "OneCommanderTabs.h"
 #include "TessoaQuery.h"
 #include "PathText.h"
@@ -20,6 +21,7 @@
 #include <QHash>
 #include <QMutex>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QString>
@@ -227,6 +229,12 @@ bool isXYplorerExecutable(std::wstring_view name)
         return false;
     return win32::equalsIgnoreCase(name.substr(0, kPrefix.size()), kPrefix)
         && win32::equalsIgnoreCase(name.substr(name.size() - kSuffix.size()), kSuffix);
+}
+
+// XYplorer Free ("XYplorerFree.exe"), which has no scripting.
+bool isXYplorerFree(const std::wstring& exe)
+{
+    return QString::fromStdWString(std::wstring(baseName(exe))).contains(u"Free"_s, Qt::CaseInsensitive);
 }
 
 // Whether `window` is the main window of an XYplorer (both 32-bit VB6 and
@@ -644,7 +652,9 @@ QList<pathtext::XYplorerTab> xyplorerTabs(HWND window)
 
 // A script that brings the tab showing `folder` in the active pane to the
 // front, or opens one, and selects `names` there (none: nothing). Scripts
-// run in order: the list is loaded by the time it is selected in.
+// run in order: the list is loaded by the time it is selected in. The tab on
+// top already is left as it is: seltab loads it again, which drops its
+// selection and moves its list.
 std::wstring xyplorerGoScript(const QString& folder, const QStringList& names)
 {
     QString key = folder.toLower();
@@ -652,10 +662,10 @@ std::wstring xyplorerGoScript(const QString& folder, const QStringList& names)
         key.chop(1); // pathreal() gives "C:" for a drive
     QString script = u"::$p = %1; $k = 0; $n = 0; foreach($t, get('tabs', '|', 'a'), '|', 'e') { $n++;"
                      u" if ($k == 0 && recase(pathreal($t)) == $p) { $k = $n; } }"
-                     u" if ($k > 0) { seltab $k; } else { tab('new', %2); }"_s.arg(
+                     u" if ($k > 0) { if ($k != tab('get')) { seltab $k; } } else { tab('new', %2); }"_s.arg(
         pathtext::xyplorerQuoted(key), pathtext::xyplorerQuoted(folder));
     if (!names.isEmpty())
-        script += u" selectitems %1, , 1;"_s.arg(pathtext::xyplorerQuoted(names.join(u'|')));
+        script += u' ' + pathtext::xyplorerSelectScript(names);
     return (script + u" focus 'XY';"_s).toStdWString();
 }
 
@@ -1214,6 +1224,29 @@ QList<pathtext::OpusTab> opusTabs(bool existingOnly = true)
     return tabs;
 }
 
+// Directory Opus selects what Go OPENCONTAINER shows, and leaves selected
+// what the tab it lands in had selected already (the folder shown there
+// before), out of sight maybe: `name` is then selected alone in `folder`,
+// once the tab dopusrt's commands go to (in front on the side with the
+// focus, in the lister used last) shows that folder. A new tab comes up a
+// moment after the Go's dopusrt.exe has ended, later while Opus starts or is
+// busy: a Select sent before it would empty the tab that was in front (Opus
+// 13.25). Nothing is selected when it does not show it within 3 s. `rt` is
+// dopusrt.exe; the Go before it was waited for.
+void selectAloneInOpus(const std::wstring& rt, const std::wstring& folder, const QString& name, bool wait)
+{
+    const QString wanted = QString::fromStdWString(folder);
+    const bool there = waitFor(
+        [&] {
+            return std::ranges::any_of(opusTabs(false), [&](const pathtext::OpusTab& tab) {
+                return tab.active && tab.state == 1 && pathtext::sameFolder(tab.path, wanted);
+            });
+        },
+        std::chrono::milliseconds(3000));
+    if (there)
+        run(rt, L"/acmd Select " + quoted(name.toStdWString()) + L" EXACT DESELECTNOMATCH", wait);
+}
+
 // Where Pulse keeps its session, the portable copy too: every window's place,
 // tabs and panes.
 std::wstring pulseSessionFile()
@@ -1461,6 +1494,20 @@ std::wstring explorerAddressFolder(HWND frame)
     return {};
 }
 
+namespace {
+std::atomic<HWND> g_usedLast {nullptr};
+}
+
+void noteUsed(HWND window)
+{
+    g_usedLast.store(window, std::memory_order_relaxed);
+}
+
+HWND usedLast()
+{
+    return g_usedLast.load(std::memory_order_relaxed);
+}
+
 std::vector<Folder> openFolders()
 {
     const ExplorerFrames frames = explorerFrames();
@@ -1470,6 +1517,7 @@ std::vector<Folder> openFolders()
         QList<pathtext::OpusTab> opus;
         std::vector<PulseShown> pulse;
         std::vector<Folder> onTop; // each window's folder in front
+        HWND first = nullptr; // the window the first of them is from
         std::vector<Folder> behind; // the others
         std::vector<std::pair<std::size_t, HWND>> oneCommander;
         std::optional<QList<pathtext::ArkeWindow>> arke; // asked at its first window
@@ -1479,6 +1527,10 @@ std::vector<Folder> openFolders()
     ::EnumWindows(
         [](HWND hwnd, LPARAM param) -> BOOL {
             auto& search = *reinterpret_cast<Search*>(param);
+            const auto noteFirst = qScopeGuard([&search, hwnd, had = search.onTop.size()] {
+                if (had == 0 && !search.onTop.empty())
+                    search.first = hwnd;
+            });
             // Explorer: Windows 11 has a child per tab (all of them visible), the tab on top first.
             bool first = true;
             bool told = false;
@@ -1586,6 +1638,21 @@ std::vector<Folder> openFolders()
                 continue;
             if (std::ranges::none_of(folders, [&](const Folder& f) { return ::_wcsicmp(f.path.c_str(), folder.path.c_str()) == 0; }))
                 folders.push_back(folder);
+        }
+    }
+    // The window used last, put away since: minimized it is behind every
+    // other window, hidden (in the notification area) it is not among them,
+    // and the order above tells another window's folder first. Still on the
+    // screen, the order of the windows is the better word: a window that
+    // only opened in front is not always told as come to the front.
+    const HWND used = g_usedLast.load(std::memory_order_relaxed);
+    if (!used || !::IsWindow(used)) {
+        HWND gone = used;
+        g_usedLast.compare_exchange_strong(gone, nullptr, std::memory_order_relaxed); // closed: a handle may be given out again
+    } else if (used != search.first && (::IsIconic(used) || !::IsWindowVisible(used))) {
+        if (const std::optional<Kind> kind = kindOf(used)) {
+            if (std::wstring front = frontFolder(used); isFolder(front))
+                return jumptargets::ordered(Folder {std::move(front), *kind}, folders, &Folder::path);
         }
     }
     return folders;
@@ -1948,6 +2015,8 @@ bool goToInOpusView(HWND root, HWND tab, const std::wstring& folder, const std::
         || !run(exe,
             L"/acmd Go " + quoted(select.empty() ? folder : select) + (select.empty() ? L"" : L" OPENCONTAINER"), true))
         return false;
+    if (!select.empty())
+        selectAloneInOpus(exe, folder, QFileInfo(QString::fromStdWString(select)).fileName(), true);
     // Queries queued on the typing worker after this must see the new
     // folder. Opus can finish its Go after dopusrt has returned.
     const QString wanted = QString::fromStdWString(folder);
@@ -2161,10 +2230,16 @@ bool revealInXYplorer(const std::wstring& exe, const std::vector<std::wstring>& 
     }
     const HWND window = xyplorerWindow();
     if (!window) {
-        // Not running: started with the first item selected (/select), or on the drive.
+        // Not running: started with the first item selected (/select), or on
+        // the drive. /select= does not scroll to it either: a script at the
+        // start does (piped, it has quotes of its own); Free has no scripting.
         const Group& first = groups.front();
-        const std::wstring folder = first.folder.toStdWString();
-        return run(exe, first.names.isEmpty() ? folder : L"/select=" + quoted((first.folder + u'\\' + first.names.first()).toStdWString()), false);
+        if (first.names.isEmpty())
+            return run(exe, first.folder.toStdWString(), false);
+        std::wstring args = L"/select=" + quoted((first.folder + u'\\' + first.names.first()).toStdWString());
+        if (!isXYplorerFree(exe))
+            args += L" /script=|::" + pathtext::xyplorerSelectScript({first.names.first()}).toStdWString() + L'|';
+        return run(exe, args, false);
     }
     bool shown = false;
     for (const Group& group : groups) {
@@ -2333,24 +2408,41 @@ bool reveal(Kind kind, const std::vector<std::wstring>& paths)
         return revealInXYplorer(exe, paths);
     if (kind == Kind::Pulse)
         return revealInPulse(exe, paths);
-    std::vector<std::wstring> folders; // shown already (Total Commander)
+    std::vector<std::wstring> folders; // shown already
+    const bool more = paths.size() > 1;
     bool shown = false;
     for (const std::wstring& path : paths) {
         const QFileInfo info(QString::fromStdWString(path));
         const bool root = info.isRoot(); // a drive: nothing above it
-        std::wstring args;
-        if (kind == Kind::TotalCommander) {
-            const std::wstring folder = QDir::toNativeSeparators(info.path()).toStdWString();
-            if (std::ranges::any_of(folders, [&](const std::wstring& f) { return ::_wcsicmp(f.c_str(), folder.c_str()) == 0; }))
-                continue;
+        const std::wstring folder = QDir::toNativeSeparators(info.path()).toStdWString();
+        const bool first = std::ranges::none_of(
+            folders, [&](const std::wstring& f) { return ::_wcsicmp(f.c_str(), folder.c_str()) == 0; });
+        if (first)
             folders.push_back(folder);
-            // A file: its folder with the cursor on it. A folder: /P, the one above with the cursor on it.
-            args = std::wstring(L"/O /T /S ") + (info.isDir() && !root ? L"/P " : L"") + L"/L=" + quoted(path);
+        if (kind == Kind::TotalCommander) {
+            if (!first)
+                continue; // one cursor a folder
+            // A file: its folder with the cursor on it. A folder: /P, the one
+            // above with the cursor on it. In a new tab (/T), but where the
+            // panel with the focus shows that folder already: there the cursor
+            // moves (and the list scrolls to it), without a second tab of it.
+            const HWND running = ::FindWindowW(L"TTOTAL_CMD", nullptr);
+            const std::vector<std::wstring> showing = running ? totalCommanderFolders(running) : std::vector<std::wstring>();
+            const bool here = !showing.empty()
+                && pathtext::sameFolder(QString::fromStdWString(showing.front()), QString::fromStdWString(folder));
+            const std::wstring args = std::wstring(L"/O ") + (here ? L"" : L"/T ") + L"/S "
+                + (info.isDir() && !root ? L"/P " : L"") + L"/L=" + quoted(path);
+            if (!run(exe, args, more))
+                return shown;
         } else {
-            args = L"/acmd Go " + quoted(path) + (root ? L"" : L" OPENCONTAINER") + L" NEWTAB=findexisting,tofront";
+            // The first item of each folder selected alone, the others with it.
+            const bool alone = first && !root;
+            if (!run(exe, L"/acmd Go " + quoted(path) + (root ? L"" : L" OPENCONTAINER") + L" NEWTAB=findexisting,tofront",
+                    more || alone))
+                return shown;
+            if (alone)
+                selectAloneInOpus(exe, folder, info.fileName(), more);
         }
-        if (!run(exe, args, paths.size() > 1))
-            return shown;
         shown = true;
     }
     return shown;

@@ -25,17 +25,17 @@ set_target_properties(WinShunCapture PROPERTIES AUTOMOC OFF MSVC_RUNTIME_LIBRARY
 # into this one, whose URI is WinShun too (another process, so no clash).
 set(app_dir ${PROJECT_SOURCE_DIR}/src/app)
 set(shared_qml
-    Theme.qml Hook.qml UiScale.qml WindowEdge.qml HoverTip.qml DropMenu.qml Glyph.qml GlyphFont.qml TitleBar.qml ToggleSwitch.qml ToggleGlow.qml FlatButton.qml FocusRing.qml
+    Theme.qml Hook.qml UiScale.qml WindowEdge.qml HoverTip.qml HoverTipBody.qml HoverTipWindow.qml DropMenu.qml Glyph.qml GlyphFont.qml TitleBar.qml ToggleSwitch.qml ToggleGlow.qml FlatButton.qml FocusRing.qml
     InputBox.qml Caret.qml CenteredNumber.qml KeyCap.qml HotkeyRecorder.qml ListScrollBar.qml ListWheelScroll.qml
-    ScrollPixelAlignment.qml SettingsSection.qml SettingRow.qml SettingRowMarks.qml SettingRowTip.qml PageTabs.qml ScopeTabs.qml)
+    ScrollPixelAlignment.qml SettingsSection.qml SettingsSectionLead.qml SettingRow.qml SettingRowMarks.qml SettingRowTip.qml PageTabs.qml ScopeTabs.qml ScopeTabSub.qml ScopeTabPluginSub.qml)
 set(capture_qml)
 foreach(name IN LISTS shared_qml)
     list(APPEND capture_qml "${app_dir}/qml/${name}")
 endforeach()
 foreach(name IN ITEMS CaptureOverlay AnnotateToolbar AnnotateToolIcon AnnotateStylePanel AnnotateSmartHint AnnotateLayer AnnotateObjects
-                      EditWindow OcrPanel OcrBubble LongCapturePanel RecordingPanel RecordingButton RecordingOptions CaptureOptions CaptureSettingsWindow CaptureSaveButton
+                      EditWindow OcrPanel OcrBubble KeyAgainHint LongCapturePanel RecordingPanel RecordingButton RecordingOptions CaptureOptions CaptureSettingsWindow CaptureSaveButton
                       SettingsSearch CaptureKeyHints CaptureKeyList CaptureSizeBox PresenterOverlay PresenterToolbar PinGroupPrompt
-                      FormulaPanel)
+                      FormulaPanel CaptureToolbarButtons CaptureToolbarEditor CaptureCodeMarks)
     list(APPEND capture_qml "${CMAKE_CURRENT_SOURCE_DIR}/qml/${name}.qml")
 endforeach()
 set_source_files_properties("${app_dir}/qml/Theme.qml" PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
@@ -60,8 +60,12 @@ qt_add_library(WinShunCaptureApp SHARED
     PluginMain.cpp
     CaptureApp.cpp CaptureApp.h
     OcrBubbleWatch.cpp OcrBubbleWatch.h
+    LineHost.cpp LineHost.h
+    FileClip.cpp FileClip.h
+    LineWindow.cpp LineWindow.h
+    LineZoom.cpp LineZoom.h
     PinImage.cpp PinImage.h
-    CapturePreview.cpp CapturePreview.h LongCapturePreview.cpp CaptureSavePreview.cpp OverlayPixelsPreview.cpp OverlayMemoryPreview.cpp PinKeyLook.h
+    CapturePreview.cpp CapturePreview.h LongCapturePreview.cpp CaptureSavePreview.cpp OverlayPixelsPreview.cpp OverlayMemoryPreview.cpp LinePreview.cpp TaskViewPreview.cpp PinKeyLook.h
     RawClicks.cpp RawClicks.h
     Protocol.cpp Protocol.h
     PluginShell.cpp PluginShell.h
@@ -85,6 +89,7 @@ qt_add_library(WinShunCaptureApp SHARED
     ${app_dir}/platform/RegistryWatch.cpp ${app_dir}/platform/RegistryWatch.h
     ${app_dir}/platform/ShellDialogs.cpp
     ${app_dir}/platform/UiStall.cpp ${app_dir}/platform/UiStall.h
+    ${app_dir}/platform/ThreadCalls.cpp ${app_dir}/platform/ThreadCalls.h
     ${app_dir}/platform/CodeAddress.cpp ${app_dir}/platform/CodeAddress.h
     ${app_dir}/platform/WindowEffects.cpp ${app_dir}/platform/WindowEffects.h
     ${PROJECT_SOURCE_DIR}/src/core/DiagnosticLog.cpp
@@ -108,6 +113,7 @@ qt_add_qml_module(WinShunCaptureApp
         CaptureSettings.cpp CaptureSettings.h
         ${app_dir}/SystemTheme.cpp ${app_dir}/SystemTheme.h
         ${app_dir}/PhosphorGlyph.cpp ${app_dir}/PhosphorGlyph.h
+        ${app_dir}/StyleHook.cpp ${app_dir}/StyleHook.h
         ${app_dir}/WindowFrame.cpp ${app_dir}/WindowFrame.h
         ${app_dir}/SavedWindowSize.cpp ${app_dir}/SavedWindowSize.h
         ${app_dir}/platform/IniStore.cpp ${app_dir}/platform/IniStore.h # capture.ini, state.ini off the GUI thread

@@ -69,6 +69,8 @@ const std::vector<BuiltinInfo> kBuiltins = {
     {Builtin::Mute, "mute", Category::System, L"静音", L"Mute"},
     {Builtin::VolumeUp, "volumeup", Category::System, L"音量加", L"Volume up"},
     {Builtin::VolumeDown, "volumedown", Category::System, L"音量减", L"Volume down"},
+    {Builtin::BrightnessUp, "brightnessup", Category::System, L"亮度加", L"Brightness up"},
+    {Builtin::BrightnessDown, "brightnessdown", Category::System, L"亮度减", L"Brightness down"},
     {Builtin::PlayPause, "playpause", Category::System, L"播放或暂停", L"Play or pause"},
     {Builtin::NextTrack, "nexttrack", Category::System, L"下一首", L"Next track"},
     {Builtin::PrevTrack, "prevtrack", Category::System, L"上一首", L"Previous track"},
@@ -197,10 +199,10 @@ std::wstring withoutQuotes(std::wstring text)
 }
 
 // A stroke as kept: one to kMaxDirections of L R U D, no letter twice in a
-// row; or a circle.
+// row; or a circle; or one slant.
 bool validStroke(std::string_view on)
 {
-    if (on == kClockwise || on == kCounterClockwise)
+    if (on == kClockwise || on == kCounterClockwise || isSlant(on))
         return true;
     if (on.empty() || on.size() > kMaxDirections)
         return false;
@@ -284,9 +286,12 @@ void Recognizer::reset(int x, int y, int stroke)
     m_y = m_startY = m_lastY = m_segmentY = m_top = m_bottom = y;
     m_stroke = std::max(stroke, 4);
     m_directions.clear();
+    m_strokes.clear();
+    m_tail = 0;
     m_hasHeading = false;
     m_heading = 0;
     m_turned = 0;
+    m_trail.assign(1, {x, y});
 }
 
 bool Recognizer::add(int x, int y)
@@ -319,6 +324,8 @@ bool Recognizer::add(int x, int y)
         m_hasHeading = true;
         m_segmentX = x;
         m_segmentY = y;
+        if (m_trail.size() <= kTrailMost)
+            m_trail.emplace_back(x, y);
     }
 
     const int dx = x - m_x;
@@ -336,11 +343,23 @@ bool Recognizer::add(int x, int y)
         if (d != 0) {
             m_x = x;
             m_y = y;
-            if (m_directions.empty() || m_directions.back() != d)
+            if (m_directions.empty() || m_directions.back() != d) {
                 m_directions += d;
+                m_strokes.push_back({d, 0});
+            }
+            m_strokes.back().length += d == 'L' || d == 'R' ? ax : ay;
         } else if (std::max(ax, ay) >= m_stroke * 3) {
             m_x = x;
             m_y = y;
+        }
+    }
+    m_tail = 0;
+    if (!m_strokes.empty()) {
+        switch (m_strokes.back().direction) {
+        case 'L': m_tail = std::max(m_x - x, 0); break;
+        case 'R': m_tail = std::max(x - m_x, 0); break;
+        case 'U': m_tail = std::max(m_y - y, 0); break;
+        default: m_tail = std::max(y - m_y, 0); break;
         }
     }
     return gesture() != before;
@@ -363,11 +382,105 @@ std::string_view Recognizer::circle() const
     return m_turned > 0 ? kClockwise : kCounterClockwise;
 }
 
+std::string Recognizer::strokes(int share) const
+{
+    // Again once strokes have joined across one left out (a wobble halfway
+    // down a stroke): what is left is measured against the whole of it.
+    std::vector<Stroke> kept = m_strokes;
+    if (!kept.empty())
+        kept.back().length += m_tail;
+    for (;;) {
+        int longest = 0;
+        for (const Stroke& s : kept)
+            longest = std::max(longest, s.length);
+        std::vector<Stroke> next;
+        for (std::size_t i = 0; i < kept.size(); ++i) {
+            const Stroke& s = kept[i];
+            // Between two strokes the same way it is measured against both: without it they are one.
+            const bool across = i > 0 && i + 1 < kept.size() && kept[i - 1].direction == kept[i + 1].direction;
+            if (s.length * share < std::max(longest, across ? kept[i - 1].length + kept[i + 1].length : 0))
+                continue;
+            if (!next.empty() && next.back().direction == s.direction)
+                next.back().length += s.length;
+            else
+                next.push_back(s);
+        }
+        if (next.size() == kept.size())
+            break;
+        kept = std::move(next);
+    }
+    std::string out;
+    for (const Stroke& s : kept)
+        out += s.direction;
+    return out;
+}
+
 std::string Recognizer::gesture() const
 {
     if (const std::string_view c = circle(); !c.empty())
         return std::string(c);
-    return m_directions;
+    return strokes(kHookShare);
+}
+
+std::string Recognizer::loose() const
+{
+    if (const std::string_view c = circle(); !c.empty())
+        return std::string(c);
+    return strokes(kLooseShare);
+}
+
+std::string Recognizer::slant() const
+{
+    if (m_trail.empty() || m_trail.size() > kTrailMost)
+        return {};
+    std::vector<std::pair<int, int>> points = m_trail;
+    if (points.back() != std::pair {m_lastX, m_lastY})
+        points.emplace_back(m_lastX, m_lastY);
+    const auto from = [&](std::size_t i) {
+        return std::hypot(static_cast<double>(points[i].first - m_startX), static_cast<double>(points[i].second - m_startY));
+    };
+    const auto step = [&](std::size_t i) { // from the point before
+        return std::hypot(static_cast<double>(points[i].first - points[i - 1].first),
+            static_cast<double>(points[i].second - points[i - 1].second));
+    };
+    // Where it was farthest from its start: the stroke's end. What came
+    // after is the way back of a V (no slant), or the flick of letting go.
+    std::size_t farthest = 0;
+    for (std::size_t i = 1; i < points.size(); ++i) {
+        if (from(i) > from(farthest))
+            farthest = i;
+    }
+    const double reach = from(farthest);
+    if (reach < m_stroke)
+        return {};
+    double after = 0;
+    for (std::size_t i = farthest + 1; i < points.size(); ++i)
+        after += step(i);
+    constexpr double kFlick = 0.3; // of the stroke: the most a way back may be
+    if (after > kFlick * reach)
+        return {};
+    // Its direction, without the last of it (a flick outwards is part of
+    // that end), and straight that farthest: a ↓→ with arms alike ends 0.71 of
+    // its way off, a curve less than this.
+    constexpr double kBody = 0.85;
+    constexpr double kStraight = 0.92;
+    std::size_t body = farthest;
+    while (body > 1 && from(body) > kBody * reach)
+        --body;
+    double way = 0;
+    for (std::size_t i = 1; i <= body; ++i)
+        way += step(i);
+    if (from(body) < kStraight * way)
+        return {};
+    const int dx = points[body].first - m_startX;
+    const int dy = points[body].second - m_startY;
+    const int along = std::max(std::abs(dx), std::abs(dy));
+    const int across = std::min(std::abs(dx), std::abs(dy));
+    // Within 22.5 degrees of the diagonal (tan 22.5° = 0.414): the eighth of
+    // the circle that is nearer to it than to either axis.
+    if (across * 1000 < along * 414)
+        return {};
+    return dx > 0 ? (dy > 0 ? "3" : "9") : (dy > 0 ? "1" : "7");
 }
 
 std::string arrows(std::string_view gesture)
@@ -376,6 +489,14 @@ std::string arrows(std::string_view gesture)
         return "\xE2\x86\xBB"; // ↻
     if (gesture == kCounterClockwise)
         return "\xE2\x86\xBA"; // ↺
+    if (isSlant(gesture)) {
+        switch (gesture.front()) {
+        case '7': return "\xE2\x86\x96"; // ↖
+        case '9': return "\xE2\x86\x97"; // ↗
+        case '3': return "\xE2\x86\x98"; // ↘
+        default: return "\xE2\x86\x99"; // ↙
+        }
+    }
     std::string out;
     for (const char d : gesture) {
         switch (d) {
@@ -396,6 +517,16 @@ std::string parseDirections(std::wstring_view text)
         return std::string(kClockwise);
     if (whole == L"\x21BA" || whole == L"ccw" || whole == L"逆时针" || whole == L"逆时针画圈")
         return std::string(kCounterClockwise);
+    // A slant: its arrow or its digit, and nothing with it.
+    if (whole.size() == 1) {
+        switch (whole.front()) {
+        case 0x2196: case L'7': return "7"; // ↖
+        case 0x2197: case L'9': return "9"; // ↗
+        case 0x2198: case L'3': return "3"; // ↘
+        case 0x2199: case L'1': return "1"; // ↙
+        default: break;
+        }
+    }
     std::string out;
     for (const wchar_t c : text) {
         char d = 0;
@@ -948,12 +1079,20 @@ std::string formatWheelTrigger(MouseButton trigger, bool up)
     return out;
 }
 
+std::optional<ParsedEdgeWheel> parseEdgeWheelTrigger(std::string_view on)
+{
+    const int i = indexOf(kEdgeWheels, on);
+    return i >= 0 ? std::optional(ParsedEdgeWheel {i / 2, i % 2 == 0}) : std::nullopt;
+}
+
 TriggerKind triggerKind(std::string_view on)
 {
     if (indexOf(kCorners, on) >= 0)
         return TriggerKind::Corner;
     if (indexOf(kEdges, on) >= 0)
         return TriggerKind::Edge;
+    if (indexOf(kEdgeWheels, on) >= 0)
+        return TriggerKind::EdgeWheel;
     if (parseWheelTrigger(on).has_value())
         return TriggerKind::Wheel;
     if (on.starts_with(kKeyPrefix)) // only as keyTrigger writes it
@@ -1033,6 +1172,12 @@ std::wstring triggerTitle(std::string_view on, bool chinese)
         return kCornerTitles[chinese][i];
     if (const int i = indexOf(kEdges, on); i >= 0)
         return kEdgeTitles[chinese][i];
+    if (const auto e = parseEdgeWheelTrigger(on)) {
+        const std::wstring edge = kEdgeTitles[chinese][e->edge];
+        if (chinese)
+            return L"贴着" + edge + (e->up ? L"向上滚" : L"向下滚");
+        return edge + (e->up ? L" + wheel up" : L" + wheel down");
+    }
     if (const auto w = parseWheelTrigger(on)) {
         if (w->trigger == MouseButton::Any) {
             if (w->up)
@@ -1101,6 +1246,16 @@ std::wstring ruleTitle(const Rule& rule, bool chinese)
 bool Rule::sameCase(const Rule& other) const
 {
     return on == other.on && where == other.where && selection == other.selection && sameApps(apps, other.apps);
+}
+
+std::string settled(const std::vector<Rule>& rules, const std::string& gesture, const std::string& loose, const Context& context,
+    const std::string& slant)
+{
+    if (!slant.empty() && match(rules, slant, context))
+        return slant;
+    if (loose.empty() || loose == gesture || match(rules, gesture, context) || !match(rules, loose, context))
+        return gesture;
+    return loose;
 }
 
 const Rule* match(const std::vector<Rule>& rules, std::string_view on, const Context& context)
@@ -1559,6 +1714,60 @@ void RubWatch::reset()
     m_turns.clear();
 }
 
+int edgeTouched(int x, int y, const Screen& screen)
+{
+    const Rect& b = screen.bounds;
+    const bool on[4] = {
+        screen.hardTop && y - b.top < 2,
+        screen.hardBottom && b.bottom - 1 - y < 2,
+        screen.hardLeft && x - b.left < 2,
+        screen.hardRight && b.right - 1 - x < 2,
+    };
+    int edge = -1;
+    for (int i = 0; i < 4; ++i) {
+        if (!on[i])
+            continue;
+        if (edge >= 0)
+            return -1; // a corner
+        edge = i;
+    }
+    return edge;
+}
+
+Rect edgeMarkRect(int edge, int x, int y, const Screen& screen)
+{
+    const Rect& b = screen.bounds;
+    const int thick = std::max(2, static_cast<int>(std::lround(3 * screen.scale)));
+    const bool across = edge < 2; // top and bottom: it lies across
+    const int room = across ? b.right - b.left : b.bottom - b.top;
+    const int length = std::min(static_cast<int>(std::lround(96 * screen.scale)), room);
+    const int low = across ? b.left : b.top;
+    const int from = std::clamp((across ? x : y) - length / 2, low, low + room - length);
+    switch (edge) {
+    case 0: return {from, b.top, from + length, b.top + thick};
+    case 1: return {from, b.bottom - thick, from + length, b.bottom};
+    case 2: return {b.left, from, b.left + thick, from + length};
+    default: return {b.right - thick, from, b.right, from + length};
+    }
+}
+
+int WheelNotches::add(int delta, int where)
+{
+    if (where != m_where || (delta > 0) != (m_sum > 0))
+        m_sum = 0;
+    m_where = where;
+    m_sum += delta;
+    const int notches = m_sum / kNotch; // towards zero: the rest keeps its sign
+    m_sum -= notches * kNotch;
+    return notches;
+}
+
+void WheelNotches::reset()
+{
+    m_sum = 0;
+    m_where = -1;
+}
+
 KeyPresses pressesOf(const std::vector<std::uint16_t>& keys)
 {
     KeyPresses presses;
@@ -1703,6 +1912,8 @@ SessionResult GestureSession::onButtonUp(MouseButton btn, int x, int y)
             } else {
                 m_recognizer.add(x, y);
                 res.gesture = m_recognizer.gesture();
+                res.loose = m_recognizer.loose();
+                res.slant = m_recognizer.slant();
             }
             res.swallow = true;
             break;
@@ -1751,6 +1962,8 @@ SessionResult GestureSession::onMove(int x, int y)
         res.event = SessionResult::Event::Move;
         res.button = m_activeButton;
         res.gesture = m_recognizer.gesture();
+        res.loose = m_recognizer.loose();
+        res.slant = m_recognizer.slant();
     }
     return res;
 }

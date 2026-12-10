@@ -3,6 +3,7 @@
 #include "CursorTrail.h"
 #include "GifExport.h"
 #include "KeyStream.h"
+#include "RecordingAudio.h"
 #include "RecordingPointer.h"
 #include "RecordingWorker.h"
 
@@ -40,6 +41,55 @@ using namespace ws::capture::recording;
 using Microsoft::WRL::ComPtr;
 
 namespace {
+
+// A 440 Hz tone never moves further than this from one frame to the next
+// (10000 × 2π × 440 / 48000 = 576): a larger step is a click.
+constexpr int kToneStep = 620;
+
+// A packet's time against its place, in frames: up to half a millisecond
+// either way, the same for every run.
+qint64 jitter(int packet)
+{
+    return qint64((quint32(packet) * 2654435761u >> 16) % 49) - 24;
+}
+
+// A device's tone through a track as the recorder runs it: packets of 10 ms,
+// each due at timeOf(packet) and handed over `latency` frames after its last
+// frame was due, and the file written up to a tenth of a second before now.
+// The left channel of what is written.
+std::vector<int> playTone(AudioTrack& track, int packets, const std::function<qint64(int)>& timeOf, qint64 latency = 0)
+{
+    std::vector<int> out;
+    std::vector<qint16> pcm(480 * kAudioChannels);
+    qint64 written = 0;
+    const auto writeUntil = [&](qint64 target) {
+        while (written < target) {
+            const qint64 count = std::min<qint64>(480, target - written);
+            std::vector<int> mixed(size_t(count) * kAudioChannels);
+            track.mix(mixed, written);
+            for (qint64 frame = 0; frame < count; ++frame) out.push_back(mixed[size_t(frame) * kAudioChannels]);
+            written += count;
+        }
+    };
+    for (int packet = 0; packet < packets; ++packet) {
+        for (int frame = 0; frame < 480; ++frame)
+            pcm[size_t(frame) * kAudioChannels] = pcm[size_t(frame) * kAudioChannels + 1]
+                = qint16(std::lround(10000 * std::sin((qint64(packet) * 480 + frame) * 2 * 3.141592653589793 * 440 / kAudioRate)));
+        const qint64 at = timeOf(packet);
+        track.add(at, pcm.data(), 480, false);
+        writeUntil(at + 480 + latency - kAudioRate / 10);
+    }
+    writeUntil(track.end());
+    return out;
+}
+
+int largestStep(const std::vector<int>& samples, qint64 from)
+{
+    int step = 0;
+    for (size_t i = size_t(from) + 1; i < samples.size(); ++i)
+        step = std::max(step, std::abs(samples[i] - samples[i - 1]));
+    return step;
+}
 
 // Every frame of an MP4 as 32-bit BGRX, top row first, with its time. On
 // the caller's thread, which has COM.
@@ -399,6 +449,159 @@ private slots:
         QCOMPARE(clock.elapsed(2000), 120);
         clock.resume(1520);
         QCOMPARE(clock.elapsed(1620), 220);
+    }
+
+    // GitHub #529: a microphone's track buzzed. Its packets' times are each a
+    // part of a millisecond early or late; placed at those times, packets
+    // overlapped or left frames empty a hundred times a second. Joined, the
+    // tone comes out whole.
+    void audioPacketsJoin()
+    {
+        AudioTrack track;
+        const auto out = playTone(track, 300, [](int packet) { return qint64(packet) * 480 + jitter(packet); });
+        QVERIFY2(largestStep(out, 0) <= kToneStep, qPrintable(QString::number(largestStep(out, 0))));
+        QCOMPARE(track.counts().breaks, quint64(0));
+        QCOMPARE(track.counts().corrected, qint64(0));
+        QVERIFY(track.counts().jitter >= 10); // the times did wander
+    }
+
+    // A device counts its frames by its own crystal: a minute at 0.05 % off
+    // the computer's clock is 30 ms. The track stays within a few ms of the
+    // clock, a frame at a time, and still in one piece.
+    void audioFollowsClock_data()
+    {
+        QTest::addColumn<double>("pace");
+        QTest::newRow("device-slow") << 1.0005;
+        QTest::newRow("device-fast") << 0.9995;
+    }
+
+    void audioFollowsClock()
+    {
+        QFETCH(double, pace);
+        AudioTrack track;
+        const int packets = 6000;
+        const auto time = [pace](int packet) { return qint64(packet * 480 * pace) + jitter(packet); };
+        const auto out = playTone(track, packets, time);
+        QVERIFY2(largestStep(out, 0) <= kToneStep, qPrintable(QString::number(largestStep(out, 0))));
+        QCOMPARE(track.counts().breaks, quint64(0));
+        QVERIFY(pace > 1 ? track.counts().corrected > 1000 : track.counts().corrected < -1000);
+        const qint64 off = track.end() - (time(packets - 1) + 480);
+        QVERIFY2(std::abs(off) <= AudioTrack::kDriftStart + 48, qPrintable(QString::number(off)));
+    }
+
+    // Nothing played for a second (the speakers' stream then has no packets):
+    // what plays next is at its own time, not straight after the last sound.
+    void audioSilenceKeepsTime()
+    {
+        AudioTrack track;
+        const qint64 later = 50 * 480 + kAudioRate;
+        const auto out = playTone(track, 100, [&](int packet) { return packet < 50 ? qint64(packet) * 480 : later + qint64(packet - 50) * 480; });
+        QCOMPARE(track.counts().breaks, quint64(1));
+        QVERIFY(std::all_of(out.begin() + 50 * 480, out.begin() + later, [](int v) { return v == 0; }));
+        QVERIFY(out[size_t(later) + 20] != 0);
+        QVERIFY(largestStep(out, later) <= kToneStep);
+    }
+
+    // A device that hands its packets over later than the recorder waits
+    // (150 ms against 100): the track moves later once, then is whole. Placed
+    // at their times, every packet came after its place had been written.
+    void audioLateDevice()
+    {
+        AudioTrack track;
+        const auto out = playTone(track, 300, [](int packet) { return qint64(packet) * 480 + jitter(packet); }, kAudioRate * 15 / 100);
+        QVERIFY2(track.counts().late <= 2, qPrintable(QString::number(track.counts().late)));
+        QVERIFY(track.counts().delay >= kAudioRate * 5 / 100);
+        QVERIFY(track.counts().delay <= kAudioRate * 8 / 100);
+        const qint64 from = kAudioRate / 2;
+        QVERIFY2(largestStep(out, from) <= kToneStep, qPrintable(QString::number(largestStep(out, from))));
+        QVERIFY(std::count(out.begin() + from, out.end(), 0) < 400); // a tone's own zero crossings, no silent packets
+    }
+
+    // After a pause the first packet may begin before the pause's end: that
+    // part is not recorded, and the track is not moved for it.
+    void audioAfterPause()
+    {
+        AudioTrack track;
+        std::vector<qint16> packet(480 * kAudioChannels, 1000);
+        track.add(0, packet.data(), 480, false);
+        std::vector<int> mixed(480 * kAudioChannels);
+        track.mix(mixed, 0);
+        track.rest();
+        track.add(380, packet.data(), 480, false);
+        track.add(860, packet.data(), 480, false);
+        QCOMPARE(track.counts().late, quint64(0));
+        QCOMPARE(track.counts().delay, qint64(0));
+        std::fill(mixed.begin(), mixed.end(), 0);
+        track.mix(mixed, 480);
+        QVERIFY(std::all_of(mixed.begin(), mixed.end(), [](int v) { return v == 1000; }));
+        // A silent packet is silence of its length.
+        track.add(1340, nullptr, 480, false);
+        std::fill(mixed.begin(), mixed.end(), 0);
+        track.mix(mixed, 1340);
+        QVERIFY(std::all_of(mixed.begin(), mixed.end(), [](int v) { return v == 0; }));
+        QCOMPARE(track.end(), qint64(1820));
+    }
+
+    // A device's packet times start again from nothing when the computer has
+    // been up for 51 hours (2^64 / 10^14 s with a 10 MHz counter): the
+    // recorder's clock does not. Before, every packet then lay before the
+    // recording's start and the track was silent.
+    void audioDeviceTimes()
+    {
+        const qint64 frequency = 10'000'000, second = 10'000'000;
+        const qint64 packet = 480 * second / kAudioRate;
+        // Up for an hour: as given.
+        const qint64 hour = 3600 * second;
+        QCOMPARE(audioPacketTime(quint64(hour - 250'000), true, hour, 480, frequency), hour - 250'000);
+        // As measured after 58 hours: the device 25 ms behind, less one turn.
+        const qint64 now = 2'092'703'231'077;
+        QVERIFY(std::abs(audioPacketTime(quint64(248'028'572'345), true, now, 480, frequency) - (now - 251'362)) <= 2);
+        // After two turns (102 hours), and with a 3.6 MHz counter (142 hours a turn).
+        const qint64 later = 4'000'000'000'000;
+        const qint64 twoTurns = qint64(2 * 18446744073709551616.0 / double(frequency));
+        QVERIFY(std::abs(audioPacketTime(quint64(later - 250'000 - twoTurns), true, later, 480, frequency) - (later - 250'000)) <= 2);
+        const qint64 slowTurn = qint64(18446744073709551616.0 / 3'579'545.0), week = 7 * 24 * hour;
+        QVERIFY(std::abs(audioPacketTime(quint64(week - 250'000 - slowTurn), true, week, 480, 3'579'545) - (week - 250'000)) <= 2);
+        // Marked wrong by the device, or nowhere near now: when it was read.
+        QCOMPARE(audioPacketTime(quint64(hour - 250'000), false, hour, 480, frequency), hour - packet);
+        QCOMPARE(audioPacketTime(quint64(hour - 30 * second), true, hour, 480, frequency), hour - packet);
+        QCOMPARE(audioPacketTime(quint64(hour + second), true, hour, 480, frequency), hour - packet);
+        QCOMPARE(audioPacketTime(0, true, hour, 480, 0), hour - packet);
+    }
+
+    // This computer's own microphone and speakers for three seconds, where
+    // WINSHUN_AUDIO_DEVICE_TEST=1 asks for it: their packets go together
+    // without a break, and the log line says how far their times wandered.
+    void audioDevicesLive()
+    {
+        if (qEnvironmentVariableIntValue("WINSHUN_AUDIO_DEVICE_TEST") != 1)
+            QSKIP("Set WINSHUN_AUDIO_DEVICE_TEST=1 to record this computer's microphone and system sound for three seconds.");
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        Options options;
+        options.path = temporary.filePath(u"devices.mp4"_s);
+        options.software = true;
+        options.systemAudio = true;
+        options.microphone = true;
+        Control control;
+        Result result;
+        std::jthread worker([&] {
+            ::SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            MONITORINFO info {};
+            info.cbSize = sizeof info;
+            if (!::GetMonitorInfoW(::MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY), &info)) return;
+            options.region = QRect(info.rcWork.left, info.rcWork.top, 64, 64);
+            std::jthread stop([&] { std::this_thread::sleep_for(std::chrono::seconds(3)); control.stop = true; });
+            result = record(options, control, {});
+        });
+        worker.join();
+        QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+        qInfo().noquote() << result.timing;
+        QVERIFY2(result.timing.contains(u"microphone: "_s), qPrintable(result.timing));
+        // The microphone runs all the time: one stream, never late.
+        const QString microphone = result.timing.section(u"microphone: "_s, 1);
+        QVERIFY2(microphone.contains(u" 0 breaks, 0 late"_s), qPrintable(microphone));
+        QVERIFY2(!microphone.startsWith(u"0 packets"_s), qPrintable(microphone));
     }
 
     // GitHub #214: the CPU's NV12, for a driver without D3D11 video.
@@ -1057,37 +1260,46 @@ private slots:
     }
 
     // GitHub #98: "Ctrl + S" at 100 ms in Shortcuts mode, through the GPU
-    // overlay and the encoder: there in the frames after it, gone 2.5 s
-    // (and a fade) later, and gone at once with a pause.
+    // overlay and the encoder: there in the frames after it (once it has
+    // come in, #628), gone 2.5 s (and a fade) later, and gone at once with a
+    // pause. At the place chosen (#628), and not at the usual one then.
     void keycapsInFrames_data()
     {
         QTest::addColumn<bool>("pause");
-        QTest::newRow("shown-then-gone") << false;
-        QTest::newRow("cleared-by-a-pause") << true;
+        QTest::addColumn<bool>("topLeft");
+        QTest::newRow("shown-then-gone") << false << false;
+        QTest::newRow("cleared-by-a-pause") << true << false;
+        QTest::newRow("at-the-top-left") << false << true;
     }
 
     void keycapsInFrames()
     {
         QFETCH(bool, pause);
+        QFETCH(bool, topLeft);
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
         Options options;
         options.path = temporary.filePath(u"keys.mp4"_s);
         options.region = QRect(0, 0, 640, 360);
         options.keys.mode = ws::capture::keycaps::Mode::Shortcuts;
+        if (topLeft)
+            options.keys.place = ws::capture::keycaps::Place::TopLeft;
         options.keyFont = QGuiApplication::font();
         options.keyInput = std::make_shared<KeyStream>(); // the hook's queue, empty here
         // The row: 36 px high (unit), 18 px from the bottom right corner;
-        // its "S" keycap the 26 px before its 5 px padding.
-        const QRect spot(594, 312, 20, 22);
+        // its "S" keycap the 26 px before its 5 px padding. At the top left:
+        // 18 px from that corner, its "Ctrl" keycap after the padding.
+        const QRect usual(594, 312, 20, 22);
+        const QRect spot = topLeft ? QRect(24, 24, 20, 22) : usual;
         Control control;
         std::atomic<qint64> pausedAt {-1};
         Result result;
         HRESULT decoded = E_FAIL;
         QList<QPair<qint64, double>> frames; // time, the dark share of the spot
+        double elsewhere = 0; // the most the usual spot darkened while the rows are at another place
         std::jthread worker([&] {
-            result = sample(options, pause ? 1200 : 3200, control, [&](const Progress& progress) {
-                if (pause && pausedAt < 0 && progress.elapsedMs >= 250) {
+            result = sample(options, pause ? 1500 : 3200, control, [&](const Progress& progress) {
+                if (pause && pausedAt < 0 && progress.elapsedMs >= 450) {
                     pausedAt = progress.elapsedMs;
                     control.paused = true;
                 }
@@ -1106,6 +1318,17 @@ private slots:
                     }
                 }
                 frames.append({ms, double(dark) / (spot.width() * spot.height())});
+                if (topLeft) {
+                    int other = 0;
+                    for (int y = usual.top(); y <= usual.bottom(); ++y) {
+                        const unsigned char* row = top + qint64(y) * pitch;
+                        for (int x = usual.left(); x <= usual.right(); ++x) {
+                            const unsigned char* bgr = row + x * 4;
+                            if (bgr[0] + bgr[1] + bgr[2] < 3 * 120) ++other;
+                        }
+                    }
+                    elsewhere = std::max(elsewhere, double(other) / (usual.width() * usual.height()));
+                }
             });
         });
         if (pause) {
@@ -1129,7 +1352,7 @@ private slots:
         for (const auto& [ms, dark] : frames) {
             if (ms < 90) {
                 QVERIFY2(dark < 0.3, qPrintable(seen)); // nothing before the key (the sample's own text: ~0.13)
-            } else if (ms >= 190 && ms <= (pause ? 240 : 2500)) {
+            } else if (ms >= 310 && ms <= (pause ? 440 : 2500)) { // in its place 200 ms after the key
                 QVERIFY2(dark > 0.6, qPrintable(seen));
                 ++shown;
             } else if (pause ? ms > pausedAt + 40 : ms >= 2850) {
@@ -1139,6 +1362,7 @@ private slots:
         }
         QVERIFY2(shown >= (pause ? 1 : 60), qPrintable(seen));
         QVERIFY2(gone >= (pause ? 20 : 8), qPrintable(seen));
+        QVERIFY2(elsewhere < 0.3, qPrintable(QString::number(elsewhere)));
     }
 
     // The trail's line: smoothed through the pointer's places, young (wide,

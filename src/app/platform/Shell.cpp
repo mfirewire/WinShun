@@ -2,6 +2,7 @@
 
 #include "AutostartRun.h"
 #include "CommandLaunch.h"
+#include "RunLine.h"
 #include "Unc.h"
 
 #include "FileManagers.h"
@@ -28,6 +29,7 @@
 #include <shldisp.h>
 #include <shlguid.h>
 #include <shlobj.h>
+#include <shlwapi.h>
 #include <shobjidl.h>
 #include <taskschd.h>
 #include <userenv.h>
@@ -955,6 +957,42 @@ void runCustom(const QString& command, const QString& directory, const QString& 
     });
 }
 
+void runLine(const QString& line, bool administrator, std::function<void(bool)> done, const QString& workingDirectory)
+{
+    ::AllowSetForegroundWindow(ASFW_ANY);
+    runOnShellThread([line, administrator, workingDirectory, done = std::move(done)] {
+        QString dirPath;
+        if (!workingDirectory.trimmed().isEmpty()) {
+            dirPath = QDir::toNativeSeparators(workingDirectory.trimmed());
+            if (!QFileInfo(dirPath).isDir()) {
+                if (done)
+                    done(false);
+                return;
+            }
+        } else {
+            dirPath = QDir::toNativeSeparators(QDir::homePath());
+        }
+        const commandlaunch::Tools tools = commandlaunch::systemTools();
+        const runline::Plan plan = runline::plan(line, tools, dirPath);
+        const std::wstring file = plan.file.toStdWString();
+        const std::wstring arguments = plan.arguments.toStdWString();
+        const bool uncCmd = plan.terminal && dirPath.startsWith(u"\\\\"_s)
+            && plan.file.compare(tools.cmd, Qt::CaseInsensitive) == 0;
+        const std::wstring dir = uncCmd ? std::wstring() : dirPath.toStdWString();
+        bool ok = false;
+        if (!file.empty()) {
+            if (!administrator)
+                ok = executeUnelevated(file, arguments, dir);
+            else if (plan.terminal && !dir.empty())
+                ok = startElevatedConsole(plan.file, plan.arguments, dir);
+            else
+                ok = executeAsAdministratorAllowCancel(file, arguments, dir);
+        }
+        if (done)
+            done(ok);
+    });
+}
+
 int hiddenHelper()
 {
     // "WinShun.exe --run-hidden <command line>" (or --run-shown): the rest of the line, as it is.
@@ -1013,21 +1051,76 @@ void runElevated(const std::wstring& program, const std::wstring& args,
     });
 }
 
+bool perUserVerbHandler(const std::wstring& shellClass)
+{
+    wchar_t handler[64] = {};
+    DWORD size = static_cast<DWORD>(std::size(handler));
+    if (::AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_DELEGATEEXECUTE, shellClass.c_str(), nullptr, handler, &size) != S_OK
+        || handler[0] != L'{')
+        return false; // a command line, or no verb at all: nothing of COM's
+    const auto registered = [&](HKEY root) {
+        HKEY key = nullptr;
+        if (::RegOpenKeyExW(root, (L"Software\\Classes\\CLSID\\" + std::wstring(handler)).c_str(), 0, KEY_QUERY_VALUE, &key)
+            != ERROR_SUCCESS)
+            return false;
+        ::RegCloseKey(key);
+        return true;
+    };
+    return registered(HKEY_CURRENT_USER) && !registered(HKEY_LOCAL_MACHINE);
+}
+
 namespace {
+
+// Whether opening a folder is out of this process's reach: another file
+// manager took folders over for the user alone (perUserVerbHandler) and Win顺
+// runs elevated (管理员直读). The shell's own calls then fail with "class not
+// registered", SHOpenFolderAndSelectItems behind a message box of its own
+// (GitHub #568). Asked each time: such a program is switched on and off while
+// Win顺 runs.
+bool folderVerbOutOfReach()
+{
+    if (!integrity::processElevated())
+        return false;
+    const bool outOfReach = perUserVerbHandler(L"Folder") || perUserVerbHandler(L"Directory") || perUserVerbHandler(L"Drive");
+    static std::atomic<bool> told {false};
+    if (outOfReach && !told.exchange(true))
+        qWarning("WinShun: folders are opened by a program registered for this user alone, which an elevated process cannot "
+                 "start: file locations go through explorer.exe");
+    return outOfReach;
+}
+
+// `files` of `folder` shown by a new explorer.exe, started with the user's
+// normal rights: Explorer itself opens the folder and selects the first, and
+// the others once its window is there. For when the shell cannot be asked
+// from here (folderVerbOutOfReach) or refused.
+void selectByExplorerProgram(const std::wstring& folder, const std::vector<std::wstring>& files)
+{
+    wchar_t windows[MAX_PATH] = {};
+    const UINT n = ::GetWindowsDirectoryW(windows, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH || files.empty() || files.front().find(L'"') != std::wstring::npos)
+        return;
+    if (!executeUnelevated(std::wstring(windows, n) + L"\\explorer.exe", L"/select,\"" + files.front() + L'"', {})
+        || files.size() == 1)
+        return;
+    for (int attempt = 0; attempt < 20 && !filemanager::revealInExplorerTab(folder, files); ++attempt)
+        ::Sleep(150); // its window lists the folder a moment after it opens
+}
 
 // Explorer windows, one per folder, with all of its items selected. On the
 // shell thread.
 void selectInExplorer(const std::vector<std::wstring>& paths)
 {
+    const bool outOfReach = folderVerbOutOfReach();
     // By folder, in the order the folders first come up.
     std::vector<std::pair<std::wstring, std::vector<std::wstring>>> folders;
     for (const std::wstring& path : paths) {
         const QFileInfo info(QString::fromStdWString(path));
         if (info.isRoot()) { // a drive: nothing above it to select it in
-            if (PIDLIST_ABSOLUTE pidl = ::ILCreateFromPathW(path.c_str())) {
-                ::SHOpenFolderAndSelectItems(pidl, 0, nullptr, 0);
-                ::ILFree(pidl);
-            }
+            PIDLIST_ABSOLUTE pidl = outOfReach ? nullptr : ::ILCreateFromPathW(path.c_str());
+            const bool shown = pidl && SUCCEEDED(::SHOpenFolderAndSelectItems(pidl, 0, nullptr, 0));
+            ::ILFree(pidl);
+            if (!shown)
+                executeUnelevated(path, {}, {}); // through Explorer, with the user's rights
             continue;
         }
         const std::wstring key = QDir::toNativeSeparators(info.path()).toStdWString();
@@ -1040,6 +1133,10 @@ void selectInExplorer(const std::vector<std::wstring>& paths)
     for (const auto& [folder, files] : folders) {
         if (filemanager::revealInExplorerTab(folder, files))
             continue;
+        if (outOfReach) {
+            selectByExplorerProgram(folder, files);
+            continue;
+        }
         PIDLIST_ABSOLUTE parent = ::ILCreateFromPathW(folder.c_str());
         if (!parent)
             continue;
@@ -1051,11 +1148,13 @@ void selectInExplorer(const std::vector<std::wstring>& paths)
                 children.push_back(::ILFindLastID(pidl));
             }
         }
-        if (!children.empty())
-            ::SHOpenFolderAndSelectItems(parent, static_cast<UINT>(children.size()), children.data(), 0);
+        const bool shown = !children.empty()
+            && SUCCEEDED(::SHOpenFolderAndSelectItems(parent, static_cast<UINT>(children.size()), children.data(), 0));
         for (PIDLIST_ABSOLUTE pidl : items)
             ::ILFree(pidl);
         ::ILFree(parent);
+        if (!shown && !children.empty())
+            selectByExplorerProgram(folder, files); // the shell refused: Explorer's own program
     }
 }
 

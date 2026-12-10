@@ -191,6 +191,8 @@ effects 的辅助：Python `winshun.hide() / keep() / notify(text) / copy(text) 
 
 插件 ID 的 `.data` 结尾留给数据文件夹，不用于新插件；更新使用独立临时备份，保留其他插件和已有数据目录。旧版本留下的数据目录若含另一个插件的 `plugin.json`，删除数据会停止并说明冲突。
 
+数据文件夹里的东西不进设置备份，只有直接放在它里面的 `.ini` 文件除外：插件自己存的设置写成 `<id>.data\<名字>.ini`，就会跟着“插件”那一部分备份和恢复（单个文件不超过备份的大小上限）。缓存、索引、标识这台设备的文件放别的文件名或子文件夹。
+
 ## 原生插件的共享 Qt 契约（最低 0.22.0）
 
 原生插件可显式复用 Win顺 的 Qt，省去包内重复分发的运行时。缺省行为不变，未声明的插件仍自行部署依赖。
@@ -356,7 +358,7 @@ def on_ui_event(ev, plugin):
   - `uiStyle` 是界面风格（`fluent` / `brand` / `tactile`）。`nativeLook` 是这个风格算好的颜色和圆角，给不用 Win顺 QML 自己画界面的插件照着画（休息提醒就是这样）；旧版 Win顺 没有这一项，Win顺 刚启动、界面还没建好的那一下也可能没有，没有就按自己原来的样子画。颜色是 `#AARRGGBB` 字符串；圆角是逻辑像素，已经按"圆角/直角"设置算过（直角时都是 0）；`rounded` 是圆角设置本身，插件自己算的胶囊形（高度的一半）直角时也要变成 0；`dark` 是这套颜色对应的深浅色。字段：`style` `dark` `rounded`；圆角 `cardRadius` `controlRadius` `largeControlRadius` `smallControlRadius` `menuRadius` `menuItemRadius` `menuPadding`；颜色 `background` `layer` `page` `windowEdge` `divider` `text` `subtext` `faint` `hover` `pressed` `tagFill` `control` `controlHover` `controlBorder` `inputFocused` `menuBackground` `menuHover` `menuEdge` `accent`（字、图标、线）`accentFill`（白字底）`accentLine` `accentText`（彩色底上的字）`textSelection` `caret`（风格自己的光标色，没有时透明）`danger` `dangerFill`。开着透明效果时 `layer`、`hover` 等可能是半透明的，画在不透明的底上要先叠到 `background` 上。以后可能加字段，不认识的忽略。
   - `hoverTips`（外观 › 悬停提示）和 `rememberWindowSize`（外观 › 记住窗口大小）是布尔值，旧版 Win顺 没有就当 `true`。`rememberWindowSize` 是 `false` 时，插件自己的窗口每次启动都用默认大小：不保存用户拖出的大小，已经保存的也删掉。
 - **托盘子菜单**（`trayMenu`）：右键按下托盘图标时，Win顺 发 `trayMenu`，松开时菜单弹出，所以要马上回答（几毫秒）；赶不上的，下次弹菜单时用。子菜单在剪贴板那几项下面，标题是 manifest 的 `trayMenu`。`items` 每项 `{id, title, checked, enabled, children}`，`{}` 是分隔线，最多两层；`title` 里 `\t` 后面的字靠右显示（快捷键）；没有项就不出这个子菜单。用户选了一项，Win顺 发 `menu` 通知，`id` 是那一项的。`winshun.py` 里是 `on_tray_menu(plugin)`（返回 items，只读内存里的状态）和 `on_menu(id, plugin)`。
-- **图片**（`pictures`）：用户在剪贴板历史的图片上（历史自己存的图片，或复制成文件的图片，比如微信、QQ、资源管理器里复制的）、结果里的图片文件上选"贴到屏幕"（`pin`）或"编辑"（`edit`），Win顺 发 `picture`。`file` 是图片文件；是历史自己存的图片时还有 `clipId`，有标注工程时有 `project`，`screenshot` 表示它是截的图。没有 `clipId` 的 `edit` 是一个图片文件：当作新图片打开，不改原文件。一次贴好几张（一起复制的几个图片文件、多选的几条）时，每张一个 `pin`，按顺序发，从第二张起带 `slot`（1、2…），插件把每张比前一张错开一点摆。这些文件只读：不要改、不要删。几个插件都声明同一项时，交给第一个开着的。
+- **图片**（`pictures`）：用户在剪贴板历史的图片上（历史自己存的图片，或复制成文件的图片，比如微信、QQ、资源管理器里复制的）、结果里的图片文件上选"贴到屏幕"（`pin`）或"编辑"（`edit`），Win顺 发 `picture`。`file` 是图片文件；是历史自己存的图片时还有 `clipId`，有标注工程时有 `project`，`screenshot` 表示它是截的图。没有 `clipId` 的 `edit` 是一个图片文件：当作新图片打开，不改原文件。一次贴好几张（一起复制的几个图片文件、多选的几条）时，每张一个 `pin`，按顺序发，从第二张起带 `slot`（1、2…），插件把每张比前一张错开一点摆。这些文件只读：不要改、不要删。几个插件都声明同一项时，交给第一个开着的。声明了 `pin` 的插件还会收到 `action` 为 `hang` 的 `picture`（0.75.0，资源管理器里图片的“挂到晾衣绳（Win顺）”，只有 `file`）：把图挂到自己的晾衣绳上，并在回答里带 `"hung": true`；不带的话 Win顺 提示用户更新插件。`pictures` 里不用也不能写 `hang`。声明了 `edit` 的插件还会收到 `action` 为 `editFor` 的 `picture`（0.76.0，别的插件调了 `picture_edit`）：`file` 和可选的 `project` 是那个插件的文件（只读），`session` 是这次编辑的编号；回答里带 `"editing": true`（不带的话 Win顺 告诉对方截图插件要更新），编辑完用工具 `picture_edit_done` 交回：`{session, file, project}`（`file` 是 `clipboard_add_image` 那种裸像素文件，和 `project` 都放在自己的数据文件夹里，Win顺 读完删掉）；没编辑成或用户直接关了就只带 `session`。
 - **设置窗口**（`settingsWindow`）：卡片上的“设置”按钮发 `showSettings`；插件没在运行时，Win顺 会启动它并在初始化完成后发送请求；已退出的插件也会重新启动。C++ SDK 插件覆写 protected 的 `showSettings()`，在其中打开自己的窗口；Python SDK 插件给 `serve()` 传 `on_show_settings(plugin)`，在它自己起的线程里开窗口。SDK 会立即回答空结果，不等待窗口创建。
 - **前台**：`action`（用户在结果上按了 Enter 或点了动作，一次性插件为此起的进程也算）、`menu`、`picture`、`showSettings` 是用户刚点的，Win顺 发之前允许插件把自己的窗口放到前台（`AllowSetForegroundWindow`）；AI 和命令行发来的 `_run` 不算，插件别为它们抢前台。常驻插件的进程是在用户第一次打出关键字时起的，那时搜索框在前台：**起进程时别让任何窗口拿到前台，隐藏的也不行**，否则搜索框会当成用户点了别处而收起。Tk 会激活它建的第一个窗口（`withdraw()` 过的也一样），Python + Tk 的插件要把建窗口那段包在 `LockSetForegroundWindow(1)` … `LockSetForegroundWindow(2)` 里（`try/finally`），等 `action` 来了再显示。Win顺 发出的请求按插件的 `timeoutMs` 等回答，等不到就当失败。
 - **快捷键**（`winshun/hotkeys`）：插件自己用 `RegisterHotKey` 注册的快捷键，变了就发一次全部（`[]` 是都放了）。Win顺 就把它们让出来：接管 Win+S 时的 Win+Shift+S、剪贴板的 Ctrl/Alt+数字。进程结束等于发了 `[]`。插件启动时 Win顺 可能还占着其中一个，所以注册失败也照样报上，过一会儿（300 毫秒）再注册一次。
@@ -371,10 +373,11 @@ def on_ui_event(ev, plugin):
 | `ui_update` | `ui` | `id`（默认 `"main"`），可选 `patch`、`values`、`title`、`subtitle`、`icon`、`toolbar`、`body`、`footer`、`notice`、`focus`、`activate` | 原位更新已打开的宿主界面窗口：`patch`（按节点 `id` 局部更新属性）与 `values` 不重建界面树、不打断滚动和焦点；`notice` 在底栏短暂提示 |
 | `ui_close` | `ui` | `id`（默认 `"main"`）或 `all: true` | 关闭指定或全部本插件的宿主界面窗口，返回 `{closed}` |
 | `register_hotkeys` | `ui` | `keys` | 代注册本插件的全局快捷键；支持录制器接受的组合及 PrintScreen，返回逐键的注册错误 |
+| `picture_edit` | `ui` | `file`、`project`（可选）、`result`（可选）、`resultProject`（可选） | 0.76.0 起（`capabilities.pictureEdit`）。把插件数据文件夹里的一张图交给 Win顺 的标注编辑器（要截图插件 1.1.66 以上并开着）：`file` 是现在的图，`project` 是它的标注工程（`.wsedit`，有就接着改）。这两个文件只读、不删。马上回 `{session}`。用户点“完成”（或 `Enter`、`Ctrl+S`）后，Win顺 把成品图写到 `result`（`.png` / `.jpg` / `.jpeg` / `.bmp`；不写就是 `file` 本身，`file` 是别的格式时必须写）、把标注工程写到 `resultProject`（不写就是 `project`；两个都没有就不写工程），然后发 `pictureEdited` 通知：`{session, saved: true, file, project, width, height}`；没点完成就关了（`Esc`、关窗口、又打开了别的图、截图插件退出）是 `{session, saved: false}`。不管图改没改，“完成”都会交回，工程也总是完整的一份（底图 + 标注，没画东西时标注为空）。四个路径都必须在插件自己的数据文件夹里；全程不经过剪贴板，也不进剪贴板历史。同一时间编辑器只开一张图，再调一次会顶掉上一张（上一张收到 `saved: false`）。`winshun.py` 里是 `plugin.edit_picture(file, project=None, result=None, result_project=None)` 和 `serve(..., on_picture_edited=...)`；`winshun.h` 是 `editPicture(spec)` 和虚函数 `pictureEdited(result)`；`WinShun.psm1` 是 `-OnPictureEdited` |
 | `clipboard_add_image` | `clipboard:write` | `file`、`project`（可选）、`copy`（默认 true）、`screenshot`、`origin`（可选）、`words`（可选） | 把插件数据文件夹里的一张图（和标注工程）放进剪贴板历史；`copy` 为 false 时只记下、不放到剪贴板。Win顺 读完就删掉这两个文件。回 `{kept}`：剪贴板历史关着或暂停时是 false；`screenshot` 为 true 时按 `[Clipboard] Screenshots`（`all` / `copied` / `off`）独立决定，其余按 `[Clipboard] Images` 决定。`origin` 是至多 96 UTF-8 字节、不含 NUL 的图片来源标识，随实际图片一同写入剪贴板；截图插件用它保留最近截图的可编辑标注，不依赖异步调用返回时的剪贴板序号。`words` 是插件已经用 Win顺 的文字识别组件读出的图中文字（至多 100 万字符，空字符串表示读过、没有字）：给了就作为这张图的文字保存，Win顺 不再识别一遍；不给则照常由 Win顺 识别 |
 | `clipboard_copy` | `clipboard:write` | `text`，可选 `formula`、`look` | 文字放到剪贴板（最多 100 万字），像平常复制一样进历史。`formula`（`latex`、`markdown`、`word`、`typst`，0.56.0 起）说明这段文字是哪种格式的公式：`word` 是 MathML，同时放成 Word 认的公式格式；`look` 是画好的公式（PNG 的 base64，按 3 倍大小画、每边不超过 4096 像素），历史里这一条就显示这张图并写明格式（只在记录图片时保存）。认得 `formula` 的 Win顺 回复 `{"formula": true}`，更早的版本只复制文字 |
 | `clipboard_copy_entry` | `clipboard:write` | `id` | 剪贴板历史里的一条重新放到剪贴板，并移到最前 |
-| `show_launcher` | `ui` | `text` | 打开搜索框并填上这段文字 |
+| `show_launcher` | `ui` | `text`，或 `toggle: true` | 打开搜索框并填上这段文字。`toggle: true`（0.74.0 起）不填文字，像托盘图标那样开关搜索框：没开就在平常的位置打开，开着且在最前就收起；更早的版本不认这个参数，只会打开 |
 | `web_search` | `winshun:open` | `text` | 用 Win顺 的默认网页搜索搜这段文字 |
 | `translate_text` | `ui` | `text`，或 `setup: true` | 用翻译插件翻译这段文字（保留换行，最多 4000 字），结果交回给调用的插件自己显示：`state` 为 `ok`（译文在 `text`）、`service`（翻译插件还没设服务，或服务不认密钥；`message` 是它 `setup` 行的标题，说要设什么）、`plugin`（没装翻译插件；装了但关着时还带 `off: true`）、`failed`（原因在 `message`）。清单声明了 `translate` 的插件都算翻译插件（0.32.0 起），官方“翻译”在前；一个没设好或失败就换下一个，都不行时回第一个的结果。`setup: true` 不翻译，打开设置里第一个翻译插件的卡片（一个都没装就打开插件库里官方“翻译”那一项）。0.30.0 起 |
 | `open_url` | `winshun:open` | `url` | 用默认浏览器（或邮件程序）以用户的普通权限打开一个 `http`、`https` 或 `mailto` 链接；`open_item` 只开文件和文件夹。0.21.0 起 |
@@ -407,7 +410,7 @@ def on_ui_event(ev, plugin):
   "score": 80,                       // 0–100；推送混排时和应用同一个尺度，没给按 50
   "match": "notepad 记事本",          // 零代码 items 用它筛选；别的插件自己筛
   "autocomplete": "kill notepad",    // Tab 填进输入框
-  "open": {"path": "C:\\…", "args": "…", "cwd": "…"} 或 {"url": "https://…"},   // 声明式默认动作：Win顺 自己打开（普通权限），不往返；url 写 "winshun:settings" 则打开 Win顺 的设置、定位到这个插件的卡片（"还没有填密钥"这类行用），写 "winshun:settings/plugin/<另一个插件的 id>" 则定位到那个插件的卡片、没装时打开插件库里的它（0.49.0 起；`capabilities.settingsLinks` 为 true 时才发，旧版 Win顺 不认识）。
+  "open": {"path": "C:\\…", "args": "…", "cwd": "…"} 或 {"url": "https://…"},   // 声明式默认动作：Win顺 自己打开（普通权限），不往返；url 写 "winshun:settings" 则打开 Win顺 的设置、定位到这个插件的卡片（"还没有填密钥"这类行用），写 "winshun:settings/plugin/<另一个插件的 id>" 则定位到那个插件的卡片、没装时打开插件库里的它（0.49.0 起；`capabilities.settingsLinks` 为 true 时才发，旧版 Win顺 不认识）。写 "winshun:plugin/<另一个插件的 id>/<它的命令 id>/<那一行的 id>" 则由那个插件去做，和用户在它那一行上按 Enter 一样（“翻译”的 `tr` 里的“截图翻译”就是截图插件的 `winshun.capture/capture/translate`）；那个插件没装或关着时，打开它的卡片或插件库里的它（`capabilities.commandLinks` 为 true 时才发）。
   "copy": "1234",                    // Ctrl+C 复制什么；没有就 title。open 是一个文件（盘符或 \\服务器\共享 开头的 path，不带 args、cwd，也没有 "details": true）的行，就当那个文件本身：Ctrl+C 复制文件、Ctrl+Shift+C 复制完整路径、能拖出去，动作不到两个时 Ctrl+Enter 打开所在位置；copy 的字（和路径不同时）放进右键菜单的“复制文字”（#448）
   "preview": {"text": "…"},          // 悬停提示
   "actions": [{"id": "kill", "title": "结束", "key": "Enter"}],   // 覆盖命令级的
@@ -494,7 +497,7 @@ manifest 的 `permissions` 是数组：`["processes", "clipboard:read", {"files:
 
 | 权限 | 含义 | Windows 能否强制 | 怎么做到 |
 |---|---|---|---|
-| （总是）不是管理员 | 插件以你的普通权限运行；唯一的例外是下面的 `elevated` | **是** | 令牌去掉 Administrators 组和特权；`normal` 中完整性，`strict` 低完整性；内存上限、作业对象，Win顺 退出时一起结束 |
+| （总是）不是管理员 | 插件以你的普通权限运行；唯一的例外是下面的 `elevated` | **是** | 令牌去掉 Administrators 组和特权；`normal` 中完整性，`strict` 低完整性；内存上限、作业对象，Win顺 退出时一起结束。关了用户账户控制（UAC）或用内置 Administrator 账号登录的电脑上，桌面和所有程序本来就都是管理员，没有更低的“普通权限”：Win顺 以管理员身份运行时，插件就用同一个身份，和你打开的其他程序一样（否则鼠标手势、缩写展开在所有窗口里都用不了，#584）；`strict` 仍是低完整性 |
 | `elevated` | 跟随 Win顺 的管理员权限：Win顺 以管理员身份运行时，这个插件也以管理员身份运行，能操作以管理员身份打开的窗口（比如以管理员身份运行的文件管理器）。Win顺 不是管理员时，它和别的插件一样用普通权限，**从不为插件弹 UAC**（这时插件卡片上有一行说明和“以管理员身份重新启动”，搜索框里搜“管理员”也有同一项；想每次启动都以管理员身份运行，在“搜索范围 › 磁盘 › 索引方式”里选“管理员直读”） | **是** | 只给自带 exe 的插件（`runtime.program` 是 exe；python、node、pwsh、powershell 的解释器或模块可能在你自己能改的文件夹里），不能和 `sandbox: "strict"` 一起用。从插件自己的文件夹运行；作业、内存上限照旧 |
 | `processes` | 起子进程，或让 Win顺 打开程序 / 非网页链接 | 只在 `strict` 下 | 起子进程：`strict` 没有它时作业 `ActiveProcessLimit = 1`，`CreateProcess` 报 1816；`normal` 照样能起（子进程也在作业里，随插件结束），**只是声明**。Win顺 替插件执行的 `open`（item 和 open 效果、`open_item`）也不按它拦：程序、脚本、任何链接都照常打开（用你的普通权限） |
 | `clipboard:read` / `clipboard:write` | 直接读写剪贴板 | 只在 `strict` 下 | `strict` 没有它时作业的 UI 限制让 `GetClipboardData` 返回空（读到空或抛异常）；`normal` 和别的程序一样能读写，**只是声明** |

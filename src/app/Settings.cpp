@@ -486,6 +486,10 @@ void writeShares(QSettings& s, const QList<NetworkShare>& shares)
         if (shares[i].content)
             s.setValue(u"Content"_s, true);
         const ShareScan& scan = shares[i].scan;
+        if (shares[i].customScanSchedule)
+            s.setValue(u"ScanCustomSchedule"_s, true);
+        else if (scan.scheduled)
+            s.setValue(u"ScanCustomSchedule"_s, false);
         if (scan.scheduled)
             s.setValue(u"ScanScheduled"_s, true);
         s.setValue(u"ScanFrom"_s, scan.fromMinute);
@@ -517,7 +521,12 @@ QList<NetworkShare> readShares(QSettings& s)
         scan.fromMinute = std::clamp(s.value(u"ScanFrom"_s, scan.fromMinute).toInt(), 0, 1439);
         scan.untilMinute = std::clamp(s.value(u"ScanUntil"_s, scan.untilMinute).toInt(), 0, 1439);
         scan.maxDepth = std::clamp(s.value(u"ScanDepth"_s, 0).toInt(), 0, 1024);
-        shares.append({path, s.value(u"Name"_s).toString().trimmed(), s.value(u"Content"_s, false).toBool(), scan});
+        // Profiles written before the global schedule lack ScanCustomSchedule:
+        // keep any previously scheduled share as custom, while unscheduled ones follow global.
+        const bool customSchedule = s.contains(u"ScanCustomSchedule"_s)
+            ? s.value(u"ScanCustomSchedule"_s, false).toBool()
+            : scan.scheduled;
+        shares.append({path, s.value(u"Name"_s).toString().trimmed(), s.value(u"Content"_s, false).toBool(), scan, customSchedule});
     }
     s.endArray();
     return shares;
@@ -620,16 +629,20 @@ PluginConfig& Settings::pluginConfig(const QString& id)
 
 QString Settings::sharePath(const QString& text)
 {
+    QString trimmed = text.trimmed();
+    if (trimmed.size() >= 2 && trimmed.startsWith(u'"') && trimmed.endsWith(u'"'))
+        trimmed = trimmed.mid(1, trimmed.size() - 2).trimmed();
     // A WebDAV folder's web address too ("https://nas:5006/dav/"): as WebClient opens it.
-    if (const std::wstring dav = webdav::uncFromUrl(text.trimmed().toStdWString()); !dav.empty())
+    if (const std::wstring dav = webdav::uncFromUrl(trimmed.toStdWString()); !dav.empty())
         return QString::fromStdWString(dav);
-    const QString parsed = pathtext::pathFromText(text);
-    std::wstring path = (parsed.isEmpty() ? QDir::toNativeSeparators(text.trimmed()) : parsed).toStdWString();
+    const QString parsed = pathtext::pathFromText(trimmed);
+    std::wstring path = (parsed.isEmpty() ? QDir::toNativeSeparators(trimmed) : parsed).toStdWString();
     if (path.size() >= 2 && path[1] == L':')
         path = unc::fromMappedDrive(path);
     // GitHub #114: a WebDAV folder in one form, however it was written, so
     // that one added already is seen to be ("\\nas@SSL\DavWWWRoot\dav" is "\\nas@SSL\dav").
-    return QString::fromStdWString(unc::canonical(path));
+    // Bare SMB servers ("\\127.0.0.1") are also accepted to index all shares on that server.
+    return QString::fromStdWString(unc::canonicalRoot(path));
 }
 
 bool Settings::isNetworkPath(const QString& path)
@@ -968,6 +981,13 @@ FileTypes Settings::namedFileTypes() const
     return types;
 }
 
+KindOrder Settings::resultKindOrder() const
+{
+    return kindOrder == u"folders" ? KindOrder::FoldersFirst
+        : kindOrder == u"mixed"    ? KindOrder::Mixed
+                                   : KindOrder::FilesFirst;
+}
+
 QStringList Settings::defaultPreferredTypes()
 {
     return kDefaultPreferredTypes;
@@ -1045,6 +1065,8 @@ void Settings::load()
     adminTapHinted = readOrDefault(s, u"Launcher/AdminTapHinted"_s, d.adminTapHinted);
     adminDialogHinted = readOrDefault(s, u"Launcher/AdminDialogHinted"_s, d.adminDialogHinted);
     tessoaPickerHinted = readOrDefault(s, u"Launcher/TessoaPickerHinted"_s, d.tessoaPickerHinted);
+    rustyfilesStateHinted = readOrDefault(s, u"Launcher/RustyfilesStateHinted"_s, d.rustyfilesStateHinted);
+    noGraphicsDriverHinted = readOrDefault(s, u"Launcher/NoGraphicsDriverHinted"_s, d.noGraphicsDriverHinted);
     serviceUpdateHinted = readOrDefault(s, u"Launcher/ServiceUpdateHinted"_s, d.serviceUpdateHinted).trimmed();
     shortcutAgain = readOrDefault(s, u"Launcher/ShortcutAgain"_s, d.shortcutAgain).trimmed().toLower();
     if (shortcutAgain != u"panel")
@@ -1092,9 +1114,11 @@ void Settings::load()
     fileManagerRevealCommand = readOrDefault(s, u"Launcher/FileManagerRevealCommand"_s, d.fileManagerRevealCommand).trimmed();
     explorerMenu = readOrDefault(s, u"Launcher/ExplorerMenu"_s, d.explorerMenu);
     explorerPinPicture = readOrDefault(s, u"Launcher/ExplorerPinPicture"_s, d.explorerPinPicture);
+    explorerHangPicture = readOrDefault(s, u"Launcher/ExplorerHangPicture"_s, d.explorerHangPicture);
     uriProtocol = readOrDefault(s, u"Launcher/UriProtocol"_s, d.uriProtocol);
     // On for new installs; an ini from before without the key had it off.
     explorerTyping = readOrDefault(s, u"Launcher/ExplorerTyping"_s, firstRun ? d.explorerTyping : false);
+    explorerTypingFrame = readOrDefault(s, u"Launcher/ExplorerTypingFrame"_s, d.explorerTypingFrame);
     desktopTyping = readOrDefault(s, u"Launcher/DesktopTyping"_s, d.desktopTyping);
     opusTyping = readOrDefault(s, u"Launcher/OpusTyping"_s, d.opusTyping);
     oneCommanderTyping = readOrDefault(s, u"Launcher/OneCommanderTyping"_s, d.oneCommanderTyping);
@@ -1155,7 +1179,11 @@ void Settings::load()
     dropPie = readOrDefault(s, u"Favorites/DropPie"_s, d.dropPie);
     dropPieKeyTakenTold = readOrDefault(s, u"Favorites/DropPieKeyTakenTold"_s, d.dropPieKeyTakenTold);
 
-    foldersFirst = readOrDefault(s, u"Results/FoldersFirst"_s, d.foldersFirst);
+    kindOrder = s.contains(u"Results/KindOrder"_s) ? s.value(u"Results/KindOrder"_s).toString().trimmed().toLower()
+        : s.value(u"Results/FoldersFirst"_s, false).toBool() ? u"folders"_s
+                                                               : d.kindOrder;
+    if (kindOrder != u"folders" && kindOrder != u"mixed")
+        kindOrder = d.kindOrder;
     // In the file only when changed (save): one never changed follows the
     // default as later versions set it. As written by hand too: ".EXE; bat"
     // is exe and bat; empty, none.
@@ -1168,6 +1196,7 @@ void Settings::load()
     showModifiedTime = readOrDefault(s, u"Results/ShowModifiedTime"_s, d.showModifiedTime);
     showFileSize = readOrDefault(s, u"Results/ShowFileSize"_s, d.showFileSize);
     typeCounts = readOrDefault(s, u"Results/TypeCounts"_s, d.typeCounts);
+    typeKeywordSpace = readOrDefault(s, u"Results/TypeKeywordSpace"_s, d.typeKeywordSpace);
     folderKeyword = normalizedTypeKeyword(readOrDefault(s, u"Results/FolderKeyword"_s, d.folderKeyword)).value_or(d.folderKeyword);
     doubleClickToOpen = readOrDefault(s, u"Results/DoubleClickToOpen"_s, d.doubleClickToOpen);
     clickPreviews = readOrDefault(s, u"Results/ClickPreviews"_s, d.clickPreviews);
@@ -1184,6 +1213,7 @@ void Settings::load()
             rowActions.removeAll(u"delete"_s);
     }
     searchApps = readOrDefault(s, u"Results/SearchApps"_s, d.searchApps);
+    searchWindows = readOrDefault(s, u"Results/SearchWindows"_s, d.searchWindows);
     searchSystem = readOrDefault(s, u"Results/SearchSystem"_s, d.searchSystem);
     regexMode = readOrDefault(s, u"Results/RegexMode"_s, d.regexMode);
     fuzzyMode = readOrDefault(s, u"Results/FuzzyMode"_s, d.fuzzyMode).trimmed().toLower();
@@ -1420,6 +1450,7 @@ void Settings::load()
         clipboardScreenshots = screenshotDefault;
     clipboardClickToPaste = readOrDefault(s, u"Clipboard/ClickToPaste"_s, d.clipboardClickToPaste);
     clipboardPlainByDefault = readOrDefault(s, u"Clipboard/PlainByDefault"_s, d.clipboardPlainByDefault);
+    clipboardTypeTextPaste = readOrDefault(s, u"Clipboard/TypeTextPaste"_s, d.clipboardTypeTextPaste);
     clipboardUiSize = readOrDefault(s, u"Clipboard/UiSize"_s, d.clipboardUiSize).trimmed().toLower();
     if (!uisize::isValid(clipboardUiSize))
         clipboardUiSize = d.clipboardUiSize;
@@ -1437,6 +1468,8 @@ void Settings::load()
     if (clipboardOpenAt != u"caret" && clipboardOpenAt != u"pointer" && clipboardOpenAt != u"last")
         clipboardOpenAt = d.clipboardOpenAt;
     clipboardPreviewRestore = readOrDefault(s, u"Clipboard/PreviewRestore"_s, d.clipboardPreviewRestore);
+    clipboardLinkTitles = readOrDefault(s, u"Clipboard/LinkTitles"_s, d.clipboardLinkTitles);
+    clipboardMaskSecrets = readOrDefault(s, u"Clipboard/MaskSecrets"_s, d.clipboardMaskSecrets);
     clipboardOpenTab = readOrDefault(s, u"Clipboard/OpenTab"_s, d.clipboardOpenTab).trimmed().toLower();
     static const QRegularExpression openTab(u"^(all|last|text|links|images|files|pinned|group:[1-9][0-9]{0,17})$"_s);
     if (!openTab.match(clipboardOpenTab).hasMatch())
@@ -1526,6 +1559,9 @@ void Settings::load()
     networkThreads = std::clamp(readOrDefault(s, u"Network/Threads"_s, d.networkThreads), 1, 64);
     networkExcludedNames = readOrDefault(s, u"Network/ExcludedNames"_s, d.networkExcludedNames);
     networkExcludedFiles = readOrDefault(s, u"Network/ExcludedFiles"_s, d.networkExcludedFiles);
+    networkScanScheduled = readOrDefault(s, u"Network/ScanScheduled"_s, d.networkScanScheduled);
+    networkScanFrom = std::clamp(readOrDefault(s, u"Network/ScanFrom"_s, d.networkScanFrom), 0, 1439);
+    networkScanUntil = std::clamp(readOrDefault(s, u"Network/ScanUntil"_s, d.networkScanUntil), 0, 1439);
 
 
     pluginDeveloperMode = readOrDefault(s, u"Plugins/DeveloperMode"_s, d.pluginDeveloperMode);
@@ -1623,6 +1659,8 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Launcher/AdminTapHinted"_s, adminTapHinted);
     s.setValue(u"Launcher/AdminDialogHinted"_s, adminDialogHinted);
     s.setValue(u"Launcher/TessoaPickerHinted"_s, tessoaPickerHinted);
+    s.setValue(u"Launcher/RustyfilesStateHinted"_s, rustyfilesStateHinted);
+    s.setValue(u"Launcher/NoGraphicsDriverHinted"_s, noGraphicsDriverHinted);
     s.setValue(u"Launcher/ServiceUpdateHinted"_s, serviceUpdateHinted);
     s.setValue(u"Launcher/ShortcutAgain"_s, shortcutAgain);
     s.setValue(u"Launcher/Renderer"_s, renderer);
@@ -1649,8 +1687,10 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Launcher/FileManagerRevealCommand"_s, fileManagerRevealCommand);
     s.setValue(u"Launcher/ExplorerMenu"_s, explorerMenu);
     s.setValue(u"Launcher/ExplorerPinPicture"_s, explorerPinPicture);
+    s.setValue(u"Launcher/ExplorerHangPicture"_s, explorerHangPicture);
     s.setValue(u"Launcher/UriProtocol"_s, uriProtocol);
     s.setValue(u"Launcher/ExplorerTyping"_s, explorerTyping);
+    s.setValue(u"Launcher/ExplorerTypingFrame"_s, explorerTypingFrame);
     s.setValue(u"Launcher/DesktopTyping"_s, desktopTyping);
     s.setValue(u"Launcher/OpusTyping"_s, opusTyping);
     s.setValue(u"Launcher/OneCommanderTyping"_s, oneCommanderTyping);
@@ -1687,7 +1727,8 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Launcher/FolderMenuOpusSingleMiddleBefore"_s, folderMenuOpusSingleMiddleBefore);
     s.setValue(u"Favorites/DropPie"_s, dropPie);
     s.setValue(u"Favorites/DropPieKeyTakenTold"_s, dropPieKeyTakenTold);
-    s.setValue(u"Results/FoldersFirst"_s, foldersFirst);
+    s.setValue(u"Results/KindOrder"_s, kindOrder);
+    s.setValue(u"Results/FoldersFirst"_s, kindOrder == u"folders");
     if (preferredTypes == defaultPreferredTypes())
         s.remove(kPreferredTypesKey);
     else
@@ -1696,6 +1737,7 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Results/ShowModifiedTime"_s, showModifiedTime);
     s.setValue(u"Results/ShowFileSize"_s, showFileSize);
     s.setValue(u"Results/TypeCounts"_s, typeCounts);
+    s.setValue(u"Results/TypeKeywordSpace"_s, typeKeywordSpace);
     s.setValue(u"Results/FolderKeyword"_s, folderKeyword);
     s.setValue(u"Results/FolderChipAt"_s, folderChipAt);
     s.setValue(u"Results/DoubleClickToOpen"_s, doubleClickToOpen);
@@ -1709,6 +1751,7 @@ void Settings::writeTo(QSettings& s) const
     else // none at all is a choice too, and an empty list is not kept as one
         s.setValue(kRowActionsKey, rowActions.isEmpty() ? QVariant(u"none"_s) : QVariant(rowActions));
     s.setValue(u"Results/SearchApps"_s, searchApps);
+    s.setValue(u"Results/SearchWindows"_s, searchWindows);
     s.setValue(u"Results/SearchSystem"_s, searchSystem);
     s.setValue(u"Results/RegexMode"_s, regexMode);
     s.setValue(u"Results/FuzzyMode"_s, fuzzyMode);
@@ -1821,6 +1864,7 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Clipboard/Screenshots"_s, clipboardScreenshots);
     s.setValue(u"Clipboard/ClickToPaste"_s, clipboardClickToPaste);
     s.setValue(u"Clipboard/PlainByDefault"_s, clipboardPlainByDefault);
+    s.setValue(u"Clipboard/TypeTextPaste"_s, clipboardTypeTextPaste);
     s.setValue(u"Clipboard/UiSize"_s, clipboardUiSize);
     s.setValue(u"Clipboard/PictureSize"_s, clipboardPictureSize);
     s.remove(u"Clipboard/LargePictures"_s); // said by PictureSize now
@@ -1830,6 +1874,8 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Clipboard/OpenAt"_s, clipboardOpenAt);
     s.remove(u"Clipboard/AtPointer"_s); // said by OpenAt now
     s.setValue(u"Clipboard/PreviewRestore"_s, clipboardPreviewRestore);
+    s.setValue(u"Clipboard/LinkTitles"_s, clipboardLinkTitles);
+    s.setValue(u"Clipboard/MaskSecrets"_s, clipboardMaskSecrets);
     s.setValue(u"Clipboard/OpenTab"_s, clipboardOpenTab);
     s.setValue(u"Clipboard/PauseInFullScreen"_s, clipboardPauseInFullScreen);
     s.setValue(u"Clipboard/FlipAbove"_s, clipboardFlipAbove);
@@ -1871,6 +1917,9 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Network/Threads"_s, networkThreads);
     s.setValue(u"Network/ExcludedNames"_s, networkExcludedNames);
     s.setValue(u"Network/ExcludedFiles"_s, networkExcludedFiles);
+    s.setValue(u"Network/ScanScheduled"_s, networkScanScheduled);
+    s.setValue(u"Network/ScanFrom"_s, networkScanFrom);
+    s.setValue(u"Network/ScanUntil"_s, networkScanUntil);
     s.setValue(u"Plugins/DeveloperMode"_s, pluginDeveloperMode);
     s.setValue(u"Plugins/BuiltinsExpanded"_s, pluginBuiltinsExpanded);
     if (pluginGalleryHidden.isEmpty())
@@ -2072,6 +2121,13 @@ bool Settings::foldersInEffect(bool walked, bool elevated, bool serviceWanted, n
     return indexAccess == u"walk" || (!elevated && serviceWanted && longAbsent);
 }
 
+ShareScan Settings::effectiveShareScan(const NetworkShare& share) const noexcept
+{
+    if (share.customScanSchedule)
+        return share.scan;
+    return {networkScanScheduled, networkScanFrom, networkScanUntil, share.scan.maxDepth};
+}
+
 ShareIndexer::Options Settings::shareOptions() const
 {
     ShareIndexer::Options o;
@@ -2082,7 +2138,7 @@ ShareIndexer::Options Settings::shareOptions() const
     const Crawler excluded(CrawlRules {o.rules.excludedPaths, {}, {}, {}, {}});
     for (const NetworkShare& n : shares) {
         if (std::wstring path = n.path.toStdWString(); !excluded.isExcludedPath(path))
-            o.shares.push_back({std::move(path), n.name.toStdWString(), n.content, n.scan});
+            o.shares.push_back({std::move(path), n.name.toStdWString(), n.content, effectiveShareScan(n)});
     }
     for (const QString& n : networkExcludedNames) {
         if (!n.trimmed().isEmpty())

@@ -5,6 +5,7 @@
 #include "Geometry.h"
 #include "GifExport.h"
 #include "KeyStream.h"
+#include "PanelShadow.h"
 #include "RecordingFolder.h"
 #include "RecordingPointer.h"
 #include "RecordingWorker.h"
@@ -254,6 +255,13 @@ void Recorder::setMouseButtons(bool on)
     remember();
 }
 
+void Recorder::setKeysPlace(KeyPlace value)
+{
+    if (m_stage != Ready || value < KeysBottomRight || value > KeysTopRight || m_preferences.keysPlace == value) return;
+    m_preferences.keysPlace = value;
+    remember();
+}
+
 // The hooks out at once: nothing pressed after the stop is looked at.
 void Recorder::releaseKeys()
 {
@@ -295,7 +303,7 @@ void Recorder::updatePanelExclusion()
     // it): after 完成 it takes frames until it reads the stop, the panel
     // saying 保存中 meanwhile.
     const bool taking = m_control && !m_exporting;
-    excludeFromCapture(reinterpret_cast<HWND>(m_panel->winId()), m_region, taking);
+    excludeFromCapture(reinterpret_cast<HWND>(m_panel->winId()), m_region, taking, m_panelShadow);
 }
 
 void Recorder::keepPanelVisible()
@@ -331,6 +339,8 @@ void Recorder::prepare(const QRect& region, HMONITOR monitor, double dpr)
         m_preferences.format = Mp4;
     if (m_preferences.keys < KeysOff || m_preferences.keys > KeysAll)
         m_preferences.keys = KeysOff;
+    if (m_preferences.keysPlace < KeysBottomRight || m_preferences.keysPlace > KeysTopRight)
+        m_preferences.keysPlace = KeysBottomRight;
     m_exporting = false;
     m_discarded = false;
     m_compatibilityFallback = false;
@@ -341,6 +351,7 @@ void Recorder::prepare(const QRect& region, HMONITOR monitor, double dpr)
     m_stage = Ready;
     createPanel();
     if (!m_panel) return;
+    m_panelShadow = panelShadowReach(m_panel);
     QScreen* target = nullptr;
     for (QScreen* screen : QGuiApplication::screens()) {
         const auto native = screen->nativeInterface<QNativeInterface::QWindowsScreen>();
@@ -443,6 +454,7 @@ void Recorder::begin()
         // GitHub #98: the keys and buttons pressed, drawn into the frames.
         options.keys.mode = keyMode;
         options.keys.mouse = mouseButtons();
+        options.keys.place = static_cast<keycaps::Place>(keysPlace());
         options.keys.words = {tr("空格"), tr("左键"), tr("右键"), tr("中键"), tr("后退键"), tr("前进键")};
         if (m_hooks.ownKeys) options.keys.own = m_hooks.ownKeys();
         options.keys.doubleTap = qint64(std::clamp<UINT>(::GetDoubleClickTime(), 400, 900)) * 10'000;

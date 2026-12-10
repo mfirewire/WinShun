@@ -6,6 +6,7 @@
 #include <winrt/Windows.Security.Authorization.AppCapabilityAccess.h>
 
 #include "Recording.h"
+#include "RecordingAudio.h"
 #include "RecordingPointer.h"
 #include "KeycapRender.h"
 #include "KeyStream.h"
@@ -164,8 +165,7 @@ int fallenShortFps(quint64 frames, qint64 elapsedMs, int fps)
 namespace {
 
 constexpr qint64 kSecond = 10'000'000;
-constexpr int kAudioRate = 48000;
-constexpr int kChannels = 2;
+constexpr int kChannels = kAudioChannels;
 // The system's software encoder doubles a region up to this: 1920 × 1080,
 // which becomes 3840 × 2160.
 constexpr qint64 kSoftwareDoubledPixels = 1920 * 1080;
@@ -757,10 +757,12 @@ private:
 };
 
 // WASAPI converts each default endpoint to the same 48 kHz stereo PCM
-// format. QPC packet timestamps place both sources on the video clock.
+// format. QPC packet timestamps place both sources on the video clock, and
+// AudioTrack keeps each one's packets in one piece there.
 class Audio {
 public:
     explicit Audio(bool loopback)
+        : m_name(loopback ? "system" : "microphone")
     {
         winrt::com_ptr<IMMDeviceEnumerator> enumerator;
         check(::CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER,
@@ -795,46 +797,33 @@ public:
             DWORD flags = 0;
             UINT64 position = 0, qpc = 0;
             check(m_capture->GetBuffer(&bytes, &frames, &flags, &position, &qpc), "audio capture packet");
-            auto release = qScopeGuard([&] { m_capture->ReleaseBuffer(frames); });
             if (!paused) {
-                const qint64 packetTime = (flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) ? now - qint64(frames) * kSecond / kAudioRate : qint64(qpc);
-                Block block;
-                block.first = clock.elapsed(packetTime) * kAudioRate / kSecond;
-                block.pcm.resize(size_t(frames) * kChannels);
-                if (!(flags & AUDCLNT_BUFFERFLAGS_SILENT) && bytes)
-                    std::memcpy(block.pcm.data(), bytes, block.pcm.size() * sizeof(qint16));
-                m_blocks.push_back(std::move(block));
-                // At most half a second, even when an encoder stalls.
-                while (m_blocks.size() > 1 && m_blocks.back().first - m_blocks.front().first > kAudioRate / 2)
-                    m_blocks.pop_front();
+                const qint64 packetTime = audioPacketTime(qpc, !(flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR), now, frames, m_frequency);
+                const bool silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) || !bytes;
+                if (packetTime != qint64(qpc)) ++m_retimed;
+                m_track.add(clock.elapsed(packetTime) * kAudioRate / kSecond, silent ? nullptr : reinterpret_cast<const qint16*>(bytes),
+                    frames, (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0);
             }
             m_capture->ReleaseBuffer(frames);
-            release.dismiss();
             check(m_capture->GetNextPacketSize(&available), "next audio packet");
         }
         if (paused)
-            m_blocks.clear();
+            m_track.rest();
     }
 
-    void mix(std::vector<int>& mixed, qint64 first)
+    void mix(std::span<int> mixed, qint64 first) { m_track.mix(mixed, first); }
+    QString summary() const
     {
-        const qint64 end = first + qint64(mixed.size() / kChannels);
-        while (!m_blocks.empty() && m_blocks.front().first + qint64(m_blocks.front().pcm.size() / kChannels) <= first)
-            m_blocks.pop_front();
-        for (const auto& block : m_blocks) {
-            const qint64 from = std::max(first, block.first);
-            const qint64 to = std::min(end, block.first + qint64(block.pcm.size() / kChannels));
-            for (qint64 frame = from; frame < to; ++frame)
-                for (int channel = 0; channel < kChannels; ++channel)
-                    mixed[size_t(frame - first) * kChannels + channel] += block.pcm[size_t(frame - block.first) * kChannels + channel];
-        }
+        return u"%1: %2, %3 device times set right"_s.arg(QLatin1StringView(m_name), m_track.summary()).arg(m_retimed);
     }
 
 private:
-    struct Block { qint64 first = 0; std::vector<qint16> pcm; };
+    const char* m_name;
     winrt::com_ptr<IAudioClient> m_client;
     winrt::com_ptr<IAudioCaptureClient> m_capture;
-    std::deque<Block> m_blocks;
+    AudioTrack m_track;
+    qint64 m_frequency = [] { LARGE_INTEGER value {}; ::QueryPerformanceFrequency(&value); return value.QuadPart; }();
+    quint64 m_retimed = 0; // packets whose time was not usable as the device gave it
 };
 
 // The display that holds the whole region.
@@ -1267,7 +1256,9 @@ Result run(const Options& options, Control& control, const std::function<void(co
         std::vector<QPoint> keyPlaces;
         std::vector<KeycapDraw> keyDraws;
         quint64 keysDrawn = keys.revision();
-        bool keysLeft = false;
+        keycaps::Place keysAt = options.keys.place;
+        const int keyPitch = keyUnit + keycaps::rowGapFor(keyUnit);
+        const int keyRise = keycaps::riseFor(keyUnit);
         qint64 syntheticKey = showKeys && syntheticMs >= 0 ? kSecond / 10 : -1;
         if (options.keyInput) options.keyInput->discardBefore(start);
         for (const auto& input : audio) input->start();
@@ -1280,10 +1271,14 @@ Result run(const Options& options, Control& control, const std::function<void(co
         // Where a recording's time goes, for the log: a computer that does
         // not keep up says which part is slow.
         qint64 readTicks = 0, encodeTicks = 0;
+        QString sound;
         const auto timed = qScopeGuard([&] {
             const double frames = double(std::max<quint64>(1, result.frames)) * 10000;
             result.timing = u"read %1 ms, encode %2 ms a frame, waits by %3"_s.arg(readTicks / frames, 0, 'f', 1)
                 .arg(encodeTicks / frames, 0, 'f', 1).arg(QLatin1StringView(pacer.name()));
+            // How each sound device's packets went together (GitHub #529).
+            for (const auto& input : audio) sound += u"; "_s + input->summary();
+            result.timing += sound;
         });
         const bool withAudio = options.systemAudio || options.microphone;
         const auto audioUntil = [&](qint64 target) {
@@ -1373,21 +1368,28 @@ Result run(const Options& options, Control& control, const std::function<void(co
                     keys.advance(elapsed);
                     const auto& rows = keys.rows();
                     if (keyPicture.rows.empty() && !rows.empty() && syntheticMs < 0) {
-                        // A new stack: out of the pointer's way.
+                        // A new stack: where the user chose, out of the pointer's way.
                         POINT cursor {};
-                        keysLeft = ::GetPhysicalCursorPos(&cursor)
-                            && keycaps::preferLeft(QPoint(cursor.x, cursor.y) - options.region.topLeft(), options.region.size(), keyUnit);
+                        keysAt = ::GetPhysicalCursorPos(&cursor)
+                            ? keycaps::clearOf(options.keys.place, QPoint(cursor.x, cursor.y) - options.region.topLeft(),
+                                  options.region.size(), keyUnit)
+                            : options.keys.place;
                     }
                     if (keys.revision() != keysDrawn) {
                         keysDrawn = keys.revision();
                         keyPicture = keycaps::render(std::span(rows).last(std::min(rows.size(), keyRows)), options.keyFont, keyUnit);
-                        keyPlaces = keycaps::place(keyPicture, options.region.size(), keyUnit, keysLeft);
+                        keyPlaces = keycaps::place(keyPicture, options.region.size(), keyUnit, keysAt);
                         pointer->setKeycaps(keyPicture.image);
                     }
                     keyDraws.clear();
+                    // Each row eases into its place and makes room for the next (GitHub #628).
                     const size_t first = rows.size() - keyPicture.rows.size();
-                    for (size_t i = 0; i < keyPicture.rows.size(); ++i)
-                        keyDraws.push_back({keyPicture.rows[i], keyPlaces[i], keycaps::Model::opacity(rows[first + i], elapsed)});
+                    const int toEdge = keycaps::atTop(keysAt) ? -1 : 1;
+                    for (size_t i = 0; i < keyPicture.rows.size(); ++i) {
+                        const int away = keycaps::Model::offset(rows, first + i, elapsed, keyPitch, keyRise);
+                        keyDraws.push_back({keyPicture.rows[i], keyPlaces[i] + QPoint(0, toEdge * away),
+                            keycaps::Model::opacity(rows[first + i], elapsed)});
+                    }
                 }
                 ID3D11Texture2D* input = image;
                 if (pointer)
@@ -1438,6 +1440,7 @@ Result run(const Options& options, Control& control, const std::function<void(co
         source.reset();
         trail.reset();
         pointer.reset();
+        for (const auto& input : audio) sound += u"; "_s + input->summary();
         audio.clear();
         stage(u"finalize MP4"_s);
         if (result.frames && !control.discard) check(encoder->writer().finish(), "finalize MP4");

@@ -202,6 +202,48 @@ private slots:
         QCOMPARE(settings.rowActions, (QStringList {u"delete"_s, u"preview"_s}));
     }
 
+    // #600: 文件和文件夹的顺序 has a third choice, kept as a word. A file an
+    // older version wrote has FoldersFirst alone; it is still written, for one
+    // going back.
+    void kindOrderPreference()
+    {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        ws::Settings::useProfile(profile.path());
+        const auto ini = [] { return QSettings(settled(ws::Settings::filePath()), QSettings::IniFormat); };
+        ws::Settings settings;
+        QCOMPARE(settings.kindOrder, u"files"_s);
+        QCOMPARE(settings.resultKindOrder(), ws::KindOrder::FilesFirst);
+        settings.kindOrder = u"mixed"_s;
+        settings.save();
+        QCOMPARE(ini().value(u"Results/KindOrder"_s).toString(), u"mixed"_s);
+        QCOMPARE(ini().value(u"Results/FoldersFirst"_s).toBool(), false);
+        ws::Settings loaded;
+        loaded.load();
+        QCOMPARE(loaded.resultKindOrder(), ws::KindOrder::Mixed);
+
+        // Written by a version before it.
+        {
+            QSettings old = ini();
+            old.remove(u"Results/KindOrder"_s);
+            old.setValue(u"Results/FoldersFirst"_s, true);
+        }
+        loaded.load();
+        QCOMPARE(loaded.kindOrder, u"folders"_s);
+        QCOMPARE(loaded.resultKindOrder(), ws::KindOrder::FoldersFirst);
+        loaded.save();
+        QCOMPARE(ini().value(u"Results/KindOrder"_s).toString(), u"folders"_s);
+        QCOMPARE(ini().value(u"Results/FoldersFirst"_s).toBool(), true);
+
+        // A word not known, any case.
+        ini().setValue(u"Results/KindOrder"_s, u"sideways"_s);
+        loaded.load();
+        QCOMPARE(loaded.kindOrder, u"files"_s);
+        ini().setValue(u"Results/KindOrder"_s, u" Mixed "_s);
+        loaded.load();
+        QCOMPARE(loaded.kindOrder, u"mixed"_s);
+    }
+
     void logoRightClickPreference()
     {
         QTemporaryDir profile;
@@ -939,6 +981,27 @@ private slots:
         QVERIFY(warmTotal <= 200);
     }
 
+    void explorerTypingFrame() // GitHub #556: the frame over Explorer's selected file can be turned off, and stays off
+    {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        ws::Settings::useProfile(profile.path());
+        ws::Settings settings;
+        settings.load();
+        QVERIFY(settings.explorerTypingFrame); // on by default, as since #548
+        settings.explorerTypingFrame = false;
+        settings.save();
+        QSettings ini(settled(ws::Settings::filePath()), QSettings::IniFormat);
+        QCOMPARE(ini.value(u"Launcher/ExplorerTypingFrame"_s).toBool(), false);
+        ws::Settings restored;
+        restored.load();
+        QVERIFY(!restored.explorerTypingFrame);
+        settings.explorerTypingFrame = true;
+        settings.save();
+        restored.load();
+        QVERIFY(restored.explorerTypingFrame);
+    }
+
     void explorerPinPicture()
     {
         QTemporaryDir profile;
@@ -957,6 +1020,15 @@ private slots:
         settings.explorerPinPicture = true;
         settings.save();
         restored.load();
+        QVERIFY(restored.explorerPinPicture);
+
+        // 挂到晾衣绳 under it: a switch of its own, on by default.
+        QVERIFY(settings.explorerHangPicture);
+        settings.explorerHangPicture = false;
+        settings.save();
+        QCOMPARE(QSettings(settled(ws::Settings::filePath()), QSettings::IniFormat).value(u"Launcher/ExplorerHangPicture"_s).toBool(), false);
+        restored.load();
+        QVERIFY(!restored.explorerHangPicture);
         QVERIFY(restored.explorerPinPicture);
 
         // The pictures 贴到屏幕 is on: in the launcher, the clipboard history and Explorer alike.
@@ -998,6 +1070,7 @@ private slots:
         for (const QStringView extension : ws::kPinnablePictureExtensions)
             pinned.append(extension.toString());
         QCOMPARE(uninstalled, pinned);
+        QVERIFY2(text.contains(u"'\\shell\\WinShun.PinPictureLine'"), "the uninstaller leaves 挂到晾衣绳 behind");
     }
 
     void letterJumpOnOpenDelay()
@@ -1395,7 +1468,7 @@ private slots:
         QVERIFY(allowed(u"Alt+P"_s));
         QVERIFY(allowed(u"Ctrl+Shift+P"_s));
         QVERIFY(allowed(u"F8"_s));
-        for (const QString& key : {u"Shift+Space"_s, u"Alt+Space"_s, u"P"_s, u"Shift+P"_s,
+        for (const QString& key : {u"Shift+Space"_s, u"Alt+Space"_s, u"P"_s, u"Shift+P"_s, u"Shift+1"_s, u"Shift+`"_s,
                  u"Ctrl+1"_s, u"Alt+1"_s, u"Ctrl+C"_s, u"Ctrl+Shift+C"_s, u"Ctrl+R"_s,
                  u"Ctrl+J"_s, u"Ctrl+K"_s, u"Ctrl+N"_s, u"Ctrl+P"_s, u"Ctrl+U"_s, u"Ctrl+D"_s, u"Ctrl+,"_s,
                  u"Alt+F4"_s, u"Shift+F10"_s, u"Meta+P"_s, u"Ctrl+P, Ctrl+O"_s,
@@ -1845,27 +1918,64 @@ private slots:
         QVERIFY(profile.isValid());
         ws::Settings::useProfile(profile.path());
         ws::Settings settings;
-        settings.shares = {{u"\\\\nas\\docs"_s, {}, false, {true, 23 * 60, 6 * 60 + 30, 3}},
-            {u"\\\\wsl.localhost\\Ubuntu\\home\\dev"_s, {}, true, {false, 9 * 60, 18 * 60, 1}}};
+        settings.networkScanScheduled = true;
+        settings.networkScanFrom = 22 * 60 + 30;
+        settings.networkScanUntil = 6 * 60 + 45;
+        settings.shares = {
+            {u"\\\\nas\\docs"_s, {}, false, {true, 23 * 60, 6 * 60 + 30, 3}, true},
+            {u"\\\\wsl.localhost\\Ubuntu\\home\\dev"_s, {}, true, {false, 9 * 60, 18 * 60, 1}, false},
+            {u"\\\\127.0.0.1"_s, {}, false, {false, 22 * 60, 7 * 60, 2}, true},
+        };
         settings.save();
         ws::Settings again;
         again.load();
+        QCOMPARE(again.networkScanScheduled, true);
+        QCOMPARE(again.networkScanFrom, 22 * 60 + 30);
+        QCOMPARE(again.networkScanUntil, 6 * 60 + 45);
         QCOMPARE(again.shares, settings.shares);
-        QCOMPARE(again.shareOptions().shares[0].scan, settings.shares[0].scan);
-        QCOMPARE(again.shareOptions().shares[1].scan, settings.shares[1].scan);
+        // Share 0 uses its custom window; share 1 inherits global window while keeping its own maxDepth;
+        // share 2 overrides global with "always allow".
+        const auto opts = again.shareOptions();
+        QCOMPARE(opts.shares.size(), std::size_t {3});
+        QCOMPARE(opts.shares[0].scan, (ws::ShareScan {true, 23 * 60, 6 * 60 + 30, 3}));
+        QCOMPARE(opts.shares[1].scan, (ws::ShareScan {true, 22 * 60 + 30, 6 * 60 + 45, 1}));
+        QCOMPARE(opts.shares[2].scan, (ws::ShareScan {false, 22 * 60, 7 * 60, 2}));
+
+        // Clamping and backwards-compatible migration of profiles written before ScanCustomSchedule.
         {
             QSettings ini(settled(ws::Settings::filePath()), QSettings::IniFormat);
+            ini.setValue(u"Network/ScanFrom"_s, -10);
+            ini.setValue(u"Network/ScanUntil"_s, 2000);
             ini.setValue(u"Shares/1/ScanFrom"_s, -1);
             ini.setValue(u"Shares/1/ScanUntil"_s, 9999);
             ini.setValue(u"Shares/1/ScanDepth"_s, -5);
-            for (const QString& key : {u"ScanScheduled"_s, u"ScanFrom"_s, u"ScanUntil"_s, u"ScanDepth"_s})
-                ini.remove(u"Shares/2/"_s + key); // older settings: unchanged behaviour
+            ini.remove(u"Shares/1/ScanCustomSchedule"_s); // legacy ScanScheduled=true stays custom
+            for (const QString& key : {u"ScanCustomSchedule"_s, u"ScanScheduled"_s, u"ScanFrom"_s, u"ScanUntil"_s, u"ScanDepth"_s})
+                ini.remove(u"Shares/2/"_s + key); // legacy unscheduled follows global
+            ini.remove(u"Shares/3/ScanCustomSchedule"_s); // legacy ScanScheduled=false follows global
         }
         again.load();
+        QCOMPARE(again.networkScanFrom, 0);
+        QCOMPARE(again.networkScanUntil, 1439);
+        QVERIFY(again.shares[0].customScanSchedule);
         QCOMPARE(again.shares[0].scan.fromMinute, 0);
         QCOMPARE(again.shares[0].scan.untilMinute, 1439);
         QCOMPARE(again.shares[0].scan.maxDepth, 0);
+        QVERIFY(!again.shares[1].customScanSchedule);
         QCOMPARE(again.shares[1].scan, ws::ShareScan {});
+        QVERIFY(!again.shares[2].customScanSchedule);
+        QCOMPARE(again.effectiveShareScan(again.shares[1]), (ws::ShareScan {true, 0, 1439, 0}));
+
+        // Server root normalization and exclusion in Settings.
+        QCOMPARE(ws::Settings::sharePath(u"\\\\127.0.0.1"_s), u"\\\\127.0.0.1"_s);
+        QCOMPARE(ws::Settings::sharePath(u"\"\\\\127.0.0.1\\\""_s), u"\\\\127.0.0.1"_s);
+        QCOMPARE(ws::Settings::sharePath(u"//nas/"_s), u"\\\\nas"_s);
+        QVERIFY(ws::Settings::sharePath(u"\\\\wsl.localhost"_s).isEmpty());
+        QVERIFY(ws::Settings::sharePath(u"\\\\wsl$"_s).isEmpty());
+        QVERIFY(ws::Settings::sharePath(u"\\\\bad:host"_s).isEmpty());
+        again.excludedPaths = {u"\\\\127.0.0.1"_s};
+        QVERIFY(again.excludesShare(u"\\\\127.0.0.1"_s));
+        QCOMPARE(again.shareOptions().shares.size(), std::size_t {2});
     }
 
     // GitHub #114: a WebDAV folder, as its web address or as Windows writes
@@ -2414,6 +2524,9 @@ private slots:
         QVERIFY(fresh.previewFollowsPointer);
         QVERIFY(fresh.previewRestore); // GitHub #258: a preview left open comes back, unless turned off
         QVERIFY(!fresh.clipboardPreviewRestore); // the clipboard's closes with it (GitHub #174), unless turned on
+        QVERIFY(fresh.clipboardLinkTitles); // a link's preview says what page it is (GitHub #573), unless turned off
+        QVERIFY(!fresh.clipboardMaskSecrets); // a key copied is listed as any text (GitHub #590), unless turned on
+        QVERIFY(fresh.searchWindows); // the open windows are listed (GitHub #591), unless turned off
         QCOMPARE(fresh.pluginMaxResident, 8); // GitHub #252
 
         for (const QStringView name : ws::kSortNames) {
@@ -2431,6 +2544,9 @@ private slots:
             s.previewFollowsPointer = false;
             s.previewRestore = false;
             s.clipboardPreviewRestore = true;
+            s.clipboardLinkTitles = false;
+            s.clipboardMaskSecrets = true;
+            s.searchWindows = false;
             s.pluginMaxResident = 0; // no limit
             s.save();
             ws::Settings back;
@@ -2447,6 +2563,9 @@ private slots:
             QVERIFY(!back.previewFollowsPointer);
             QVERIFY(!back.previewRestore);
             QVERIFY(back.clipboardPreviewRestore);
+            QVERIFY(!back.clipboardLinkTitles);
+            QVERIFY(back.clipboardMaskSecrets);
+            QVERIFY(!back.searchWindows);
             QCOMPARE(back.pluginMaxResident, 0);
         }
         { // the cap is kept within reason, whatever the file says

@@ -1,5 +1,7 @@
 #include "FolderViewHit.h"
 
+#include "../../core/SearchTyping.h"
+
 #include <ole2.h> // before oleacc.h and uiautomation.h: WIN32_LEAN_AND_MEAN keeps it out of windows.h
 
 #include <oleacc.h>
@@ -44,15 +46,9 @@ bool shellOwned(HWND window)
     return shell && process == shell;
 }
 
-bool desktopCanvas(HWND window)
+bool isShellDesktopRoot(HWND root)
 {
-    const HWND root = ::GetAncestor(window, GA_ROOT);
     if (!root || !desktopClass(root))
-        return false;
-    // Only the host itself or its folder-view background, never an icon,
-    // rename field, gadget or another child. A wallpaper WorkerW may have
-    // no DefView of its own; it must then belong to the actual shell.
-    if (window != root && !(hasClass(window, L"SHELLDLL_DefView") && ::GetParent(window) == root))
         return false;
     if (::FindWindowExW(root, nullptr, L"SHELLDLL_DefView", nullptr) || root == ::GetShellWindow())
         return true;
@@ -62,6 +58,60 @@ bool desktopCanvas(HWND window)
         && ::GetMonitorInfoW(::MonitorFromWindow(root, MONITOR_DEFAULTTONEAREST), &monitor)
         && bounds.left <= monitor.rcMonitor.left && bounds.top <= monitor.rcMonitor.top
         && bounds.right >= monitor.rcMonitor.right && bounds.bottom >= monitor.rcMonitor.bottom;
+}
+
+bool desktopCanvas(HWND window)
+{
+    const HWND root = ::GetAncestor(window, GA_ROOT);
+    if (!isShellDesktopRoot(root))
+        return false;
+    // Only the host itself or its folder-view background, never an icon,
+    // rename field, gadget or another child. A wallpaper WorkerW may have
+    // no DefView of its own; it must then belong to the actual shell.
+    return window == root || (hasClass(window, L"SHELLDLL_DefView") && ::GetParent(window) == root);
+}
+
+bool excludedDesktopPopupClass(std::wstring_view name)
+{
+    return name == L"#32770" || name == L"#32768" || name == L"ComboLBox" || name == L"tooltips_class32"
+        || name == L"Shell_TrayWnd" || name == L"Shell_SecondaryTrayWnd"
+        || searchtyping::isTextInputClass(name);
+}
+
+bool isShellDesktopViewControl(HWND window)
+{
+    if (hasClass(window, L"SHELLDLL_DefView"))
+        return true;
+    if (hasClass(window, L"SysListView32")) {
+        const HWND parent = ::GetParent(window);
+        return parent && hasClass(parent, L"SHELLDLL_DefView");
+    }
+    return false;
+}
+
+bool excludedThirdPartyDesktopWindow(HWND window)
+{
+    if (!window || shellOwned(window) || isShellDesktopViewControl(window))
+        return true;
+    const std::wstring name = classOf(window);
+    if (excludedDesktopPopupClass(name))
+        return true;
+    const LONG_PTR style = ::GetWindowLongPtrW(window, GWL_STYLE);
+    const LONG_PTR exStyle = ::GetWindowLongPtrW(window, GWL_EXSTYLE);
+    if ((exStyle & (WS_EX_TOPMOST | WS_EX_APPWINDOW | WS_EX_DLGMODALFRAME)) != 0)
+        return true;
+    // Normal titled windows with a system menu (settings, properties, regular
+    // apps) are never desktop layers or fences unless they are child/tool windows.
+    if ((style & WS_CHILD) == 0 && (style & WS_CAPTION) == WS_CAPTION && (style & WS_SYSMENU) != 0
+        && (exStyle & WS_EX_TOOLWINDOW) == 0)
+        return true;
+    return false;
+}
+
+bool guiThreadBusyForTyping(const GUITHREADINFO& info)
+{
+    return (info.flags & (GUI_INMENUMODE | GUI_SYSTEMMENUMODE | GUI_POPUPMENUMODE)) != 0
+        || info.hwndCaret != nullptr || info.hwndCapture != nullptr;
 }
 
 long roleOf(IAccessible* object, LONG child)
@@ -225,6 +275,23 @@ bool accessibleBlank(const Hit& hit, std::wstring* steps)
     }
     note(steps, L"too deep");
     return false;
+}
+
+// Made for each use, as the file dialogs' (FileDialog.cpp), and given up on
+// soon should Explorer hang.
+ComPtr<IUIAutomation> automationClient(DWORD timeoutMs = 1000)
+{
+    ComPtr<IUIAutomation> automation;
+    if (FAILED(::CoCreateInstance(__uuidof(CUIAutomation8), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&automation)))
+        && FAILED(
+            ::CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&automation))))
+        return nullptr;
+    ComPtr<IUIAutomation2> timed;
+    if (SUCCEEDED(automation.As(&timed))) {
+        timed->put_ConnectionTimeout(timeoutMs);
+        timed->put_TransactionTimeout(timeoutMs);
+    }
+    return automation;
 }
 
 enum class Verdict { Blank, NotBlank, Unknown };
@@ -396,8 +463,7 @@ Hit classifyWindow(HWND root)
         hit.surface = Surface::Explorer;
         hit.hosted = true;
         hit.tab = control;
-    } else if ((hasClass(root, L"Progman") || hasClass(root, L"WorkerW"))
-        && ::FindWindowExW(root, nullptr, L"SHELLDLL_DefView", nullptr)) {
+    } else if (desktopHostOf(root) != DesktopHost::None) {
         hit.surface = Surface::Desktop;
     } else {
         return hit;
@@ -423,15 +489,165 @@ bool sameDesktop(HWND first, HWND second)
     return first && second && desktopCanvas(first) && desktopCanvas(second) && shellOwned(first) && shellOwned(second);
 }
 
+DesktopHost desktopHostOf(HWND window)
+{
+    if (!window)
+        return DesktopHost::None;
+    if (isShellDesktopRoot(window))
+        return DesktopHost::Shell;
+    if (excludedThirdPartyDesktopWindow(window))
+        return DesktopHost::None;
+    const HWND desktopWnd = ::GetDesktopWindow();
+    // 1. Embedded inside Progman/WorkerW (SetParent, with or without WS_CHILD).
+    HWND prev = window;
+    for (int depth = 0; depth < 8; ++depth) {
+        const HWND up = ::GetAncestor(prev, GA_PARENT);
+        if (!up || up == desktopWnd || up == prev)
+            break;
+        if (isShellDesktopRoot(up))
+            return DesktopHost::Attached;
+        prev = up;
+    }
+    // 2. Directly owned by Progman/WorkerW (or its SHELLDLL_DefView child), so
+    // Win+D keeps the window on the desktop. Direct owner only: a dialog owned
+    // by a desktop box is never matched.
+    if (const HWND owner = ::GetWindow(window, GW_OWNER)) {
+        const HWND ownerRoot = ::GetAncestor(owner, GA_ROOT);
+        if (isShellDesktopRoot(ownerRoot))
+            return DesktopHost::Attached;
+    }
+    return DesktopHost::None;
+}
+
+DesktopFocus desktopFocusKind(HWND desktop, DesktopHost host, HWND focus)
+{
+    if (!desktop || host == DesktopHost::None)
+        return DesktopFocus::None;
+    if (host == DesktopHost::Shell) {
+        if (!focus || focus == desktop)
+            return DesktopFocus::Shell;
+        if ((hasClass(focus, L"SHELLDLL_DefView") && ::GetParent(focus) == desktop)
+            || (classify(focus, {}).surface == Surface::Desktop && classify(focus, {}).root == desktop))
+            return DesktopFocus::Shell;
+        // Explorer's own non-canvas children inside Progman/WorkerW (icon
+        // rename Edit, Win11 XAML context menu, toolbars) stay Explorer's.
+        if (shellOwned(focus))
+            return DesktopFocus::None;
+        // A third-party child mounted into Progman/WorkerW (SetParent, e.g.
+        // desktop organizer canvas/fence) must actually live under desktop and
+        // not be a text input or popup class.
+        if (!::IsChild(desktop, focus) && ::GetAncestor(focus, GA_ROOT) != desktop)
+            return DesktopFocus::None;
+        if (excludedDesktopPopupClass(classOf(focus)))
+            return DesktopFocus::None;
+        return DesktopFocus::Attached;
+    }
+    if (!focus || focus == desktop)
+        return DesktopFocus::Attached;
+    if (excludedDesktopPopupClass(classOf(focus)))
+        return DesktopFocus::None;
+    return DesktopFocus::Attached;
+}
+
+DesktopFocus desktopTypingFocus(HWND desktop, HWND* focusWindow)
+{
+    if (focusWindow)
+        *focusWindow = nullptr;
+    const DesktopHost host = desktopHostOf(desktop);
+    if (host == DesktopHost::None)
+        return DesktopFocus::None;
+    const DWORD thread = ::GetWindowThreadProcessId(desktop, nullptr);
+    GUITHREADINFO info {sizeof info};
+    if (!thread || !::GetGUIThreadInfo(thread, &info) || guiThreadBusyForTyping(info))
+        return DesktopFocus::None;
+    const DesktopFocus kind = desktopFocusKind(desktop, host, info.hwndFocus);
+    if (kind == DesktopFocus::None)
+        return DesktopFocus::None;
+    const HWND focus = info.hwndFocus ? info.hwndFocus : desktop;
+    // Cross-process SetParent child inside Progman/WorkerW: check the child's
+    // own thread GUI state too for menus, caret, or mouse capture.
+    if (focus != desktop) {
+        const DWORD focusThread = ::GetWindowThreadProcessId(focus, nullptr);
+        GUITHREADINFO focusInfo {sizeof focusInfo};
+        if (focusThread && focusThread != thread && ::GetGUIThreadInfo(focusThread, &focusInfo)
+            && guiThreadBusyForTyping(focusInfo))
+            return DesktopFocus::None;
+    }
+    if (focusWindow)
+        *focusWindow = focus;
+    return kind;
+}
+
+bool desktopFocusAllowsTyping(HWND desktop, HWND focus)
+{
+    if (!desktop || !::IsWindow(desktop) || ::GetForegroundWindow() != desktop || ::IsHungAppWindow(desktop))
+        return false;
+    if (focus && focus != desktop && (!::IsWindow(focus) || ::IsHungAppWindow(focus)))
+        return false;
+    const ComPtr<IUIAutomation> automation = automationClient(250);
+    ComPtr<IUIAutomationCacheRequest> cache;
+    if (!automation || FAILED(automation->CreateCacheRequest(&cache)) || !cache)
+        return true;
+    cache->AddProperty(UIA_ControlTypePropertyId);
+    cache->AddProperty(UIA_ClassNamePropertyId);
+    cache->AddProperty(UIA_IsValuePatternAvailablePropertyId);
+    cache->AddProperty(UIA_ValueIsReadOnlyPropertyId);
+    cache->AddProperty(UIA_IsTextEditPatternAvailablePropertyId);
+    ComPtr<IUIAutomationElement> element;
+    if (FAILED(automation->GetFocusedElementBuildCache(cache.Get(), &element)) || !element)
+        return true; // raw GDI/DirectUI host with no UIA; Win32 fast-path already checked Edit/caret/menu/capture
+    searchtyping::DesktopElement info;
+    CONTROLTYPEID controlType = 0;
+    if (SUCCEEDED(element->get_CachedControlType(&controlType)))
+        info.controlType = controlType;
+    BSTR className = nullptr;
+    if (SUCCEEDED(element->get_CachedClassName(&className)) && className) {
+        info.textInputClass = searchtyping::isTextInputClass(className);
+        ::SysFreeString(className);
+    }
+    const auto boolProp = [&](PROPERTYID prop, bool fallback) {
+        VARIANT v {};
+        const bool value = SUCCEEDED(element->GetCachedPropertyValue(prop, &v)) && v.vt == VT_BOOL
+            ? (v.boolVal == VARIANT_TRUE)
+            : fallback;
+        ::VariantClear(&v);
+        return value;
+    };
+    info.valuePattern = boolProp(UIA_IsValuePatternAvailablePropertyId, false);
+    info.valueReadOnly = boolProp(UIA_ValueIsReadOnlyPropertyId, true);
+    info.textEditPattern = boolProp(UIA_IsTextEditPatternAvailablePropertyId, false);
+    ComPtr<IUIAutomationTreeWalker> walker;
+    ComPtr<IUIAutomationElement> parent;
+    if (SUCCEEDED(automation->get_ControlViewWalker(&walker)) && walker
+        && SUCCEEDED(walker->GetParentElement(element.Get(), &parent)) && parent) {
+        CONTROLTYPEID parentType = 0;
+        if (SUCCEEDED(parent->get_CurrentControlType(&parentType)))
+            info.parentControlType = parentType;
+    }
+    return !searchtyping::blocksDesktopTyping(info);
+}
+
 bool isOpusLister(HWND root)
 {
     return root && ::GetAncestor(root, GA_ROOT) == root && hasClass(root, L"dopus.lister");
 }
 
+namespace {
+
+// One of a tab's two windows for its files (isOpusFilesClass), in its tab.
+bool opusFilesWindow(HWND window)
+{
+    wchar_t name[64] {};
+    const int length = ::GetClassNameW(window, name, static_cast<int>(std::size(name)));
+    return length > 0 && isOpusFilesClass({name, static_cast<std::size_t>(length)})
+        && hasClass(::GetParent(window), L"dopus.filedisplaycontainer");
+}
+
+} // namespace
+
 bool isOpusFileDisplay(HWND root, HWND focus)
 {
-    return isOpusLister(root) && focus && ::GetAncestor(focus, GA_ROOT) == root && hasClass(focus, L"dopus.filedisplay")
-        && hasClass(::GetParent(focus), L"dopus.filedisplaycontainer");
+    return isOpusLister(root) && focus && ::GetAncestor(focus, GA_ROOT) == root && opusFilesWindow(focus);
 }
 
 HWND opusTypingView(HWND root)
@@ -463,15 +679,14 @@ HWND opusTypingView(HWND root)
 
 RECT opusFileLists(HWND root)
 {
-    // dopus.lister > dopus.filedisplaycontainer > dopus.filedisplay, one per
+    // dopus.lister > dopus.filedisplaycontainer > its files' window, one per
     // side of a dual display (each tab its own; the hidden ones left out).
     RECT all {};
     if (!isOpusLister(root))
         return all;
     const auto add = [](HWND window, LPARAM param) -> BOOL {
         RECT bounds {};
-        if (hasClass(window, L"dopus.filedisplay") && hasClass(::GetParent(window), L"dopus.filedisplaycontainer")
-            && ::IsWindowVisible(window) && ::GetWindowRect(window, &bounds)) {
+        if (opusFilesWindow(window) && ::IsWindowVisible(window) && ::GetWindowRect(window, &bounds)) {
             RECT& all = *reinterpret_cast<RECT*>(param);
             ::UnionRect(&all, &all, &bounds);
         }

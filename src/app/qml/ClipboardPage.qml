@@ -30,6 +30,10 @@ Item {
     property int rows: 8 // the list shows this many (ClipboardWindow.qml: what fits below)
     property int listWidth: width // the list's part; the preview takes the rest
     property bool previewOpen: false
+    property bool previewMade: false
+    onPreviewOpenChanged: if (previewOpen) previewMade = true
+    readonly property ClipPreview preview: previewLoader.item as ClipPreview
+    readonly property ClipTextEditor textEditor: textEditorLoader.item as ClipTextEditor
     property bool above: false // over the caret or box it opens by (ClipboardWindow: Placement.above)
 
     property int previewWidth: 400 // as the window has it (ClipboardWindow.qml)
@@ -41,6 +45,10 @@ Item {
     // find. Hidden, the field stays the one the keys go to (arrows, Enter,
     // Ctrl+… and the rest), read-only: typed letters search nothing.
     readonly property bool fieldShown: clipboard.searchBox || findingGroup
+    // A program is being named in the search ("@", "@wx"; GitHub #598): its
+    // choices take the categories' row (ClipSources), but not from a name
+    // or a note being typed there.
+    readonly property bool choosingSource: clipboard.namingSource && !findingGroup && !tabs.naming
     readonly property var currentCategory: clipboard.categories[clipboard.category] ?? ({})
 
     function syncSearch() {
@@ -70,6 +78,17 @@ Item {
             findingGroup = false
             focusSearch()
         }
+    }
+    // Tab while a program is being named: the next of those shown (the first
+    // when none is named in full yet), Shift+Tab the one before.
+    function cycleSource(delta) {
+        const choices = clipboard.sourceChoices
+        if (choices.length === 0)
+            return
+        const at = choices.findIndex(choice => choice.chosen)
+        const next = at < 0 ? (delta > 0 ? 0 : choices.length - 1) : (at + delta + choices.length) % choices.length
+        if (next !== at)
+            clipboard.chooseSource(choices[next].word)
     }
     onFindingGroupChanged: syncSearch()
     onGroupQueryChanged: if (findingGroup) syncSearch()
@@ -270,6 +289,15 @@ Item {
     }
     readonly property int numberModifier: numberKey === Qt.Key_Alt ? Qt.AltModifier
                                         : numberKey === Qt.Key_Control ? Qt.ControlModifier : -1
+    // The modifiers of the hotkey held (Clipboard.holdKeys, "Ctrl+Shift"); 0
+    // for none and for one with Win, whose digits are the taskbar's.
+    readonly property int holdModifiers: {
+        const keys = clipboard.holdKeys.split("+")
+        if (keys.includes("Win"))
+            return 0
+        return (keys.includes("Ctrl") ? Qt.ControlModifier : 0) | (keys.includes("Alt") ? Qt.AltModifier : 0)
+            | (keys.includes("Shift") ? Qt.ShiftModifier : 0)
+    }
 
     // What the keys act on: the picked rows (-1) if any, else the current one,
     // the pointer's taken first (takePointerRow).
@@ -296,7 +324,7 @@ Item {
             return
         const p = list.mapFromGlobal(pointer.x, pointer.y)
         const overPreview = (hoverLoader.item?.hovered ?? false)
-            || (preview.visible && preview.contains(preview.mapFromGlobal(pointer.x, pointer.y)))
+            || (preview !== null && preview.visible && preview.contains(preview.mapFromGlobal(pointer.x, pointer.y)))
         const row = p.x >= 0 && p.y >= 0 && p.x < list.width && p.y < list.height
             ? list.indexAt(p.x + list.contentX, p.y + list.contentY)
             : overPreview ? previewIndex : -1
@@ -329,7 +357,7 @@ Item {
         clearHover()
         if (editingId > 0) { // closed over the words being changed: they are there the next time
             draftId = editingId
-            draftText = textEditor.text
+            draftText = textEditor ? textEditor.text : draftText
             editingId = 0
             editOpenedPreview = false
         }
@@ -351,7 +379,7 @@ Item {
             Qt.callLater(() => { if (!pictureViewOpen) pictureViewLoader.active = false })
     }
     readonly property var viewedInfo: pictureViewOpen && list.count > 0 && previewRevision >= 0
-        ? (previewOpen ? preview.info : clipboard.preview(list.currentIndex)) : ({})
+        ? (previewOpen && preview ? preview.info : clipboard.preview(list.currentIndex)) : ({})
     readonly property FilePreview viewedFile: pictureViewOpen && fileView.shown ? clipboard.filePreview : null
     readonly property bool viewedFilePicture: viewedFile !== null && viewedFile.kind === FilePreview.Picture
     readonly property bool viewedFileLoading: viewedFile !== null && viewedFile.kind === FilePreview.Loading
@@ -475,11 +503,11 @@ Item {
     // Text selected in the preview that shows, the one beside the list or
     // the one the pointer brought up (that window never has the keys, so
     // Ctrl+C and Enter in the page ask it; GitHub #439).
-    readonly property string previewSelection: previewOpen ? preview.selectedText : (hoverLoader.item?.selectedText ?? "")
+    readonly property string previewSelection: previewOpen ? (preview?.selectedText ?? "") : (hoverLoader.item?.selectedText ?? "")
     // Ctrl+C: what is selected there, copied as a new entry; false: nothing is.
     function copyPreviewSelection(): bool {
         if (previewOpen)
-            return (fileView.item?.copySelection() ?? false) || preview.copySelection()
+            return (fileView.item?.copySelection() ?? false) || (preview?.copySelection() ?? false)
         return hoverLoader.item?.copySelection() ?? false
     }
     Timer {
@@ -500,6 +528,7 @@ Item {
                 info: page.previewRevision >= 0 ? page.clipboard.preview(page.previewIndex) : ({})
                 plainByDefault: page.clipboard.pastePlain
                 onCopyRequested: (text, remember) => page.clipboard.copyText(text, remember)
+                onOpenLinkRequested: page.clipboard.trigger(page.previewIndex, Clipboard.OpenLink)
                 onHoveredChanged: if (!hovered) hoverLeaveTimer.restart()
                 wordsShown: page.clipboard.pictureWords
                 onWordsToggled: page.clipboard.pictureWords = !page.clipboard.pictureWords
@@ -608,13 +637,14 @@ Item {
             }
         }
         editingId = id
-        textEditor.begin(id === draftId ? draftText : text)
+        if (textEditor)
+            textEditor.begin(id === draftId ? draftText : text)
     }
     function endEdit(keepDraft) {
         if (editingId <= 0)
             return
         draftId = keepDraft ? editingId : 0
-        draftText = keepDraft ? textEditor.text : ""
+        draftText = keepDraft && textEditor ? textEditor.text : ""
         editingId = 0
         if (editOpenedPreview) {
             editOpenedPreview = false
@@ -689,14 +719,19 @@ Item {
             return
         }
         const others = (event.modifiers & ~(Qt.ShiftModifier | Qt.KeypadModifier)) !== numberModifier
-        if (numberModifier >= 0 && !others && event.key >= Qt.Key_1 && event.key <= Qt.Key_9) {
+        // Its hotkey held: a digit with the hotkey's own modifiers is a row's
+        // number too, whatever the number keys are (Ctrl+` held, 3; GitHub #539).
+        const heldNumber = clipboard.holding && holdModifiers !== 0 && (event.modifiers & Qt.KeypadModifier) === 0
+            && (event.modifiers === holdModifiers || event.modifiers === (holdModifiers | Qt.ShiftModifier))
+        if (((numberModifier >= 0 && !others) || heldNumber) && event.key >= Qt.Key_1 && event.key <= Qt.Key_9) {
             const row = shownRows.rowOf(event.key - Qt.Key_0)
-            if (row >= 0 && numberUsable(event.key - Qt.Key_0)) {
+            if (row >= 0 && (heldNumber || numberUsable(event.key - Qt.Key_0))) {
                 list.currentIndex = row
                 if (clipboard.holding) { // its hotkey held: picked, letting go pastes it (GitHub #539)
                     clipboard.clearSelection()
                     selectionAnchor = -1
-                    clipboard.pickHeld(row, shift)
+                    // Shift is the other way of pasting, unless it is part of the hotkey held.
+                    clipboard.pickHeld(row, shift && !(heldNumber && (holdModifiers & Qt.ShiftModifier)))
                 } else {
                     clipboard.quickPaste(row, shift)
                 }
@@ -772,8 +807,8 @@ Item {
             else
                 clipboard.close()
             break
-        case Qt.Key_Tab: clipboard.cycleCategory(1); break
-        case Qt.Key_Backtab: clipboard.cycleCategory(-1); break
+        case Qt.Key_Tab: choosingSource ? cycleSource(1) : clipboard.cycleCategory(1); break
+        case Qt.Key_Backtab: choosingSource ? cycleSource(-1) : clipboard.cycleCategory(-1); break
         case Qt.Key_C:
             // Ctrl+C copies text selected in the field, or what is selected
             // in a preview (a picture's words, a file's lines; the one beside
@@ -880,7 +915,8 @@ Item {
             { id: "Edit", actions: [Clipboard.EditImage, Clipboard.EditText] },
             { id: "SaveFiles", actions: [Clipboard.SaveFiles] },
             { id: "EditNote", actions: [Clipboard.EditNote] },
-            { id: "Mask", actions: [Clipboard.Mask] }
+            { id: "Mask", actions: [Clipboard.Mask] },
+            { id: "TypeText", actions: [Clipboard.TypeText] }
         ]
         for (const pair of pairs) {
             if (!matchesActionKey(pair.id, event))
@@ -1127,7 +1163,7 @@ Item {
                         // Chinese), and the click that brings the input method
                         // is said where it is made (GitHub #470).
                         : page.clipboard.keysRouted ? qsTr("拼音搜索，点这里用输入法")
-                        : qsTr("搜索剪贴板")
+                        : qsTr("搜索剪贴板，@ 按来源筛选")
                     textFormat: Text.PlainText
                     color: fieldPart.out("placeholderColor", Theme.faint)
                     font: input.font
@@ -1235,7 +1271,7 @@ Item {
         ClipTabs {
             id: tabs
             objectName: "clipTabs"
-            visible: !page.findingGroup
+            visible: !page.findingGroup && !page.choosingSource
             metrics: page.metrics
             y: page.placed(page.tabsFrom, height)
             width: parent.width
@@ -1248,6 +1284,22 @@ Item {
                 page.focusSearch()
             }
             onMenuRequested: (category, globalPos) => page.openCategoryMenu(category, globalPos)
+        }
+
+        // A program named in the search ("@", "@wx"): the programs to choose
+        // from, where the categories are (GitHub #598).
+        ClipSources {
+            objectName: "clipSources"
+            visible: page.choosingSource
+            metrics: page.metrics
+            y: tabs.y
+            width: parent.width
+            height: tabs.height
+            clipboard: page.clipboard
+            onChosen: (word) => {
+                page.clipboard.chooseSource(word)
+                page.focusSearch()
+            }
         }
 
         Text {
@@ -1571,72 +1623,83 @@ Item {
                 dpr: page.dpr
             }
 
-            ClipPreview {
-                id: preview
-                metrics: page.metrics
-                plainByDefault: page.clipboard.pastePlain
-                visible: page.previewOpen && !page.findingGroup
-                onCopyRequested: (text, remember) => page.clipboard.copyText(text, remember)
-                pictureZoomable: true
-                pictureViewed: page.pictureViewOpen
-                onPictureClicked: page.togglePictureView()
-                wordsShown: page.clipboard.pictureWords
-                onWordsToggled: page.clipboard.pictureWords = !page.clipboard.pictureWords
-                fileShown: fileView.shown
-                x: listArea.width + 1
-                width: parent.width - x
-                height: parent.height
-                parentTop: page.y + body.y
-                resizeMargin: page.frame.resizeMargin(page.dpr)
-                // Re-read when the rows change. The revision is part of the
-                // condition: a bare read of it would be dropped by the QML
-                // compiler, and the binding would not depend on it.
-                info: page.previewOpen && page.previewRevision >= 0 && list.count > 0 && page.previewIndex >= 0
-                      ? page.clipboard.preview(page.previewIndex) : ({})
-                opacity: textEditor.visible ? 0 : 1 // its place taken by the words being changed
+            Loader {
+                id: previewLoader
+                active: page.previewMade || page.previewOpen
+                sourceComponent: ClipPreview {
+                    metrics: page.metrics
+                    plainByDefault: page.clipboard.pastePlain
+                    visible: page.previewOpen && !page.findingGroup
+                    onCopyRequested: (text, remember) => page.clipboard.copyText(text, remember)
+                    onOpenLinkRequested: page.clipboard.trigger(page.previewIndex, Clipboard.OpenLink)
+                    pictureZoomable: true
+                    pictureViewed: page.pictureViewOpen
+                    onPictureClicked: page.togglePictureView()
+                    wordsShown: page.clipboard.pictureWords
+                    onWordsToggled: page.clipboard.pictureWords = !page.clipboard.pictureWords
+                    fileShown: fileView.shown
+                    x: listArea.width + 1
+                    width: body.width - x
+                    height: body.height
+                    parentTop: page.y + body.y
+                    resizeMargin: page.frame.resizeMargin(page.dpr)
+                    // Re-read when the rows change. The revision is part of the
+                    // condition: a bare read of it would be dropped by the QML
+                    // compiler, and the binding would not depend on it.
+                    info: page.previewOpen && page.previewRevision >= 0 && list.count > 0 && page.previewIndex >= 0
+                          ? page.clipboard.preview(page.previewIndex) : ({})
+                    opacity: page.textEditor !== null && page.textEditor.visible ? 0 : 1 // its place taken by the words being changed
+                }
             }
             // One local file or folder copied: as the search's preview shows
             // it, over the preview's content (GitHub #324). Not in the display
             // process (no FilePreview there): the list of files stays.
             Loader {
                 id: fileView
-                readonly property bool shown: active && preview.visible && preview.opacity > 0
-                                              && (preview.info.filePath ?? "").length > 0
-                active: page.clipboard.filePreview ? true : false
+                property bool made: false
+                readonly property bool wantsFile: Boolean(page.clipboard.filePreview) && page.preview !== null
+                                                  && page.preview.visible && (page.preview.info.filePath ?? "").length > 0
+                onWantsFileChanged: if (wantsFile) made = true
+                readonly property bool shown: active && page.preview !== null && page.preview.visible && page.preview.opacity > 0
+                                              && (page.preview.info.filePath ?? "").length > 0
+                active: Boolean(page.clipboard.filePreview) && (made || wantsFile)
                 visible: shown
-                x: preview.x
-                width: preview.width
-                height: preview.contentBottom
+                x: page.preview ? page.preview.x : 0
+                width: page.preview ? page.preview.width : 0
+                height: page.preview ? page.preview.contentBottom : 0
                 sourceComponent: ClipFilePreview {
                     host: page.clipboard
                     metrics: page.metrics
-                    file: (preview.info.files ?? [])[0] ?? ({})
-                    path: fileView.shown ? preview.info.filePath : ""
-                    isDir: preview.info.fileIsDir ?? false
-                    padding: preview.padding
+                    file: (page.preview?.info.files ?? [])[0] ?? ({})
+                    path: fileView.shown && page.preview ? page.preview.info.filePath : ""
+                    isDir: page.preview?.info.fileIsDir ?? false
+                    padding: page.preview ? page.preview.padding : 16
                     offsetX: fileView.x
-                    offsetY: preview.parentTop
+                    offsetY: page.preview ? page.preview.parentTop : 0
                     pictureViewed: page.pictureViewOpen
                     onPictureClicked: page.togglePictureView()
                 }
             }
-            ClipTextEditor {
-                id: textEditor
-                metrics: page.metrics
-                dpr: page.dpr
-                visible: preview.visible && page.editingId > 0
-                x: preview.x
-                width: preview.width
-                height: preview.height
-                resizeMargin: preview.resizeMargin
-                onSaveRequested: (text) => {
-                    if (page.clipboard.setText(page.editingId, text))
-                        page.endEdit(false)
+            Loader {
+                id: textEditorLoader
+                active: page.editingId > 0
+                sourceComponent: ClipTextEditor {
+                    metrics: page.metrics
+                    dpr: page.dpr
+                    visible: page.preview !== null && page.preview.visible && page.editingId > 0
+                    x: page.preview ? page.preview.x : 0
+                    width: page.preview ? page.preview.width : 0
+                    height: page.preview ? page.preview.height : 0
+                    resizeMargin: page.preview ? page.preview.resizeMargin : 0
+                    onSaveRequested: (text) => {
+                        if (page.clipboard.setText(page.editingId, text))
+                            page.endEdit(false)
+                    }
+                    onCancelled: page.endEdit(false)
+                    // The list or the search clicked, another window: put by, not lost.
+                    onFocusLost: page.endEdit(true)
+                    onUiSizeRequested: (delta) => page.clipboard.adjustUiSize(delta)
                 }
-                onCancelled: page.endEdit(false)
-                // The list or the search clicked, another window: put by, not lost.
-                onFocusLost: page.endEdit(true)
-                onUiSizeRequested: (delta) => page.clipboard.adjustUiSize(delta)
             }
 
             // The edge between the list and the preview: drag to size the
@@ -1849,7 +1912,7 @@ Item {
 
                 KeyHint { dpr: page.dpr; id: enterHint; metrics: page.metrics; keys: "Enter"; label: page.pasteLabel }
                 KeyHint { dpr: page.dpr; id: backHint; metrics: page.metrics; keys: "Esc"; label: qsTr("返回"); visible: page.intoField && hints.roomy }
-                KeyHint { dpr: page.dpr; id: tabHint; metrics: page.metrics; keys: "Tab"; label: qsTr("分类"); visible: hints.tabFits }
+                KeyHint { dpr: page.dpr; id: tabHint; metrics: page.metrics; keys: "Tab"; label: page.choosingSource ? qsTr("来源") : qsTr("分类"); visible: hints.tabFits }
                 KeyHint {
                     dpr: page.dpr
                     id: previewHint

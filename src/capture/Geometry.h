@@ -55,6 +55,10 @@ Handle handleAt(const QRect& selection, QPoint p, int reach);
 // The selection `start` with `handle` dragged by `delta`, kept in `bounds`.
 // Edges dragged past the opposite edge swap with it; never under 1x1.
 QRect dragHandle(const QRect& start, Handle handle, QPoint delta, const QRect& bounds);
+// The handle that a click at `p` outside the selection takes hold of: the
+// corner or edge on its side (above and to the left: TopLeft; only above:
+// Top). None for a point in the selection.
+Handle handleTowards(const QRect& selection, QPoint p);
 // The arrow keys: the selection moves one pixel (dx, dy in -1..1); with
 // `resize` (Shift) its right edge moves by dx and its bottom edge by dy
 // instead, never under 1x1. Kept in `bounds`.
@@ -76,6 +80,10 @@ QRect sizedAround(QPoint centre, QSize size, const QRect& bounds);
 // leads; an edge leads and the other side grows evenly about its middle.
 // Kept in `bounds`. `dragged` itself for Move, None and an empty ratio.
 QRect keepRatio(const QRect& dragged, const QRect& start, Handle handle, QSize ratio, const QRect& bounds);
+// The selection grown out to take in the pixel `p` beside it (a click outside
+// it): the edges on that side move there, as if handleTowards() had been
+// dragged, the shape `ratio` kept when there is one. Unchanged for a point in it.
+QRect grownTo(const QRect& selection, QPoint p, QSize ratio, const QRect& bounds);
 // A selection drawn from `from` to `to` (as spanRect) of the shape `ratio`:
 // `from` is a corner of it and it lies towards `to`. Kept in `bounds`.
 QRect spanRatio(QPoint from, QPoint to, QSize ratio, const QRect& bounds);
@@ -168,14 +176,15 @@ double nextOpacity(double opacity, int steps);
 // What surrounds a pin's picture, in physical pixels at a monitor's DPI
 // scale: a 1 logical pixel border and a soft shadow of 8 logical pixels.
 // Its window is the picture with both around it; the picture keeps its
-// physical size on every monitor, only these follow the DPI.
+// physical size on every monitor, only these follow the DPI. Not `framed`
+// (边框和阴影 turned off for a pin): neither, the window is the picture.
 struct PinFrame {
     int border = 1;
     int shadow = 8;
     int margin() const { return border + shadow; }
     void paintShadow(QImage& canvas) const; // outside the bordered picture, into its premultiplied DIB
 };
-PinFrame pinFrame(double dpr);
+PinFrame pinFrame(double dpr, bool framed = true);
 // Whether a pin lets the mouse through (WS_EX_TRANSPARENT) right now. A pin
 // set to 鼠标穿透 takes the mouse back while Ctrl is held with the cursor over
 // it (#59: the tray was the only way back), and keeps it while it is being
@@ -211,6 +220,9 @@ bool ocrGoesOn(const QString& line, const QString& next);
 // `next` on the end of `text`, as one sentence: a space between, none between
 // two CJK characters, a word hyphenated at the break whole again.
 void ocrGlue(QString& text, const QString& next);
+// 合并换行: every line that goes on (ocrGoesOn) joined to the next (ocrGlue),
+// whatever its width; an empty line still parts two paragraphs.
+QString ocrMergeLines(const QString& text);
 inline constexpr int kRunningColumns = 24;
 
 // A window of `box` beside `anchor`: right of it, else left, else under,

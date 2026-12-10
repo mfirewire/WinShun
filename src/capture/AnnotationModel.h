@@ -104,6 +104,7 @@ class AnnotationModel : public QObject {
     Q_PROPERTY(QString saveKeyText READ saveKeyText NOTIFY keysChanged FINAL)
     Q_PROPERTY(QString longKeyText READ longKeyText NOTIFY keysChanged FINAL)
     Q_PROPERTY(QString recordKeyText READ recordKeyText NOTIFY keysChanged FINAL)
+    Q_PROPERTY(QString hangKeyText READ hangKeyText NOTIFY keysChanged FINAL)
     // A save folder was chosen: Save and its key go straight into it, and the
     // menu offers 另存为… instead of 保存到旧路径 (#194).
     Q_PROPERTY(bool saveDirect READ saveDirect NOTIFY keysChanged FINAL)
@@ -324,6 +325,7 @@ public:
     QString pinKeyText() const { return m_keys.text(KeyAction::Pin); }
     QString saveKeyText() const { return m_keys.text(KeyAction::Save); }
     QString longKeyText() const { return m_keys.text(KeyAction::Long); }
+    QString hangKeyText() const { return m_keys.text(KeyAction::Hang); }
     QString recordKeyText() const { return m_keys.text(KeyAction::Record); }
     void setSaveDirect(bool on)
     {
@@ -470,6 +472,10 @@ private:
     void updateGesture();
     void finishGesture();
     annot::Item shapeTo(QPoint p, bool constrain) const;
+    // Ctrl held: the pixel of the end or corner of another line or arrow within
+    // reach of `p` (the nearest), so that lines can be joined exactly; `p`
+    // itself otherwise. `except`: the line being drawn or dragged.
+    QPoint lineEndNear(QPoint p, quint32 except, Qt::KeyboardModifiers modifiers) const;
     annot::Item strokeTo(const annot::Item& stroke, QPoint p, bool constrain);
     void beginNewText(QPoint p);
     void beginEdit(const annot::Item& item, QPoint p);

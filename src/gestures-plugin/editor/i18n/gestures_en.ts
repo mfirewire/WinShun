@@ -134,6 +134,46 @@
         <source>清除</source>
         <translation>Clear</translation>
     </message>
+    <message>
+        <source>贴着屏幕边滚滚轮</source>
+        <translation>Wheel at a screen edge</translation>
+    </message>
+    <message>
+        <source>把鼠标推到屏幕边上顶住，再滚滚轮：滚一格做一次，比如左边调音量、右边调亮度。顶住的时候那条边上会亮起一小段，表示这里的滚轮归手势；离开边缘，滚轮照常滚页面</source>
+        <translation>Push the pointer against a side of the screen and turn the wheel: each notch does it once, the volume on the left, say, and the brightness on the right. A short bar lights up on that side while the pointer is against it: there the wheel belongs to the gestures. Away from the edge it scrolls as always</translation>
+    </message>
+    <message>
+        <source>左边 · 向上滚</source>
+        <translation>Left edge · wheel up</translation>
+    </message>
+    <message>
+        <source>左边 · 向下滚</source>
+        <translation>Left edge · wheel down</translation>
+    </message>
+    <message>
+        <source>右边 · 向上滚</source>
+        <translation>Right edge · wheel up</translation>
+    </message>
+    <message>
+        <source>右边 · 向下滚</source>
+        <translation>Right edge · wheel down</translation>
+    </message>
+    <message>
+        <source>上边 · 向上滚</source>
+        <translation>Top edge · wheel up</translation>
+    </message>
+    <message>
+        <source>上边 · 向下滚</source>
+        <translation>Top edge · wheel down</translation>
+    </message>
+    <message>
+        <source>下边 · 向上滚</source>
+        <translation>Bottom edge · wheel up</translation>
+    </message>
+    <message>
+        <source>下边 · 向下滚</source>
+        <translation>Bottom edge · wheel down</translation>
+    </message>
 </context>
 <context>
     <name>GeneralPage</name>
@@ -192,6 +232,22 @@
     <message>
         <source>暂停鼠标手势</source>
         <translation>Pause mouse gestures</translation>
+    </message>
+    <message>
+        <source>亮度调节步长</source>
+        <translation>Brightness step</translation>
+    </message>
+    <message>
+        <source>每次“亮度加”或“亮度减”调整的百分比（1%–25%），滚轮也可微调</source>
+        <translation>Percentage change per Brightness up or down action (1%–25%); scroll to fine-tune</translation>
+    </message>
+    <message>
+        <source>减小亮度步长</source>
+        <translation>Decrease brightness step</translation>
+    </message>
+    <message>
+        <source>增大亮度步长</source>
+        <translation>Increase brightness step</translation>
     </message>
     <message>
         <source>不用手势的程序</source>
@@ -425,6 +481,22 @@
     <message>
         <source>向下</source>
         <translation>Down</translation>
+    </message>
+    <message>
+        <source>向右上</source>
+        <translation>Up-right</translation>
+    </message>
+    <message>
+        <source>向右下</source>
+        <translation>Down-right</translation>
+    </message>
+    <message>
+        <source>向左下</source>
+        <translation>Down-left</translation>
+    </message>
+    <message>
+        <source>向左上</source>
+        <translation>Up-left</translation>
     </message>
     <message>
         <source>，再</source>

@@ -5,6 +5,7 @@
 
 #include "AiSettings.h"
 #include "Settings.h"
+#include "WinShunUri.h"
 
 #include <QDirIterator>
 #include <QJsonDocument>
@@ -176,6 +177,50 @@ private slots:
             if (!qml.contains(u"\"%1\""_s.arg(title))) missing << e.key + u": "_s + title;
         }
         QVERIFY2(missing.isEmpty(), qPrintable(missing.join(u'\n')));
+    }
+
+    // GitHub #601: the settings window's pages and options as places for the
+    // search box. Each has its own key, opens by a command that is also the
+    // winshun:// link to it, and is found by its Chinese name.
+    void settingsPlacesLeadSomewhere()
+    {
+        const PlaceList places = settingsPlaces(u"Win顺 设置"_s, u"logo"_s);
+        QSet<QString> keys;
+        int options = 0;
+        for (const PlaceInfo& place : places) {
+            QVERIFY2(isOwnPlace(place) && isOwnCommand(place.command), qPrintable(place.key));
+            QVERIFY2(!keys.contains(place.key), qPrintable(u"twice: "_s + place.key));
+            keys.insert(place.key);
+            QVERIFY2(!place.origin.isEmpty(), qPrintable(place.key)); // its row says where it is, not a command
+            QVERIFY2(place.ownKeywords.contains(u"设置"_s) && place.ownKeywords.contains(u"settings"_s), qPrintable(place.key));
+            const winshunuri::Request at = winshunuri::parse(place.command);
+            QCOMPARE(at.kind, winshunuri::Kind::Settings);
+            QVERIFY2(at.plugin.isEmpty(), qPrintable(place.command));
+            if (place.command.startsWith(kSettingsOptionCommand)) {
+                ++options;
+                const aisettings::Entry* entry = aisettings::find(at.option);
+                QVERIFY2(entry && visible(*entry) && !entry->rowTitleText().isEmpty(), qPrintable(place.command));
+                // Named by itself (a long name is cut short in a row), its page beside it.
+                QCOMPARE(place.name, entry->titleText());
+                QCOMPARE(place.origin, u"Win顺 设置 › "_s + sectionOf(entry->section)->titleText());
+            } else {
+                const auto isPage = [&](const Section& s) { return s.id == at.page; };
+                QVERIFY2(sectionOf(at.page) || std::ranges::any_of(otherPages(), isPage), qPrintable(place.command));
+                QVERIFY2(place.name.startsWith(u"Win顺 设置 › "), qPrintable(place.name));
+            }
+        }
+        QCOMPARE(places.size() - options, sections().size() + otherPages().size());
+        QVERIFY(options > 100);
+        QVERIFY(keys.contains(u"winshun/settings/general"_s) && keys.contains(u"winshun/settings/plugins"_s));
+        QVERIFY(keys.contains(u"winshun/settings/option/Update/Automatic"_s));
+        // The window's other pages are pages of it, by their ids there.
+        QFile window(QStringLiteral(WINSHUN_QML_DIR) + u"/SettingsWindow.qml"_s);
+        QVERIFY(window.open(QIODevice::ReadOnly));
+        const QString qml = QString::fromUtf8(window.readAll());
+        for (const Section& s : otherPages()) {
+            QVERIFY2(qml.contains(u"{ id: \"%1\", title: "_s.arg(s.page)) && s.id == s.page, qPrintable(s.id));
+            QVERIFY2(!sectionOf(s.id), qPrintable(s.id));
+        }
     }
 
     // What AI must never write, whatever else changes: each is not writable
@@ -452,15 +497,15 @@ private slots:
     }
 
     // The settings window's recorder takes Ctrl, Alt or Win with a key, or an F key;
-    // AI no more: no bare key, no Shift and a letter.
+    // Shift alone with a key that types; AI no more: no bare key, no Shift with a key that edits.
     void hotkeysNeedAModifier_data()
     {
         QTest::addColumn<QString>("hotkey");
         QTest::addColumn<bool>("accepted");
         for (const char* ok : {"Alt+Space", "Ctrl+Alt+D", "Win+V", "ctrl+shift+a", "Alt+F4", "F5", "Shift+F5", "F24",
-                 "Control+Alt+`", "Win+Shift+S", "Shift+Space", "Alt+Home", "Ctrl+End", "Ctrl+PageUp", "Ctrl+PgDown"})
+                 "Control+Alt+`", "Win+Shift+S", "Shift+Space", "Shift+A", "shift+7", "Alt+Home", "Ctrl+End", "Ctrl+PageUp", "Ctrl+PgDown"})
             QTest::newRow(ok) << QString::fromLatin1(ok) << true;
-        for (const char* bad : {"Enter", "Space", "A", "a", "7", "PrintScreen", "Shift+A", "Shift+Enter", "Shift+Tab", "Tab", "F25", "F0",
+        for (const char* bad : {"Enter", "Space", "A", "a", "7", "PrintScreen", "Shift+Enter", "Shift+Tab", "Tab", "F25", "F0",
                  "Ctrl", "Ctrl+Alt", "Ctrl+A+B", "Banana", "Ctrl+Banana", "Home", "Shift+PgDown"})
             QTest::newRow(bad) << QString::fromLatin1(bad) << false;
     }
@@ -768,8 +813,8 @@ private slots:
             QJsonObject {{u"key"_s, u"Results/Sort"_s}, {u"value"_s, u"nope"_s}},
             QJsonObject {{u"key"_s, u"Mcp/Enabled"_s}, {u"value"_s, true}},
             QJsonObject {{u"key"_s, u"Launcher/DoubleCtrl"_s}, {u"value"_s, true}},
-            QJsonObject {{u"key"_s, u"Results/FoldersFirst"_s}},
-            QJsonObject {{u"key"_s, u"Results/FoldersFirst"_s}, {u"value"_s, true}, {u"add"_s, 1}},
+            QJsonObject {{u"key"_s, u"Results/ShowModified"_s}},
+            QJsonObject {{u"key"_s, u"Results/ShowModified"_s}, {u"value"_s, true}, {u"add"_s, 1}},
             QJsonObject {{u"value"_s, true}}, QJsonValue(5)};
         const Plan plan = makePlan(state, changes, {});
         QCOMPARE(plan.problems.size(), 7); // all but the first

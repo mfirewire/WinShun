@@ -112,6 +112,19 @@ Handle handleAt(const QRect& selection, QPoint p, int reach)
     return selection.contains(p) ? Handle::Move : Handle::None;
 }
 
+Handle handleTowards(const QRect& selection, QPoint p)
+{
+    const bool left = p.x() < selection.left();
+    const bool right = p.x() >= selection.left() + selection.width();
+    const bool above = p.y() < selection.top();
+    const bool below = p.y() >= selection.top() + selection.height();
+    if (above)
+        return left ? Handle::TopLeft : right ? Handle::TopRight : Handle::Top;
+    if (below)
+        return left ? Handle::BottomLeft : right ? Handle::BottomRight : Handle::Bottom;
+    return left ? Handle::Left : right ? Handle::Right : Handle::None;
+}
+
 QRect dragHandle(const QRect& start, Handle handle, QPoint delta, const QRect& bounds)
 {
     if (handle == Handle::None)
@@ -263,6 +276,17 @@ QRect keepRatio(const QRect& dragged, const QRect& start, Handle handle, QSize r
     const QSize size = ratioSize(dragged.size(), ratio, Qt::Vertical, QSize(bounds.width(), roomY));
     const int left = start.left() + (start.width() - size.width()) / 2;
     return moveInto(QRect(left, towardsBottom ? fixedY : fixedY - size.height(), size.width(), size.height()), bounds);
+}
+
+QRect grownTo(const QRect& selection, QPoint p, QSize ratio, const QRect& bounds)
+{
+    const Handle handle = handleTowards(selection, p);
+    if (handle == Handle::None)
+        return selection;
+    // Edge lines: the left and top ones go to the pixel, the right and bottom ones past it.
+    const QPoint delta(movesLeft(handle) ? p.x() - selection.left() : p.x() + 1 - (selection.left() + selection.width()),
+        movesTop(handle) ? p.y() - selection.top() : p.y() + 1 - (selection.top() + selection.height()));
+    return keepRatio(dragHandle(selection, handle, delta, bounds), selection, handle, ratio, bounds);
 }
 
 QRect spanRatio(QPoint from, QPoint to, QSize ratio, const QRect& bounds)
@@ -581,8 +605,10 @@ void PinFrame::paintShadow(QImage& canvas) const
     }
 }
 
-PinFrame pinFrame(double dpr)
+PinFrame pinFrame(double dpr, bool framed)
 {
+    if (!framed)
+        return {.border = 0, .shadow = 0};
     if (dpr <= 0)
         dpr = 1;
     PinFrame frame;
@@ -663,6 +689,34 @@ void ocrGlue(QString& text, const QString& next)
     else if (!(wideChar(text.back()) && wideChar(next.front())))
         text += u' ';
     text += next;
+}
+
+QString ocrMergeLines(const QString& text)
+{
+    QString out;
+    QString prevLine;
+    bool pendingBlank = false;
+    for (const QString& raw : text.split(u'\n')) {
+        const QString line = raw.simplified();
+        if (line.isEmpty()) {
+            if (!out.isEmpty())
+                pendingBlank = true;
+            prevLine.clear();
+            continue;
+        }
+        if (out.isEmpty()) {
+            out = line;
+        } else if (pendingBlank) {
+            out += u"\n\n"_s + line;
+            pendingBlank = false;
+        } else if (!prevLine.isEmpty() && ocrGoesOn(prevLine, line)) {
+            ocrGlue(out, line);
+        } else {
+            out += u'\n' + line;
+        }
+        prevLine = line;
+    }
+    return out;
 }
 
 QString ocrParagraphs(const QString& text, int most)

@@ -7,7 +7,9 @@
 // zxing-cpp's own writer).
 #include "CaptureTools.h"
 #include "Geometry.h"
+#include "OcrTextMap.h"
 #include "PinTools.h"
+#include "CodeMarks.h"
 #include "QrCode.h"
 #include "WindowSnapshot.h"
 
@@ -19,10 +21,12 @@
 #include <QElapsedTimer>
 #include <QDirIterator>
 #include <QScopeGuard>
+#include <QSignalSpy>
 #include <QTest>
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cmath>
 #include <array>
 #include <cstring>
@@ -84,6 +88,16 @@ RedactLine line(const QString& text, QRectF box)
     for (int i = 0; i < text.size(); ++i)
         l.chars.append({i, static_cast<float>((i + 0.5) / text.size())});
     return l;
+}
+
+// The boxes are the same to a hundredth of a pixel (their edges come from the reader's floats).
+bool sameBoxes(const QList<QRectF>& boxes, const QList<QRectF>& wanted)
+{
+    const auto alike = [](const QRectF& a, const QRectF& b) {
+        return std::abs(a.left() - b.left()) < 0.01 && std::abs(a.top() - b.top()) < 0.01
+            && std::abs(a.right() - b.right()) < 0.01 && std::abs(a.bottom() - b.bottom()) < 0.01;
+    };
+    return std::ranges::equal(boxes, wanted, alike);
 }
 
 // A QR code for `text` as a picture: modules of `scale` pixels, a quiet zone of 4.
@@ -422,12 +436,125 @@ private slots:
         QCOMPARE(pickedText(pickedLinesFlow({emoji}, QPointF(30, 10), QPointF(60, 10))), u"\U0001F600"_s);
     }
 
+    // ---- the OCR window's picture beside its words (OcrTextMap) ----------------------------
+
+private:
+    // Two lines; the second of two pieces side by side with a space between them in the words.
+    static OcrTextMap twoLines()
+    {
+        // "0123456789\nabcde FGHIJ": each character 10 px wide.
+        return OcrTextMap(u"0123456789\nabcde FGHIJ"_s, {
+            {0, line(u"0123456789"_s, QRectF(100, 10, 100, 20))},
+            {11, line(u"abcde"_s, QRectF(100, 40, 50, 20))},
+            {17, line(u"FGHIJ"_s, QRectF(200, 40, 50, 20))},
+        });
+    }
+
+private slots:
+    void selectedWordsAreMarkedWhereTheyStandInThePicture()
+    {
+        const OcrTextMap map = twoLines();
+        QVERIFY(!map.isEmpty());
+        QVERIFY(OcrTextMap().isEmpty());
+        QVERIFY(sameBoxes(map.boxes(2, 5), {QRectF(120, 10, 30, 20)}));
+        // Across the line break and the space between two pieces: a box for each part.
+        QVERIFY(sameBoxes(map.boxes(8, 19), {QRectF(180, 10, 20, 20), QRectF(100, 40, 50, 20), QRectF(200, 40, 20, 20)}));
+        QVERIFY(map.boxes(10, 11).isEmpty()); // the line break alone stands nowhere
+        QVERIFY(map.boxes(4, 4).isEmpty());
+        QCOMPARE(map.boxes(-5, 99).size(), 3);
+    }
+
+    void aPlaceInThePictureIsAPlaceInTheWords()
+    {
+        const OcrTextMap map = twoLines();
+        QCOMPARE(OcrTextMap().positionAt(QPointF(1, 1)), -1);
+        // The left half of a character: before it; the right half: after it.
+        QCOMPARE(map.positionAt(QPointF(122, 20)), 2);
+        QCOMPARE(map.positionAt(QPointF(128, 20)), 3);
+        // Beside a line: its nearer end. Above the first, below the last: on them.
+        QCOMPARE(map.positionAt(QPointF(20, 20)), 0);
+        QCOMPARE(map.positionAt(QPointF(400, 20)), 10);
+        QCOMPARE(map.positionAt(QPointF(128, -50)), 3);
+        QCOMPARE(map.positionAt(QPointF(400, 300)), 22);
+        // Between two pieces of a line: the nearer one's end.
+        QCOMPARE(map.positionAt(QPointF(160, 50)), 16);
+        QCOMPARE(map.positionAt(QPointF(195, 50)), 17);
+        // A drag from one to the other is the words between them.
+        const int from = map.positionAt(QPointF(171, 20));
+        const int to = map.positionAt(QPointF(229, 50));
+        QCOMPARE(u"0123456789\nabcde FGHIJ"_s.mid(from, to - from), u"789\nabcde FGH"_s);
+        QVERIFY(map.textAt(QPointF(150, 20)));
+        QVERIFY(map.textAt(QPointF(99, 20), 2.0));
+        QVERIFY(!map.textAt(QPointF(170, 50), 2.0)); // the gap between the pieces
+    }
+
+    void editedWordsKeepTheirPlaces()
+    {
+        OcrTextMap map = twoLines();
+        // Typed in front: everything moves along in the words, not in the picture.
+        map.edited(u">> 0123456789\nabcde FGHIJ"_s);
+        QVERIFY(map.boxes(0, 3).isEmpty());
+        QVERIFY(sameBoxes(map.boxes(5, 8), {QRectF(120, 10, 30, 20)}));
+        QCOMPARE(map.positionAt(QPointF(122, 20)), 5);
+        // Some taken out of the middle: what is left on both sides stays.
+        map.edited(u">> 01789\nabcde FGHIJ"_s);
+        QVERIFY(sameBoxes(map.boxes(3, 8), {QRectF(100, 10, 20, 20), QRectF(170, 10, 30, 20)}));
+        QCOMPARE(map.positionAt(QPointF(141, 20)), 5); // in what was taken out: where it was
+        QCOMPARE(map.positionAt(QPointF(229, 50)), 18);
+        // 合并换行: the line break becomes a space, nothing else changes, nothing loses its place.
+        map.edited(u">> 01789 abcde FGHIJ"_s);
+        QVERIFY(sameBoxes(map.boxes(7, 11), {QRectF(190, 10, 10, 20), QRectF(100, 40, 20, 20)}));
+        // And back, as the button does.
+        map.edited(u">> 01789\nabcde FGHIJ"_s);
+        QVERIFY(sameBoxes(map.boxes(9, 11), {QRectF(100, 40, 20, 20)}));
+        // Other words in the middle: those have no place, the rest keep theirs.
+        map.edited(u">> 01789\nxyz FGHIJ"_s);
+        QVERIFY(map.boxes(9, 12).isEmpty());
+        QVERIFY(sameBoxes(map.boxes(13, 15), {QRectF(200, 40, 20, 20)}));
+        // All of it replaced, then nothing left.
+        map.edited(u"something else"_s);
+        QVERIFY(map.boxes(0, 14).isEmpty());
+        map.edited(QString());
+        QVERIFY(map.boxes(0, 1).isEmpty());
+        QCOMPARE(map.positionAt(QPointF(122, 20)), 0);
+    }
+
+    void aPairAndALineWithoutPlacesAreWhole()
+    {
+        RedactLine emoji;
+        emoji.text = u"a\U0001F600b"_s; // 'a', the pair, 'b'
+        emoji.quad = QPolygonF(QRectF(0, 0, 90, 20));
+        emoji.quad.removeLast();
+        emoji.chars = {{0, 0.15f}, {1, 0.5f}, {3, 0.85f}};
+        RedactLine upright; // read top to bottom: the reader places no character of it
+        upright.text = u"竖排"_s;
+        upright.quad = QPolygonF(QRectF(200, 0, 20, 80));
+        upright.quad.removeLast();
+        const OcrTextMap map(u"a\U0001F600b 竖排"_s, {{0, emoji}, {5, upright}});
+        // Either half of the pair is the whole of it; a place is never between the halves.
+        QVERIFY(sameBoxes(map.boxes(1, 2), map.boxes(1, 3)));
+        QVERIFY(sameBoxes(map.boxes(2, 3), map.boxes(1, 3)));
+        QCOMPARE(map.positionAt(QPointF(40, 10)), 1);
+        QCOMPARE(map.positionAt(QPointF(52, 10)), 3);
+        QVERIFY(sameBoxes(map.boxes(5, 6), {QRectF(200, 0, 20, 80)}));
+        QCOMPARE(map.positionAt(QPointF(210, 10)), 5);
+        QCOMPARE(map.positionAt(QPointF(210, 70)), 7);
+        // A character the reader gave no place stands between its neighbours.
+        RedactLine gap = line(u"abcd"_s, QRectF(0, 100, 80, 20));
+        gap.chars.removeAt(1);
+        gap.chars.removeAt(1);
+        const OcrTextMap spread(u"abcd"_s, {{0, gap}});
+        QVERIFY(sameBoxes(spread.boxes(1, 3), {QRectF(20, 100, 40, 20)}));
+    }
+
     // ---- the colour formats ---------------------------------------------------------------
 
     void colorsAreWrittenInTheThreeFormats()
     {
         const QRgb blueish = qRgb(0xAB, 0xCD, 0xEF);
         QCOMPARE(colorText(blueish, ColorFormat::Hex), u"#ABCDEF"_s);
+        QCOMPARE(colorText(blueish, ColorFormat::HexBare), u"ABCDEF"_s); // the digits alone
+        QCOMPARE(colorText(qRgb(0, 0x0A, 0), ColorFormat::HexBare), u"000A00"_s);
         QCOMPARE(colorText(blueish, ColorFormat::Rgb), u"rgb(171, 205, 239)"_s);
         QCOMPARE(colorText(blueish, ColorFormat::Hsl), u"hsl(210, 68%, 80%)"_s);
         QCOMPARE(colorText(qRgb(255, 0, 0), ColorFormat::Hsl), u"hsl(0, 100%, 50%)"_s);
@@ -444,10 +571,11 @@ private slots:
 
     void theFormatsCycleAndHaveNames()
     {
-        QCOMPARE(nextColorFormat(ColorFormat::Hex), ColorFormat::Rgb);
+        QCOMPARE(nextColorFormat(ColorFormat::Hex), ColorFormat::HexBare);
+        QCOMPARE(nextColorFormat(ColorFormat::HexBare), ColorFormat::Rgb);
         QCOMPARE(nextColorFormat(ColorFormat::Rgb), ColorFormat::Hsl);
         QCOMPARE(nextColorFormat(ColorFormat::Hsl), ColorFormat::Hex);
-        for (const ColorFormat f : {ColorFormat::Hex, ColorFormat::Rgb, ColorFormat::Hsl})
+        for (const ColorFormat f : {ColorFormat::Hex, ColorFormat::HexBare, ColorFormat::Rgb, ColorFormat::Hsl})
             QCOMPARE(colorFormatFromName(colorFormatName(f)), f);
         QCOMPARE(colorFormatFromName(u" RGB "_s), ColorFormat::Rgb);
         QCOMPARE(colorFormatFromName(u"cmyk"_s), ColorFormat::Hex);
@@ -720,6 +848,78 @@ private slots:
         painter.end();
         const QStringList found = readQrCodes(page);
         QCOMPARE(found, QStringList {u"https://winshun.example/q"_s});
+    }
+
+    // Where a code is, for the button put by it (CodeMarks): the box round
+    // its modules, inside the picture drawn and most of it (the quiet margin
+    // is not the code's).
+    void aQrCodeIsFoundWhereItIs()
+    {
+        QImage page(1280, 800, QImage::Format_RGB32);
+        page.fill(qRgb(0xF3, 0xF3, 0xF3));
+        const QImage code = qrPicture(u"https://winshun.example/q"_s, 5);
+        const QRect drawn(QPoint(700, 250), code.size());
+        {
+            QPainter painter(&page);
+            painter.drawImage(drawn.topLeft(), code);
+        }
+        for (const bool thorough : {true, false}) {
+            const QList<QrCode> found = findQrCodes(page, thorough);
+            QCOMPARE(found.size(), 1);
+            QCOMPARE(found[0].text, u"https://winshun.example/q"_s);
+            QVERIFY2(drawn.contains(found[0].box), qPrintable(u"%1,%2 %3x%4"_s.arg(found[0].box.x()).arg(found[0].box.y())
+                .arg(found[0].box.width()).arg(found[0].box.height())));
+            QVERIFY(found[0].box.width() > drawn.width() * 3 / 5 && found[0].box.height() > drawn.height() * 3 / 5);
+        }
+        // Read again drawn larger, the box is still in the picture's own pixels.
+        const QImage small = qrPicture(u"small"_s, 1);
+        QImage tiny(200, 120, QImage::Format_RGB32);
+        tiny.fill(Qt::white);
+        {
+            QPainter painter(&tiny);
+            painter.drawImage(100, 40, small);
+        }
+        if (const QList<QrCode> found = findQrCodes(tiny); !found.isEmpty())
+            QVERIFY(QRect(QPoint(100, 40), small.size()).contains(found[0].box));
+    }
+
+    // The selection's codes marked without being asked: read once it has
+    // held still, boxes in the whole picture's pixels; nothing for a
+    // selection without one, too small for one, or let go of meanwhile.
+    void aSelectionsCodesAreMarkedOnceItHoldsStill()
+    {
+        QImage page(1280, 800, QImage::Format_RGB32);
+        page.fill(qRgb(0xF3, 0xF3, 0xF3));
+        const QImage code = qrPicture(u"https://winshun.example/q"_s, 5);
+        const QRect drawn(QPoint(700, 250), code.size());
+        {
+            QPainter painter(&page);
+            painter.drawImage(drawn.topLeft(), code);
+        }
+        CodeMarks marks;
+        QSignalSpy changed(&marks, &CodeMarks::changed);
+        const QRect selection = drawn.adjusted(-60, -40, 80, 30);
+        marks.watch(page, selection);
+        QVERIFY(marks.codes().isEmpty()); // not before it has held still
+        QVERIFY(changed.wait(CodeMarks::kSettleMs + 5000));
+        QCOMPARE(marks.codes().size(), 1);
+        QCOMPARE(marks.codes()[0].text, u"https://winshun.example/q"_s);
+        QVERIFY(drawn.contains(marks.codes()[0].box));
+        marks.watch(page, selection); // the same again: nothing read anew
+        QCOMPARE(changed.size(), 1);
+
+        marks.watch(page, QRect(40, 100, 500, 400)); // no code there: the mark goes at once
+        QCOMPARE(changed.size(), 2);
+        QVERIFY(marks.codes().isEmpty());
+        QVERIFY(!changed.wait(CodeMarks::kSettleMs + 700));
+
+        marks.watch(page, selection);
+        marks.clear(); // the selection let go of before the reading: its answer is for nothing
+        QVERIFY(!changed.wait(CodeMarks::kSettleMs + 700));
+        QVERIFY(marks.codes().isEmpty());
+
+        marks.watch(page, QRect(drawn.topLeft(), QSize(CodeMarks::kSmallest - 1, 200)));
+        QVERIFY(!changed.wait(CodeMarks::kSettleMs + 700));
     }
 
     // The words read in a picture, and what its codes hold after them: what

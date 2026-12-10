@@ -5,6 +5,7 @@
 #include "FileIconProvider.h"
 #include "Phosphor.h"
 #include "PhosphorGlyph.h"
+#include "StyleHook.h"
 #include "SystemCatalog.h"
 #include "SystemTheme.h"
 #include "platform/WindowEffects.h"
@@ -321,6 +322,7 @@ private slots:
         qmlRegisterSingletonType<SystemTheme>(
             "WinShun", 1, 0, "SystemTheme", [](QQmlEngine*, QJSEngine*) -> QObject* { return new SystemTheme; });
         qmlRegisterType<PhosphorGlyph>("WinShun", 1, 0, "PhosphorGlyph");
+        qmlRegisterType<StyleHook>("WinShun", 1, 0, "StyleHook");
         const QUrl folder = QUrl::fromLocalFile(QStringLiteral(WINSHUN_QML_DIR) + u'/');
         qmlRegisterSingletonType(folder.resolved(QUrl(u"Theme.qml"_s)), "WinShun", 1, 0, "Theme");
         QFile data(QCoreApplication::applicationDirPath() + u"/fonts/AlibabaPuHuiTi-3-55-Regular.ttf"_s);
@@ -442,6 +444,7 @@ private slots:
         menu.setGroups(true, false, false);
         QSignalSpy changed(&menu, &FolderMenu::entriesChanged);
         QSignalSpy settings(&menu, &FolderMenu::settingsRequested);
+        QSignalSpy menuSettings(&menu, &FolderMenu::menuSettingsRequested);
         QSignalSpy notice(&menu, &FolderMenu::notice);
 
         const auto open = [&] {
@@ -450,12 +453,14 @@ private slots:
             return changed.wait(5000);
         };
         QVERIFY(open());
-        const int settingsIndex = entry(menu, u"Win顺 设置…"_s);
+        const int settingsIndex = entry(menu, u"菜单设置…"_s);
         const int commandIndex = entry(menu, command.name);
         QVERIFY(settingsIndex >= 0);
         QVERIFY(commandIndex >= 0);
+        // The menu's own row: its settings, not the window wherever it was left.
         menu.trigger(settingsIndex);
-        QCOMPARE(settings.size(), 1);
+        QCOMPARE(menuSettings.size(), 1);
+        QCOMPARE(settings.size(), 0);
 
         QVERIFY(open());
         menu.trigger(entry(menu, command.name));
@@ -508,11 +513,26 @@ private slots:
         capture.command = kPluginSettingsCommand.toString() + u"winshun.capture"_s;
         capture.kind = AppKind::Tool;
         own.push_back(capture);
+        // A page and an option of the settings (GitHub #601): Win顺's own to open as well.
+        PlaceInfo page;
+        page.name = u"Win顺 设置 › 剪贴板"_s;
+        page.key = u"winshun/settings/clipboard"_s;
+        page.command = kSettingsPlaceCommand.toString() + u"clipboard"_s;
+        page.kind = AppKind::Tool;
+        own.push_back(page);
+        PlaceInfo option;
+        option.name = u"Win顺 设置 › 常规 › 自动检查更新"_s;
+        option.key = u"winshun/settings/option/Update/Automatic"_s;
+        option.command = kSettingsOptionCommand.toString() + u"Update/Automatic"_s;
+        option.kind = AppKind::Tool;
+        own.push_back(option);
         places.setOwnPlaces(std::move(own));
 
         Favorites favorites(temporary.filePath(u"favorites.json"_s));
         QVERIFY(favorites.add({Favorite::Kind::Place, settings.path(), u"我的设置"_s, u"sz"_s}));
         QVERIFY(favorites.add({Favorite::Kind::Place, capture.path(), u"截图设置"_s, u"jt"_s}));
+        QVERIFY(favorites.add({Favorite::Kind::Place, page.path(), u"剪贴板设置"_s, {}}));
+        QVERIFY(favorites.add({Favorite::Kind::Place, option.path(), u"更新设置"_s, {}}));
         QWindow menuWindow;
         FolderMenu menu(nullptr, &favorites);
         menu.setCatalogs(nullptr, &places);
@@ -521,6 +541,7 @@ private slots:
         menu.setGroups(true, false, false);
         QSignalSpy changed(&menu, &FolderMenu::entriesChanged);
         QSignalSpy opened(&menu, &FolderMenu::settingsRequested);
+        QSignalSpy menuSettings(&menu, &FolderMenu::menuSettingsRequested);
         QSignalSpy plugin(&menu, &FolderMenu::pluginSettingsRequested);
         QSignalSpy notice(&menu, &FolderMenu::notice);
         const auto open = [&] {
@@ -535,6 +556,17 @@ private slots:
         QVERIFY(open());
         menu.trigger(entry(menu, u"我的设置"_s));
         QCOMPARE(opened.size(), 1);
+        QCOMPARE(menuSettings.size(), 0); // the favorite is Win顺's settings as a whole
+        QSignalSpy within(&menu, &FolderMenu::settingsPlaceRequested);
+        QVERIFY(open());
+        menu.trigger(entry(menu, u"剪贴板设置"_s));
+        QVERIFY(open());
+        menu.trigger(entry(menu, u"更新设置"_s));
+        QCOMPARE(within.size(), 2);
+        QCOMPARE(within.at(0).first().toString(), u"winshun:settings/clipboard"_s);
+        QCOMPARE(within.at(1).first().toString(), u"winshun:settings/option/Update/Automatic"_s);
+        QCOMPARE(opened.size(), 1); // neither is the settings as a whole, nor a plugin's
+        QCOMPARE(plugin.size(), 1);
         QCOMPARE(notice.size(), 0);
     }
 
@@ -578,7 +610,7 @@ private slots:
         QVERIFY(open());
         const int copy = entry(menu, u"复制路径"_s);
         QVERIFY(copy >= 0);
-        QVERIFY(entry(menu, u"Win顺 设置…"_s) > copy); // between search and the shells, above Settings
+        QVERIFY(entry(menu, u"菜单设置…"_s) > copy); // between search and the shells, above Settings
         menu.trigger(copy);
         QCOMPARE(copied,
             QDir::toNativeSeparators(QStandardPaths::writableLocation(QStandardPaths::DesktopLocation)));
@@ -594,7 +626,7 @@ private slots:
         menu.setItems(true, false, true, true, true, true);
         QVERIFY(open());
         QCOMPARE(entry(menu, u"复制路径"_s), -1);
-        QVERIFY(entry(menu, u"Win顺 设置…"_s) >= 0);
+        QVERIFY(entry(menu, u"菜单设置…"_s) >= 0);
     }
 
     void noFolderNoCopyPath()
@@ -614,7 +646,7 @@ private slots:
         menu.hotkeyPressed();
         QVERIFY(changed.wait(5000));
         QCOMPARE(entry(menu, u"复制路径"_s), -1);
-        QVERIFY(entry(menu, u"Win顺 设置…"_s) >= 0);
+        QVERIFY(entry(menu, u"菜单设置…"_s) >= 0);
     }
     void directFolderGroups()
     {

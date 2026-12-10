@@ -19,6 +19,7 @@
 #include "SearchEngine.h"
 #include "Settings.h"
 #include "SettingsEditor.h"
+#include "RunLine.h"
 #include "SystemCatalog.h"
 #include "SystemTheme.h"
 #include "WindowFrame.h"
@@ -209,6 +210,193 @@ void clipboardGroups(QQmlEngine* engine, const QDir& output, bool flipped, Check
     settle(window);
     check(window->grabWindow().save(output.filePath(u"clipboard-group-content.png"_s)), u"capture searching within the chosen group"_s);
     check(!window->isActive(), u"clipboard checks keep the native window inactive"_s);
+    window->hide();
+}
+
+// GitHub #598: "@" in the clipboard's search puts the programs entries were
+// copied from where the categories are; a click, Tab or an entry's menu
+// names one, and the list is its entries.
+void clipboardSources(QQmlEngine* engine, const QDir& output, Checks& check)
+{
+    QTemporaryDir profile;
+    ClipStore store(profile.filePath(u"clipboard"_s));
+    if (!store.open(QDateTime::currentMSecsSinceEpoch())) {
+        check(false, u"open isolated clipboard database for the sources"_s);
+        return;
+    }
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const QString windows = qEnvironmentVariable("SystemRoot", u"C:\\Windows"_s); // as a copy's program is recorded
+    const auto add = [&](const QString& text, const QString& source, const QString& path, int at) {
+        ClipCapture capture;
+        capture.kind = ClipKind::Text;
+        capture.text = text;
+        capture.source = source;
+        capture.sourcePath = path;
+        return store.add(capture, now + at);
+    };
+    add(u"会议纪要 第一版"_s, u"微信"_s, {}, 0);
+    add(u"购物清单：牛奶、面包"_s, u"记事本"_s, windows + u"\\System32\\notepad.exe"_s, 1);
+    add(u"D:\\资料\\年度报告.docx"_s, u"文件资源管理器"_s, windows + u"\\explorer.exe"_s, 2);
+    add(u"const answer = 42;"_s, u"Visual Studio Code"_s, {}, 3);
+    add(u"周报 已发"_s, u"微信"_s, {}, 4);
+    ClipboardWatcher watcher({.record = false}, {});
+    Clipboard clipboard(&store, &watcher);
+    clipboard.setRowOptions(false, u"standard"_s, SystemTheme::uiSize());
+    clipboard.setState(true, false, u"Win+V"_s);
+    clipboard.setActive(true);
+    Placement placement(profile.filePath(u"state.ini"_s), u"Clipboard"_s);
+    WindowFrame frame(false);
+    QQmlComponent component(engine, u"WinShun"_s, u"ClipboardWindow"_s);
+    std::unique_ptr<QObject> root(component.createWithInitialProperties({
+        {u"clipboard"_s, QVariant::fromValue(&clipboard)}, {u"placement"_s, QVariant::fromValue(&placement)},
+        {u"frame"_s, QVariant::fromValue(&frame)}}));
+    auto* window = qobject_cast<QQuickWindow*>(root.get());
+    check(window != nullptr, u"clipboard window loads for the sources: "_s + component.errorString());
+    if (!window) return;
+    window->create();
+    frame.setWindow(window);
+    clipboard.handleShown();
+    showOffscreen(window);
+    auto* page = item(window->contentItem(), u"clipboardPage"_s);
+    auto* field = item(window->contentItem(), u"clipboardSearchField"_s);
+    auto* tabs = item(window->contentItem(), u"clipTabs"_s);
+    auto* strip = item(window->contentItem(), u"clipSources"_s);
+    auto* chips = item(window->contentItem(), u"clipSourceChips"_s);
+    check(page && field && tabs && strip && chips, u"the sources' row and the categories exist"_s);
+    if (!page || !field || !tabs || !strip || !chips) return;
+    const auto click = [&](QQuickItem* target) {
+        const QPointF at = target->mapToScene({target->width() / 2, target->height() / 2});
+        QMouseEvent press(QEvent::MouseButtonPress, at, window->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton, {});
+        QMouseEvent release(QEvent::MouseButtonRelease, at, window->mapToGlobal(at), Qt::LeftButton, {}, {});
+        QCoreApplication::sendEvent(window, &press);
+        QCoreApplication::sendEvent(window, &release);
+        settle(window);
+    };
+    const auto type = [&](const QString& text) {
+        field->setProperty("text", text);
+        settle(window);
+    };
+    const auto shown = [&] { return chips->property("count").toInt(); };
+    const auto chosen = [&] {
+        QStringList names;
+        for (const QVariant& choice : clipboard.sourceChoices()) {
+            if (choice.toMap().value(u"chosen"_s).toBool())
+                names.append(choice.toMap().value(u"name"_s).toString());
+        }
+        return names.join(u'|');
+    };
+    check(tabs->isVisible() && !strip->isVisible() && clipboard.items()->count() == 5, u"no program named: the categories, every entry"_s);
+    type(u"@"_s);
+    check(page->property("choosingSource").toBool() && strip->isVisible() && !tabs->isVisible() && shown() == 4
+            && clipboard.items()->count() == 5 && chosen().isEmpty(),
+        u"@ alone lists the 4 programs and still every entry (%1 chips, %2 rows)"_s.arg(shown()).arg(clipboard.items()->count()));
+    check(clipboard.sourceChoices().value(0).toMap().value(u"name"_s).toString() == u"微信"
+            && clipboard.sourceChoices().value(0).toMap().value(u"count"_s).toInt() == 2,
+        u"the program copied from last comes first, with its entries counted"_s);
+    check(window->grabWindow().save(output.filePath(u"clipboard-sources.png"_s)), u"capture the programs to choose from"_s);
+    type(u"@wx"_s);
+    check(shown() == 1 && clipboard.items()->count() == 2, u"letters after @ keep the programs they fit, by pinyin too"_s);
+    auto* first = item(window->contentItem(), u"clipSource0"_s);
+    check(first != nullptr, u"a chip for the program found"_s);
+    if (!first) return;
+    click(first);
+    check(clipboard.query() == u"@微信 " && field->property("text").toString() == u"@微信 " && chosen() == u"微信" && shown() == 4
+            && clipboard.items()->count() == 2,
+        u"a click names that program alone: \"%1\", %2 rows, all %3 programs stay to change to"_s
+            .arg(clipboard.query()).arg(clipboard.items()->count()).arg(shown()));
+    type(u"@微信 周报"_s);
+    check(clipboard.items()->count() == 1 && chosen() == u"微信", u"more words search within that program's entries"_s);
+    check(window->grabWindow().save(output.filePath(u"clipboard-source-chosen.png"_s)), u"capture one program chosen"_s);
+    key(field, Qt::Key_Tab);
+    settle(window);
+    check(clipboard.query() == u"@VisualStudioCode 周报 " && chosen() == u"Visual Studio Code" && clipboard.items()->count() == 0,
+        u"Tab goes to the next program, the other words kept: \"%1\""_s.arg(clipboard.query()));
+    key(field, Qt::Key_Backtab, Qt::ShiftModifier);
+    settle(window);
+    check(clipboard.query() == u"@微信 周报 " && clipboard.items()->count() == 1, u"Shift+Tab goes back: \"%1\""_s.arg(clipboard.query()));
+    // The entry's menu: the same, by the program of that entry; again, it is taken out.
+    const auto menuText = [&] {
+        for (const QVariant& entry : clipboard.menuItems(0)) {
+            if (entry.toMap().value(u"action"_s).toInt() == Clipboard::OnlySource)
+                return entry.toMap().value(u"text"_s).toString();
+        }
+        return QString();
+    };
+    check(menuText().contains(u"不再只看") && menuText().contains(u"微信"), u"the menu of an entry of the program named offers to stop: "_s + menuText());
+    clipboard.trigger(0, Clipboard::OnlySource);
+    settle(window);
+    check(clipboard.query() == u"周报 " && !page->property("choosingSource").toBool() && tabs->isVisible() && !strip->isVisible(),
+        u"taken out, the categories are back and the words stay: \"%1\""_s.arg(clipboard.query()));
+    type(QString());
+    check(menuText().contains(u"只看从") && menuText().contains(u"微信"), u"the menu offers the entry's program: "_s + menuText());
+    clipboard.trigger(0, Clipboard::OnlySource);
+    settle(window);
+    check(clipboard.query() == u"@微信 " && chosen() == u"微信" && clipboard.items()->count() == 2, u"the menu names the entry's program"_s);
+    auto* again = item(window->contentItem(), u"clipSource0"_s);
+    if (again)
+        click(again);
+    check(again && clipboard.query().isEmpty() && tabs->isVisible(), u"a click on the program named takes it out"_s);
+    check(!window->isActive(), u"the sources' checks keep the native window inactive"_s);
+    window->hide();
+}
+
+// GitHub #599: with Settings::typeKeywordSpace, a space typed in the search
+// box right after a keyword puts its colon in; a second space takes it back.
+void keywordSpace(QQmlEngine* engine, Checks& check)
+{
+    QTemporaryDir profile;
+    IndexService index(profile.filePath(u"index"_s), {});
+    AppCatalog apps;
+    SystemCatalog places;
+    apps.setApps(std::make_shared<const AppList>());
+    places.setPlaces(std::make_shared<const PlaceList>());
+    SearchEngine search(&index, &apps, &places);
+    History history(profile.filePath(u"history.txt"_s));
+    Launcher launcher(&index, &apps, &places, &search, &history);
+    launcher.setFolderKeyword(u"folder"_s);
+    ClipStore store(profile.filePath(u"clipboard"_s));
+    store.open(QDateTime::currentMSecsSinceEpoch());
+    ClipboardWatcher watcher({.record = false}, {});
+    Clipboard clipboard(&store, &watcher);
+    Placement placement(profile.filePath(u"state.ini"_s), u"Launcher"_s);
+    WindowFrame frame(false);
+    QQmlComponent component(engine, u"WinShun"_s, u"Main"_s);
+    std::unique_ptr<QObject> root(component.createWithInitialProperties({
+        {u"launcher"_s, QVariant::fromValue(&launcher)}, {u"clipboard"_s, QVariant::fromValue(&clipboard)},
+        {u"placement"_s, QVariant::fromValue(&placement)}, {u"frame"_s, QVariant::fromValue(&frame)}}));
+    auto* window = qobject_cast<QQuickWindow*>(root.get());
+    check(window != nullptr, u"search window loads for the keyword's space: "_s + component.errorString());
+    if (!window) return;
+    window->create();
+    frame.setWindow(window);
+    launcher.setWindow(window);
+    showOffscreen(window);
+    auto* field = item(window->contentItem(), u"searchField"_s);
+    check(field != nullptr, u"the search box exists"_s);
+    if (!field) return;
+    const auto typed = [&](const QString& text) {
+        field->setProperty("text", text);
+        field->setProperty("cursorPosition", text.size());
+        key(field, Qt::Key_Space);
+        settle(window);
+        return field->property("text").toString();
+    };
+    check(typed(u"folder"_s) == u"folder" && launcher.query() == u"folder", u"switched off, a space after a keyword changes nothing"_s);
+    launcher.setTypeKeywordSpace(true);
+    const QString completed = typed(u"folder"_s);
+    check(completed == u"folder: " && launcher.query() == u"folder: " && launcher.scope() == Launcher::Folders,
+        u"a space after the keyword puts its colon in and narrows the search: \"%1\""_s.arg(completed));
+    key(field, Qt::Key_Space);
+    settle(window);
+    check(field->property("text").toString() == u"folder " && launcher.query() == u"folder " && launcher.scope() != Launcher::Folders,
+        u"a second space takes the colon back: \"%1\""_s.arg(launcher.query()));
+    check(launcher.keywordSpaceCompletion(u"folder "_s).isEmpty(), u"a third space is a space"_s);
+    check(typed(u"my folder"_s) == u"my folder" && typed(u"folders"_s) == u"folders", u"only a keyword alone in the box is completed"_s);
+    field->setProperty("text", u"folder x"_s);
+    field->setProperty("cursorPosition", 6); // the caret right after the keyword, words after it
+    key(field, Qt::Key_Space);
+    settle(window);
+    check(field->property("text").toString() == u"folder x", u"not in the middle of what is typed"_s);
     window->hide();
 }
 
@@ -757,6 +945,8 @@ bool checkNavigationWorkflows(QQmlEngine* engine, const QDir& output, bool flipp
     int warnings = 0;
     QObject::connect(engine, &QQmlEngine::warnings, &context, [&](const QList<QQmlError>& errors) { warnings += errors.size(); });
     clipboardGroups(engine, output, flipped, check);
+    clipboardSources(engine, output, check);
+    keywordSpace(engine, check);
     displayGroups(check);
     panelSidebar(engine, output, check);
     panelQuickFilters(engine, output, check);
@@ -2016,6 +2206,116 @@ bool checkSearchExperience(QQmlEngine* engine, const QDir& output)
         launcher.setFavorites(nullptr);
         typed(u"report"_s);
     }
+    {
+        // A line to run (GitHub #582): ">" and the line make one row that Enter
+        // runs, nothing else is searched for; the lines run before come under
+        // it, all of them for the sign alone. Words without the sign are never
+        // a program's row, a shell location is one by itself.
+        const auto typed = [&](const QString& text) {
+            launcher.setQuery(text);
+            QElapsedTimer waiting;
+            waiting.start();
+            do {
+                settle(window);
+            } while (launcher.searching() && waiting.elapsed() < 3000);
+        };
+        const auto enterHint = [&] { return launcher.keyHints().value(u"enter"_s).toString(); };
+        const auto rows = [&] {
+            QStringList paths;
+            for (int row = 0; row < launcher.results()->count(); ++row)
+                paths.append(launcher.results()->pathAt(row));
+            return paths;
+        };
+        const auto origin = [&](int row) { return launcher.results()->data(launcher.results()->index(row), ResultModel::FolderRole).toString(); };
+        const QString ipconfig = runline::pathOf(u"ipconfig /all"_s);
+        const QString ping = runline::pathOf(u"ping 127.0.0.1"_s);
+        typed(u">ipconfig /all"_s);
+        check(rows() == QStringList {ipconfig}, u"a line after the sign is one row, nothing searched: "_s + rows().join(u" | "_s));
+        check(launcher.currentRow() == 0 && enterHint() == QCoreApplication::translate("ws::Launcher", "运行"),
+            u"Enter runs it, the footer says: "_s + enterHint());
+        check(origin(0) == QCoreApplication::translate("ws::ResultModel", "运行命令"), u"the row says what it is: "_s + origin(0));
+        check(window->grabWindow().save(output.filePath(u"run-line.png"_s)), u"capture the line's row"_s);
+        typed(u">"_s);
+        check(rows().isEmpty() && launcher.runPrompt() && window->property("emptyHint").toString().contains(u"ipconfig")
+                && !window->property("emptyTitle").toString().contains(u'>'),
+            u"the sign alone, nothing run yet: what to type, not that nothing was found: "_s + window->property("emptyTitle").toString());
+        check(window->grabWindow().save(output.filePath(u"run-line-empty.png"_s)), u"capture the sign alone"_s);
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        history.record(ipconfig, u">ipconfig"_s, now - 2000);
+        history.record(ping, u">ping"_s, now - 1000);
+        typed(u"> "_s);
+        typed(u">"_s);
+        check(rows() == QStringList {ping, ipconfig}, u"the sign alone lists the lines run before, newest first: "_s + rows().join(u" | "_s));
+        check(origin(0) == QCoreApplication::translate("ws::ResultModel", "运行过的命令"), u"marked as run before: "_s + origin(0));
+        check(window->grabWindow().save(output.filePath(u"run-line-before.png"_s)), u"capture the lines run before"_s);
+        typed(u"＞pi"_s);
+        check(rows() == QStringList {runline::pathOf(u"pi"_s), ping}, u"typed on: its own row, then those that hold it: "_s + rows().join(u" | "_s));
+        typed(u"shell:startup"_s);
+        check(rows() == QStringList {runline::pathOf(u"shell:startup"_s)}, u"a shell location needs no sign: "_s + rows().join(u" | "_s));
+        typed(u"ping 127.0.0.1"_s);
+        check(std::ranges::none_of(rows(), [](const QString& p) { return runline::isPath(p); }),
+            u"words without the sign are never a line to run: "_s + rows().join(u" | "_s));
+        typed(QString());
+        check(std::ranges::none_of(rows(), [](const QString& p) { return runline::isPath(p); }),
+            u"nor are the lines run before among the recent items: "_s + rows().join(u" | "_s));
+        launcher.setScope(Launcher::Files);
+        typed(u">ipconfig /all"_s);
+        check(launcher.scope() == Launcher::All && rows().value(0) == ipconfig, u"typed in 文件, it is 全部's all the same"_s);
+        history.remove(ipconfig);
+        history.remove(ping);
+        typed(u"report"_s);
+        check(launcher.scope() == Launcher::Files, u"and the tab comes back with the line gone"_s);
+        launcher.setScope(Launcher::All);
+        typed(u"report"_s);
+        // The poster's shot (tools/screenshots/release071.py): lines of every
+        // kind run before, the sign alone typed.
+        const QStringList shown {u"%appdata%"_s, u"services.msc"_s, u"ping 127.0.0.1"_s, u"shell:startup"_s, u"regedit"_s, u"ipconfig /all"_s};
+        for (qsizetype i = 0; i < shown.size(); ++i)
+            history.record(runline::pathOf(shown[i]), u">"_s, now + i);
+        typed(u">"_s);
+        check(rows().size() == shown.size(), u"the poster's lines are listed: "_s + rows().join(u" | "_s));
+        check(!strip->property("shown").toBool(), u"the type strip is away while a line is typed"_s);
+        check(window->grabWindow().save(output.filePath(u"run-line-poster.png"_s)), u"capture the poster's lines"_s);
+        for (const QString& line : shown)
+            history.remove(runline::pathOf(line));
+        // GitHub #626: ">" in folder typing, after a path prefix, and with a
+        // foreground file-manager context folder.
+        launcher.setFolderSearch(true);
+        launcher.setTypingFolder(uR"(D:\work\ )"_s);
+        typed(uR"(D:\work\ >mkdir folder01)"_s);
+        check(rows() == QStringList {runline::pathOf(u"mkdir folder01"_s)},
+            u"folder typing recognizes '>' as a run line: "_s + rows().join(u" | "_s));
+        check(origin(0) == QCoreApplication::translate("ws::ResultModel", "在 %1 中运行").arg(u"work"_s),
+            u"folder-typing run line shows target folder: "_s + origin(0));
+        check(enterHint() == QCoreApplication::translate("ws::Launcher", "在此文件夹运行"),
+            u"folder-typing run line footer says run in folder: "_s + enterHint());
+        typed(uR"(D:\work\ >)"_s);
+        check(rows().isEmpty() && launcher.runPrompt() && launcher.runFolder() == u"work"_s
+                && window->property("emptyTitle").toString().contains(u"work"_s),
+            u"empty folder-typing run prompt names the folder: "_s + window->property("emptyTitle").toString());
+        launcher.setTypingFolder({});
+        launcher.setFolderSearch(false);
+
+        typed(uR"(D:\work\ >code .)"_s);
+        check(rows() == QStringList {runline::pathOf(u"code ."_s)},
+            u"explicit path prefix recognizes '>' as a run line: "_s + rows().join(u" | "_s));
+        check(origin(0) == QCoreApplication::translate("ws::ResultModel", "在 %1 中运行").arg(u"work"_s),
+            u"explicit path run line shows target folder: "_s + origin(0));
+
+        launcher.setContextFolder(uR"(D:\work)"_s);
+        typed(u">git pull"_s);
+        check(rows() == QStringList {runline::pathOf(u"git pull"_s)},
+            u"context folder run line shows row: "_s + rows().join(u" | "_s));
+        check(origin(0) == QCoreApplication::translate("ws::ResultModel", "在 %1 中运行").arg(u"work"_s),
+            u"context folder run line shows target folder: "_s + origin(0));
+        typed(u"shell:startup"_s);
+        check(origin(0) == QCoreApplication::translate("ws::ResultModel", "运行命令"),
+            u"bare shell location does not claim the context folder: "_s + origin(0));
+        launcher.resetContextFolder();
+
+        typed(u"report"_s);
+        check(strip->property("shown").toBool() == launcher.mergeFileScope(), u"and back with words to find"_s);
+    }
     launcher.toggleFileType(0);
     settle(window);
     check(launcher.scope() == Launcher::Files && launcher.results()->count() == 1
@@ -2135,6 +2435,110 @@ bool checkSearchExperience(QQmlEngine* engine, const QDir& output)
             check(launcher.queryHistoryCount() == 1, u"Delete removes only the selected query"_s);
             key(field, Qt::Key_Escape);
             check(!popup->isVisible() && window->isVisible(), u"Escape closes only the history popup"_s);
+
+            // As a menu under its button: the right edges in line, the top under
+            // the search bar. Many rows: the scroll bar beside the rows' buttons,
+            // not over them; a notch of the wheel moves whole rows, never back;
+            // the broom forgets them all at its second click, the searches only.
+            const QString kept = launcher.queryHistory().value(0);
+            const int historyBefore = launcher.queryHistoryCount();
+            for (int i = 1; i <= 24; ++i) {
+                launcher.setQuery(u"滚动记录 %1"_s.arg(i, 2, 10, QLatin1Char('0')));
+                launcher.rememberQuery();
+            }
+            check(launcher.queryHistoryCount() == historyBefore + 24, u"the probe's searches are remembered"_s);
+            QMetaObject::invokeMethod(button, "clicked");
+            settle(popup);
+            auto* bar = popup->property("anchor").value<QQuickItem*>();
+            auto* list = item(popup->contentItem(), u"queryHistoryList"_s);
+            auto* clear = item(popup->contentItem(), u"queryHistoryClear"_s);
+            check(popup->isVisible() && bar && list && clear && clear->isVisible(), u"long history opens with its list and the broom"_s);
+            if (popup->isVisible() && bar && list && clear) {
+                const qreal buttonRight = button->mapToGlobal(QPointF(button->width(), 0)).x();
+                const qreal barBottom = bar->mapToGlobal(QPointF(0, bar->height())).y();
+                // (The probe's window is off the screen, and the menu is kept on it:
+                // where it hangs from is read, and that it goes there when it can.)
+                const QPointF origin = popup->property("origin").toPointF();
+                const QRectF screen = popup->property("area").toRectF();
+                check(std::abs(origin.x() - buttonRight) <= 1,
+                    u"the history menu's right edge hangs from its button's (from %1, button at %2)"_s.arg(origin.x()).arg(buttonRight));
+                check(origin.y() >= barBottom && origin.y() - barBottom <= 8,
+                    u"the history menu hangs right under the search bar (from %1, bar ends at %2)"_s.arg(origin.y()).arg(barBottom));
+                const qreal wantedX = std::max(screen.x() + 8, std::min(origin.x() - popup->width(), screen.right() - popup->width() - 8));
+                check(std::abs(popup->x() - wantedX) <= 1, u"the history menu ends at where it hangs from, kept on the screen"_s);
+                const qreal rowHeight = popup->property("rowHeight").toReal();
+                const qreal dpr = popup->effectiveDevicePixelRatio();
+                check(std::abs(rowHeight * dpr - std::round(rowHeight * dpr)) < 0.01, u"a history row is whole device pixels tall"_s);
+                check(list->property("contentHeight").toReal() > list->height() + rowHeight, u"24 searches make the list scroll"_s);
+                // The first row's button against the scroll bar's strip (as wide as it gets).
+                QQuickItem* remove = nullptr;
+                QQuickItem* track = item(list, u"scrollBarTrack"_s);
+                QQuickItem* strip = track ? track->parentItem() : nullptr;
+                for (QQuickItem* row : list->property("contentItem").value<QQuickItem*>()->childItems()) {
+                    if (!row->isVisible() || row->height() < 10) continue;
+                    for (QQuickItem* child : row->childItems()) {
+                        if (child->metaObject()->indexOfSignal("clicked()") >= 0 && child->width() <= 40)
+                            remove = child;
+                    }
+                    if (remove) break;
+                }
+                check(remove && strip && strip->isVisible(), u"a history row's button and the scroll bar are there"_s);
+                if (remove && strip) {
+                    const QRectF buttonBox = remove->mapRectToScene(QRectF(0, 0, remove->width(), remove->height()));
+                    const QRectF stripBox = strip->mapRectToScene(QRectF(0, 0, strip->width(), strip->height()));
+                    check(buttonBox.right() <= stripBox.left() + 0.01,
+                        u"a row's button ends before the scroll bar (button to %1, bar from %2)"_s.arg(buttonBox.right()).arg(stripBox.left()));
+                    const QRectF clearBox = clear->mapRectToScene(QRectF(0, 0, clear->width(), clear->height()));
+                    check(clearBox.bottom() <= list->y() && clearBox.right() <= popup->width() - 6, u"the broom sits in the heading"_s);
+                }
+                check(popup->grabWindow().save(output.filePath(u"search-history-many.png"_s)), u"capture the long history"_s);
+                // Three notches down, one up: at a row's edge each time, no step back on the way.
+                const QPointF middle = list->mapToScene(QPointF(list->width() / 2, list->height() / 2));
+                const auto notch = [&](int delta, const QString& name) {
+                    const qreal from = list->property("contentY").toReal();
+                    QWheelEvent wheel(middle, popup->mapToGlobal(middle), QPoint(), QPoint(0, delta), Qt::NoButton, Qt::NoModifier,
+                        Qt::NoScrollPhase, false);
+                    QCoreApplication::sendEvent(popup, &wheel);
+                    qreal last = from;
+                    bool back = false;
+                    QElapsedTimer watching;
+                    watching.start();
+                    while (watching.elapsed() < 450) {
+                        QCoreApplication::processEvents(QEventLoop::AllEvents, 8);
+                        const qreal now = list->property("contentY").toReal();
+                        back = back || (delta < 0 ? now < last - 0.01 : now > last + 0.01);
+                        last = now;
+                    }
+                    const qreal rows = (last - list->property("originY").toReal()) / rowHeight;
+                    check(std::abs(last - from) >= rowHeight - 0.01, name + u": the wheel did not move a row"_s);
+                    check(!back, name + u": the list stepped back while it scrolled"_s);
+                    check(std::abs(rows - std::round(rows)) < 0.01, name + u": the list rests %1 rows down, inside a row"_s.arg(rows));
+                };
+                notch(-120, u"wheel down 1"_s);
+                notch(-120, u"wheel down 2"_s);
+                notch(-120, u"wheel down 3"_s);
+                notch(120, u"wheel up"_s);
+                check(popup->grabWindow().save(output.filePath(u"search-history-scrolled.png"_s)), u"capture the scrolled history"_s);
+
+                history.record(u"C:/Probe/opened-before-clearing.txt"_s, QDateTime::currentSecsSinceEpoch());
+                const qsizetype opened = history.items().size();
+                QMetaObject::invokeMethod(clear, "clicked");
+                settle(popup);
+                check(clear->property("armed").toBool() && launcher.queryHistoryCount() == historyBefore + 24 && popup->isVisible(),
+                    u"the broom's first click only arms it"_s);
+                check(popup->grabWindow().save(output.filePath(u"search-history-clear-armed.png"_s)), u"capture the armed broom"_s);
+                QMetaObject::invokeMethod(clear, "clicked");
+                settle(window);
+                check(launcher.queryHistoryCount() == 0 && !popup->isVisible(), u"the broom's second click forgets every search and closes the menu"_s);
+                check(opened > 0 && history.items().size() == opened, u"clearing the searches leaves what was opened"_s);
+                QMetaObject::invokeMethod(button, "clicked");
+                settle(popup);
+                check(popup->isVisible() && !clear->isVisible() && !clear->property("armed").toBool(), u"an empty history shows no broom"_s);
+                key(field, Qt::Key_Escape);
+            }
+            // As it was for what follows.
+            launcher.setQuery(kept);
+            launcher.rememberQuery();
         }
     }
     launcher.setPanel(true);
@@ -2755,6 +3159,17 @@ bool checkNavigationSettings(QQuickWindow* window, SettingsEditor* editor, const
     saved.load();
     check(editor->panelHotkey().isEmpty() && saved.panelHotkey.isEmpty() && saved.hotkey == u"Alt+Space",
         u"clearing the full-panel chord preserves the launcher shortcut"_s);
+    // Shift alone with a key that types makes a hotkey (Shift+A, as other
+    // capture tools take it); with one that edits it makes none, and says so.
+    key(recorder, Qt::Key_A, Qt::ShiftModifier);
+    saved.load();
+    check(editor->panelHotkey() == u"Shift+A" && saved.panelHotkey == u"Shift+A", u"Shift+A is recorded as a hotkey"_s);
+    key(recorder, Qt::Key_Tab, Qt::ShiftModifier);
+    key(recorder, Qt::Key_Home, Qt::ShiftModifier);
+    check(editor->panelHotkey() == u"Shift+A" && recorder->property("partialIsHint").toBool(),
+        u"Shift+Tab and Shift+Home are refused with a hint"_s);
+    key(recorder, Qt::Key_Backspace);
+    check(editor->panelHotkey().isEmpty(), u"the Shift+A chord is cleared again"_s);
     key(settingsRecorder, Qt::Key_PageDown, Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier);
     saved.load();
     check(editor->settingsHotkey() == u"Ctrl+Alt+Shift+PgDown" && saved.settingsHotkey == u"Ctrl+Alt+Shift+PgDown"

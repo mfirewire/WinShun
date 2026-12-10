@@ -21,12 +21,39 @@ int WorkerPool::defaultThreadCount()
     return std::clamp(static_cast<int>(std::thread::hardware_concurrency()), 1, 16);
 }
 
-WorkerPool::WorkerPool(int threads)
+WorkerPool& WorkerPool::sharedNamesPool()
 {
-    const int extra = std::max(0, threads - 1); // the caller works too
-    m_threads.reserve(static_cast<std::size_t>(extra));
-    for (int i = 0; i < extra; ++i)
-        m_threads.emplace_back([this] { work(); });
+    // Process-lifetime singleton: never join worker threads during CRT atexit
+    // after main() returns (on Windows, ExitProcess may tear down threads first).
+    static auto* const pool = new WorkerPool(defaultThreadCount());
+    return *pool;
+}
+
+WorkerPool::WorkerPool(int threads)
+    : m_targetThreads(std::max(1, threads))
+{
+}
+
+void WorkerPool::ensureStarted(std::size_t count)
+{
+    if (m_targetThreads <= 1 || count <= 1)
+        return;
+    // Grow only to what the largest workload so far actually needed (caller works too):
+    // small/medium indexes stay at 1–5 workers instead of reserving 15 thread stacks,
+    // while multi-million-entry indexes scale smoothly up to m_targetThreads.
+    const std::size_t want = std::min<std::size_t>(
+        static_cast<std::size_t>(m_targetThreads - 1), count - 1);
+    if (m_threads.size() >= want)
+        return;
+    m_threads.reserve(static_cast<std::size_t>(m_targetThreads - 1));
+    const std::size_t startSeen = m_generation;
+    while (m_threads.size() < want)
+        m_threads.emplace_back([this, startSeen] {
+            try {
+                work(startSeen);
+            } catch (...) {
+            }
+        });
 }
 
 WorkerPool::~WorkerPool()
@@ -46,9 +73,8 @@ void WorkerPool::drain()
         fn(i);
 }
 
-void WorkerPool::work()
+void WorkerPool::work(std::size_t seen)
 {
-    std::size_t seen = 0;
     for (;;) {
         {
             std::unique_lock lock(m_mutex);
@@ -73,11 +99,12 @@ void WorkerPool::parallelFor(std::size_t count, const std::function<void(std::si
     const auto asked = std::chrono::steady_clock::now();
     std::lock_guard call(m_callMutex);
     t_waits.forTurn += std::chrono::steady_clock::now() - asked;
-    if (m_threads.empty() || count == 1) {
+    if (m_targetThreads <= 1 || count == 1) {
         for (std::size_t i = 0; i < count; ++i)
             fn(i);
         return;
     }
+    ensureStarted(count);
     {
         std::lock_guard lock(m_mutex);
         m_fn = &fn;

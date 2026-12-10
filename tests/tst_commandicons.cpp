@@ -16,9 +16,12 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
 
 #include <windows.h>
 #include <psapi.h>
+#include <shlobj.h>
+#include <wrl/client.h>
 
 #include <atomic>
 #include <cstdlib>
@@ -28,6 +31,7 @@
 
 using namespace Qt::StringLiterals;
 using namespace ws;
+using Microsoft::WRL::ComPtr;
 
 namespace {
 
@@ -51,6 +55,42 @@ class TestCommandIcons : public QObject {
     Q_OBJECT
 
 private slots:
+    // The first icons after a start, asked for together as a new list asks
+    // (the first test here: nothing in this process has asked Windows for an
+    // icon yet). Windows answers one of them "not yet" (E_PENDING) while it
+    // sets itself up for another thread: taken as "none", the program showed
+    // as any program, or on Windows 10 with no icon at all, and stayed so
+    // until Win顺 was started again, when the same search did it again
+    // (a 0.69.0 report: 网易云音乐's row without its icon).
+    void theFirstIconsAskedTogetherAreTheirOwn()
+    {
+        const QString system = QDir::toNativeSeparators(qEnvironmentVariable("SystemRoot", u"C:\\Windows"_s)) + u"\\System32\\"_s;
+        const QStringList programs {system + u"notepad.exe"_s, system + u"cleanmgr.exe"_s, system + u"charmap.exe"_s,
+            system + u"cmd.exe"_s, system + u"taskmgr.exe"_s, system + u"mmc.exe"_s};
+        for (const QString& program : programs)
+            QVERIFY2(QFile::exists(program), qPrintable(program));
+        QTest::failOnWarning(QRegularExpression(u"Icons: Windows has no picture.*"_s));
+        FileIconProvider provider;
+        std::vector<QImage> together(programs.size());
+        std::vector<std::unique_ptr<QThread>> threads;
+        std::atomic<bool> go {false};
+        for (qsizetype i = 0; i < programs.size(); ++i) {
+            threads.emplace_back(QThread::create([&, i] {
+                while (!go.load())
+                    QThread::yieldCurrentThread();
+                together[i] = load(provider, FileIconProvider::iconUrl(programs[i], false));
+            }));
+            threads.back()->start();
+        }
+        go = true;
+        for (const auto& thread : threads)
+            QVERIFY(thread->wait(20000));
+        for (qsizetype i = 0; i < programs.size(); ++i) {
+            const QImage alone = FileIconProvider::fileIcon(programs[i], 32); // by now Windows has it
+            QVERIFY2(!alone.isNull() && together[i] == alone, qPrintable(programs[i]));
+        }
+    }
+
     // A type outside the built-in list gets its thumbnail when a program on
     // this PC makes thumbnails of it (CorelDRAW's .cdr: asked for, never
     // shown, the list not having it). Three made-up types under the user's
@@ -287,6 +327,88 @@ private slots:
             FileIconProvider::fileIcon(cmd, 32));
     }
 
+    // A shortcut whose icon file is gone (a browser's web app whose profile
+    // moved, a program's that was uninstalled by hand): Windows draws the
+    // blank page of a file of no known type, in the Start menu too, and the
+    // row said nothing of what it starts (GitHub #597: "GitHub" over
+    // firefox.exe's path, taken for an open window). What it points to is
+    // shown then; a shortcut with an icon of its own keeps it.
+    void aShortcutWithoutItsIconShowsItsProgram()
+    {
+        const QString system = QDir::toNativeSeparators(qEnvironmentVariable("SystemRoot", u"C:\\Windows"_s)) + u"\\System32\\"_s;
+        const QString program = system + u"cmd.exe"_s;
+        const QString other = system + u"notepad.exe"_s;
+        QTemporaryDir temporary(QDir::tempPath() + u"/快捷方式图标-XXXXXX"_s);
+        QVERIFY(temporary.isValid());
+        const auto link = [&](const QString& name, const QString& icon) {
+            const QString file = QDir::toNativeSeparators(temporary.filePath(name));
+            ComPtr<IShellLinkW> shortcut;
+            ComPtr<IPersistFile> saved;
+            const bool made = SUCCEEDED(::CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&shortcut)))
+                && SUCCEEDED(shortcut->SetPath(reinterpret_cast<LPCWSTR>(program.utf16())))
+                && SUCCEEDED(shortcut->SetArguments(L"/c echo https://github.com/"))
+                && (icon.isEmpty() || SUCCEEDED(shortcut->SetIconLocation(reinterpret_cast<LPCWSTR>(icon.utf16()), 0)))
+                && SUCCEEDED(shortcut.As(&saved)) && SUCCEEDED(saved->Save(reinterpret_cast<LPCOLESTR>(file.utf16()), TRUE));
+            return made ? file : QString();
+        };
+        const bool com = SUCCEEDED(::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+        const auto done = qScopeGuard([com] {
+            if (com)
+                ::CoUninitialize();
+        });
+        const QString lost = link(u"GitHub.lnk"_s, QDir::toNativeSeparators(temporary.filePath(u"not-there.ico"_s)));
+        const QString own = link(u"自带图标.lnk"_s, other);
+        const QString plain = link(u"没设图标.lnk"_s, {});
+        QVERIFY(!lost.isEmpty() && !own.isEmpty() && !plain.isEmpty());
+
+        FileIconProvider provider;
+        const QImage programIcon = FileIconProvider::fileIcon(program, 32);
+        const QImage otherIcon = FileIconProvider::fileIcon(other, 32);
+        QVERIFY(!programIcon.isNull() && !otherIcon.isNull() && programIcon != otherIcon);
+        QCOMPARE(load(provider, FileIconProvider::iconUrl(lost, false)), programIcon); // a file's row
+        QCOMPARE(load(provider, FileIconProvider::appIconUrl(lost, false, false)), programIcon); // a portable program's (#505)
+        QCOMPARE(load(provider, FileIconProvider::iconUrl(own, false)), otherIcon);
+        QCOMPARE(load(provider, FileIconProvider::iconUrl(plain, false)), programIcon);
+    }
+
+    // One lookup that does not come back leaves the other threads free: it
+    // was never looked at, and nothing said which icon a row was waiting for
+    // (a diagnostics package of 0.69.0 with one row's icon missing and not a
+    // word about it). Said once now, with what it is of, and once more when
+    // it does come back.
+    void aLookupThatDoesNotComeBackIsNamed()
+    {
+        static const QString stuckUrl = FileIconProvider::pluginIconUrl({}, u"color:#5a1e0d"_s, false);
+        static std::atomic<bool> release {false};
+        static std::atomic<int> waiting {0};
+        release = false;
+        FileIconProvider::setLoadHook([](const QString& id) {
+            if (!stuckUrl.endsWith(id))
+                return;
+            ++waiting;
+            while (!release.load())
+                ::Sleep(5);
+            --waiting;
+        });
+        const auto unhook = qScopeGuard([] {
+            release = true;
+            FileIconProvider::setLoadHook(nullptr);
+        });
+        QQmlEngine engine;
+        engine.addImageProvider(u"fileicon"_s, new FileIconProvider);
+        QQmlComponent component(&engine);
+        component.setData("import QtQuick\nImage { asynchronous: true; sourceSize: Qt.size(32, 32) }", QUrl());
+        std::unique_ptr<QObject> image(component.createWithInitialProperties({{u"source"_s, QUrl(stuckUrl)}}));
+        QVERIFY2(image, qPrintable(component.errorString()));
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(u"Icons: not back after \\d+ ms: color #5a1e0d.*"_s));
+        QTRY_COMPARE(waiting.load(), 1);
+        QTest::qWait(3200); // looked at 1.5 s after it began, and again
+        QCOMPARE(image->property("status").toInt(), 2); // Image.Loading
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(u"Icons: back after \\d+ ms: color #5a1e0d.*"_s));
+        release = true;
+        QTRY_COMPARE(image->property("status").toInt(), 1); // Image.Ready
+    }
+
     void pluginAndPlaceIconsAdaptToTheme()
     {
         FileIconProvider provider;
@@ -334,6 +456,54 @@ private slots:
         QVERIFY(explicitDark.save(pluginDir.filePath(u"icon.dark.png"_s), "PNG"));
         FileIconProvider freshProvider;
         QCOMPARE(load(freshProvider, fileDark), explicitDark);
+    }
+
+    // Three lookups that do not come back took the three icon threads: no
+    // icon came after them, every list's rows blank until Win顺 was started
+    // again (GitHub #552's comment on 0.64.0). Another thread takes over for
+    // each one stuck, and is given back when it returns.
+    void threeStuckLookupsDoNotStopTheRest()
+    {
+        static const QStringList stuckUrls {FileIconProvider::pluginIconUrl({}, u"color:#5a1e01"_s, false),
+            FileIconProvider::pluginIconUrl({}, u"color:#5a1e02"_s, false), FileIconProvider::pluginIconUrl({}, u"color:#5a1e03"_s, false)};
+        static std::atomic<bool> release {false};
+        static std::atomic<int> waiting {0};
+        release = false;
+        FileIconProvider::setLoadHook([](const QString& id) {
+            if (std::ranges::none_of(stuckUrls, [&](const QString& url) { return url.endsWith(id); }))
+                return;
+            ++waiting;
+            while (!release.load())
+                ::Sleep(5);
+            --waiting;
+        });
+        const auto unhook = qScopeGuard([] {
+            release = true;
+            FileIconProvider::setLoadHook(nullptr);
+        });
+        QQmlEngine engine;
+        engine.addImageProvider(u"fileicon"_s, new FileIconProvider);
+        QQmlComponent component(&engine);
+        component.setData(R"(import QtQuick
+Item {
+    property var stuck: []
+    property url other
+    readonly property bool otherShown: other.toString() !== "" && shown.status === Image.Ready
+    Repeater { model: parent.stuck; Image { asynchronous: true; source: modelData; sourceSize: Qt.size(32, 32) } }
+    Image { id: shown; asynchronous: true; source: parent.other; sourceSize: Qt.size(32, 32) }
+})",
+            QUrl());
+        std::unique_ptr<QObject> root(component.createWithInitialProperties({{u"stuck"_s, stuckUrls}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        QTRY_COMPARE(waiting.load(), 3); // every thread there was
+        QElapsedTimer clock;
+        clock.start();
+        root->setProperty("other", QUrl(FileIconProvider::pluginIconUrl({}, u"color:#0c5a1f"_s, false)));
+        QTRY_VERIFY_WITH_TIMEOUT(root->property("otherShown").toBool(), 8000);
+        qInfo("an icon asked for behind three stuck lookups came after %lld ms", clock.elapsed());
+        QCOMPARE(waiting.load(), 3); // they are stuck still
+        release = true;
+        QTRY_COMPARE(waiting.load(), 0);
     }
 
     // An icon whose lookup does not come back (2026-12-03: Windows' thumbnail

@@ -52,6 +52,8 @@ class CaptureEditor : public QObject {
     // Short display name of the original image file when opened from a writable file (#427); empty otherwise.
     Q_PROPERTY(QString sourceFileName READ sourceFileName NOTIFY openChanged FINAL)
     Q_PROPERTY(bool ocrAvailable READ ocrAvailable CONSTANT FINAL)
+    // 挂到晾衣绳 has a button here: the line is on, and the picture is not one lent by a plugin.
+    Q_PROPERTY(bool hangable READ hangable NOTIFY hangableChanged FINAL)
     // On a pin (GitHub #343) the window is the pin grown a toolbar: no
     // title bar, the canvas exactly over the pin's picture, the toolbar's
     // row and the style panel's row (the band) above it, or below it when
@@ -120,6 +122,16 @@ public:
         std::function<void(const QImage&, const QString& path)> saveSource;
     };
 
+    // A picture another plugin lent for editing (the host's picture_edit):
+    // 完成 (Enter, the button, Ctrl+S) hands the composed picture and the
+    // project back through `finished`, changed or not, and nothing goes to
+    // the clipboard or the history; closed any other way, `closed` says so.
+    // One of the two is called, once.
+    struct OwnerTarget {
+        std::function<void(const QImage&, const QByteArray& project)> finished;
+        std::function<void()> closed;
+    };
+
     struct Hooks {
         // The history entry's project (empty: none), its picture, whether it
         // is still in the history.
@@ -132,15 +144,20 @@ public:
         std::function<void(qint64 id)> copyOriginal;
         // Ctrl+S, F3 and 完成 on a pin also put the picture in the history.
         std::function<void(const QImage&, const QByteArray& project)> record;
+        // F4, 挂到晾衣绳: in the history as record() puts it, and on the line.
+        std::function<void(const QImage&, const QByteArray& project)> hang;
         std::function<void(const QImage&, const QString& path)> save;
         // Direct save-back to an image file's original path (#427); falls back to `save` if unset.
         std::function<void(const QImage&, const QString& path)> saveSource;
         std::function<QString(QQuickWindow*)> chooseSavePath; // empty path: keep editing
+        // Save as PDF picker (empty path: keep editing); falls back to chooseSavePath if unset.
+        std::function<QString(QQuickWindow*, const QString& baseName)> chooseSavePdfPath;
         // F3: a pin of its own, its picture at `origin` (physical).
         std::function<void(const QImage&, const QByteArray& project, QPoint origin)> pin;
         // Optional richer pin callback carrying `sourcePath` (#427); falls back to `pin` if unset.
         std::function<void(const QImage&, const QByteArray& project, QPoint origin, const QString& sourcePath)> pinWithSource;
         std::function<void(const QImage&, double dpr, const QRect& where)> ocr;
+        std::function<void(const QImage&, double dpr, const QRect& where)> ocrTable;
         std::function<void(const QImage&, const QRect& where)> formula; // 公式识别
         // 智能打码: how the text is read and what is hidden (SmartRedact.h).
         SmartHooks smart;
@@ -186,6 +203,7 @@ public:
 
     void setHooks(Hooks hooks);
     void setOcrAvailable(bool available) { m_ocrAvailable = available; }
+    void setLineAvailable(bool available);
     // The window EditWindow.qml made; its size, scale and screen are followed.
     void attach(QQuickWindow* window);
     QQuickWindow* window() const { return m_window; }
@@ -200,6 +218,10 @@ public:
     // A picture with nothing behind it (a long capture, a local image file).
     // `sourcePath`: original writable image file path (#427), empty when none.
     bool openImage(const QImage& picture, const QString& sourcePath = {});
+    // A lent picture: its project when that can be read, else the picture.
+    // False (and `owner` not called) when neither can be opened.
+    bool openOwned(const QImage& picture, const QByteArray& project, OwnerTarget owner);
+    bool fromOwner() const { return m_open && m_origin == editview::Origin::Owner; }
     bool isOpen() const { return m_open; }
     bool fromPin() const { return m_open && m_origin == editview::Origin::Pin; }
     editview::Origin origin() const { return m_origin; }
@@ -221,6 +243,7 @@ public:
     const AnnotationModel& model() const { return m_model; }
     QString copyText() const;
     bool ocrAvailable() const { return m_ocrAvailable; }
+    bool hangable() const;
     bool pinMode() const { return m_pinMode; }
     bool toolbarBelow() const { return m_pinMode && m_toolbarBelow; }
     int topHeight() const
@@ -319,6 +342,7 @@ public:
 
 signals:
     void openChanged();
+    void hangableChanged();
     void layoutChanged();
     void keysChanged();
     void chromeWidthChanged();
@@ -346,7 +370,7 @@ private:
     void setCursor(int shape, qreal brushSize = 0, QRgb brushColor = 0);
     void hoverAt(QPoint image);
     void refreshCursor();
-    QByteArray packProject();
+    QByteArray packProject(bool always = false);
     QRect canvasOnScreen() const;
     void end();
     void hideWindow();
@@ -373,10 +397,12 @@ private:
     CaptureKeys m_keys;
     Hooks m_hooks;
     PinTarget m_pin;
+    OwnerTarget m_owner;
     QPointer<QQuickWindow> m_window;
     bool m_open = false;
     bool m_choosingSave = false;
     bool m_ocrAvailable = false;
+    bool m_lineAvailable = false;
     Origin m_origin = Origin::Fresh;
     qint64 m_clipId = 0;
     QString m_sourcePath; // original writable image file path (#427)

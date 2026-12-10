@@ -363,6 +363,7 @@ QList<OpusTab> opusTabs(const QByteArray& xml)
         tab.lister = attributes.value(u"lister").toULongLong(nullptr, 16); // "0x6185e"
         tab.tab = attributes.value(u"tab").toULongLong(nullptr, 16);
         tab.state = attributes.value(u"tab_state").toInt();
+        tab.active = attributes.value(u"active_lister") == u"1";
         tab.path = normalized(reader.readElementText().trimmed()); // not display_path: "C:\用户" for C:\Users
         if (!tab.path.isEmpty())
             tabs.append(std::move(tab));
@@ -447,6 +448,16 @@ QString xyplorerQuoted(const QString& text)
     QString quoted = text;
     quoted.replace(u'\'', u"''"_s);
     return u'\'' + quoted + u'\'';
+}
+
+QString xyplorerSelectScript(const QStringList& names)
+{
+    const QString select = u"selectitems %1, , 1;"_s.arg(xyplorerQuoted(names.join(u'|')));
+    return select
+        + u" if (get('view') <= 1 && \"<xyver>\" >= '22.10') { $f = get('FocusedPos'); $v = get('RowCountView');"
+          u" $w = topindex(); if ($f > 0 && ($f < $w or $f >= $w + $v)) { $w = $f - $v \\ 2;"
+          u" if ($w < 1) { $w = 1; } topindex($w); } } elseif (get('CountSelected') > 0) { sel '+0'; "_s
+        + select + u" }"_s;
 }
 
 namespace {

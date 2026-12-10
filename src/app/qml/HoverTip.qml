@@ -9,6 +9,12 @@ import WinShun
 // glides over and takes the new text instead of hiding and showing again. It
 // lives on the window's content item, so a clipping list cannot cut it off.
 //
+// It goes with the thing it was up for (GitHub #576): a click that was taken
+// (the host calls dismiss(), as Windows' own tips go) keeps it away until the
+// mouse comes to the target anew, and a target that moved in its window (the
+// footer, as the list above it grew or went) is left behind, not followed;
+// the tip comes up afresh there if the mouse still rests on it.
+//
 // The bubble is made the first time the tip shows, then kept: most tips (one
 // in every result and clipboard row, one per button) never show, and until
 // then a tip is only this item and its timer.
@@ -23,6 +29,9 @@ Item {
     property int linger: 150 // after the mouse leaves: time to reach a neighbour
     property real dpr: 0 // the window's, passed by a host that has it (GitHub #111)
     property QtObject host: null // permits a non-activating window when the host is too short
+    // The bubble stays below this line of the window: what is above it is not
+    // to be covered (the search box, by the tip of a footer right under it).
+    property real ceiling: 0
     property bool detached: false
     // Shown even with 外观 › 悬停提示 off (SystemTheme.hoverTips, GitHub #368):
     // the tip is all the thing is there for (InfoDot's "i", a setting's note).
@@ -46,7 +55,9 @@ Item {
     // Where the bubble settles (it glides there from the last target).
     property real bubbleX: 0
     property real bubbleY: 0
-    readonly property Item bubble: body.item
+    property point placedAt // where `anchor` was in the window when the bubble was placed
+    property Item bubble: null
+    property Window detachedPopup: null
     readonly property real fullWidth: bubble ? bubble.fullWidth : 0
 
     parent: anchor ? anchor.Window.contentItem : null
@@ -68,13 +79,28 @@ Item {
     }
     Connections {
         target: tip.parent
-        function onHeightChanged() { if (tip.shown) tip.place() }
-        function onWidthChanged() { if (tip.shown) tip.place() }
+        function onHeightChanged() { tip.resized() }
+        function onWidthChanged() { tip.resized() }
     }
 
+    // Gone, and not back while the mouse stays on this target.
     function dismiss() {
         timer.stop()
         shown = false
+    }
+
+    // The window has another size: the room for the bubble changed, or the
+    // target went elsewhere in it, from under the mouse most of the time.
+    function resized() {
+        if (!shown || !anchor || !parent)
+            return
+        const p = anchor.mapToItem(parent, 0, 0)
+        if (Math.abs(p.x - placedAt.x) < 0.5 && Math.abs(p.y - placedAt.y) < 0.5) {
+            place()
+            return
+        }
+        dismiss()
+        Qt.callLater(sync) // still pointed at where it is now: up again after the usual wait
     }
 
     function sync() {
@@ -102,7 +128,8 @@ Item {
         anchor = target
         shownText = text
         shownShortcut = shortcut
-        body.active = true // made now with the texts, measured by place()
+        if (!bubble)
+            bubble = Qt.createComponent("HoverTipBody.qml").createObject(tip, { tip: tip }) as Item
     }
 
     function place() {
@@ -110,34 +137,26 @@ Item {
             return
         const gap = 6
         const p = anchor.mapToItem(parent, 0, 0)
-        detached = host !== null && p.y - bubble.height - gap < 4 && p.y + anchor.height + gap + bubble.height > parent.height - 4
+        placedAt = Qt.point(p.x, p.y)
+        const fitsAbove = p.y - bubble.height - gap >= Math.max(4, ceiling)
+        detached = host !== null && !fitsAbove && p.y + anchor.height + gap + bubble.height > parent.height - 4
         if (detached) {
+            if (!detachedPopup)
+                detachedPopup = Qt.createComponent("HoverTipWindow.qml").createObject(tip, { tip: tip }) as Window
             const at = anchor.mapToGlobal(0, 0)
             const area = host.screenArea(at)
-            const popup = detachedWindow.item
+            const popup = detachedPopup
             if (popup) {
                 popup.x = Math.round(Math.max(area.x, Math.min(at.x + (anchor.width - fullWidth) / 2, area.x + area.width - popup.width)))
-                const below = at.y + anchor.height + gap
+                // Clear of the window's own edge, which the target may sit close to.
+                const edge = at.y - p.y + parent.height
+                const below = Math.max(at.y + anchor.height + gap, edge + 4)
                 popup.y = Math.round(Math.max(area.y, below + popup.height <= area.y + area.height ? below : at.y - popup.height - gap))
             }
             return
         }
         bubbleX = Math.max(8, Math.min(p.x + (anchor.width - fullWidth) / 2, parent.width - fullWidth - 8))
-        bubbleY = p.y - bubble.height - gap >= 4 ? p.y - bubble.height - gap : p.y + anchor.height + gap
-    }
-
-    Loader {
-        id: detachedWindow
-        active: tip.detached
-        sourceComponent: Window {
-            objectName: "hoverTipWindow"
-            flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
-            color: Theme.menuBackground
-            width: Math.ceil(tip.fullWidth)
-            height: tip.bubble ? Math.ceil(tip.bubble.height) : 1
-            visible: tip.shown && tip.anchor !== null && tip.anchor.Window.window !== null && tip.anchor.Window.window.visible
-            Component.onCompleted: { tip.host.prepareMenuWindow(this); Qt.callLater(tip.place) }
-        }
+        bubbleY = fitsAbove ? p.y - bubble.height - gap : p.y + anchor.height + gap
     }
 
     // The wait before showing, or after the mouse left before hiding.
@@ -155,90 +174,6 @@ Item {
             tip.latch()
             tip.place()
             tip.shown = true
-        }
-    }
-
-    Loader {
-        id: body
-        parent: tip.detached && detachedWindow.item ? detachedWindow.item.contentItem : tip
-        active: false
-        sourceComponent: Item {
-            id: face
-
-            // The size it settles at; `width` follows it with an animation.
-            readonly property real keysWidth: tip.shownShortcut.length > 0 ? 10 + keys.implicitWidth : 0
-            // The label: its one-line width, but no wider than the window leaves (8 px each side, 10 px padding each side); beyond that it wraps.
-            readonly property real labelWidth: Math.min(probe.implicitWidth, tip.maxWidth > 0 ? tip.maxWidth : 100000, Math.max(40, (tip.parent ? tip.parent.width : 100000) - 16 - 20 - keysWidth))
-            readonly property real fullWidth: labelWidth + keysWidth + 20
-
-            x: tip.detached ? 0 : tip.bubbleX
-            y: tip.detached ? 0 : tip.bubbleY
-            width: box.width
-            height: Math.max(label.implicitHeight, keys.implicitHeight) + 12
-            opacity: tip.shown ? 1 : 0
-
-            // Glide only between targets; the first placement jumps straight there.
-            Behavior on x {
-                enabled: tip.shown
-                NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
-            }
-            Behavior on y {
-                enabled: tip.shown
-                NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
-            }
-            Behavior on opacity { NumberAnimation { duration: 120 } }
-
-            transform: Translate {
-                y: tip.shown ? 0 : 4
-                Behavior on y { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-            }
-
-            Text { // the text on one line, only to measure it: wrapping the label does not feed back
-                id: probe
-                visible: false
-                text: tip.shownText
-                font.pixelSize: Theme.fontCaption
-            }
-
-            Item {
-                id: box
-                width: face.fullWidth
-                height: face.height
-
-                Hook { // the style's box (Theme.menuFrame): body, edge and shadow
-                    anchors.fill: parent
-                    lazy: true
-                    part: Theme.menuFrame
-                    // Screen.* only when no host passed it: each item that reads it has an object of its own.
-                    dpr: tip.dpr > 0 ? tip.dpr : Screen.devicePixelRatio
-                }
-
-                Behavior on width {
-                    enabled: tip.shown
-                    NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
-                }
-
-                Row {
-                    anchors.centerIn: parent
-                    spacing: 10
-
-                    Text {
-                        id: label
-                        width: face.labelWidth
-                        text: tip.shownText
-                        wrapMode: Text.Wrap
-                        color: Theme.text
-                        font.pixelSize: Theme.fontCaption
-                    }
-                    Text {
-                        id: keys
-                        visible: tip.shownShortcut.length > 0
-                        text: tip.shownShortcut
-                        color: Theme.faint
-                        font.pixelSize: Theme.fontCaption
-                    }
-                }
-            }
         }
     }
 }

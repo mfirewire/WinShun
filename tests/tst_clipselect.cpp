@@ -179,6 +179,40 @@ private slots:
     }
 
     // Ctrl+A in 全部: what is in no group, in the order listed.
+    // GitHub #609: listing the same entries again (most refreshes) tells the
+    // rows to be read anew and nothing else; an entry that went, or came,
+    // still goes or comes alone.
+    void theSameListAgainOnlyRefreshesIt()
+    {
+        Fixture f;
+        const int rows = f.model.count();
+        QVERIFY(rows > 1);
+        QSignalSpy reset(&f.model, &QAbstractItemModel::modelReset);
+        QSignalSpy inserted(&f.model, &QAbstractItemModel::rowsInserted);
+        QSignalSpy removed(&f.model, &QAbstractItemModel::rowsRemoved);
+        QSignalSpy moved(&f.model, &QAbstractItemModel::rowsMoved);
+        QSignalSpy changed(&f.model, &QAbstractItemModel::dataChanged);
+        QSignalSpy counted(&f.model, &ClipModel::countChanged);
+        const std::vector<int> all = f.store.find({});
+        f.model.setRows(all, {});
+        f.model.setRows(all, {});
+        QCOMPARE(reset.size() + inserted.size() + removed.size() + moved.size() + counted.size(), 0);
+        QCOMPARE(changed.size(), 2);
+        QCOMPARE(changed[0][0].toModelIndex().row(), 0);
+        QCOMPARE(changed[0][1].toModelIndex().row(), rows - 1);
+        const qint64 second = f.model.idAt(1);
+        std::vector<int> fewer = all;
+        fewer.erase(fewer.begin() + 1);
+        f.model.setRows(fewer, {});
+        QCOMPARE(removed.size(), 1);
+        QCOMPARE(reset.size(), 0);
+        QCOMPARE(f.model.count(), rows - 1);
+        QVERIFY(f.model.rowOf(second) < 0);
+        f.model.setRows(all, {});
+        QCOMPARE(inserted.size(), 1);
+        QCOMPARE(f.model.idAt(1), second);
+    }
+
     void allTabSkipsPinnedAndGrouped()
     {
         Fixture f;
@@ -311,6 +345,10 @@ private slots:
         store.setMasked(std::array {hiddenBare}, true);
         const qint64 noted = store.add(text(u"下午三点在三楼开周会"_s), kStart + 4);
         store.setNote(noted, u"提醒"_s);
+        // A key kept from view as it came in (GitHub #590); put together here, not written out whole.
+        store.setMaskSecrets(true);
+        const QString key = u"gh"_s + u"p_"_s + u"AbCd"_s + QString(28, u'x') + u"WxYz"_s;
+        const qint64 found = store.add(text(u"<prod> "_s + key), kStart + 5);
 
         ClipModel model(&store);
         model.setRows(store.find({}), {});
@@ -322,6 +360,10 @@ private slots:
         QCOMPARE(spoken(hidden), u"支付接口的密钥"_s);
         QVERIFY(!spoken(hidden).contains(u"sk-live"_s));
         QCOMPARE(spoken(hiddenBare), u"已遮住的内容"_s);
+        QCOMPARE(title(hiddenBare), QString(8, QChar(0x2022))); // by hand: nothing of it
+        QCOMPARE(title(found), u"&lt;prod&gt; ghp_"_s + QString(6, QChar(0x2022)) + u"WxYz"_s); // a key found: its two ends
+        QVERIFY(!title(found).contains(u"AbCd"_s) && !spoken(found).contains(u"AbCd"_s));
+        QCOMPARE(spoken(found), u"已遮住的内容"_s);
         QCOMPARE(spoken(noted), u"提醒，下午三点在三楼开周会"_s);
 
         // A search marks the words found in the title, not in what is said.
@@ -334,6 +376,57 @@ private slots:
         model.pictureRead(image);
         QCOMPARE(changed.size(), 1);
         QVERIFY(changed.front().at(2).value<QList<int>>().contains(ClipModel::SpokenRole));
+    }
+
+    // GitHub #573: a link whose page is known is listed by the page's title,
+    // the site it is on in its details; one not known, by its address.
+    void linksListedByTheirPage()
+    {
+        QTemporaryDir dir;
+        ClipStore store(dir.path());
+        QVERIFY(store.open(kStart));
+        const qint64 plain = store.add(text(u"https://example.org/a?b=1&c=2"_s), kStart);
+        const qint64 known = store.add(text(u"https://www.example.com/news/2026?id=7"_s), kStart + 1);
+        QVERIFY(store.setPage(known, u"今日要闻 <快讯> & 更多"_s, u"每天早上八点更新"_s));
+
+        ClipModel model(&store);
+        model.setRows(store.find({}), {});
+        const auto role = [&](qint64 id, int which) { return model.data(model.index(model.rowOf(id)), which).toString(); };
+        QCOMPARE(role(known, ClipModel::TitleRole), u"今日要闻 &lt;快讯&gt; &amp; 更多"_s); // StyledText: its markup is words
+        QCOMPARE(role(known, ClipModel::SpokenRole), u"今日要闻 <快讯> & 更多"_s);
+        QVERIFY(role(known, ClipModel::DetailRole).endsWith(u" · example.com"_s));
+        QCOMPARE(role(known, ClipModel::KindRole).toInt(), int(ClipKind::Link));
+        QCOMPARE(role(plain, ClipModel::TitleRole), u"https://example.org/a?b=1&amp;c=2"_s);
+        QVERIFY(!role(plain, ClipModel::DetailRole).contains(u"example.org"_s)); // the address says it already
+
+        // Searched for: words of the title marked in the title; words the
+        // address alone has show the address, marked; both: the title.
+        ClipFilter filter;
+        filter.query = u"要闻"_s;
+        model.setRows(store.find(filter), filter.query);
+        QCOMPARE(model.count(), 1);
+        QVERIFY(role(known, ClipModel::TitleRole).startsWith(u"今日<font"_s));
+        filter.query = u"2026"_s;
+        model.setRows(store.find(filter), filter.query);
+        QCOMPARE(model.count(), 1);
+        QVERIFY(role(known, ClipModel::TitleRole).startsWith(u"https://www.example.com/news/<font"_s));
+        filter.query = u"要闻 example"_s;
+        model.setRows(store.find(filter), filter.query);
+        QCOMPARE(model.count(), 1);
+        QVERIFY(role(known, ClipModel::TitleRole).startsWith(u"今日<font"_s));
+
+        // The page comes while the row is listed: the row is told.
+        model.setRows(store.find({}), {});
+        QSignalSpy changed(&model, &QAbstractItemModel::dataChanged);
+        QVERIFY(store.setPage(plain, u"Example Org"_s, QString()));
+        model.pageRead(plain);
+        QCOMPARE(changed.size(), 1);
+        QVERIFY(changed.front().at(2).value<QList<int>>().contains(ClipModel::TitleRole));
+        QCOMPARE(role(plain, ClipModel::TitleRole), u"Example Org"_s);
+        // Kept from view: dots, as anything else.
+        store.setMasked(std::array {plain}, true);
+        QVERIFY(!role(plain, ClipModel::TitleRole).contains(u"Example"_s));
+        QVERIFY(!role(plain, ClipModel::DetailRole).contains(u"example.org"_s));
     }
 
     void manyEntries()

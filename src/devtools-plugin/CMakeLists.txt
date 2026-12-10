@@ -11,7 +11,7 @@ target_link_options(WinShunDevTools PRIVATE /ENTRY:wmainCRTStartup)
 set_target_properties(WinShunDevTools PROPERTIES AUTOMOC OFF MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 set(devtools_qml)
-foreach(name IN ITEMS Theme Hook UiScale WindowEdge HoverTip DropMenu Glyph GlyphFont TitleBar FlatButton FocusRing Caret
+foreach(name IN ITEMS Theme Hook UiScale WindowEdge HoverTip HoverTipBody HoverTipWindow DropMenu Glyph GlyphFont TitleBar FlatButton FocusRing Caret
     ListScrollBar ListWheelScroll ScrollPixelAlignment)
     list(APPEND devtools_qml "${app_dir}/qml/${name}.qml")
 endforeach()
@@ -41,6 +41,7 @@ qt_add_library(WinShunDevToolsApp SHARED DevMain.cpp JsonTree.cpp JsonTree.h Jso
     ${PROJECT_SOURCE_DIR}/src/capture-plugin/Protocol.cpp
     ${app_dir}/SystemTheme.cpp ${app_dir}/SystemTheme.h
     ${app_dir}/PhosphorGlyph.cpp ${app_dir}/PhosphorGlyph.h
+    ${app_dir}/StyleHook.cpp ${app_dir}/StyleHook.h
     ${app_dir}/WindowFrame.cpp ${app_dir}/WindowFrame.h
     ${app_dir}/Phosphor.cpp ${app_dir}/platform/WindowEffects.cpp ${app_dir}/platform/ShellDialogs.cpp
     ${app_dir}/platform/Foreground.cpp ${app_dir}/platform/DragOut.cpp

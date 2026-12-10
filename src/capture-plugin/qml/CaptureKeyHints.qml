@@ -87,6 +87,8 @@ Item {
 
     function describe(id) {
         switch (id) {
+        // 选好就复制 is on: why no toolbar comes (#589).
+        case "copyOnSelect": return { keys: [qsTr("松开鼠标")], text: qsTr("直接复制并结束，不出工具条（“选好就复制”开着）") }
         case "wheel": return { keys: [qsTr("滚轮")], text: qsTr("扩大 / 缩小框选范围") }
         // 只检测窗口 (#360): the state now, which Tab turns over (also where no size label shows, as in 识别屏幕文字).
         case "tab": return { keys: ["Tab"], text: session.windowsOnly ? qsTr("只检测窗口：开") : qsTr("只检测窗口：关") }
@@ -99,6 +101,7 @@ Item {
         case "copy": return { keys: ["Enter", "Ctrl+C"], text: qsTr("复制") }
         case "save": return { keys: [annot ? annot.saveKeyText : ""], text: annot && annot.saveDirect ? qsTr("保存") : qsTr("另存为") } // as the user set them (#187), #194
         case "pin": return { keys: [annot ? annot.pinKeyText : ""], text: qsTr("贴到屏幕上") }
+        case "hang": return { keys: [annot ? annot.hangKeyText : ""], text: qsTr("挂到晾衣绳") }
         case "arrows": return { keys: ["← ↑ ↓ →"], text: qsTr("移动选区，加 Shift 改大小") }
         case "long": return { keys: [longKey, recordKey].filter(key => key.length > 0), // as the user set them (#455)
                               text: longKey.length === 0 ? qsTr("录屏") : recordKey.length === 0 ? qsTr("长截图") : qsTr("长截图 / 录屏") }

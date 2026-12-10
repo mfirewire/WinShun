@@ -23,6 +23,18 @@ namespace gestures {
 constexpr std::size_t kMaxDirections = 6;
 inline constexpr std::string_view kClockwise = "cw";
 inline constexpr std::string_view kCounterClockwise = "ccw";
+// One straight slanted stroke (GitHub #616), a gesture of its own: written
+// as the digit that lies that way on the number pad, 9 ↗ 3 ↘ 1 ↙ 7 ↖. Never
+// part of a longer gesture: with a slant between the four directions each
+// would have half the room, and a ↓ or → drawn by a hasty hand would read
+// as a slant (WGestures, which has eight directions as an option, takes a
+// slant as the first stroke alone for that). Read only where a rule is set
+// for it (settled()): who has none draws as before.
+inline constexpr std::string_view kSlants = "9317";
+constexpr bool isSlant(std::string_view stroke) noexcept
+{
+    return stroke.size() == 1 && kSlants.find(stroke.front()) != std::string_view::npos;
+}
 
 // The directions of a drag (screen pixels, y down), and whether it went
 // round. A direction counts once the pointer has gone `stroke` pixels along
@@ -30,18 +42,56 @@ inline constexpr std::string_view kCounterClockwise = "ccw";
 // the other; the same direction again only moves that point on, a slant
 // counts for nothing. A circle: turned 300 degrees or more one way, ended
 // near where it started, not too flat.
+//
+// A gesture is read by its strokes' sizes beside each other, as a hand draws
+// it, not by every 24 pixels it went: a stroke under a fifth of the longest
+// is no stroke of it (kHookShare). That is the hook a hand makes as the
+// button is let go, the tick back at a corner it overshot, a wobble across
+// a long stroke; counted, ↓← with a flick at its end read as ↓←↑, a gesture
+// nobody has set, and nothing came of it (a user: "sometimes ↓← does
+// nothing"). loose() leaves out more (under a third), for when what
+// gesture() reads has no rule: settled().
 class Recognizer {
 public:
     void reset(int x, int y, int stroke);
     // True when what it reads as (gesture()) changed.
     bool add(int x, int y);
+    // Every direction it went, the short strokes too.
     const std::string& directions() const { return m_directions; }
-    // "cw" or "ccw" when it is a circle, else the directions.
+    // "cw" or "ccw" when it is a circle, else the directions of its strokes.
     std::string gesture() const;
-    bool tooLong() const { return m_directions.size() > kMaxDirections && circle().empty(); }
+    // The same with only its long strokes; gesture() when it is a circle.
+    std::string loose() const;
+    // The slant it is when the whole of it is one straight stroke within
+    // 22.5 degrees of a diagonal ("9" "3" "1" "7", isSlant); else empty. By
+    // the way from where it began to near where it was farthest, not by its
+    // steps: a slant drawn by hand wavers from one side of the diagonal to
+    // the other. The last of the way is left out of the direction, and a
+    // short way back after it is forgiven: the flick as the button goes up,
+    // which would tip a ↓ a little off its axis into a slant, or a slant out
+    // of being one.
+    std::string slant() const;
+    bool tooLong() const { return circle().empty() && strokes(kHookShare).size() > kMaxDirections; }
+
+    // A stroke shorter than the longest over this is none of the gesture's
+    // (kHookShare), or of what it loosely reads as (kLooseShare).
+    static constexpr int kHookShare = 5;
+    static constexpr int kLooseShare = 3;
 
 private:
     std::string_view circle() const;
+    // The directions of the strokes at least a `share`th of the longest;
+    // what is left next to its like is one stroke.
+    std::string strokes(int share) const;
+    struct Stroke {
+        char direction = 0;
+        int length = 0; // along its axis
+    };
+    std::vector<Stroke> m_strokes; // as m_directions, with how far each went
+    // How far the last stroke has gone on past where it was last confirmed:
+    // part of its length. Without it a stroke is measured a `stroke` short,
+    // and a short one meant reads as a hook.
+    int m_tail = 0;
     int m_x = 0; // where the last direction was confirmed
     int m_y = 0;
     int m_stroke = 20;
@@ -60,13 +110,19 @@ private:
     bool m_hasHeading = false;
     double m_heading = 0; // radians, of the last segment
     double m_turned = 0; // radians, clockwise on the screen positive
+    // Where it went, a point each half stroke (the segments of the turning),
+    // from where it began: for slant(). Not past kTrailMost: that is no one
+    // stroke.
+    static constexpr std::size_t kTrailMost = 256;
+    std::vector<std::pair<int, int>> m_trail;
 };
 
-// "DR" -> "↓→", "cw" -> "↻" (UTF-8), for the hint and the settings.
+// "DR" -> "↓→", "cw" -> "↻", "3" -> "↘" (UTF-8), for the hint and the settings.
 std::string arrows(std::string_view gesture);
 // What the user wrote for a gesture: arrows (↓→), letters (DR, dr), 上下左右,
-// ↻ ↺ or 顺时针 / 逆时针 (画圈); spaces and dashes between are fine. Empty
-// when it is none of these or too long.
+// ↻ ↺ or 顺时针 / 逆时针 (画圈); spaces and dashes between are fine. A slant
+// is its arrow or its digit alone (↘, 3). Empty when it is none of these or
+// too long.
 std::string parseDirections(std::wstring_view text);
 
 // ---- what a rule does ----
@@ -83,7 +139,8 @@ enum class Builtin {
     // Win顺
     Search,
     // 系统
-    Mute, VolumeUp, VolumeDown, PlayPause, NextTrack, PrevTrack, Lock, ScreenOff, Sleep, Shutdown, Restart, SignOut,
+    Mute, VolumeUp, VolumeDown, BrightnessUp, BrightnessDown, PlayPause, NextTrack, PrevTrack, Lock, ScreenOff, Sleep, Shutdown, Restart,
+    SignOut,
 };
 
 enum class Category { Page, Tabs, Window, Text, WinShun, System };
@@ -245,17 +302,32 @@ std::string formatWheelTrigger(MouseButton trigger, bool up);
 
 // What sets a rule off ("on"): a gesture drawn or chorded ("DR", "cw", "m:U",
 // "D+l", "r:+l", "shift:DR"), the pointer pushed into a corner ("corner:tl" …) or rubbed
-// along an edge ("edge:top" …), the wheel turned with a trigger button held
-// ("wheel:up" / "wheel:down" or "<btn>:wheel:up|down"), or a shortcut pressed
-// ("key:Ctrl+Alt+T").
-enum class TriggerKind { Gesture, Corner, Edge, Wheel, Key, Unknown };
+// along an edge ("edge:top" …), the wheel turned with the pointer pushed
+// against an edge ("edgewheel:left:up" …, GitHub #570), the wheel turned with
+// a trigger button held ("wheel:up" / "wheel:down" or "<btn>:wheel:up|down"),
+// or a shortcut pressed ("key:Ctrl+Alt+T").
+enum class TriggerKind { Gesture, Corner, Edge, EdgeWheel, Wheel, Key, Unknown };
 TriggerKind triggerKind(std::string_view on);
 inline constexpr std::string_view kCorners[] = {"corner:tl", "corner:tr", "corner:bl", "corner:br"};
 inline constexpr std::string_view kEdges[] = {"edge:top", "edge:bottom", "edge:left", "edge:right"};
+// The wheel at an edge: kEdges' order, up then down for each.
+inline constexpr std::string_view kEdgeWheels[] = {"edgewheel:top:up", "edgewheel:top:down", "edgewheel:bottom:up",
+    "edgewheel:bottom:down", "edgewheel:left:up", "edgewheel:left:down", "edgewheel:right:up", "edgewheel:right:down"};
+// The trigger of the wheel turned at `edge` (an index into kEdges).
+constexpr std::string_view edgeWheelTrigger(int edge, bool up)
+{
+    return kEdgeWheels[edge * 2 + (up ? 0 : 1)];
+}
+struct ParsedEdgeWheel {
+    int edge = 0; // an index into kEdges
+    bool up = true;
+    bool operator==(const ParsedEdgeWheel&) const = default;
+};
+std::optional<ParsedEdgeWheel> parseEdgeWheelTrigger(std::string_view on);
 inline constexpr std::string_view kWheelUp = "wheel:up";
 inline constexpr std::string_view kWheelDown = "wheel:down";
 inline constexpr std::string_view kKeyPrefix = "key:";
-// "↓→", "↓+左", "左上角", "上边", "按住手势键向上滚", "Ctrl+Alt+T" …: the trigger as the hint and the settings name it.
+// "↓→", "↓+左", "左上角", "上边", "贴着左边向上滚", "按住手势键向上滚", "Ctrl+Alt+T" …: the trigger as the hint and the settings name it.
 std::wstring triggerTitle(std::string_view on, bool chinese);
 // A shortcut as a trigger: "ctrl + alt+t" -> "key:Ctrl+Alt+T" (the modifiers
 // in Windows' order Win, Ctrl, Alt, Shift, as the shortcut recorder writes
@@ -326,6 +398,15 @@ struct Context {
 // those equally specific); null when none. The keys of a gesture are those
 // in `on` and the context's.
 const Rule* match(const std::vector<Rule>& rules, std::string_view on, const Context& context);
+// What a drawing is taken as: `gesture` as it reads (Recognizer::gesture);
+// when no rule holds for that and one does for `loose`, its long strokes
+// alone (Recognizer::loose), that one. Drawn carelessly, a gesture lands on
+// the nearest one that is set rather than on one that is not; a gesture
+// that is set is never read as another. Before either: `slant`
+// (Recognizer::slant) where a rule holds for it, so that a slant is one only
+// for who set one, and only that way of the four.
+std::string settled(const std::vector<Rule>& rules, const std::string& gesture, const std::string& loose, const Context& context,
+    const std::string& slant = {});
 // Whether pressing `chord` right now (with `stroke` drawn so far while holding
 // `context.button`) could trigger an active (non-Nothing) rule (either plain
 // or with selected text).
@@ -362,6 +443,7 @@ struct Settings {
     std::vector<MouseButton> buttons = defaultTriggerButtons(); // enabled trigger buttons
     bool trail = true; // draw the trail and the hint
     bool fullScreen = false; // gestures, corners and edges over a full-screen window too
+    int brightnessStep = 5; // percent per BrightnessUp / BrightnessDown action (1..25)
 };
 
 // ---- mouse button & chord state machine (hook thread) ----
@@ -378,6 +460,8 @@ struct SessionResult {
     Event event = Event::None;
     MouseButton button = MouseButton::Any; // active trigger button for the emitted event
     std::string gesture; // for Move / End
+    std::string loose; // for Move / End, drawn: its long strokes alone (settled())
+    std::string slant; // ... and the slant it is, when it is one (settled())
     bool wheelUp = false; // for Wheel
     int wheelNotches = 0; // for Wheel
 };
@@ -515,6 +599,33 @@ private:
     int m_extreme = 0; // the farthest along the current leg
     std::vector<std::int64_t> m_turns; // when it turned, the last kWithinMs
     std::int64_t m_quietUntil = 0;
+};
+
+// The side of its screen the pointer is pushed against, for the wheel turned
+// there (GitHub #570): an index into kEdges, -1 for none. Against it: on its
+// last two pixels, where a pointer pushed at the side stops (as a corner's),
+// so the wheel over a scroll bar or a window's frame a little inside stays
+// theirs. Only a side that ends the desktop; in a corner (two sides) none:
+// that is the corner's.
+int edgeTouched(int x, int y, const Screen& screen);
+
+// Where the mark of an edge touched is drawn (EdgeMark): a short bar on the
+// screen's last pixels there, centred on the pointer along the edge and kept
+// within the screen. Screen pixels; `edge` an index into kEdges.
+Rect edgeMarkRect(int edge, int x, int y, const Screen& screen);
+
+// Whole notches of a wheel that may turn in parts (a touchpad, a wheel
+// without steps): add() gives those reached with this turn, positive up.
+// Turned the other way, or at another place (`where`), it starts again.
+class WheelNotches {
+public:
+    static constexpr int kNotch = 120; // WHEEL_DELTA
+    int add(int delta, int where);
+    void reset();
+
+private:
+    int m_sum = 0;
+    int m_where = -1;
 };
 
 } // namespace gestures

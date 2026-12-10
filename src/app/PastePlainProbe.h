@@ -49,6 +49,17 @@ bool commandHotkeyChordFree();
 bool seedCommandHotkey(Settings& settings);
 bool checkCommandHotkey(App& app, const QStringList& args, const QDir& output);
 
+// --probe-runtime <folder> --favorite-hotkey-check: a favorite's own
+// shortcut that works anywhere (Favorite::hotkey, GitHub #619) pressed for
+// real: the launcher in that folder, the newest file first, and away again.
+// See the .cpp.
+inline constexpr auto kFavoriteHotkeyProbeChord = u"Ctrl+Alt+Shift+F15";
+bool favoriteHotkeyChordFree();
+// Before the App starts: the favorites (favorites.json in `dataDir`) and the
+// folder they are of, in the probe's output folder.
+bool seedFavoriteHotkey(const QString& dataDir, const QDir& output);
+bool checkFavoriteHotkey(App& app, const QStringList& args, const QDir& output);
+
 // --probe-runtime <folder> --favorite-keys-check: a favorite's shortcut
 // (收藏夹 › 添加快捷键) pressed by its keyword: Enter in the launcher opened
 // over a window of another process, which gets the keys. See the .cpp.
@@ -79,9 +90,9 @@ bool seedDialogLive(Settings& settings, const QString& dataDir, const QStringLis
 bool checkDialogLive(App& app, const QStringList& args, const QDir& output);
 
 // --probe-runtime <folder> --drop-pie-live-check --explorer-window <hwnd>
-// --drag-file <path> --pie-folders <a;b>: a file dragged for real in File
-// Explorer, the key under Esc, let go on 收藏 (GitHub #505), and again to
-// take it out. See the .cpp.
+// --drag-file <path> --pie-folders <a;b> [--press-at <x>,<y>]: a file dragged
+// for real in File Explorer (or Directory Opus), the key under Esc, let go on
+// 收藏 (GitHub #505); then held still with the key, to take it out. See the .cpp.
 bool seedDropPieLive(const QString& dataDir, const QStringList& args); // before the App starts
 bool checkDropPieLive(App& app, const QStringList& args, const QDir& output);
 
