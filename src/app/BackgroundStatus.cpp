@@ -1,7 +1,6 @@
 #include "BackgroundStatus.h"
 
 #include "IndexService.h"
-#include "Updater.h"
 
 #include <QCoreApplication>
 #include <QLocale>
@@ -46,47 +45,14 @@ QString BackgroundStatus::idleText()
     return tr("现在没有在忙，闲着时会把内存还给系统");
 }
 
-BackgroundStatus::BackgroundStatus(IndexService* index, Updater* updater, QObject* parent)
+BackgroundStatus::BackgroundStatus(IndexService* index, QObject* parent)
     : QObject(parent)
     , m_index(index)
-    , m_updater(updater)
 {
     m_sampler.setInterval(kSampleMs);
     connect(&m_sampler, &QTimer::timeout, this, &BackgroundStatus::update);
     connect(m_index, &IndexService::stateChanged, this, &BackgroundStatus::update);
     connect(m_index, &IndexService::activityChanged, this, &BackgroundStatus::update);
-    if (m_updater)
-        connect(m_updater, &Updater::installChanged, this, &BackgroundStatus::update);
-}
-
-void BackgroundStatus::rebuildRequested()
-{
-    m_rebuilding = true;
-    if (m_fileStarted == 0)
-        m_fileStarted = nowMs();
-    update();
-}
-
-void BackgroundStatus::sample()
-{
-    const ContentIndexer::Status content = m_index->contentIndexer()->status();
-    if (content.reading)
-        m_contentRate.feed(nowMs(), content.done);
-}
-
-std::vector<BackgroundStatus::Task> BackgroundStatus::tasks()
-{
-    sample();
-    std::vector<Task> out;
-    using State = IndexService::State;
-    const State state = m_index->state();
-    if (state == State::Idle || state == State::Loading) {
-        out.push_back({tr("正在加载索引…"), {}, {}, -1, false});
-    } else if (state == State::Building) {
-        out.push_back({tr("正在建立文件索引，已收录 %1 项").arg(number(m_index->itemCount())), {}, {}, -1, true});
-    } else if (m_index->isRefreshing()) {
-        out.push_back({m_rebuilding ? tr("正在重建文件索引") : tr("正在同步文件的变化"), {}, {}, -1, m_rebuilding});
-    }
     const ContentIndexer::Status content = m_index->contentIndexer()->status();
     if (content.reading && state == State::Ready) {
         activity::Progress p;
@@ -107,10 +73,6 @@ std::vector<BackgroundStatus::Task> BackgroundStatus::tasks()
     }
     if (m_index->moving())
         out.push_back({tr("正在搬索引文件夹 %1%").arg(m_movePercent), {}, {}, m_movePercent / 100.0, true});
-    if (m_updater && m_updater->installStage() == u"downloading"_s) {
-        out.push_back({tr("正在下载更新 %1%").arg(qRound(m_updater->installProgress() * 100)), {}, {},
-            m_updater->installProgress(), true});
-    }
     if (m_index->saving())
         out.push_back({tr("正在保存索引"), {}, {}, -1, false});
     return out;

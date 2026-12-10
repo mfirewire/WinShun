@@ -284,7 +284,6 @@ set(qml_files
     qml/PageTabs.qml
     qml/ThemeCard.qml
     qml/AppearancePreview.qml
-    qml/UpdateDialog.qml
     qml/ToggleSwitch.qml
     qml/SwitchLevel.qml
     qml/FlatButton.qml
@@ -428,7 +427,7 @@ qt_add_qml_module(WinShun
         SystemTheme.cpp SystemTheme.h
         PhosphorGlyph.cpp PhosphorGlyph.h
         UiSize.h
-        Updater.cpp Updater.h UpdatePackage.cpp UpdatePackage.h UpdateDelta.cpp UpdateDelta.h UninstallCleanup.cpp UninstallCleanup.h
+        UpdatePackage.cpp UpdatePackage.h UninstallCleanup.cpp UninstallCleanup.h
         Backup.cpp Backup.h BackupFiles.cpp BackupFiles.h BackupSecrets.cpp BackupSecrets.h
         ClipBackupFiles.cpp ClipBackupFiles.h
         WindowFrame.cpp WindowFrame.h

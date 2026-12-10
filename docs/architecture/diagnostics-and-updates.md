@@ -1,5 +1,7 @@
 # 运行诊断、配置、更新与验证入口
 
+> 本分支已删除应用内更新（Updater、WinShunUpdate.exe、增量包）、MCP 与 `ws` 命令行；下文相关章节保留作历史说明。
+
 本文汇总 Win顺 当前实现中的配置与数据目录布局、运行诊断与隐私边界、应用内更新链路、命令行与验证/基准入口，以及参考性能基线。发布操作流程见 [releasing.md](../releasing.md)，常见排障见 [pitfalls/installer-build-and-testing.md](../pitfalls/installer-build-and-testing.md)。
 
 ## 1. 配置、数据目录与便携模式

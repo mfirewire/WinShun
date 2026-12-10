@@ -49,7 +49,7 @@ bool removeStrayUpdates(const QString& localWinShun);
 // A copy made by Setup (for all users or this one) is installed.
 bool setupInstalled();
 
-// WinShunUpdate.exe is at work: it holds the mutex Local\WinShun.Updating
+// An update helper an earlier version left running holds the mutex Local\WinShun.Updating
 // from its start to its end (each version's helper since 0.16).
 bool helperRunning();
 

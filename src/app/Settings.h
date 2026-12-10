@@ -517,14 +517,6 @@ struct Settings {
     QString uiFont; // empty: bundled default; otherwise an installed font family
     QString corners; // round | square: defaults() picks by Windows version
 
-    // [Update]
-    bool autoUpdate = false; // look for new versions of Win顺 now and then, and remind (see Updater)
-    // Plugin updates that ask for nothing new put in place by themselves, and
-    // taken along when Win顺 updates (PluginUpdates). Unset: as autoUpdate,
-    // which covered both before 0.56.0.
-    bool pluginAutoUpdate = false;
-    bool usageReport = false; // once a day, this computer counted as a user (Updater::setReporting)
-
     // [Backup]
     QString backupFolder; // where the settings are backed up (see Backup); empty: not
 

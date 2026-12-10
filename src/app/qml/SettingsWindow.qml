@@ -11,7 +11,6 @@ Window {
 
     required property SettingsEditor editor
     required property WindowFrame frame
-    required property Updater updater
     required property Backup backup
 
     // Read by the items, sections and rows here instead of a Screen attached
@@ -181,7 +180,7 @@ Window {
     // Not while searching: the results are on the usual page.
     readonly property bool warm: false // 拾穗计划 page: not in this branch
     readonly property bool searching: settingsSearch.active
-    readonly property bool modalOpen: updateDialog.open || readmeDialog.open || notesDialog.open
+    readonly property bool modalOpen: readmeDialog.open || notesDialog.open
                                       || pluginDialog.open || webDialog.active
     readonly property bool pluginDetailActive: !searching && currentPage === pluginsPage
                                                && currentTab === 0 && (pluginsSlot.item?.parts.pluginsSection.detailOpen ?? false)
@@ -260,7 +259,6 @@ Window {
         for (let i = 0; i < pageSlots.length; ++i)
             pageSlots[i].item?.resetForReopen()
         editor.plugins.recordingHotkey = false
-        updateDialog.close()
         readmeDialog.close()
         notesDialog.close()
         if (pluginDialog.open)
@@ -1267,7 +1265,6 @@ Window {
         onActivated: window.stepUiSize(0)
     }
 
-    function showUpdateDialog() { updateDialog.show() } // App::showUpdate
     function showClipboardPage() { showPage(clipboardPage) } // App::showClipboardSettings
     // App::showEntryHotkeySettings: that entry's row in 单条内容的快捷键, recording its keys.
     function showClipboardEntryHotkey(id) {
@@ -1867,51 +1864,14 @@ Window {
             }
         }
 
-        Rectangle { // the version; with a newer one, says so. A click goes to the updates
+        Text {
             id: versionLink
-            x: 16
+            x: 24
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 14
-            width: versionRow.implicitWidth + 16
-            height: versionRow.implicitHeight + 8
-            radius: Theme.controlRadius
-            color: window.warm && versionArea.containsMouse ? WarmPalette.chip : "transparent"
-
-            Hook { // the style's hover (Theme.rowHighlight)
-                anchors.fill: parent
-                part: window.warm || !versionArea.containsMouse ? null : Theme.rowHighlight
-                hovered: true
-                role: "panel"
-                dpr: window.dpr
-            }
-
-            Row {
-                id: versionRow
-                anchors.centerIn: parent
-                spacing: 5
-
-                Text {
-                    text: qsTr("Win顺 %1").arg(window.updater.currentVersion)
-                    color: window.warm ? WarmPalette.inkSoft : Theme.faint
-                    font.pixelSize: Theme.fontCaption
-                }
-                Text {
-                    visible: window.updater.available
-                    text: qsTr("· 有新版本 %1").arg(window.updater.availableVersion)
-                    color: window.warm ? WarmPalette.ink : Theme.accent
-                    font.pixelSize: Theme.fontCaption
-                }
-            }
-            MouseArea {
-                id: versionArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: {
-                    window.clearFocus()
-                    window.showPage(window.generalPage)
-                }
-            }
+            text: qsTr("Win顺 %1").arg(Qt.application.version)
+            color: Theme.faint
+            font.pixelSize: Theme.fontCaption
         }
 
         Text {
@@ -2196,79 +2156,6 @@ Window {
                     host: settingsContext
                     parts: ({ proxyRow: proxyRow, rendererRow: rendererRow, indexFolderRow: indexFolderRow })
                     onResetForReopen: resetButton.confirming = false
-            // <page general>
-            SettingsSection {
-                page: window.generalPage
-                width: parent.width
-                title: qsTr("更新")
-                glyph: "\uE895"
-                note: qsTr("检查 Win顺 更新访问 lcstp.com，只发送 Windows 版本和安装方式；检查插件更新从 GitHub 或镜像下载插件库列表。匿名统计每天最多一次，只发送电脑标识的单向哈希（不能还原）、版本号和 Windows 版本，用来统计用户数。不发送文件、剪贴板或任何个人信息。")
-
-                SettingRow {
-                    title: qsTr("版本 %1").arg(window.updater.currentVersion)
-                    keywords: qsTr("升级;新版本;version;update").split(";")
-                    description: window.updater.checking ? qsTr("正在检查更新…")
-                               : window.updater.available ? qsTr("有新版本 %1").arg(window.updater.availableVersion)
-                               : window.updater.problem.length > 0 ? window.updater.problem
-                               : !isNaN(window.updater.lastChecked.getTime())
-                                 ? qsTr("已是最新版本 · %1检查").arg(window.sinceText(window.updater.lastChecked))
-                               : ""
-
-                    FlatButton {
-                        dpr: window.dpr
-                        visible: !window.updater.available
-                        enabled: !window.updater.checking
-                        text: qsTr("检查更新")
-                        glyph: "\uE895" // Sync
-                        onClicked: window.updater.check(true)
-                    }
-                    FlatButton {
-                        dpr: window.dpr
-                        visible: window.updater.available
-                        highlighted: true
-                        text: qsTr("查看 %1").arg(window.updater.availableVersion)
-                        onClicked: window.showUpdateDialog()
-                    }
-                }
-
-                SettingRow {
-                    title: qsTr("自动检查更新")
-                    keywords: qsTr("自动更新;升级;新版本;提醒;update").split(";")
-                    description: qsTr("启动后和每隔 10 分钟检查 Win顺 新版本，在托盘提示")
-
-                    ToggleSwitch {
-                        dpr: window.dpr
-                        checked: window.editor.autoUpdate
-                        onToggled: (on) => window.editor.autoUpdate = on
-                    }
-                }
-
-                SettingRow {
-                    objectName: "pluginAutoUpdateRow"
-                    title: qsTr("自动更新插件")
-                    keywords: qsTr("自动更新;升级;新版本;插件;update;plugin").split(";")
-                    description: qsTr("不要新权限的插件更新自动装上，Win顺 更新时一起更新；正在用的插件，等你离开电脑时再换")
-
-                    ToggleSwitch {
-                        dpr: window.dpr
-                        checked: window.editor.pluginAutoUpdate
-                        onToggled: (on) => window.editor.pluginAutoUpdate = on
-                    }
-                }
-
-                SettingRow {
-                    title: qsTr("发送匿名统计")
-                    keywords: qsTr("统计;用户数;隐私;联网;usage;statistics;privacy;telemetry").split(";")
-                    description: qsTr("每天最多一次告诉 lcstp.com 这台电脑在用 Win顺，用来统计用户数")
-
-                    ToggleSwitch {
-                        dpr: window.dpr
-                        checked: window.editor.usageReport
-                        onToggled: (on) => window.editor.usageReport = on
-                    }
-                }
-            }
-
             SettingsSection {
                 page: window.generalPage
                 width: parent.width
@@ -8506,16 +8393,6 @@ Window {
             }
             onFinished: window.closeWebForm()
         }
-    }
-
-    UpdateDialog {
-        id: updateDialog
-        z: 1
-        Accessible.role: Accessible.Dialog // closed: one element skipped whole (see nav)
-        anchors.fill: parent
-        updater: window.updater
-        icon: window.frame.icon
-        Component.onCompleted: window.frame.addPopup(updateDialog)
     }
 
     PluginReadmeDialog {

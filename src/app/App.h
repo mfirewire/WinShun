@@ -105,7 +105,6 @@ class SwitchPlugin;
 class TypeToSearch;
 class EverythingServer;
 class LauncherKeysWatch;
-class Updater;
 class BackgroundStatus;
 class HealthMonitor;
 class PluginUpdates;
@@ -245,7 +244,6 @@ public:
     // `at`: where it opens (its showPage, showPlace …), called before it is shown:
     // the page wanted is the one made for the first frame, not the first page too.
     void showSettings(const std::function<void(QQuickWindow*)>& at = {});
-    void showUpdate(); // the settings window with the update dialog
     // Set by "重新启动" in the tray menu or the settings window: the command
     // line for the new copy, which main() starts once this one has let go,
     // and what it runs with: as this one, as administrator (UAC asks once:
@@ -885,8 +883,7 @@ private:
     QTimer m_handoffWatch; // ... that moment
     QString m_clipboardShortcut; // what opens the clipboard: "Win+V", another shortcut, or nothing
     std::unique_ptr<MessageWindow> m_messages;
-    std::unique_ptr<Updater> m_updater;
-    std::unique_ptr<PluginUpdates> m_pluginUpdates; // after m_updater; goes before the plugin host
+    std::unique_ptr<PluginUpdates> m_pluginUpdates; // goes before the plugin host
     std::unique_ptr<PluginUiManager> m_pluginUi; // host-rendered plugin windows; closes before m_qml/m_pluginHost
     std::unique_ptr<Backup> m_backup; // of the settings, into a folder chosen
     bool m_clipRestoreTold = false; // a clipboard backup put in place at start: said in the settings once
@@ -915,7 +912,7 @@ private:
     bool m_launcherWasLongIdle = false; // idle >= 5 min before this opening: warm FileIndex after reveal
     bool m_deferredSharesLook = false; // shares().lookedAt() deferred past reveal
     QTimer m_namesRevealWait; // caps waiting for Launcher::namesShown before arming reveal
-    std::unique_ptr<BackgroundStatus> m_background; // what runs in the background, in words (after m_index, m_updater)
+    std::unique_ptr<BackgroundStatus> m_background; // what runs in the background, in words (after m_index)
     std::unique_ptr<HealthMonitor> m_health; // the 运行状况 page's readings (after m_background, m_idleTrim)
     std::vector<std::wstring> m_sharesBuilding; // being read for the first time: told when done
     std::unique_ptr<KeyListener> m_keyListener; // double Ctrl, double clicks for the folder menu

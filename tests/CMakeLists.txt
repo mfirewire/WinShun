@@ -2047,53 +2047,6 @@ set_tests_properties(tst_clipselect PROPERTIES
 set_tests_properties(tst_core tst_service tst_keylistener tst_clipboard tst_favorites tst_backup tst_color tst_elide tst_savedfile tst_savedue tst_placement tst_dragout tst_siteicon tst_ocr tst_tools tst_semantic tst_plugin PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
-# The in-app update (Updater): the update service's answer, downloads from
-# mirrors then GitHub checked by size and SHA-256 (a fake server on
-# 127.0.0.1), the version resource, unpacking a portable zip safely, and
-# WinShunUpdate.exe's swap of a portable copy's files (data kept, rolled back),
-# and a whole run of it: the new version started, also one that asks for
-# administrator rights (GitHub #274).
-qt_add_executable(tst_updater tst_updater.cpp ${PROJECT_SOURCE_DIR}/src/app/UpdatePackage.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/IniStore.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/platform/Http.cpp ${PROJECT_SOURCE_DIR}/src/updater/Swap.cpp)
-target_include_directories(tst_updater PRIVATE ${PROJECT_SOURCE_DIR}/src/app ${PROJECT_SOURCE_DIR}/src/updater)
-target_link_libraries(tst_updater PRIVATE wscore miniz Qt6::Test version winhttp ws2_32)
-# WinShun.exe as the helper sees it, for its whole run (tst_updater_fakeapp.cpp);
-# no Qt and the C runtime linked in, so that a copy runs from any folder.
-add_executable(tst_updater_fakeapp WIN32 tst_updater_fakeapp.cpp)
-target_link_libraries(tst_updater_fakeapp PRIVATE winshun_options)
-set_target_properties(tst_updater_fakeapp PROPERTIES AUTOMOC OFF MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-target_compile_definitions(tst_updater PRIVATE WINSHUN_UPDATE_EXE="$<TARGET_FILE:WinShunUpdate>"
-    WINSHUN_FAKE_APP_EXE="$<TARGET_FILE:tst_updater_fakeapp>")
-set_target_properties(tst_updater PROPERTIES WIN32_EXECUTABLE FALSE)
-add_dependencies(tst_updater WinShunUpdate tst_updater_fakeapp)
-add_test(NAME tst_updater COMMAND tst_updater)
-set_tests_properties(tst_updater PROPERTIES
-    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
-
-# The tray icon's update badge (platform/TrayBadge): red dot + transparent cutout across DPIs.
-qt_add_executable(tst_traybadge tst_traybadge.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/platform/TrayBadge.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/platform/MonoLogo.cpp)
-target_include_directories(tst_traybadge PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
-target_compile_definitions(tst_traybadge PRIVATE WINSHUN_APP_ICO="${PROJECT_SOURCE_DIR}/resources/app.ico")
-target_link_libraries(tst_traybadge PRIVATE winshun_options Qt6::Gui Qt6::Test advapi32 user32)
-set_target_properties(tst_traybadge PROPERTIES WIN32_EXECUTABLE FALSE)
-add_test(NAME tst_traybadge COMMAND tst_traybadge)
-set_tests_properties(tst_traybadge PROPERTIES
-    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
-
-# Delta updates (app/UpdateDelta): made with the release tool's code, applied
-# with Win顺's, and refused cleanly when anything does not fit.
-qt_add_executable(tst_updatedelta tst_updatedelta.cpp ${PROJECT_SOURCE_DIR}/src/app/UpdateDelta.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/UpdateDeltaMake.cpp ${PROJECT_SOURCE_DIR}/src/app/UpdatePackage.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/IniStore.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/platform/Http.cpp)
-target_include_directories(tst_updatedelta PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
-target_link_libraries(tst_updatedelta PRIVATE wscore miniz zstd_full Qt6::Test version winhttp ws2_32)
-set_target_properties(tst_updatedelta PROPERTIES WIN32_EXECUTABLE FALSE)
-add_test(NAME tst_updatedelta COMMAND tst_updatedelta)
-set_tests_properties(tst_updatedelta PROPERTIES
-    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
-
 # A Scoop install (core/ScoopInstall): detection, the stable "current" path
 # (real directory junctions), and bucket/winshun.json.
 qt_add_executable(tst_scoopinstall tst_scoopinstall.cpp)

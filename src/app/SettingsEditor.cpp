@@ -2325,30 +2325,6 @@ QString SettingsEditor::captureKeywordTaken(const QString& keyword) const
     return tr("关键词“%1”已经给了截图历史（剪贴板页上可以改）").arg(m_settings.captureKeyword);
 }
 
-void SettingsEditor::setAutoUpdate(bool on)
-{
-    if (m_settings.autoUpdate == on)
-        return;
-    m_settings.autoUpdate = on;
-    commit();
-}
-
-void SettingsEditor::setPluginAutoUpdate(bool on)
-{
-    if (m_settings.pluginAutoUpdate == on)
-        return;
-    m_settings.pluginAutoUpdate = on;
-    commit();
-}
-
-void SettingsEditor::setUsageReport(bool on)
-{
-    if (m_settings.usageReport == on)
-        return;
-    m_settings.usageReport = on;
-    commit();
-}
-
 void SettingsEditor::setClipboard(bool on)
 {
     if (m_settings.clipboard == on)

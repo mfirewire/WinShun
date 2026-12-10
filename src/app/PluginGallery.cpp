@@ -364,11 +364,6 @@ int PluginGallery::updateCount() const
     return m_updates ? m_updates->count() : 0;
 }
 
-bool PluginGallery::automaticUpdates() const
-{
-    return m_updates && m_updates->automatic();
-}
-
 int PluginGallery::updatableCount() const
 {
     return static_cast<int>(std::ranges::count_if(m_list.rows(), [](const PluginGalleryModel::Row& r) { return r.allUpdate; }));

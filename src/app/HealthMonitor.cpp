@@ -57,7 +57,6 @@ QString processName(const memory::Process& p, bool self)
         {L"WinShunExplorerTabs.exe", QT_TRANSLATE_NOOP("ws::HealthMonitor", "资源管理器标签")},
         {L"WinShunSwitches.exe", QT_TRANSLATE_NOOP("ws::HealthMonitor", "系统开关")},
         {L"WinShunTools.exe", QT_TRANSLATE_NOOP("ws::HealthMonitor", "小工具")},
-        {L"WinShunUpdate.exe", QT_TRANSLATE_NOOP("ws::HealthMonitor", "更新程序")},
     };
     for (const Known& k : known) {
         if (named(p, k.exe))

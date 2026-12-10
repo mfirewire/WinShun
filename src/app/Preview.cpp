@@ -53,7 +53,6 @@
 #include "SettingsEditor.h"
 #include "SystemTheme.h"
 #include "Switches.h"
-#include "Updater.h"
 #include "WindowAvoidance.h"
 #include "WindowFrame.h"
 #include "DropPieHelper.h"
@@ -2484,7 +2483,6 @@ int runSettings(const QStringList& args)
         SystemTheme::setUiSize(editor->uiSize());
     });
     auto* frame = new WindowFrame(true, editor);
-    auto* updater = new Updater(editor); // never setAutomatic() or check(): no network
     { // the apps the 应用 tab lists: made up, nothing read from this PC
         auto* previewApps = new AppCatalog(editor);
         AppList programs;
@@ -2583,7 +2581,6 @@ int runSettings(const QStringList& args)
     QObject* object = component.createWithInitialProperties({
         {u"editor"_s, QVariant::fromValue(editor)},
         {u"frame"_s, QVariant::fromValue(frame)},
-        {u"updater"_s, QVariant::fromValue(updater)},
         {u"backup"_s, QVariant::fromValue(&backup)},
     });
     auto* window = qobject_cast<QQuickWindow*>(object);
@@ -2611,7 +2608,6 @@ int runSettings(const QStringList& args)
             auto* made = qobject_cast<QQuickWindow*>(component.createWithInitialProperties({
                 {u"editor"_s, QVariant::fromValue(editor)},
                 {u"frame"_s, QVariant::fromValue(frame)},
-                {u"updater"_s, QVariant::fromValue(updater)},
                 {u"backup"_s, QVariant::fromValue(&backup)},
             }));
             if (made)
@@ -2924,8 +2920,6 @@ int runSettings(const QStringList& args)
         return finish(window, checkDialogRuleSettings(window, editor, out, valueAfter(args, u"--fixture")));
     if (args.contains(u"--optimization-settings"_s))
         return finish(window, checkOptimizationSettings(window, editor, out));
-    if (args.contains(u"--update-failed"_s)) // the update dialog after a failed install
-        return finish(window, checkUpdateFailed(window, updater, out));
 
     // The three tables, side by side: a page without a keyword entry or a
     // tabs entry would read undefined.
@@ -19867,7 +19861,6 @@ bool probeSettingsReopen(App& app, const QStringList& args, const QDir& out, QJs
     js(window, u"flick.contentY = 200"_s);
     js(window, u"searchBox.setText('主题')"_s);
     pump(100);
-    js(window, u"updateDialog.show()"_s);
     js(window, u"pluginDialog.ask('uninstall', {id: 'zz.fixture', name: 'Fixture'})"_s);
     js(window, u"webEditing = -1"_s);
     js(window, u"part('scope', 'nameInput').text = '半截'"_s);
@@ -19875,7 +19868,7 @@ bool probeSettingsReopen(App& app, const QStringList& args, const QDir& out, QJs
     js(window, u"part(pluginsPage, 'pluginsSection').expand('zz.fixture')"_s);
     js(window, u"editor.plugins.recordingHotkey = true"_s);
     pump(100);
-    check(js(window, u"searching && beforeSearch !== null && updateDialog.open && pluginDialog.open && webDialog.active"_s).toBool(),
+    check(js(window, u"searching && beforeSearch !== null && pluginDialog.open && webDialog.active"_s).toBool(),
         u"state_before_close"_s);
     check(js(window, u"editor.recordingHotkey"_s).toBool(), u"recording_suspends_hotkeys_before_close"_s);
 
@@ -19903,7 +19896,7 @@ bool probeSettingsReopen(App& app, const QStringList& args, const QDir& out, QJs
     check(js(window, u"flick.contentY === 0"_s).toBool(), u"reopened_at_top"_s);
     check(js(window, u"searchBox.query === '' && !searching && beforeSearch === null && settingsSearch.current === null"_s).toBool(),
         u"reopened_search_empty"_s);
-    check(js(window, u"!updateDialog.open && !pluginDialog.open && !webDialog.active && webEditing === -2"_s).toBool(),
+    check(js(window, u"!pluginDialog.open && !webDialog.active && webEditing === -2"_s).toBool(),
         u"reopened_no_dialogs"_s);
     check(js(window, u"part('scope', 'nameInput').text === '' && part('clipboard', 'captureKeywordError').text === ''"
                      u" && part(pluginsPage, 'pluginsSection').expandedIds.length === 0"_s).toBool(),
@@ -19943,10 +19936,6 @@ bool probeSettingsReopen(App& app, const QStringList& args, const QDir& out, QJs
     } else {
         report.insert(u"deep_link_plugin_card"_s, u"skipped: no plugin installed"_s);
     }
-
-    window = open([&] { app.showUpdate(); }, u"update dialog"_s);
-    check(js(window, u"updateDialog.open && currentPage === generalPage"_s).toBool(), u"deep_link_update_dialog"_s);
-    close(window);
 
     // Minimized, then closed (the taskbar's 关闭窗口): opens normal again.
     window = open([&] { app.showSettings(); }, u"before minimizing"_s);
@@ -20492,9 +20481,6 @@ int runRuntime(const QStringList& args)
     settings.folderMenu = u"off"_s;
     settings.folderMenuHotkey.clear();
     settings.taskbarSearchBox = false;
-    settings.autoUpdate = false;
-    settings.pluginAutoUpdate = false;
-    settings.usageReport = false;
     settings.proxyMode = u"none"_s; // loopback/file fixtures never use the user's proxy
     settings.clipboard = args.contains(u"--with-clipboard"_s);
     if (args.contains(u"--clipboard-shell-probe"_s)) {

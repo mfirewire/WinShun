@@ -424,9 +424,6 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(QString uiFontPreview READ uiFontPreview NOTIFY changed FINAL)
     Q_PROPERTY(bool fontRestartRequired READ fontRestartRequired NOTIFY changed FINAL)
     Q_PROPERTY(QString corners READ corners WRITE setCorners NOTIFY changed FINAL) // round | square
-    Q_PROPERTY(bool autoUpdate READ autoUpdate WRITE setAutoUpdate NOTIFY changed FINAL)
-    Q_PROPERTY(bool pluginAutoUpdate READ pluginAutoUpdate WRITE setPluginAutoUpdate NOTIFY changed FINAL)
-    Q_PROPERTY(bool usageReport READ usageReport WRITE setUsageReport NOTIFY changed FINAL)
     Q_PROPERTY(QString backupFolder READ backupFolder NOTIFY changed FINAL) // empty: no backups (see Backup)
     Q_PROPERTY(bool restartRequired READ restartRequired NOTIFY changed FINAL)
     Q_PROPERTY(bool isDefault READ isDefault NOTIFY changed FINAL)
@@ -809,13 +806,7 @@ public:
     Q_INVOKABLE QVariantMap stepUiSize(int delta);
     QString corners() const { return m_settings.corners; }
     void setCorners(const QString& corners);
-    bool autoUpdate() const { return m_settings.autoUpdate; }
-    bool pluginAutoUpdate() const { return m_settings.pluginAutoUpdate; }
-    bool usageReport() const { return m_settings.usageReport; }
     QString backupFolder() const { return QDir::toNativeSeparators(m_settings.backupFolder); }
-    void setAutoUpdate(bool on);
-    void setPluginAutoUpdate(bool on);
-    void setUsageReport(bool on);
     bool restartRequired() const { return Settings::resolveRenderer(m_settings.renderer) != m_runningRenderer; }
     bool isDefault() const;
     QString dataFolder() const { return Settings::dataDir(); }

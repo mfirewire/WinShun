@@ -5,7 +5,7 @@ class QDir;
 class QQuickWindow;
 class QString;
 
-namespace ws { class SettingsEditor; class Updater; }
+namespace ws { class SettingsEditor; }
 
 namespace ws::preview {
 bool checkPureSearch(QQmlEngine* engine, const QDir& output);
@@ -48,5 +48,4 @@ bool checkDialogRuleSettings(QQuickWindow* window, SettingsEditor* editor, const
 // The update dialog after a failed install (--update-failed): blocked here
 // (security software) and a package that did not check out, each with its
 // words, 打开下载页 and 重试, the buttons in one row inside the card.
-bool checkUpdateFailed(QQuickWindow* window, Updater* updater, const QDir& output);
 }

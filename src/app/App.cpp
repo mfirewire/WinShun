@@ -67,7 +67,6 @@
 #include "TrayMenu.h"
 #include "TriggerJournal.h"
 #include "Unc.h"
-#include "Updater.h"
 #include "UpdatePackage.h"
 #include "WebDav.h"
 #include "WindowFrame.h"
@@ -232,8 +231,6 @@ enum TrayCommand {
     RebuildCommand,
     AutostartCommand,
     SettingsCommand,
-    UpdateCommand,
-    CheckUpdateCommand,
     RestartCommand,
     QuitCommand,
     ClipboardCommand,
@@ -1200,8 +1197,7 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
             m_settingsEditor->setClipboardCount(static_cast<int>(m_clipStore->clips().size()));
     });
 
-    m_updater = std::make_unique<Updater>();
-    m_background = std::make_unique<BackgroundStatus>(m_index.get(), m_updater.get());
+    m_background = std::make_unique<BackgroundStatus>(m_index.get());
     // A big job (more than two minutes) is over: told once, as a tray notice.
     m_background->onFinished = [this](const QString& title, const QString& text) {
         if (m_messages)
@@ -1245,44 +1241,6 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
                 Q_ARG(QVariant, QVariant(0)), Q_ARG(QVariant, QVariant(QCoreApplication::translate("SettingsWindow", "恢复设置"))));
         });
     });
-    m_updater->setChinese(m_language == u"zh");
-    connect(m_updater.get(), &Updater::changed, this, [this] {
-        if (!m_messages)
-            return;
-        m_messages->setTrayIconBadge(m_updater->badge());
-        m_messages->setTrayTooltip(trayTooltip());
-    });
-    connect(m_updater.get(), &Updater::found, this, [this](bool manual) {
-        // Asked for, or the settings window is open: show it there. Otherwise
-        // a tray notification, which does not take the keyboard from anyone.
-        if (manual || (m_settingsWindow && m_settingsWindow->isVisible())) {
-            showUpdate();
-            return;
-        }
-        if (m_updater->urgent())
-            m_messages->showNotification(tr("Win顺 %1 是重要更新").arg(m_updater->availableVersion()),
-                tr("建议尽快更新，点这里查看更新内容"), [this] { showUpdate(); });
-        else
-            m_messages->showNotification(tr("Win顺 %1 可以更新了").arg(m_updater->availableVersion()),
-                tr("点这里查看更新内容"), [this] { showUpdate(); });
-    });
-    // After an update put in place from here: whether it came in.
-    connect(m_updater.get(), &Updater::notice, this,
-        [this](const QString& title, const QString& text) { m_messages->showNotification(title, text); });
-    // The plugins come along when Win顺 updates itself: what their list
-    // allows for the new version is kept aside while the package downloads,
-    // and the switch waits for it (a minute at most); one restart for both.
-    if (m_pluginUpdates) {
-        m_updater->setPluginsPending([this] { return m_pluginUpdates && m_pluginUpdates->following(); });
-        connect(m_updater.get(), &Updater::installStarted, m_pluginUpdates.get(), &PluginUpdates::follow);
-        connect(m_pluginUpdates.get(), &PluginUpdates::followed, m_updater.get(), &Updater::pluginsReady);
-        connect(m_updater.get(), &Updater::installChanged, m_pluginUpdates.get(), [this] {
-            if (m_updater->installStage().isEmpty())
-                m_pluginUpdates->unfollow(); // cancelled or failed: this version stays
-        });
-    }
-    m_updater->setPluginsUpdated(m_pluginsUpdatedAtStart);
-    m_updater->afterStart();
 
     if (!createWindow())
         return false;
@@ -2112,9 +2070,6 @@ void App::applyAppearance()
     QLocale::setDefault(language == u"en" ? QLocale(QLocale::English, QLocale::UnitedStates)
                                           : QLocale(QLocale::Chinese, QLocale::China));
     QGuiApplication::setApplicationDisplayName(tr("Win顺"));
-    if (m_updater)
-        m_updater->setChinese(language == u"zh");
-
     if (m_pluginHost)
         m_pluginHost->setAppearance(language, isDarkMode() ? u"dark"_s : u"light"_s, pluginLook());
     applyOwnPlaces(); // their names
@@ -2201,8 +2156,6 @@ QString App::trayTooltip() const
     if (awake.on == SwitchState::Value::On)
         tip = awake.until.isValid() ? tr("%1 · 保持唤醒到 %2").arg(tip, awake.until.time().toString(u"HH:mm"_s))
                                     : tr("%1 · 保持唤醒").arg(tip);
-    if (m_updater && m_updater->badge())
-        tip = tr("%1 · 有新版本 %2").arg(tip, m_updater->availableVersion());
     return tip;
 }
 
@@ -2379,10 +2332,7 @@ void App::applySettings(bool initial)
         shellmenu::applyPinPicture(m_settings.explorerPinPicture && !picturePlugin(u"pin"_s).isEmpty());
     shellmenu::applyUriProtocol(m_settings.uriProtocol);
     shellmenu::applyPasteFile(m_settings.pasteFileEnabled && m_settings.pasteFileMenu);
-    m_updater->setAutomatic(m_settings.autoUpdate);
-    m_updater->setReporting(m_settings.usageReport);
     if (m_pluginUpdates) {
-        m_pluginUpdates->setAutomatic(m_settings.pluginAutoUpdate);
         m_pluginUpdates->setPolicy(m_settings.pluginDeveloperMode, m_settings.plugins);
     }
     m_backup->setFolder(m_settings.backupFolder);
@@ -5002,7 +4952,6 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         QObject* object = component.createWithInitialProperties({
             {u"editor"_s, QVariant::fromValue(editor)},
             {u"frame"_s, QVariant::fromValue(frame)},
-            {u"updater"_s, QVariant::fromValue(m_updater.get())},
             {u"backup"_s, QVariant::fromValue(m_backup.get())},
         });
         auto* window = qobject_cast<QQuickWindow*>(object);
@@ -5255,8 +5204,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
             }
             // Why a plugin is behind (2026-11-30: one 16 versions old): the
             // switches, the last check and each plugin against the list.
-            context[u"updates"_s] = QJsonObject {{u"app_automatic"_s, m_settings.autoUpdate},
-                {u"plugins"_s, m_pluginUpdates ? m_pluginUpdates->facts() : QJsonObject()}};
+            context[u"updates"_s] = QJsonObject {{u"plugins"_s, m_pluginUpdates ? m_pluginUpdates->facts() : QJsonObject()}};
             // "The screenshot key does nothing" with only a journal to go on:
             // which keys each plugin holds (the screenshot's), those Windows
             // refused, and who has Win+S, Win+Shift+S, Win+V and PrtScn.
@@ -5574,11 +5522,6 @@ void App::showPluginSettings(const QString& pluginId)
 void App::showPluginUpdates()
 {
     showSettings([](QQuickWindow* window) { QMetaObject::invokeMethod(window, "showPluginUpdates"); });
-}
-
-void App::showUpdate()
-{
-    showSettings([](QQuickWindow* window) { QMetaObject::invokeMethod(window, "showUpdateDialog"); });
 }
 
 void App::refreshContentIndexStatus()
@@ -9289,7 +9232,6 @@ void App::showTrayMenu()
         shell::MenuItem::separator(),
         {AutostartCommand, tr("开机自动启动"), autostart::isEnabled()},
         {SettingsCommand, tr("设置…")},
-        {CheckUpdateCommand, tr("检查更新…") + u'\t' + QCoreApplication::applicationVersion()},
         shell::MenuItem::separator(),
         {RestartCommand, tr("重新启动")},
         {QuitCommand, tr("退出")},
@@ -9371,9 +9313,6 @@ void App::showTrayMenu()
     }
     if (m_pluginUpdates && m_pluginUpdates->count() > 0) // under the line for Win顺's own update, if there is one
         items.insert(items.begin(), {{PluginUpdatesCommand, tr("%n 个插件有新版本…", "", m_pluginUpdates->count())}, shell::MenuItem::separator()});
-    if (m_updater->badge()) // at the top, where it is seen
-        items.insert(items.begin(),
-            {{UpdateCommand, tr("Win顺 %1 可以更新了…").arg(m_updater->availableVersion())}, shell::MenuItem::separator()});
     POINT pos {};
     ::GetCursorPos(&pos);
     const DWORD built = ::GetTickCount();
@@ -9390,7 +9329,7 @@ void App::showTrayMenu()
         case RebuildCommand: glyph = 0xE895; break;
         case AutostartCommand: glyph = 0xE7E8; break;
         case SettingsCommand: glyph = 0xE713; break;
-        case CheckUpdateCommand: case UpdateCommand: case PluginUpdatesCommand: glyph = 0xE896; break;
+        case PluginUpdatesCommand: glyph = 0xE896; break;
         case KeepAwakeCommand: glyph = 0xE823; break;
         case RestartCommand: glyph = 0xE72C; break;
         case QuitCommand: glyph = 0xE8BB; break;
@@ -9444,17 +9383,8 @@ void App::showTrayMenu()
         if (m_switches)
             (void)m_switches->apply(u"keep-awake", SwitchIntent {SwitchIntent::Kind::Off, 0});
         break;
-    case UpdateCommand:
-        showUpdate();
-        break;
     case PluginUpdatesCommand:
         showPluginUpdates();
-        break;
-    case CheckUpdateCommand:
-        // A version already known is shown at once; otherwise the dialog says "checking".
-        if (!m_updater->available())
-            m_updater->check(true);
-        showUpdate();
         break;
     case RestartCommand:
         restart({u"--background"_s});
@@ -10264,9 +10194,8 @@ void App::createPluginHost()
         updateOptions.bundledDir = options.bundledPluginDir;
         updateOptions.source = PluginUpdates::defaultSource();
         m_pluginUpdates = std::make_unique<PluginUpdates>(m_pluginHost.get(), updateOptions);
-        m_pluginUpdates->setBusy([this] { return m_pluginRecoveryBusy || (m_updater && !m_updater->installStage().isEmpty()); });
+        m_pluginUpdates->setBusy([this] { return m_pluginRecoveryBusy; });
         m_pluginUpdates->setPolicy(m_settings.pluginDeveloperMode, m_settings.plugins);
-        m_pluginUpdates->setAutomatic(m_settings.pluginAutoUpdate);
         // A newer version that asks for permissions the user has not agreed to,
         // of a plugin that is on: told once per version, not over the settings
         // window (it shows them there).

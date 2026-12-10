@@ -8,9 +8,7 @@
     lcstp.com lists that address first among each package's download
     mirrors, so the in-app update tries CNB before the GitHub proxies and
     GitHub itself (the app checks every file against GitHub's SHA-256, so a
-    mirror can only be slow or missing, never wrong). Delta packages are
-    found beside the full one (src/app/UpdateDelta.cpp), so they must sit in
-    the same CNB release under GitHub's names, which this script keeps.
+    mirror can only be slow or missing, never wrong).
 
     Steps: push the tag (and GitHub's main) to CNB; create the release there
     or bring its name and notes up to date; upload every asset CNB lacks or

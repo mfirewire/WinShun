@@ -94,8 +94,6 @@ try {
         Copy-Item "$binary\WinShunPluginHost.exe" $dist
         # The index service (src/service): reads the MFT and change journals for a Win顺 with normal rights.
         Copy-Item "$binary\WinShunService.exe" $dist
-        # The in-app update's helper (src/updater): swaps a portable copy's files while Win顺 is closed.
-        Copy-Item "$binary\WinShunUpdate.exe" $dist
         # The plugins that come with Win顺 (plugins\, staged by the build with
         # their SDK files and WinShunTools.exe): installed off by default.
         Copy-Item "$binary\plugins" "$dist\plugins" -Recurse

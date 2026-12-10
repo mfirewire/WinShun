@@ -3,7 +3,7 @@ import QtQuick
 import WinShun
 
 // 更新内容 of a 插件库 entry (GitHub #337), laid out as Win顺's own update
-// dialog (UpdateDialog): the plugin's icon and name, under it which version
+// dialog: the plugin's icon and name, under it which version
 // this is and the one installed; what changed on a plate of its own; then
 // what can be done: 更新到 / 安装 right here, after reading, or close.
 Item {

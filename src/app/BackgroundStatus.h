@@ -16,7 +16,6 @@
 namespace ws {
 
 class IndexService;
-class Updater;
 
 // What Win顺 is busy with in the background, in words: the file index loading
 // or being built, the content index reading, the snapshot saved, the index
@@ -38,7 +37,7 @@ public:
         QString line() const; // "正在建立内容索引 1,234 / 5,000，约 3–5 分钟"
     };
 
-    BackgroundStatus(IndexService* index, Updater* updater, QObject* parent = nullptr);
+    BackgroundStatus(IndexService* index, QObject* parent = nullptr);
 
     // The user asked for the index to be built again (the tray's 重建索引).
     void rebuildRequested();
@@ -63,7 +62,6 @@ private:
     static std::int64_t nowMs();
 
     IndexService* m_index;
-    Updater* m_updater;
     QTimer m_sampler;
     activity::RateEstimator m_contentRate;
     int m_movePercent = 0;
