@@ -19,6 +19,30 @@
 - **其余新功能做插件**：改系统状态的命令、各类小工具、对接第三方软件等，先判断能否做成插件（随包或另行装包）；既不属于核心、又不适合做插件的需求不做。“某软件有这个功能”本身不构成理由，要看它解决了本项目用户的什么具体麻烦。
 - **修 bug 找根因**：先写能复现的测试，再改实现；同类入口一并检查，不在症状处加特判。
 
+## lean 分支排除清单（合并上游时必须保持删除）
+
+本分支是上游的"精简版"。合并新版本时，**下列功能一律保持删除，不补回它们的依赖**；冲突以 lean 为准，上游新增的相邻代码要适配到"没有这些功能"的状态。
+
+| 功能 | 主要落点 | 依据 |
+|---|---|---|
+| 应用内更新、匿名统计 | `Updater`、`UpdateDelta`、`src/updater`（`WinShunUpdate.exe`）、`UpdateDialog.qml`、设置"更新"块、`autoUpdate`/`usageReport` | 本分支决定 |
+| 插件库（浏览/安装/更新/创建） | `PluginGallery*`、`PluginsSection` 的库页、CNB 插件镜像 | 本分支决定 |
+| 收藏夹设置页（添加/分组/排序/圆盘开关/全局快捷键） | `FavoritesSection`、`FavoriteForm`、`#619` 的 `Favorites/Hotkeys` | 本分支决定 |
+| 三种界面风格 | `themes/brand`、`themes/tactile`、`themes/liquid`；`SystemTheme::setUiStyle` 留空壳、恒 `fluent` | 本分支决定 |
+| 捐赠、拾穗计划 | `Donate*`、`Gleaning*`、设置侧栏"拾穗"页 | 本分支决定 |
+| AI 助手页、MCP、`ws` 命令行 | `src/mcp`、`src/cli`、`McpServer`、`AiBridge`、`PluginCommands`、`WindowMcp*` | 本分支决定 |
+| 任务栏搜索框 | `TaskbarBox*`、`设置 › 系统整合 › 任务栏` | 本分支决定 |
+| 系统开关、网页搜索插件 | 不随包（源码可留，不构建、不文档化） | 本分支决定 |
+| 空格预览（QuickLook 式） | `SpacePreview.h`、`ExplorerSelection.*`、`QuickLook.*`、`spacePreview` 设置（`#637`，v0.82） | 用户 2026-12-11 明确不要 |
+| 工具条第二排随鼠标方向靠边 | `AnnotateToolbar.atEnd`、`CaptureOverlay.chooseEnd/rowX`（`#586`） | 用户 2026-12-11 明确不要 |
+| 资源管理器选中文档高亮框 | `platform/SelectionMark.*`（`#548`） | 本分支决定 |
+
+规则：
+
+1. 合并时逐个检查上表关键词；发现回流（文件、符号、设置项、文档章节）立即删除，不"先合并再处理"。
+2. 上游新功能默认保留；只剔除**依赖上表组件**的部分，并在本表登记新条目（写 issue/commit 与文件）。
+3. 删除后跑一次回流审计：`grep -rn` 上表符号，确认只剩注释；再构建。
+
 ## 工作方式与安全边界
 
 - **端到端推进**：对已授权的实现、修复与整理任务，直接推进到构建与对应验证完成，不在常规可逆决策上停顿反问。
