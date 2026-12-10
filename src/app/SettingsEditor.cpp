@@ -1558,6 +1558,10 @@ void SettingsEditor::setCorners(const QString& corners)
     commit();
 }
 
+void SettingsEditor::setUiStyle(const QString&)
+{
+}
+
 void SettingsEditor::setRecordHistory(bool on)
 {
     if (m_settings.recordHistory == on)

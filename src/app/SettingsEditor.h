@@ -494,6 +494,8 @@ public:
     void setAutostart(bool on);
     void refreshAutostart(); // changed or read again elsewhere (the tray menu, the task itself)
     bool recordHistory() const { return m_settings.recordHistory; }
+    // One style now: taken for old callers' sake (Preview, probes), ignored.
+    void setUiStyle(const QString& style);
     void setRecordHistory(bool on);
     bool rememberAdmin() const { return m_settings.rememberAdmin; }
     void setRememberAdmin(bool on);
