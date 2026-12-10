@@ -53,6 +53,36 @@ BackgroundStatus::BackgroundStatus(IndexService* index, QObject* parent)
     connect(&m_sampler, &QTimer::timeout, this, &BackgroundStatus::update);
     connect(m_index, &IndexService::stateChanged, this, &BackgroundStatus::update);
     connect(m_index, &IndexService::activityChanged, this, &BackgroundStatus::update);
+}
+
+void BackgroundStatus::rebuildRequested()
+{
+    m_rebuilding = true;
+    if (m_fileStarted == 0)
+        m_fileStarted = nowMs();
+    update();
+}
+
+void BackgroundStatus::sample()
+{
+    const ContentIndexer::Status content = m_index->contentIndexer()->status();
+    if (content.reading)
+        m_contentRate.feed(nowMs(), content.done);
+}
+
+std::vector<BackgroundStatus::Task> BackgroundStatus::tasks()
+{
+    sample();
+    std::vector<Task> out;
+    using State = IndexService::State;
+    const State state = m_index->state();
+    if (state == State::Idle || state == State::Loading) {
+        out.push_back({tr("正在加载索引…"), {}, {}, -1, false});
+    } else if (state == State::Building) {
+        out.push_back({tr("正在建立文件索引，已收录 %1 项").arg(number(m_index->itemCount())), {}, {}, -1, true});
+    } else if (m_index->isRefreshing()) {
+        out.push_back({m_rebuilding ? tr("正在重建文件索引") : tr("正在同步文件的变化"), {}, {}, -1, m_rebuilding});
+    }
     const ContentIndexer::Status content = m_index->contentIndexer()->status();
     if (content.reading && state == State::Ready) {
         activity::Progress p;
