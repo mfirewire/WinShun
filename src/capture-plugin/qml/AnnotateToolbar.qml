@@ -3,8 +3,7 @@ import QtQuick
 import WinShun
 
 // The capture toolbar (docs/design-capture-roadmap.md, 3.5). In the capture
-// overlay it is two cards, each as wide as its buttons, their edges together
-// at the end the pointer is at (atEnd: the right ones; else the left ones):
+// overlay it is two cards, left edges together, each as wide as its buttons:
 // the common row (grip, select, rectangle, ellipse, arrow, pen, text, number, mosaic;
 // undo, redo; pin, save; and at the right end cancel and copy, the check mark,
 // the primary one) lies next to the selection; the other row (line, highlighter;
@@ -187,9 +186,6 @@ Item {
     // The second card, while it has a button: all of them may be in the first row, or left off.
     readonly property bool secondShown: twoRows && secondRow.length > 0
     readonly property bool flipped: secondShown && !opensDown
-    // The narrower card at the box's right end, not its left: the end the
-    // pointer is at when the selection is made (CaptureOverlay; GitHub #586).
-    property bool atEnd: false
     // The cards as rects in this item, the first row first.
     readonly property var rowRects: secondShown ? [Qt.rect(first.x, first.y, first.width, first.height),
                                                    Qt.rect(second.x, second.y, second.width, second.height)]
@@ -202,7 +198,6 @@ Item {
     Card {
         id: first
         objectName: "captureToolbarRow1"
-        x: bar.atEnd ? bar.snap(bar.width - width) : 0
         y: bar.flipped ? second.height + bar.rowGap : 0
 
         Item {
@@ -300,7 +295,6 @@ Item {
         id: second
         objectName: "captureToolbarRow2"
         visible: bar.secondShown
-        x: bar.atEnd ? bar.snap(bar.width - width) : 0
         y: bar.flipped ? 0 : first.height + bar.rowGap
 
         Repeater {

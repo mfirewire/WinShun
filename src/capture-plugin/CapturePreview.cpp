@@ -1866,13 +1866,10 @@ int runToolbarDrag(const QStringList& args)
         settle(window);
         check(row2->isVisible() && std::abs(row1->width() - ownWidth) < 1 / dpr, "the toolbar's own order did not come back");
     }
-    // `atEnd`: the selection was dragged to the right, so the shorter card is at the first one's right end (#586).
-    const auto checkRows = [&](bool above, bool atEnd = true) {
+    const auto checkRows = [&](bool above) {
         if (!row1 || !row2 || !row2->isVisible()) { check(false, "the overlay toolbar is not two rows"); return; }
         check(row2->width() < row1->width(), "rows: the second card is not the shorter one");
-        check(atEnd ? std::abs(row1->x() + row1->width() - row2->x() - row2->width()) < 1 / dpr && row2->x() > 100
-                    : row1->x() == 0 && row2->x() == 0,
-            atEnd ? "rows: right edges not together after a drag to the right" : "rows: left edges not together after a drag to the left");
+        check(row1->x() == 0 && row2->x() == 0, "rows: left edges not together");
         check(row2->mapToScene(QPointF()).x() == std::round(row2->mapToScene(QPointF()).x() * dpr) / dpr, "rows: second card not on a device pixel");
         check(bar->height() == row1->height() + 4 + row2->height() && bar->width() == row1->width(), "rows: box is not both cards");
         check(above ? row2->y() + row2->height() + 4 == row1->y() : row1->y() + row1->height() + 4 == row2->y(),
@@ -2102,7 +2099,7 @@ int runToolbarDrag(const QStringList& args)
         // hiding and showing the toolbar with the pointer elsewhere leaves them.
         select(QRect(40, 130, 420, 230), true);
         settle(window);
-        checkRows(false, false);
+        checkRows(false);
         session.annotation()->setTool(0);
         settle(window);
         auto* panel = window->findChild<QQuickItem*>(u"captureStylePanel"_s);
@@ -2114,7 +2111,7 @@ int runToolbarDrag(const QStringList& args)
         session.keyPressed(Qt::Key_H, Qt::NoModifier);
         session.keyPressed(Qt::Key_H, Qt::NoModifier);
         settle(window);
-        checkRows(false, false);
+        checkRows(false);
     }
     {
         // The editing window's toolbar: the same item without a session, one card with everything.

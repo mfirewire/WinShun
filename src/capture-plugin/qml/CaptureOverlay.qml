@@ -264,29 +264,6 @@ Window {
         property point manualPosition: Qt.point(0, 0)
         property point dragOrigin: Qt.point(0, 0)
         property string manualSide: "below"
-        // The shorter rows (the toolbar's second card, the style panel) at the
-        // end of the first one where the pointer is as the toolbar comes up for
-        // a selection: its right end after a drag down to the right, its left
-        // end after one to the left, so they are not a toolbar's length away
-        // (GitHub #586). Kept until another selection is made: showing and
-        // hiding the toolbar moves nothing.
-        property bool atEnd: true
-        property string sidedFor: ""
-        function chooseEnd() {
-            const s = overlay.selection
-            const picked = s.x + "," + s.y + "," + s.width + "," + s.height
-            if (!visible || manuallyPlaced || sidedFor === picked)
-                return
-            sidedFor = picked
-            if (overlay.screenModel.cursorHere)
-                atEnd = overlay.px(overlay.screenModel.cursor.x) >= x + width / 2
-        }
-        onVisibleChanged: chooseEnd()
-        Component.onCompleted: chooseEnd()
-        // The x of a row `wide` in this item: at the chosen end, kept on the screen when it is wider than the toolbar.
-        function rowX(wide) {
-            return Math.round(Math.max(4 - x, Math.min(atEnd ? width - wide : 0, overlay.width - 4 - x - wide)) * overlay.dpr) / overlay.dpr
-        }
         // Placed as two rows always, so the toolbar stays put when the panel comes and goes.
         readonly property point place: overlay.screenModel.placeToolbar(overlay.selection, bar.width, bar.height + gap + panelHeight)
         // Where placeToolbar put it: below the selection, above it, or inside at its bottom.
@@ -369,7 +346,6 @@ Window {
             dpr: overlay.dpr
             blockRect: toolbar.visibleRows
             opensDown: toolbar.side === "below"
-            atEnd: toolbar.atEnd
             onKeyForwarded: (event) => keys.handleKey(event)
             onKeyReleased: (event) => keys.handleRelease(event)
             onMoveStarted: {
@@ -386,7 +362,7 @@ Window {
                 annot: overlay.annotation
                 dpr: overlay.dpr
                 visible: !toolbar.panelShown && found > 0
-                x: toolbar.rowX(width)
+                x: Math.round(Math.max(4 - toolbar.x, Math.min(0, overlay.width - 4 - toolbar.x - width)) * overlay.dpr) / overlay.dpr
                 y: toolbar.panelY + Math.round((toolbar.panelHeight - height) / 2 * overlay.dpr) / overlay.dpr
             }
         }
@@ -397,8 +373,8 @@ Window {
             sourceComponent: AnnotateStylePanel {
                 objectName: "captureStylePanel"
                 visible: toolbar.panelShown
-                // Its edge and the toolbar's together, at the second card's end.
-                x: toolbar.rowX(width)
+                // Its edge and the toolbar's together.
+                x: Math.round(Math.max(4 - toolbar.x, Math.min(0, overlay.width - 4 - toolbar.x - width)) * overlay.dpr) / overlay.dpr
                 y: toolbar.panelY
                 height: toolbar.panelHeight
                 annot: overlay.annotation
