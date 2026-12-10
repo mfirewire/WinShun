@@ -1293,9 +1293,6 @@ void Settings::load()
     corners = readOrDefault(s, u"Appearance/Corners"_s, d.corners).trimmed().toLower();
     if (corners != u"round" && corners != u"square")
         corners = d.corners;
-    uiStyle = readOrDefault(s, u"Appearance/UiStyle"_s, d.uiStyle).trimmed().toLower();
-    if (uiStyle != u"brand" && uiStyle != u"tactile" && uiStyle != u"liquid")
-        uiStyle = d.uiStyle;
     if (transparency == u"false" || transparency == u"true") {
         transparency = transparency == u"false" ? u"off"_s : d.transparency;
         s.setValue(u"Appearance/Transparency"_s, transparency);
@@ -1775,7 +1772,6 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Appearance/MaxRows"_s, maxRows);
     s.setValue(u"Appearance/UiFont"_s, uiFont);
     s.setValue(u"Appearance/Corners"_s, corners);
-    s.setValue(u"Appearance/UiStyle"_s, uiStyle);
     s.setValue(u"Update/Automatic"_s, autoUpdate);
     s.setValue(u"Update/Plugins"_s, pluginAutoUpdate);
     s.setValue(u"Update/UsageReport"_s, usageReport);

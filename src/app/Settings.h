@@ -516,7 +516,6 @@ struct Settings {
     int maxRows = 8; // MaxRows=: the most rows the search box shows before its list scrolls, 4..20 (fewer where the screen has no room)
     QString uiFont; // empty: bundled default; otherwise an installed font family
     QString corners; // round | square: defaults() picks by Windows version
-    QString uiStyle = QStringLiteral("fluent"); // fluent | brand | tactile | liquid: 界面风格 (Theme.style, themes/)
 
     // [Update]
     bool autoUpdate = false; // look for new versions of Win顺 now and then, and remind (see Updater)

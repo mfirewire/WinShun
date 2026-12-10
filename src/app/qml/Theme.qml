@@ -12,13 +12,14 @@ QtObject {
     id: theme
 
     readonly property bool dark: SystemTheme.dark
-    // fluent | brand | tactile | liquid
-    readonly property string style: SystemTheme.uiStyle
+    readonly property string style: SystemTheme.uiStyle // always "fluent" now
 
     // Each style's Look, made the first time it is the one in effect. One
     // that cannot be made (a broken file) falls back to fluent, which must.
     property var looks: ({})
     function lookFor(name: string): QtObject {
+        if (name !== "fluent")
+            name = "fluent" // one style now
         if (looks[name])
             return looks[name]
         const component = Qt.createComponent("themes/" + name + "/Look.qml")

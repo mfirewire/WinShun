@@ -545,7 +545,6 @@ std::vector<Entry> buildCatalog()
             {u"square"_s, u"square corners"_s, QT_TRANSLATE_NOOP("AiSettings", "直角")}}));
     add(choice({"Appearance/UiStyle", QT_TRANSLATE_NOOP("AiSettings", "界面风格"), "appearance", -1,
                    "The look of every window: Windows 11's own, Win顺's brand colours, raised keys, or liquid glass with an Acrylic backdrop."},
-        &Settings::uiStyle,
         {{u"fluent"_s, u"Windows 11's own look"_s, QT_TRANSLATE_NOOP("AiSettings", "精修原生")},
             {u"brand"_s, u"Win顺's brand colours"_s, QT_TRANSLATE_NOOP("AiSettings", "品牌色彩")},
             {u"tactile"_s, u"raised keys, light depth"_s, QT_TRANSLATE_NOOP("AiSettings", "轻拟物质感")},

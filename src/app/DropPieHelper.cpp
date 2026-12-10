@@ -204,7 +204,6 @@ void DropPieHelper::update(const Settings& settings)
         {u"Appearance/UiSize"_s, settings.uiSize},
         {u"Appearance/UiFont"_s, QGuiApplication::font().family()},
         {u"Appearance/Corners"_s, settings.corners},
-        {u"Appearance/UiStyle"_s, settings.uiStyle},
         {u"Launcher/Renderer"_s, Settings::resolveRenderer(settings.renderer)},
     };
     ini::write(m_profile.filePath(u"WinShun/WinShun.ini"_s),
@@ -410,7 +409,6 @@ int runDropPieHelper(const QStringList& arguments)
         SystemTheme::setUiSize(settings.uiSize);
         uifont::apply(settings.uiFont);
         SystemTheme::setRoundedCorners(settings.corners != u"square");
-        SystemTheme::setUiStyle(settings.uiStyle);
         SystemTheme::setGlassAppearance(settings.glassTransparency, settings.glassClarity);
     };
     appearance();

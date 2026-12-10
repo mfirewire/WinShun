@@ -38,7 +38,7 @@ INI 文件（`WinShun.ini`、`state.ini`、`update.ini`，截图插件的 `captu
 | `[Results]` / `[Panel]` | 排序与起始列表、优先文件类型、导航（数字键/字母直达/打开热键）、预览、默认终端、搜索面板列与空输入行为 |
 | `[Favorites]` | 拖放圆盘（`DropPie`）开关与热键占用提示标记 |
 | `[FileTypes]` / `[QuickFilters]` | 文件类型筛选条与搜索面板侧栏自定义快捷筛选 |
-| `[Appearance]` | 主题、界面风格（`fluent`/`brand`/`tactile`/`liquid`）、圆角、毛玻璃、语言、界面大小、托盘图标风格、自定义字体、最大行数 |
+| `[Appearance]` | 主题、圆角、毛玻璃、语言、界面大小、托盘图标风格、自定义字体、最大行数（`UiStyle` 已不再读写） |
 | `[Proxy]` / `[Update]` / `[Backup]` | WinHTTP 代理；自动检查更新与匿名用户统计开关；配置备份目录 |
 | `[Index]` | 排除路径/名称/类型/模式、盘符与可移动盘、索引方式（`Access`）与范围（`Scope`/`Folders`）、自定义索引位置（`Folder`） |
 | `[Apps]` / `[AppNames]` | 便携软件文件夹与隐藏的程序；用户给应用起的别名（按启动路径） |

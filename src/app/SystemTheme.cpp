@@ -192,15 +192,10 @@ QMetaObject::Connection SystemTheme::onUiSizeChanged(QObject* context, std::func
     return s_instance ? QObject::connect(s_instance, &SystemTheme::uiSizeChanged, context, std::move(slot)) : QMetaObject::Connection{};
 }
 
-void SystemTheme::setUiStyle(const QString& style)
+void SystemTheme::setUiStyle(const QString&)
 {
-    const QString known = style == u"brand" || style == u"tactile" || style == u"liquid" ? style : QStringLiteral("fluent");
-    if (s_uiStyle == known)
-        return;
-    s_uiStyle = known;
-    win::setBackdropMaterial(known == u"liquid" ? win::BackdropMaterial::Acrylic : win::BackdropMaterial::Mica);
-    if (s_instance)
-        emit s_instance->changed();
+    // One style now (精修原生): the argument is taken for old callers' sake and
+    // ignored; Mica is the material WindowEffects starts with.
 }
 
 namespace {

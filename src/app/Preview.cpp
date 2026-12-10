@@ -2432,7 +2432,6 @@ int runSettings(const QStringList& args)
     if (corners == u"round" || corners == u"square")
         settings.corners = corners;
     SystemTheme::setRoundedCorners(settings.corners == u"round");
-    settings.uiStyle = SystemTheme::uiStyle();
     settings.uiSize = valueAfter(args, u"--size", settings.uiSize);
     settings.uiFont = valueAfter(args, u"--font", settings.uiFont);
     uifont::apply(settings.uiFont);
@@ -2480,7 +2479,6 @@ int runSettings(const QStringList& args)
     auto* editor = new SettingsEditor(settings, Settings::resolveRenderer(settings.renderer), &engine);
     QObject::connect(editor, &SettingsEditor::changed, editor, [editor] {
         SystemTheme::setRoundedCorners(editor->corners() == u"round");
-        SystemTheme::setUiStyle(editor->uiStyle());
         SystemTheme::setGlassAppearance(editor->glassTransparency(), editor->glassClarity());
         SystemTheme::setBackdropOn(editor->transparency() == u"on");
         SystemTheme::setUiSize(editor->uiSize());
@@ -2761,76 +2759,6 @@ int runSettings(const QStringList& args)
         check(report.open(QIODevice::WriteOnly), u"write control report"_s);
         if (report.isOpen()) report.write(QJsonDocument(QJsonObject {{u"passed"_s, passed}, {u"checks"_s, checks}}).toJson());
         return finish(window, passed);
-    }
-
-    if (args.contains(u"--style-picker"_s)) {
-        QJsonArray checks;
-        bool ok = true;
-        const auto check = [&](bool condition, const QString& message) {
-            checks.append(QJsonObject {{u"name"_s, message}, {u"passed"_s, condition}});
-            ok = condition && ok;
-            if (!condition) qWarning().noquote() << "style picker:" << message;
-        };
-        QMetaObject::invokeMethod(window, "showPage", Q_ARG(QVariant, u"appearance"_s), Q_ARG(QVariant, 0));
-        settle(window);
-        auto* liquid = visualNamed(window->contentItem(), u"styleCard_liquid"_s);
-        auto* tactile = visualNamed(window->contentItem(), u"styleCard_tactile"_s);
-        auto* fluent = visualNamed(window->contentItem(), u"styleCard_fluent"_s);
-        check(liquid && tactile && fluent, u"all style cards exist"_s);
-        if (liquid && tactile && fluent) {
-            auto* accessible = QAccessible::queryAccessibleInterface(liquid);
-            check(accessible && accessible->role() == QAccessible::RadioButton
-                    && !accessible->text(QAccessible::Name).isEmpty(), u"style card exposes a named radio option"_s);
-            for (const int width : {window->minimumWidth(), 920, 1080}) {
-                window->resize(width, baseHeight);
-                settle(window);
-                check(liquid->isVisible() && liquid->width() >= 136, u"fourth card is readable at width %1"_s.arg(width));
-                if (width >= 920)
-                    check(qFuzzyCompare(liquid->y(), fluent->y()), u"all four styles share one row at width %1"_s.arg(width));
-                check(liquid->x() >= 0 && liquid->x() + liquid->width() <= liquid->parentItem()->width() + 0.01,
-                    u"fourth card stays inside its row at width %1"_s.arg(width));
-                auto* flick = qobject_cast<QQuickItem*>(named(window, "flick"));
-                if (flick) {
-                    flick->setProperty("contentY", 0);
-                    settle(window, 2);
-                }
-                check(saveGrab(window, out.filePath(u"picker-%1.png"_s.arg(width))), u"picker screenshot %1"_s.arg(width));
-            }
-            editor->setUiStyle(u"fluent"_s);
-            settle(window);
-            const auto key = [&](int code) {
-                QKeyEvent press(QEvent::KeyPress, code, {}), release(QEvent::KeyRelease, code, {});
-                QCoreApplication::sendEvent(window, &press);
-                QCoreApplication::sendEvent(window, &release);
-                settle(window);
-            };
-            tactile->forceActiveFocus(Qt::TabFocusReason);
-            key(Qt::Key_Right);
-            check(liquid->hasActiveFocus(), u"Right reaches the fourth style"_s);
-            key(Qt::Key_Space);
-            check(editor->uiStyle() == u"liquid" && SystemTheme::uiStyle() == u"liquid"
-                    && liquid->property("selected").toBool(), u"Space applies Liquid glass"_s);
-            check(accessible && accessible->state().checked, u"assistive technology receives the selected state"_s);
-            Settings reloaded;
-            reloaded.load();
-            check(reloaded.uiStyle == u"liquid", u"Liquid glass survives settings reload"_s);
-            key(Qt::Key_Left);
-            check(tactile->hasActiveFocus(), u"Left returns to the previous style"_s);
-            fluent->forceActiveFocus(Qt::TabFocusReason);
-            key(Qt::Key_Return);
-            check(editor->uiStyle() == u"fluent", u"Enter restores the native style"_s);
-            const QPointF at = liquid->mapToScene({liquid->width() / 2, liquid->height() / 2});
-            QMouseEvent press(QEvent::MouseButtonPress, at, window->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton, {});
-            QMouseEvent release(QEvent::MouseButtonRelease, at, window->mapToGlobal(at), Qt::LeftButton, {}, {});
-            QCoreApplication::sendEvent(window, &press);
-            QCoreApplication::sendEvent(window, &release);
-            settle(window);
-            check(editor->uiStyle() == u"liquid", u"pointer click selects Liquid glass"_s);
-        }
-        QFile report(out.filePath(u"picker.json"_s));
-        check(report.open(QIODevice::WriteOnly), u"picker report opens"_s);
-        if (report.isOpen()) report.write(QJsonDocument(QJsonObject {{u"passed"_s, ok}, {u"checks"_s, checks}}).toJson());
-        return finish(window, ok);
     }
 
     if (args.contains(u"--combo-popup"_s)) {
