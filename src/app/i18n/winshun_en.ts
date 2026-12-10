@@ -11335,22 +11335,6 @@ Double-click grip: expand/collapse search panel</translation>
 <context>
     <name>ws::App</name>
     <message>
-        <source>%1 已用于收藏夹里的一项，请换一个。</source>
-        <translation>%1 is a favorite&apos;s hotkey. Choose another.</translation>
-    </message>
-    <message>
-        <source>%1 已用于一个插件命令，请换一个。</source>
-        <translation>%1 is a plugin command&apos;s shortcut. Choose another.</translation>
-    </message>
-    <message>
-        <source>最多 %1 个收藏可以设快捷键，这一个没有生效。</source>
-        <translation>At most %1 favorites can have a hotkey; this one is not in effect.</translation>
-    </message>
-    <message>
-        <source>收藏的快捷键不可用</source>
-        <translation>A favorite&apos;s hotkey does not work</translation>
-    </message>
-    <message>
         <source>写不进 %1</source>
         <translation>Cannot write to %1</translation>
     </message>
@@ -14087,10 +14071,6 @@ Content index: %5</translation>
 </context>
 <context>
     <name>ws::FavoritesSettings</name>
-    <message>
-        <source>%1 已用于收藏“%2”，请换一个，或先去掉那一项的快捷键。</source>
-        <translation>%1 is the hotkey of the favorite “%2”. Choose another, or remove that one first.</translation>
-    </message>
     <message>
         <source>此电脑</source>
         <translation>This PC</translation>

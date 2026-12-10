@@ -22329,14 +22329,6 @@ int runRuntime(const QStringList& args)
         if (!seedCommandHotkey(settings))
             return 4;
     }
-    if (args.contains(u"--favorite-hotkey-check"_s)) { // GitHub #619: a favorite's own shortcut, a chord nobody else has
-        if (!favoriteHotkeyChordFree()) {
-            qWarning("favorite hotkey: %s is someone else's already", qPrintable(QString(kFavoriteHotkeyProbeChord)));
-            return 4;
-        }
-        if (!seedFavoriteHotkey(Settings::dataDir(), out))
-            return 4;
-    }
     const bool favoriteKeys = args.contains(u"--favorite-keys-check"_s); // 收藏夹 › 添加快捷键: a chord nobody else has
     if (favoriteKeys && !favoriteKeysChordFree()) {
         qWarning("favorite keys: %s is someone else's already", qPrintable(QString(kFavoriteKeysProbeChord)));
@@ -22478,7 +22470,6 @@ int runRuntime(const QStringList& args)
                     || args.contains(u"--search-shadow-check"_s) || args.contains(u"--paste-plain-check"_s)
                     || args.contains(u"--activation-paste-check"_s) || args.contains(u"--entry-hotkey-check"_s)
                     || args.contains(u"--command-hotkey-check"_s) || args.contains(u"--favorite-keys-check"_s)
-                    || args.contains(u"--favorite-hotkey-check"_s)
                     || args.contains(u"--favorite-tiles-check"_s) || args.contains(u"--live-keys-check"_s)
                     || args.contains(u"--dialog-live-check"_s) || args.contains(u"--drop-pie-live-check"_s)
                     || args.contains(u"--duplicates-check"_s) || args.contains(u"--field-focus-check"_s)
@@ -22572,8 +22563,6 @@ int runRuntime(const QStringList& args)
             return checkEntryHotkey(app, args, out) ? 0 : 4; // its profile likewise
         if (args.contains(u"--command-hotkey-check"_s))
             return checkCommandHotkey(app, args, out) ? 0 : 4; // its profile likewise
-        if (args.contains(u"--favorite-hotkey-check"_s))
-            return checkFavoriteHotkey(app, args, out) ? 0 : 4; // its profile likewise
         if (args.contains(u"--favorite-keys-check"_s))
             return checkFavoriteKeys(app, args, out) ? 0 : 4; // its profile likewise
         if (args.contains(u"--favorite-tiles-check"_s))
