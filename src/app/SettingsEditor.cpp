@@ -2004,14 +2004,6 @@ void SettingsEditor::setExplorerTyping(bool on)
     commit();
 }
 
-void SettingsEditor::setExplorerTypingFrame(bool on)
-{
-    if (m_settings.explorerTypingFrame == on)
-        return;
-    m_settings.explorerTypingFrame = on;
-    commit();
-}
-
 void SettingsEditor::setDesktopTyping(bool on)
 {
     if (m_settings.desktopTyping == on)

@@ -19247,70 +19247,10 @@ bool probeFolderTyping(App& app, const QDir& out, const QString& folder, QJsonOb
     check(launcher->currentRow() == 1 && follows(), "rapid navigation selects the latest row");
     check(::GetForegroundWindow() == reinterpret_cast<HWND>(window->winId()) && window->isActive(),
         "Explorer selection never took keyboard focus");
-    // GitHub #548: the file selected there is framed in the accent colour,
-    // over Explorer and under the launcher, and the frame follows the row.
-    const auto markWindow = [] {
-        for (HWND w = ::FindWindowExW(nullptr, nullptr, L"WinShun.SelectionMark", nullptr); w;
-             w = ::FindWindowExW(nullptr, w, L"WinShun.SelectionMark", nullptr)) {
-            DWORD pid = 0;
-            ::GetWindowThreadProcessId(w, &pid);
-            if (pid == ::GetCurrentProcessId())
-                return w;
-        }
-        return HWND {};
-    };
-    const auto framed = [&](RECT* where) {
-        waiting.restart();
-        RECT mark {};
-        std::optional<RECT> item;
-        bool same = false;
-        while (!same && waiting.elapsed() < 3000) {
-            pump(30);
-            const HWND m = markWindow();
-            item = folderview::explorerSelectedItem(root, tab);
-            same = m && ::IsWindowVisible(m) && item && ::GetWindowRect(m, &mark) && ::EqualRect(&mark, &*item);
-        }
-        if (where)
-            *where = mark;
-        return same;
-    };
-    const auto zOrderOf = [](HWND wanted) {
-        int at = 0;
-        for (HWND w = ::GetTopWindow(nullptr); w; w = ::GetWindow(w, GW_HWNDNEXT), ++at)
-            if (w == wanted)
-                return at;
-        return -1;
-    };
-    RECT firstMark {}, secondMark {};
-    check(framed(&firstMark), "the selected file is framed where Explorer shows it");
-    {
-        const int launcherAt = zOrderOf(reinterpret_cast<HWND>(window->winId()));
-        const int markAt = zOrderOf(markWindow());
-        const int rootAt = zOrderOf(root);
-        check(launcherAt >= 0 && launcherAt < markAt && markAt < rootAt, "the frame is above Explorer and under the launcher");
-        const LONG_PTR style = ::GetWindowLongPtrW(markWindow(), GWL_EXSTYLE);
-        check((style & (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)) == (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW),
-            "the frame lets clicks through and never takes the focus");
-        report.insert(u"selection_mark"_s, QJsonObject {{u"rect"_s, QJsonArray {int(firstMark.left), int(firstMark.top),
-            int(firstMark.right - firstMark.left), int(firstMark.bottom - firstMark.top)}},
-            {u"z"_s, QJsonArray {launcherAt, markAt, rootAt}}});
-        if (window->screen() && !::IsRectEmpty(&firstMark)) {
-            // Its edge is the accent colour itself, on the screen (one pixel at 100 %).
-            const QImage screen = window->screen()->grabWindow(0).toImage();
-            const QPoint edge(firstMark.left - monitor.rcMonitor.left, (firstMark.top + firstMark.bottom) / 2 - monitor.rcMonitor.top);
-            const QColor seen = screen.pixelColor(edge);
-            const QColor accent = SystemTheme::accentColor();
-            check(std::abs(seen.red() - accent.red()) <= 6 && std::abs(seen.green() - accent.green()) <= 6
-                    && std::abs(seen.blue() - accent.blue()) <= 6,
-                "the frame's edge is drawn in the accent colour");
-            report.insert(u"selection_mark_edge"_s, QJsonArray {seen.name(), accent.name()});
-        }
-    }
     key(Qt::Key_Down);
-    check(launcher->currentRow() == 2 && follows() && framed(&secondMark) && !::EqualRect(&secondMark, &firstMark),
-        "the frame moves with the row");
+    check(launcher->currentRow() == 2 && follows(), "Down selects the next file in Explorer");
     key(Qt::Key_Up);
-    check(launcher->currentRow() == 1 && follows() && framed(nullptr), "the frame comes back with the row");
+    check(launcher->currentRow() == 1 && follows(), "Up selects the one before it again");
     // The mouse moved onto another row: the keys are for that one from then
     // on (PointerAfterKeys), so its file is the one Explorer selects and the
     // frame is on; off the rows, or the keyboard moving again, the keyboard's
@@ -19339,18 +19279,15 @@ bool probeFolderTyping(App& app, const QDir& out, const QString& folder, QJsonOb
             while (selected() != expected && waiting.elapsed() < 3000) pump(20);
             return !expected.isEmpty() && selected() == expected;
         };
-        RECT pointedMark {}, keyMark {};
-        framed(&keyMark);
         moveTo(rowPoint(2));
-        check(launcher->pointedRow() == 2 && launcher->currentRow() == 1 && shows(2) && framed(&pointedMark)
-                && !::EqualRect(&pointedMark, &keyMark),
-            "the file of the row the mouse moved onto is selected and framed, the current row stays");
+        check(launcher->pointedRow() == 2 && launcher->currentRow() == 1 && shows(2),
+            "the file of the row the mouse moved onto is selected, the current row stays");
         moveTo(rowPoint(0));
-        check(launcher->pointedRow() == 0 && shows(0) && framed(nullptr), "the frame follows the mouse from row to row");
+        check(launcher->pointedRow() == 0 && shows(0), "the selection follows the mouse from row to row");
         check(::GetForegroundWindow() == reinterpret_cast<HWND>(window->winId()), "following the mouse never took keyboard focus");
         moveTo(rows ? rows->mapToScene({rows->width() / 2, -8}) : QPointF()); // above the rows: the search field
-        check(launcher->pointedRow() == -1 && shows(1) && framed(&pointedMark) && ::EqualRect(&pointedMark, &keyMark),
-            "off the rows, the current row's file is selected and framed again");
+        check(launcher->pointedRow() == -1 && shows(1),
+            "off the rows, the current row's file is selected again");
         moveTo(rowPoint(0));
         check(launcher->pointedRow() == 0 && shows(0), "back on a row, its file again");
         key(Qt::Key_Down);
