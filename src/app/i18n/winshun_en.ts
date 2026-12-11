@@ -17045,10 +17045,6 @@ Content index: %5</translation>
         <translation>Open ports on the local network for other devices to connect to</translation>
     </message>
     <message>
-        <source>弹出系统通知</source>
-        <translation>Show system notifications</translation>
-    </message>
-    <message>
         <source>无法使用：%1</source>
         <translation>Unusable: %1</translation>
     </message>
