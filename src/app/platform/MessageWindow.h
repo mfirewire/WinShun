@@ -1,6 +1,5 @@
 #pragma once
 
-#include "NotificationTurns.h"
 
 #include <QString>
 
@@ -80,23 +79,8 @@ public:
     // A red dot in the bottom-right corner of the tray icon when an update is
     // ready to be noticed (Updater::badge).
     void setTrayIconBadge(bool badge);
-    // `onClick`: what a click on this notification does (GitHub #99). Every
-    // call replaces the one before it, and none clears it, so a click never
-    // runs what an earlier notification asked for. `owner`: whose it is,
-    // empty for Win顺's own, else a plugin's id (GitHub #113). Win顺's own
-    // win: a plugin's waits while one of Win顺's is up and is shown when it
-    // goes, its end told or not (NotificationTurns: about 8 seconds at
-    // most; the newest waiting; after kHeldMostMs it is dropped). A click
-    // right after a plugin's replaced another owner's runs nothing, as which
-    // one was clicked cannot be told. Runs on the GUI thread.
-    void showNotification(const QString& title, const QString& text, std::function<void()> onClick = {}, const QString& owner = {});
-    // The one on the screen, if any; a plugin's waiting is dropped too (it
-    // goes before a screenshot or a recording).
-    void hideNotification();
     // Whether the tray icon is there: without it no notification shows.
     bool trayVisible() const noexcept { return m_trayVisible; }
-    // A plugin's held back longer than this is out of date and dropped.
-    static constexpr std::uint64_t kHeldMostMs = 60000;
 
     // Tells every change of the clipboard (clipboardChanged), by whichever
     // program; off, nothing is asked of Windows. Nothing is read here.
@@ -126,20 +110,6 @@ private:
     HPOWERNOTIFY m_powerNotify = nullptr; // so that resuming is told on every kind of standby
     bool m_clipboardWatched = false;
     QString m_tooltip;
-    std::function<void()> m_onNotificationClick; // of the last showNotification()
-    NotificationTurns m_turns; // whose is up
-    // A plugin's, held back while one of Win顺's own is up.
-    struct Held {
-        QString title;
-        QString text;
-        std::function<void()> onClick;
-        QString owner;
-        std::uint64_t since = 0; // GetTickCount64
-    };
-    std::optional<Held> m_held = std::nullopt;
-    void holdUntil(std::uint64_t until, std::uint64_t now); // the timer that shows it (showHeld) once Win顺's own goes
-    void showHeld(); // the plugin's held back, once Win顺's own is gone
-    void dropHeld();
     bool m_trayVisible = false;
     UINT m_taskbarCreated = 0;
 };

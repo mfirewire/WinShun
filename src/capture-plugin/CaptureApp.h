@@ -189,7 +189,6 @@ private:
     void copyText(const QString& text);
     // A click: `file` selected in its folder (reveal), else `folder` opened;
     // an older host, without reveal, opens `folder` (#194).
-    void notify(const QString& title, const QString& text, const QString& folder = {}, const QString& file = {});
     void searchText(const QString& text, bool web);
 
     // ---- hotkeys, on a window of its own ----

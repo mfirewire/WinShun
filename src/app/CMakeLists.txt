@@ -150,7 +150,7 @@ qt_add_executable(WinShun WIN32
     platform/ServicePaste.cpp platform/ServicePaste.h
     platform/ServiceKeyListener.cpp platform/ServiceKeyListener.h
     platform/KeyRouter.cpp platform/KeyRouter.h platform/QtKeys.h
-    platform/MessageWindow.cpp platform/MessageWindow.h platform/NotificationTurns.h
+    platform/MessageWindow.cpp platform/MessageWindow.h
     platform/MonoLogo.cpp platform/MonoLogo.h
     platform/TrayBadge.cpp platform/TrayBadge.h
     platform/NetworkNotifier.cpp platform/NetworkNotifier.h

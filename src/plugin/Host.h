@@ -260,7 +260,6 @@ public:
     // What a refused start (error 5) says, by the runner's cause
     // ("permissions", "imageRule", "deleting", "blocked"); empty for any other cause.
     static QString refusedStartText(const QString& cause, const QString& program);
-    static constexpr int kToastGapMs = 2000;
     // A final answer's `rerun` (seconds): the same query is sent again then,
     // while it is still the launcher's (no new key, not hidden), its rows
     // merged in place. Within these bounds.
@@ -305,17 +304,6 @@ signals:
     // winshun/status: state(pluginId).report is another (or gone). Not a
     // stateChanged(): it comes every second while an index is built.
     void reportChanged(const QString& pluginId);
-    // winshun/notify with "toast" from a plugin with the "notifications"
-    // permission: a system notification. At most one per plugin every
-    // kToastGapMs (a newer one waiting replaces the one before it); the
-    // title begins with the plugin's name ("局域网传输：…"; one the user put
-    // in "插件「…」：…", its id when the name shows nothing: ToastPolicy),
-    // title and text cut to 63 and 200 characters, without the characters
-    // that do not show or turn words around; no text, the title is the text. `click`: the effects of a click, only those
-    // that cannot surprise, one of each (toastClick: its own list, a local
-    // file or folder, a copy with clipboard:write; empty: nothing to do),
-    // carried out while the plugin is on, as an action's are.
-    void toastRequested(const QString& pluginId, const QString& title, const QString& text, const ws::plugin::Effects& click);
     // `pluginId`: whose action it was, so the launcher carries out a
     // plugin-supplied `open` effect only while that plugin is on, whatever asked.
     void actionDone(std::uint64_t requestId, const QString& pluginId, const ws::plugin::Effects& effects, bool ok, const QString& error);
@@ -378,8 +366,6 @@ private:
     void onStatus(const QString& id, const QJsonObject& params);
     void onToolCall(const QString& id, const QJsonValue& requestId, const QString& tool, const QJsonObject& arguments);
     void onToast(const QString& id, const QString& title, const QString& text, const QJsonArray& click);
-    void showToast(Plugin& p);
-    bool opensOwnList(const QString& id, const QString& query) const; // a toast click's setQuery (ToastPolicy)
 
     // Once plugins.
     void launchOnce(Plugin& p, const Pending& q);

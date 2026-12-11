@@ -100,7 +100,7 @@ private slots:
     void captureMigrationKeepsItOn()
     {
         const QStringList original {u"ui"_s, u"clipboard:read"_s, u"clipboard:write"_s,
-            u"files:write"_s, u"notifications"_s, u"winshun:open"_s};
+            u"files:write"_s, u"winshun:open"_s};
         QCOMPARE(ws::moved::capturePermissions(), original);
         QTemporaryDir dir;
         QVERIFY(dir.isValid());

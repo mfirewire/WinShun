@@ -28,7 +28,7 @@ inline constexpr std::array kButtons {
     Button {QLatin1StringView("pin"), 0}, Button {QLatin1StringView("hang"), 0}, Button {QLatin1StringView("save"), 0},
     Button {QLatin1StringView("cancel"), 0}, Button {QLatin1StringView("copy"), 0},
     Button {QLatin1StringView("line"), 1}, Button {QLatin1StringView("marker"), 1}, Button {QLatin1StringView("spotlight"), 1},
-    Button {QLatin1StringView("ocr"), 1}, Button {QLatin1StringView("formula"), 1}, Button {QLatin1StringView("translate"), 1},
+    Button {QLatin1StringView("ocr"), 1}, Button {QLatin1StringView("table"), 1}, Button {QLatin1StringView("formula"), 1}, Button {QLatin1StringView("translate"), 1},
     Button {QLatin1StringView("qr"), 1}, Button {QLatin1StringView("long"), 1}, Button {QLatin1StringView("record"), 1},
     Button {QLatin1StringView("delay"), 1}, Button {QLatin1StringView("help"), 1},
 };

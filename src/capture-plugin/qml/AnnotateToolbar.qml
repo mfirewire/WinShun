@@ -306,7 +306,7 @@ Item {
     // ---- the buttons, each made where the rows above name it ----
 
     readonly property var parts: ({
-        undo: undoPart, redo: redoPart, ocr: ocrPart, formula: formulaPart, translate: translatePart, qr: qrPart,
+        undo: undoPart, redo: redoPart, ocr: ocrPart, table: tablePart, formula: formulaPart, translate: translatePart, qr: qrPart,
         long: longPart, record: recordPart, delay: delayPart, pin: pinPart, hang: hangPart, save: savePart, help: helpPart,
         cancel: cancelPart, copy: copyPart
     })
@@ -344,6 +344,15 @@ Item {
             acceptsRightClick: true
             onClicked: bar.act(CaptureSession.Ocr)
             onRightClicked: bar.act(CaptureSession.OcrTable)
+        }
+    }
+    Component {
+        id: tablePart
+        ActionButton {
+            glyph: bar.buttons.glyphs.table
+            name: qsTr("识别表格")
+            tipText: qsTr("识别表格：保留合并单元格，可直接粘贴进 Excel / WPS")
+            onClicked: bar.act(CaptureSession.OcrTable)
         }
     }
     Component {

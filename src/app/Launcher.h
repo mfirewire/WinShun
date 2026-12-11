@@ -835,7 +835,7 @@ public:
         m_fileRecycler = std::move(recycler);
     }
     // A plugin's effects from outside a row: a click on its system
-    // notification (Host::toastRequested), held to its permissions as an
+    // notification from a plugin, held to its permissions as an
     // action's are.
     void applyPluginEffects(const QString& pluginId, const QList<ws::plugin::Effect>& effects) { applyEffects(pluginId, effects); }
     // An explicit selection from another Win顺 view; no system clipboard write.

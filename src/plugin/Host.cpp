@@ -3,7 +3,6 @@
 
 #include "Programs.h"
 #include "Session.h"
-#include "ToastPolicy.h"
 #include "ZeroCode.h"
 
 #include <QCoreApplication>
@@ -313,17 +312,6 @@ struct Host::Plugin {
     // the change, so it is asked again right after that answer (onRefresh).
     bool refreshAfterReply = false;
     QElapsedTimer lastQuerySent; // for kRefreshGapMs
-    // Toasts: one shown every kToastGapMs at most; the newest of those that
-    // came meanwhile waits for `toastGap`.
-    struct Toast {
-        QString title;
-        QString text;
-        QJsonArray click;
-    };
-    std::optional<Toast> toastWaiting;
-    QTimer toastGap;
-    QElapsedTimer lastToast; // monotonic: a clock set back must not hold toasts back
-    bool toastRefusedLogged = false;
     bool elevated = false; // the resident process is the elevated runner's
     bool inProcess = false; // it runs inside the runner (pid: the runner's)
     std::optional<Host::Report> report; // winshun/status: how its work stands, while the process runs
@@ -565,7 +553,6 @@ Host::Plugin& Host::plugin(const QString& id)
         p->backoff.setSingleShot(true);
         p->idle.setSingleShot(true);
         p->rerun.setSingleShot(true);
-        p->toastGap.setSingleShot(true);
         Plugin* raw = p.get();
         connect(&raw->queryTimer, &QTimer::timeout, this, [this, id] { onQueryTimeout(id); });
         connect(&raw->rerun, &QTimer::timeout, this, [this, raw] {
@@ -576,7 +563,6 @@ Host::Plugin& Host::plugin(const QString& id)
                 sendQuery(*raw, q);
             }
         });
-        connect(&raw->toastGap, &QTimer::timeout, this, [this, raw] { showToast(*raw); });
         connect(&raw->debounce, &QTimer::timeout, this, [this, raw] {
             if (raw->waiting) {
                 const Pending q = *raw->waiting;
@@ -2172,87 +2158,17 @@ void Host::finishOnce(Plugin& p, std::uint64_t instance, quint32 code, const QSt
 
 // ---- toasts (winshun/notify with "toast") ----------------------------------------
 
-void Host::onToast(const QString& id, const QString& title, const QString& text, const QJsonArray& click)
+// A plugin's system notification is now only the launcher's footer: lean
+// has no Windows notification. The RPC stays so older plugins still work.
+void Host::onToast(const QString& id, const QString& title, const QString& text, const QJsonArray&)
 {
-    Plugin& p = plugin(id);
-    const Entry* e = entry(id);
-    if (!e || !e->manifest || !e->manifest->permissions.has(Permission::Notifications)) {
-        // Not declared: the launcher's footer, as a plain notify would be.
-        if (!p.toastRefusedLogged) {
-            p.toastRefusedLogged = true;
-            log(u"%1: 没有 notifications 权限，系统通知改成了启动器里的提示"_s.arg(id));
-        }
-        const QString shown = text.trimmed().isEmpty() ? title : text;
-        if (!shown.trimmed().isEmpty())
-            emit notice(id, shown);
-        return;
-    }
-    if (title.trimmed().isEmpty() && text.trimmed().isEmpty())
-        return;
-    // The newest waits: what came before it is out of date (a progress, a
-    // count), and a plugin cannot flood the Action Center.
-    // Of its click the first few only: a click does one of each kind at most (toastClick).
-    QJsonArray clickRead;
-    for (qsizetype i = 0; i < click.size() && i < kToastClickMost; ++i)
-        clickRead.append(click.at(i));
-    p.toastWaiting = Plugin::Toast {capped(title, 64), capped(text, 200), clickRead};
-    const qint64 since = p.lastToast.isValid() ? p.lastToast.elapsed() : kToastGapMs;
-    if (since >= kToastGapMs) {
-        p.toastGap.stop();
-        showToast(p);
-    } else if (!p.toastGap.isActive())
-        p.toastGap.start(static_cast<int>(kToastGapMs - since));
-}
-
-void Host::showToast(Plugin& p)
-{
-    if (!p.toastWaiting)
-        return;
-    const Plugin::Toast toast = *std::exchange(p.toastWaiting, std::nullopt);
-    const Entry* e = entry(p.id);
-    if (!e || !e->manifest || !e->manifest->permissions.has(Permission::Notifications) || !m_catalog.enabled(p.id))
-        return; // turned off or gone meanwhile
-    p.lastToast.start();
-    // No click effects: nothing to do on a click (parseEffects would make
-    // that a Hide). Of the rest only what cannot surprise (ToastPolicy): its
-    // own list, a local file or folder, a copy with clipboard:write.
-    const Effects asked = toast.click.isEmpty() ? Effects {} : parseEffects(QJsonValue(toast.click));
-    const QString id = p.id;
-    const Effects click = toastClick(asked, [this, &id](const QString& query) { return opensOwnList(id, query); },
-        e->manifest->permissions.has(Permission::ClipboardWrite));
-    // An open beside a reveal is its stand-in for older hosts: not refused.
-    const bool revealed = std::ranges::any_of(click, [](const Effect& c) { return c.kind == Effect::Kind::Reveal; });
-    const qsizetype standIns = revealed ? std::ranges::count_if(asked, [](const Effect& c) { return c.kind == Effect::Kind::Open; }) : 0;
-    if (click.size() + standIns < asked.size() && !(asked.size() == 1 && asked.first().kind == Effect::Kind::Hide))
-        log(u"%1: 系统通知的点击只留下打开自己的列表、本机文件或文件夹、复制（要 clipboard:write），每样一个"_s.arg(p.id));
-    constexpr bool oneLine = false; // the text keeps its line breaks
-    const QString heading = toastWords(toast.title);
-    const QString words = toastWords(toast.text, oneLine);
-    if (heading.isEmpty() && words.isEmpty()) {
-        log(u"%1: 系统通知里没有能显示的字，没有弹出"_s.arg(p.id));
-        return;
-    }
-    log(u"%1: 系统通知"_s.arg(p.id)); // never its words: they may be private
-    // Its name first, which it cannot leave out: never taken for Win顺's own
-    // (toastName: one the user put in shows in 插件「…」, its id when its
-    // name shows nothing). No text: the title is the text too (a tray
-    // notification without one is taken away instead of shown).
-    const ToastFrom from = e->source == Entry::Source::Bundled ? ToastFrom::Bundled : ToastFrom::User;
-    emit toastRequested(p.id, toastTitle(from, p.id, e->manifest->name.pick(m_options.locale), toast.title, m_options.locale),
-        words.isEmpty() ? heading : words, click);
+    const QString shown = text.trimmed().isEmpty() ? title.trimmed() : text.trimmed();
+    if (!shown.isEmpty())
+        emit notice(id, shown);
 }
 
 // `query` opens one of this plugin's commands: its keyword (with a space for
 // a list), as the launcher would read it (Catalog::match, hint).
-bool Host::opensOwnList(const QString& id, const QString& query) const
-{
-    for (const Match& m : m_catalog.match(query)) {
-        if (m.kind == Match::Kind::Keyword)
-            return m.entry && m.entry->id == id;
-    }
-    const std::optional<Match> alone = m_catalog.hint(query);
-    return alone && alone->entry && alone->entry->id == id;
-}
 
 // ---- actions ------------------------------------------------------------------
 

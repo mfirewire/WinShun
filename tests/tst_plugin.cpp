@@ -5995,89 +5995,8 @@ private slots:
     }
 
     // Toasts (winshun/notify with "toast"): with the notifications
-    // permission, at most one per kToastGapMs (the newest waiting wins),
+    // permission now lands in the launcher's footer, as any other notice:
     // the words capped, a click's effects parsed; nothing of them logged.
-    void toasts()
-    {
-        Fixture f;
-        Spec spec;
-        spec.args = {u"--toast"_s};
-        spec.permissions = {u"notifications"_s, u"clipboard:write"_s};
-        QVERIFY(!f.install(spec).isEmpty());
-        struct Toast {
-            QString plugin, title, text;
-            Effects click;
-            qint64 at;
-        };
-        std::vector<Toast> toasts;
-        QElapsedTimer clock;
-        clock.start();
-        QObject::connect(f.host.get(), &Host::toastRequested, [&](const QString& plugin, const QString& title, const QString& text, const Effects& click) {
-            toasts.push_back({plugin, title, text, click, clock.elapsed()});
-        });
-        QVERIFY(f.host->query(u"fk a"_s, Scope::All, 1));
-        QVERIFY2(QTest::qWaitFor([&] { return toasts.size() == 1; }, 6000), qPrintable(f.logs.join(u'\n')));
-        QCOMPARE(toasts[0].plugin, u"test.fake"_s);
-        QCOMPARE(toasts[0].title, u"插件「假插件」：t:a"_s); // its name first, marked as the user's (GitHub #113)
-        QCOMPARE(toasts[0].text, u"body a"_s);
-        // Of copy, two setQuery, a link, a folder and a notify: the copy (it
-        // has clipboard:write), its own list and the folder.
-        QCOMPARE(toasts[0].click.size(), 3);
-        QCOMPARE(toasts[0].click[0].kind, Effect::Kind::Copy);
-        QCOMPARE(toasts[0].click[0].text, u"a"_s);
-        QCOMPARE(toasts[0].click[1].kind, Effect::Kind::SetQuery);
-        QCOMPARE(toasts[0].click[1].text, u"fk a"_s);
-        QCOMPARE(toasts[0].click[2].kind, Effect::Kind::Open);
-        QCOMPARE(toasts[0].click[2].open.target, u"C:\\Windows"_s);
-        QVERIFY(f.notices.isEmpty()); // shown as a toast, not in the launcher
-        // Two more at once: the first waits out the gap, the second takes its place.
-        QVERIFY(f.host->query(u"fk b"_s, Scope::All, 2));
-        QVERIFY(f.waitFinal(2));
-        QVERIFY(f.host->query(u"fk c"_s, Scope::All, 3));
-        QVERIFY(f.waitFinal(3));
-        QVERIFY(QTest::qWaitFor([&] { return toasts.size() == 2; }, 5000));
-        QCOMPARE(toasts[1].title, u"插件「假插件」：t:c"_s);
-        const qint64 gap = toasts[1].at - toasts[0].at;
-        QVERIFY2(gap >= Host::kToastGapMs - 100, qPrintable(QString::number(gap)));
-        QTest::qWait(600);
-        QCOMPARE(toasts.size(), std::size_t(2)); // b never came
-        // Long words are cut (63 with the name, and 200, with the "…"), never
-        // inside a pair of surrogates.
-        const QString emoji = QString::fromUtf8("\xF0\x9F\x98\x80");
-        QVERIFY(f.host->query(u"fk "_s + QString(51, u'x') + emoji + QString(300, u'y'), Scope::All, 4));
-        QVERIFY(QTest::qWaitFor([&] { return toasts.size() == 3; }, 5000));
-        QCOMPARE(toasts[2].title, u"插件「假插件」：t:"_s + QString(51, u'x') + u'…'); // 62 kept would have cut the pair
-        QCOMPARE(toasts[2].text.size(), 200);
-        QVERIFY(toasts[2].text.endsWith(u'…'));
-        QVERIFY(!f.logs.join(u'\n').contains(u"body"_s)); // the words stay out of the log
-    }
-
-    // Without clipboard:write a toast's click copies nothing; its own list
-    // and the local folder stay.
-    void toastClicksWithoutClipboard()
-    {
-        Fixture f;
-        Spec spec;
-        spec.args = {u"--toast"_s};
-        spec.permissions = {u"notifications"_s};
-        QVERIFY(!f.install(spec).isEmpty());
-        Effects click;
-        int toasts = 0;
-        QObject::connect(f.host.get(), &Host::toastRequested, [&](const QString&, const QString&, const QString&, const Effects& c) {
-            click = c;
-            ++toasts;
-        });
-        QVERIFY(f.host->query(u"fk a"_s, Scope::All, 1));
-        QVERIFY2(QTest::qWaitFor([&] { return toasts == 1; }, 6000), qPrintable(f.logs.join(u'\n')));
-        QCOMPARE(click.size(), 2);
-        QCOMPARE(click[0].kind, Effect::Kind::SetQuery);
-        QCOMPARE(click[1].kind, Effect::Kind::Open);
-        QCOMPARE(f.logs.filter(u"系统通知的点击只留下"_s).size(), 1);
-    }
-
-    // ToastPolicy: the name first and no direction tricks in the words; a
-    // click keeps only its own list, a plain local path and a copy it may
-    // make, one of each.
     void toastPolicy()
     {
         const auto ch = [](char32_t c) { return QString(QStringView(QChar::fromUcs4(c))); };
@@ -6193,16 +6112,12 @@ private slots:
         Spec spec;
         spec.args = {u"--toast"_s};
         QVERIFY(!f.install(spec).isEmpty());
-        int toasts = 0;
-        QObject::connect(f.host.get(), &Host::toastRequested, [&] { ++toasts; });
         QVERIFY(f.host->query(u"fk a"_s, Scope::All, 1));
         QVERIFY(f.waitFinal(1));
         QVERIFY(f.host->query(u"fk b"_s, Scope::All, 2));
         QVERIFY(f.waitFinal(2));
         QVERIFY(QTest::qWaitFor([&] { return f.notices.size() == 2; }, 3000));
         QCOMPARE(f.notices, (QStringList {u"body a"_s, u"body b"_s})); // in the launcher instead
-        QCOMPARE(toasts, 0);
-        QCOMPARE(f.logs.filter(u"notifications"_s).size(), 1); // said once
     }
 
     // A `files` trigger: on the result menu for the files it takes

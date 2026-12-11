@@ -603,8 +603,6 @@ QVariantList PluginSettings::permissionRows(const plugin::Manifest& m) const
         row(u"network:listen"_s, m.permissions.listens.isEmpty() ? permissionText(P::NetworkListen)
             : tr("在局域网上开端口，让别的设备连进来：%1").arg(m.permissions.listens.join(u"、"_s)), false,
             tr("Win顺 不能阻止它开端口"));
-    if (m.permissions.has(P::Notifications))
-        row(u"notifications"_s, permissionText(P::Notifications), true, tr("经 Win顺 弹出，每 2 秒最多一条"));
     if (m.permissions.has(P::SystemSettings))
         row(u"system:settings"_s, permissionText(P::SystemSettings), false, tr("以普通用户权限更改；Win顺 不能阻止它直接改系统设置"));
     if (m.permissions.has(P::SystemPower))
@@ -630,7 +628,6 @@ QString PluginSettings::permissionText(plugin::Permission p)
     case P::FilesRead: return tr("读你的文件");
     case P::Network: return tr("联网");
     case P::NetworkListen: return tr("在局域网上开端口，让别的设备连进来");
-    case P::Notifications: return tr("弹出系统通知");
     case P::SystemSettings: return tr("更改 Windows 系统设置（主题、无线电、音量、资源管理器、保持唤醒）");
     case P::Elevated: return tr("跟随 Win顺 的管理员权限");
     case P::WinshunBackup: return tr("取得 Win顺 的设置备份，并用备份恢复设置");

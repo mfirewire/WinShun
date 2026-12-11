@@ -9,7 +9,7 @@
   "license": "MIT",
   "minWinShun": "0.54.0",
   "runtime": {"mode": "resident", "program": "WinShunCloudBackup.exe", "start": "eager", "timeoutMs": 5000, "idleExitSec": 0},
-  "permissions": ["winshun:backup", "network", "notifications", "files:write"],
+  "permissions": ["winshun:backup", "network", "files:write"],
   "commands": [{
     "id": "cloud",
     "keyword": ["cloud", "云备份"],

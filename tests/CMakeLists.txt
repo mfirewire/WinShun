@@ -532,14 +532,6 @@ foreach(case IN ITEMS fresh later apply legacy)
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 endforeach()
 
-qt_add_executable(tst_notificationturns tst_notificationturns.cpp)
-target_include_directories(tst_notificationturns PRIVATE ${PROJECT_SOURCE_DIR}/src/app/platform)
-target_link_libraries(tst_notificationturns PRIVATE winshun_options Qt6::Test)
-set_target_properties(tst_notificationturns PROPERTIES WIN32_EXECUTABLE FALSE)
-add_test(NAME tst_notificationturns COMMAND tst_notificationturns)
-set_tests_properties(tst_notificationturns PROPERTIES
-    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
-
 qt_add_executable(tst_admintaphint tst_admintaphint.cpp)
 target_include_directories(tst_admintaphint PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
 target_link_libraries(tst_admintaphint PRIVATE winshun_options Qt6::Test)

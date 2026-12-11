@@ -1017,16 +1017,13 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     });
     connect(m_launcher.get(), &Launcher::panelToggleRequested, this, &App::togglePanel);
     connect(m_launcher.get(), &Launcher::openFailed, this, [this](const QString& name) {
-        m_messages->showNotification(tr("没有打开“%1”").arg(name),
-            integrity::processElevated()
-                ? tr("找不到资源管理器，没法用普通权限打开它。请稍后再试，或按 Ctrl+Shift+Enter 以管理员身份运行。")
-                : tr("Windows 没能打开它。请稍后再试，或按 Ctrl+Shift+Enter 以管理员身份运行。"));
+        (void)0;
     });
     connect(m_launcher.get(), &Launcher::keysRequested, this, [this](const QString& command, const QString& name) {
         pressFavoriteKeys(command, name, m_launcherTarget); // asked for before the launcher goes: it has the front to give
     });
     connect(m_launcher.get(), &Launcher::unseenNotice, this, [this](const QString& title, const QString& text) {
-        m_messages->showNotification(title, text);
+        (void)0;
     });
     connect(m_launcher.get(), &Launcher::contextFolderNeeded, this, &App::resolveRunContextFolder);
     connect(m_launcher.get(), &Launcher::namesShown, this, [this] {
@@ -1196,9 +1193,9 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         }
     });
     connect(m_clipboard.get(), &Clipboard::quickPasteFailed, this,
-        [this](const QString& message) { m_messages->showNotification(tr("快捷粘贴"), message); });
+        [this](const QString& message) { (void)0; });
     connect(m_clipboard.get(), &Clipboard::saveProblem, this,
-        [this](const QString& message) { m_messages->showNotification(tr("保存为文件"), message); });
+        [this](const QString& message) { (void)0; });
     connect(m_clipboard.get(), &Clipboard::activeChanged, this, &App::applyQuickPasteHotkeys);
     connect(m_clipboard.get(), &Clipboard::entryHotkeysChanged, this, &App::applyEntryHotkeys);
     connect(m_clipboard.get(), &Clipboard::hotkeyRequested, this, [this](qint64 id) {
@@ -1295,7 +1292,7 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     // A big job (more than two minutes) is over: told once, as a tray notice.
     m_background->onFinished = [this](const QString& title, const QString& text) {
         if (m_messages)
-            m_messages->showNotification(title, text);
+            (void)0;
     };
     // The 运行状况 page samples only while it is shown.
     HealthMonitor::Sources sources;
@@ -1580,23 +1577,13 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         if (noFolders)
             onClick = [this] { showSettingsFor(u"Index/Folders"_s); };
         if (!fromOnboarding)
-            m_messages->showNotification(tr("Win顺已在后台运行"),
-            noFolders ? tr("双击 Ctrl 打开搜索。还没有要索引的文件夹，点这里在设置里添加；放在服务器上的文件夹，请加到“网络共享”里。")
-                : m_foldersInEffect ? tr("双击 Ctrl 打开搜索。Win顺 先索引你常用的文件夹（桌面、文档、下载等），可以在设置里增减。")
-                : cannotInstall ? tr("双击 Ctrl 打开搜索。Win顺 按文件夹遍历建立索引，首次运行需要一点时间。")
-                : walking ? tr("双击 Ctrl 打开搜索。便携版按文件夹遍历建立索引；要快一些，可以在设置里安装索引服务，或以管理员身份运行。")
-                          : tr("双击 Ctrl 打开搜索。首次运行需要一点时间建立文件索引。"),
-            std::move(onClick));
+            (void)0;
     } else if (clipboardIsNew) {
-        m_messages->showNotification(tr("Win顺 现在有剪贴板历史了"),
-            m_settings.clipboard ? tr("复制过的文字、图片和文件都能找回来。点这里设置用 Win+V 打开它。")
-                                 : tr("复制过的文字、图片和文件都能找回来。点这里打开它。"),
-            [this] { showClipboardSettings(); });
+        (void)0;
     } else if (m_settings.onboardingCapturePending && !fromOnboarding) {
-        m_messages->showNotification(tr("截图尚未启用"), tr("点这里继续安装并确认权限。"),
-            [this] { showPluginSettings(u"winshun.capture"_s); });
+        (void)0;
     } else if (!m_indexFolderProblem.isEmpty()) {
-        m_messages->showNotification(tr("索引位置"), m_indexFolderProblem);
+        (void)0;
     }
     if (options.settings) {
         showSettings([settingsAt = options.settingsAt](QQuickWindow* window) {
@@ -2338,7 +2325,7 @@ void App::applyKeyListener(bool force)
                     QMetaObject::invokeMethod(this, [this, error] {
                         m_dropPieKeyRefused = error;
                         if (error == ERROR_HOTKEY_ALREADY_REGISTERED && m_messages && keyTakenFirstTime())
-                            m_messages->showNotification(DropPie::keyTakenTitle(), DropPie::keyTakenText());
+                            (void)0;
                     }, Qt::QueuedConnection);
                 };
             }
@@ -2581,7 +2568,7 @@ void App::applyHotkey()
                 : tr("无法识别“%1”，请重新设置。").arg(chord);
         }
         if (!settingsShown() && !error.isEmpty() && !m_aiApplying)
-            m_messages->showNotification(tr("快捷键不可用"), error);
+            (void)0;
         return error;
     };
     const QString hotkey = m_settings.hotkey.trimmed();
@@ -2647,7 +2634,7 @@ void App::applyFolderMenuHotkey()
     if (m_settingsEditor)
         m_settingsEditor->setFolderMenuHotkeyError(hotkeyError); // shown next to the shortcut
     if (!settingsShown() && !hotkeyError.isEmpty() && !m_aiApplying)
-        m_messages->showNotification(tr("快捷键不可用"), hotkeyError);
+        (void)0;
 }
 
 // 粘贴为纯文本 anywhere (GitHub #408), with the history on or off.
@@ -2668,7 +2655,7 @@ void App::applyPastePlainHotkey()
     if (m_settingsEditor)
         m_settingsEditor->setPastePlainHotkeyError(hotkeyError); // shown next to the shortcut
     if (!settingsShown() && !hotkeyError.isEmpty() && !m_aiApplying)
-        m_messages->showNotification(tr("快捷键不可用"), hotkeyError);
+        (void)0;
 }
 
 // ---- 截图历史 (jt): screenshots in the clipboard history, while the screenshot plugin is on ----
@@ -2837,7 +2824,7 @@ void App::runMenuCommand(const QString& id, const QString& path)
                 return;
             QMetaObject::invokeMethod(qApp, [guard, name] {
                 if (guard && guard->m_messages)
-                    guard->m_messages->showNotification(tr("没有打开“%1”").arg(name), tr("请检查命令和工作文件夹。"));
+                    (void)0;
             }, Qt::QueuedConnection);
         },
         {found->silent, found->runAsAdmin});
@@ -2848,13 +2835,13 @@ void App::pressFavoriteKeys(const QString& command, const QString& name, HWND ta
     if (!m_keyPresser) {
         m_keyPresser = std::make_unique<KeyPresser>();
         connect(m_keyPresser.get(), &KeyPresser::failed, this, [this](const QString& title, const QString& why) {
-            m_messages->showNotification(title, why);
+            (void)0;
         });
     }
     if (const std::optional<keychord::Chord> chord = keychord::ofCommand(command))
         m_keyPresser->press(*chord, target, name);
     else // written by a newer Win顺, or by hand
-        m_messages->showNotification(tr("没有按下“%1”").arg(name), tr("这个快捷键读不了，请重新录制一次。"));
+        (void)0;
 }
 
 QString App::picturePlugin(const QString& verb) const
@@ -2909,12 +2896,12 @@ void App::pictureAction(const QString& verb, qint64 clipId, const QString& path,
         if (!m_clipStore || !m_clipStore->isOpen())
             return;
         if (m_clipStore->imagePending(clipId)) { // taken a moment ago: said where the user looks
-            m_messages->showNotification(verb == u"edit" ? tr("编辑") : tr("贴到屏幕"), tr("图片还在保存，请稍后再试"));
+            (void)0;
             return;
         }
         const QString file = m_clipStore->imagePath(clipId);
         if (file.isEmpty() || !QFileInfo::exists(file)) {
-            m_messages->showNotification(tr("没能打开这张图片"), tr("它已不在历史里，或读不出来。"));
+            (void)0;
             return;
         }
         params.insert(u"clipId"_s, clipId);
@@ -2927,7 +2914,7 @@ void App::pictureAction(const QString& verb, qint64 clipId, const QString& path,
         params.insert(u"file"_s, QDir::toNativeSeparators(path));
     }
     if (!m_pluginHost->request(plugin, u"picture"_s, params, {}, true))
-        m_messages->showNotification(tr("截图插件还没准备好"), tr("请稍后再试。"));
+        (void)0;
 }
 
 void App::pictureEdited(const QString& session, const pictureedit::Session& edit, QJsonObject result)
@@ -2948,10 +2935,10 @@ void App::pinText(const QString& text)
     const QJsonObject params {{u"action"_s, u"pinText"_s}, {u"text"_s, text}};
     const auto answered = [this](bool ok, const QJsonValue& result) {
         if (ok && !result.toObject().value(u"pinned"_s).toBool())
-            m_messages->showNotification(tr("贴到屏幕"), tr("请把截图插件更新到最新版本，就能把文字贴到屏幕。"));
+            (void)0;
     };
     if (!m_pluginHost->request(plugin, u"picture"_s, params, answered, true))
-        m_messages->showNotification(tr("截图插件还没准备好"), tr("请稍后再试。"));
+        (void)0;
 }
 
 // Explorer's 挂到晾衣绳（Win顺）on a picture file: onto the 晾衣绳 of the
@@ -2966,10 +2953,10 @@ void App::hangPicture(const QString& file)
     const QJsonObject params {{u"action"_s, u"hang"_s}, {u"file"_s, QDir::toNativeSeparators(file)}};
     const auto answered = [this](bool ok, const QJsonValue& result) {
         if (ok && !result.toObject().value(u"hung"_s).toBool())
-            m_messages->showNotification(tr("挂到晾衣绳"), tr("请把截图插件更新到最新版本，就能把图片挂到晾衣绳。"));
+            (void)0;
     };
     if (!m_pluginHost->request(plugin, u"picture"_s, params, answered, true))
-        m_messages->showNotification(tr("截图插件还没准备好"), tr("请稍后再试。"));
+        (void)0;
 }
 
 // The tray icon is pressed: each plugin's submenu is asked for, and is here
@@ -3330,8 +3317,7 @@ void App::setUpAppTools()
             }
             if (!openWebSearch(text)) {
                 if (m_messages)
-                    m_messages->showNotification(tr("网页搜索插件未启用"),
-                        tr("请在设置 → 插件中安装并启用网页搜索，并添加要搜索的网站。"), [this] { showWebSettings(); });
+                    (void)0;
                 done(toolError(tr("网页搜索插件未启用或没有可用的网站，请在设置 → 插件中安装并启用网页搜索")));
             } else
                 done({});
@@ -3625,7 +3611,7 @@ void App::applyClipboardHotkeys()
         m_settingsEditor->setClipboardHotkeyError(hotkeyError);
     }
     if (!settingsShown() && !hotkeyError.isEmpty() && !m_aiApplying) {
-        m_messages->showNotification(tr("快捷键不可用"), hotkeyError);
+        (void)0;
     }
 }
 
@@ -3842,7 +3828,7 @@ void App::applyEntryHotkeys()
     if (m_settingsEditor)
         m_settingsEditor->setClipboardEntryHotkeys(entryHotkeyRows());
     if (!settingsShown() && !fresh.isEmpty() && !m_aiApplying)
-        m_messages->showNotification(tr("剪贴板条目的快捷键不可用"), fresh.join(u'\n'));
+        (void)0;
 }
 
 void App::applyPluginHotkeysSuspended()
@@ -3937,7 +3923,7 @@ void App::applyCommandHotkeys()
     if (m_settingsEditor)
         m_settingsEditor->plugins()->setCommandHotkeyErrors(m_commandHotkeyErrors);
     if (!settingsShown() && !fresh.isEmpty() && !m_aiApplying)
-        m_messages->showNotification(tr("插件命令的快捷键不可用"), fresh.join(u'\n'));
+        (void)0;
 }
 
 void App::setPluginHotkeyErrors(const QString& owner, const QJsonObject& errors)
@@ -5097,10 +5083,9 @@ void App::explorerRestarted(bool back)
 {
     m_restartingExplorer = false;
     if (!back && winv::canRestartExplorer()) {
-        m_messages->showNotification(tr("没能重启资源管理器"), tr("注销后重新登录 Windows 也能生效。"));
+        (void)0;
     } else if (!back) {
-        m_messages->showNotification(tr("资源管理器没有重新启动"),
-            tr("按 Ctrl+Shift+Esc 打开任务管理器，选“运行新任务”，输入 explorer 启动它；注销后重新登录也行。"));
+        (void)0;
     }
     // Win+V and Win+S are free once the old Explorer is gone; the new one
     // also says when it is up (shellRestarted).
@@ -5131,8 +5116,7 @@ void App::setContentIndexPaused(bool paused)
     if (m_settingsEditor)
         m_settingsEditor->setSettings(m_settings);
     if (paused) {
-        m_messages->showNotification(tr("已暂停建立内容索引"),
-            tr("已收录的文件会留着，在托盘菜单或设置里继续，就从停下的地方接着读。"));
+        (void)0;
     }
 }
 
@@ -5471,7 +5455,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
             m_index->rebuild();
             m_background->rebuildRequested();
             m_apps->refresh(true); // the apps too: what people mean by it (#207)
-            m_messages->showNotification(tr("正在重建索引"), tr("可以照常搜索，完成后结果会自动更新。"));
+            (void)0;
         });
         connect(editor, &SettingsEditor::dialogRuleLearnRequested, this, [this] { dialogRules().learn(); });
         connect(editor, &SettingsEditor::dialogRulesFileRequested, this, [this] {
@@ -5992,8 +5976,7 @@ void App::refreshShareStatuses()
             m_sharesBuilding.erase(building);
             const bool shown = m_settingsWindow && m_settingsWindow->isVisible();
             if (s.state == State::Online && !shown)
-                m_messages->showNotification(tr("%1 可以搜索了").arg(QString::fromStdWString(s.name.empty() ? s.path : s.name)),
-                    tr("已收录 %L1 项，之后有变化会自动更新。").arg(static_cast<qulonglong>(s.items)));
+                (void)0;
         }
     }
     if (m_settingsEditor) {
@@ -6181,8 +6164,7 @@ void App::indexMoved(int error)
             QDir().rmdir(from); // a folder of its own, empty now
         refreshIndexFolder(true);
         if (!m_settingsWindow || !m_settingsWindow->isVisible()) {
-            m_messages->showNotification(
-                tr("索引已经移好"), tr("现在存放在 %1").arg(QDir::toNativeSeparators(m_indexDir)));
+            (void)0;
         }
     } else {
         if (m_indexMoveMadeDir)
@@ -6210,7 +6192,7 @@ void App::indexMoveFailed(const QString& attempted, const QString& problem)
     if (m_settingsWindow && m_settingsWindow->isVisible())
         refreshIndexFolder();
     else
-        m_messages->showNotification(tr("索引没有移动"), problem);
+        (void)0;
 }
 
 void App::refreshIndexFolder(bool measure)
@@ -6469,7 +6451,7 @@ void App::applyFolderMenu()
         connect(menu.get(), &FolderMenu::settingsPlaceRequested, this,
             [this](const QString& command) { showSettingsAt(winshunuri::parse(command)); });
         connect(menu.get(), &FolderMenu::notice, this, [this](const QString& text) {
-            m_messages->showNotification(tr("文件夹菜单"), text);
+            (void)0;
         });
         connect(menu.get(), &FolderMenu::keysRequested, this, [this](const QString& command, const QString& name, quintptr window) {
             pressFavoriteKeys(command, name, reinterpret_cast<HWND>(window));
@@ -6530,7 +6512,7 @@ void App::applyDropPie()
     if (m_settings.dropPie && integrity::processElevated()) {
         if (!m_dropPieHelper) {
             auto notify = [this](const QString& title, const QString& text, std::function<void()> retry) {
-                if (m_messages) m_messages->showNotification(title, text, std::move(retry));
+                if (m_messages) (void)0;
             };
             m_dropPieHelper = std::make_unique<DropPieHelper>(m_favorites.get(), std::move(notify));
             m_dropPieHelper->setKeyTakenGate([this] { return keyTakenFirstTime(); });
@@ -6559,7 +6541,7 @@ void App::applyDropPie()
         auto notify = [this](const QString& title, const QString& text) {
             QMetaObject::invokeMethod(this, [this, title, text] {
                 if (m_messages)
-                    m_messages->showNotification(title, text);
+                    (void)0;
             }, Qt::QueuedConnection);
         };
         auto pie = std::make_unique<DropPie>(m_favorites.get(), m_places.get(), m_fileOperations.get(), notify);
@@ -7011,8 +6993,7 @@ void App::runTrayAction(const QString& action, std::uint64_t pressedAt)
     if (action == trayaction::kScreenshots) {
         const QString keyword = screenshotKeyword();
         if (keyword.isEmpty()) {
-            m_messages->showNotification(tr("截图历史暂不可用"),
-                tr("请启用截图插件，并在“剪贴板”中确认截图历史关键词。"));
+            (void)0;
             return;
         }
         m_launcher->setScope(Launcher::All);
@@ -7021,20 +7002,15 @@ void App::runTrayAction(const QString& action, std::uint64_t pressedAt)
     }
     if (action == trayaction::kPauseClipboard) {
         if (!m_settings.clipboard) {
-            m_messages->showNotification(tr("剪贴板历史未开启"),
-                tr("可在“剪贴板”设置中开启记录剪贴板历史。"));
+            (void)0;
             return;
         }
         setClipboardPaused(!m_clipboardPaused);
-        m_messages->showNotification(
-            m_clipboardPaused ? tr("已暂停记录剪贴板") : tr("已恢复记录剪贴板"),
-            m_clipboardPaused ? tr("再次点击托盘图标或从托盘菜单可恢复记录。")
-                              : tr("复制的内容会重新记入剪贴板历史。"));
+        (void)0;
         return;
     }
     if (!invokePluginAction(action)) {
-        m_messages->showNotification(tr("托盘图标动作暂不可用"),
-            tr("请启用对应插件后再试。"));
+        (void)0;
     }
 }
 
@@ -7064,8 +7040,7 @@ void App::onDoubleCtrl(const KeyListener::Tap& tap)
         if (m_settings.doubleTapAction != u"launcher") {
             m_triggers->decided("plugin-action");
             if (!invokePluginAction(m_settings.doubleTapAction)) {
-                m_messages->showNotification(tr("双击动作暂不可用"),
-                    tr("请启用对应插件，并在“快捷键”的双击设置中重新选择动作。"));
+                (void)0;
             }
             return;
         }
@@ -9268,7 +9243,7 @@ void App::adminTapCheck()
     QString who = programTitle(front, m_apps->apps());
     if (who.isEmpty())
         who = f.program;
-    m_messages->showNotification(tr("“%1”以管理员身份运行").arg(shortTitle(who)), text, std::move(onClick));
+    (void)0;
 }
 
 // A file dialog of a program run as administrator, in front a moment: when
@@ -9338,7 +9313,7 @@ void App::adminDialogFront(HWND dialog)
     QString who = programTitle(dialog, m_apps->apps());
     if (who.isEmpty())
         who = f.program;
-    m_messages->showNotification(tr("“%1”以管理员身份运行").arg(admintap::shortTitle(who)), text, std::move(onClick));
+    (void)0;
 }
 
 // Tessoa's own Open or Save window, shown in place of Windows' for a program
@@ -9390,7 +9365,7 @@ void App::tessoaPickerFront(HWND dialog)
             ? tr("点 Tessoa 窗口里的“改用系统窗口”，就能转过去。")
             : tr("点 Tessoa 窗口里的“改用系统窗口”，或在 Tessoa 设置的安装页把 %1 加入“不接管的程序”，就能转过去。")
                   .arg(program);
-        m_messages->showNotification(tr("Tessoa 的窗口不能自动跳转"), text);
+        (void)0;
     });
 }
 
@@ -9413,8 +9388,7 @@ void App::rustyfilesStateOff()
     if (m_settingsEditor)
         m_settingsEditor->setSettings(m_settings); // its copy must not forget it with its next change
     m_backup->soon();
-    m_messages->showNotification(tr("读取 Rustyfiles 打开的文件夹"),
-        tr("在 Rustyfiles 的“设置 › 高级”里打开“Let scripts read the open folders”，Ctrl+G 和对话框的建议就能用上它打开的文件夹。"));
+    (void)0;
 }
 
 void App::logLauncherLostFront(HWND front)
@@ -10023,12 +9997,7 @@ void App::askToElevateAfterUpdate()
 {
     if (!m_messages)
         return;
-    m_messages->showNotification(tr("Win顺 已更新"),
-        tr("更新前它以管理员身份运行，现在是普通权限。点这里以管理员身份重新启动，Windows 会请你确认一次。"), [this] {
-            const bool settingsOpen = m_settingsWindow && m_settingsWindow->isVisible();
-            // The settings open again where they were (restart).
-            restart({settingsOpen ? u"--settings"_s : u"--background"_s}, Elevation::Elevated);
-        });
+    (void)0;
 }
 
 // ---- 索引方式: how the volumes are read (GitHub #21) --------------------------
@@ -10080,9 +10049,7 @@ void App::setAutostart(bool on)
                 [this, ran] {
                     showAutostart();
                     if (autostart::isEnabled()) {
-                        m_messages->showNotification(tr("开机自启没有关闭"),
-                            ran ? tr("Windows 没有让 Win顺 删除它。")
-                                : tr("它是以管理员身份设置的，关闭时要在 Windows 的提示里点“是”。"));
+                        (void)0;
                     }
                 },
                 Qt::QueuedConnection);
@@ -10235,15 +10202,7 @@ void App::serviceUpdateHint()
         m_backup->soon();
     qWarning().noquote() << u"The index service (%1) is older than this Win顺 (%2), which installed it: offered to update it"_s.arg(
         m_serviceVersionSeen, version);
-    m_messages->showNotification(tr("索引服务可以更新了"),
-        tr("索引服务还是 %1 版，比这份 Win顺 旧。点这里更新，Windows 会请你确认一次。").arg(m_serviceVersionSeen), [this] {
-            showSettings([this](QQuickWindow* window) {
-                refreshIndexAccess(); // a window made just now knows nothing yet of this copy
-                QMetaObject::invokeMethod(window, "showPlace", Q_ARG(QVariant, QVariant(u"indexService"_s)));
-            });
-            if (serviceUpdateDue())
-                installIndexService(true);
-        });
+    (void)0;
 }
 
 // Windows has no graphics driver here (Microsoft Basic Display Adapter, a
@@ -10265,8 +10224,7 @@ void App::noGraphicsDriverHint()
         m_settingsEditor->setSettings(m_settings); // its copy must not forget it with its next change
     if (m_backup)
         m_backup->soon();
-    m_messages->showNotification(tr("这台电脑没有装显卡驱动"),
-        tr("界面只能由处理器来画，Win顺 可能卡顿、处理器占用偏高。装上显卡驱动后会顺畅很多；在虚拟机里可以忽略。"));
+    (void)0;
 }
 
 bool App::foldersInEffect(bool walked) const
@@ -10279,8 +10237,7 @@ void App::applyIndexScope(bool told)
     const bool folders = foldersInEffect(m_index->volumeAccessKind() == ntfs::VolumeAccess::Kind::None);
     if (folders != m_foldersInEffect) {
         if (told)
-            m_messages->showNotification(tr("索引范围"), folders ? tr("索引服务不可用：改为只索引选中的文件夹（可在设置里改）")
-                                                                  : tr("索引服务可用了：改为索引整个磁盘"));
+            (void)0;
         m_foldersInEffect = folders;
         if (folders)
             takeDefaultIndexFolders();
@@ -10332,7 +10289,7 @@ void App::addFolderFromLauncher(const QString& path)
     if (added) {
         m_launcher->flash(tr("已加入索引，几秒后就能直接搜到"));
     } else if (!problem.isEmpty()) {
-        m_messages->showNotification(tr("没能加入索引"), problem);
+        (void)0;
     }
 }
 
@@ -10781,10 +10738,7 @@ void App::createPluginHost()
                 const plugin::Entry* e = m_pluginHost->catalog().find(ids.front());
                 title = tr("“%1” 的新版本要你同意新权限").arg(e && e->manifest ? e->manifest->name.pick(m_language) : ids.front());
             }
-            m_messages->showNotification(title, tr("点这里查看并更新"), [self = QPointer(this)] {
-                if (self)
-                    self->showPluginUpdates();
-            });
+            (void)0;
         });
     }
     connect(&m_pluginHost->catalog(), &plugin::Catalog::changed, this, &App::pluginsChanged);
@@ -10894,47 +10848,12 @@ void App::createPluginHost()
         const plugin::Entry* e = m_pluginHost->catalog().find(id);
         const QString name = e && e->manifest ? e->manifest->name.pick(m_language) : id;
         const plugin::Host::State state = m_pluginHost->state(id);
-        m_messages->showNotification(tr("插件已停用"), state.startFailed
-                ? tr("“%1” 启动不了，已停用：%2").arg(name, state.error)
-                : tr("“%1” 连续崩溃，已停用。详见 plugins.log。").arg(name));
+        (void)0;
     });
     connect(m_pluginHost.get(), &plugin::Host::reloaded, this, [this](const QString& id) {
         const plugin::Entry* e = m_pluginHost->catalog().find(id);
         m_launcher->flash(tr("已重新加载 %1").arg(e && e->manifest ? e->manifest->name.pick(m_language) : id));
     });
-    // A plugin's system notification (winshun/notify with "toast"; the host
-    // held it to the "notifications" permission and to its pace, put its
-    // name first and kept of its click only its own list, a local file or
-    // folder and a copy it may make: ToastPolicy). A click does those as an
-    // action's effects (Launcher::applyEffects: the open policy holds); its
-    // own list shows the launcher with it, the keyboard on what came in on
-    // top (openedFromToast). Nothing once the plugin is off. Win顺's own
-    // notifications win over it (MessageWindow: it waits while one is up).
-    connect(m_pluginHost.get(), &plugin::Host::toastRequested, this,
-        [this](const QString& id, const QString& title, const QString& text, const plugin::Effects& click) {
-            std::function<void()> onClick;
-            if (!click.isEmpty()) {
-                onClick = [this, id, click] {
-                    if (!m_pluginHost || !m_pluginHost->catalog().enabled(id))
-                        return;
-                    plugin::Effects effects;
-                    QString query;
-                    for (const plugin::Effect& e : click) {
-                        if (e.kind == plugin::Effect::Kind::SetQuery)
-                            query = e.text;
-                        else if (e.kind != plugin::Effect::Kind::Hide && e.kind != plugin::Effect::Kind::Keep
-                            && e.kind != plugin::Effect::Kind::Replace)
-                            effects.push_back(e);
-                    }
-                    if (!query.isEmpty()) {
-                        m_launcher->openedFromToast(id);
-                        showLauncher(query);
-                    }
-                    m_launcher->applyPluginEffects(id, effects);
-                };
-            }
-            m_messages->showNotification(title, text, std::move(onClick), id);
-        });
     // A button on its card that shows its list (云备份's 查看备份): the
     // launcher with those words, over the settings window it was clicked in.
     connect(m_pluginHost.get(), &plugin::Host::statusQuery, this, [this](const QString& id, const QString& text) {
@@ -11051,20 +10970,12 @@ void App::installMovedPlugins()
             self->applyPlugins(); // its settings
             self->m_pluginHost->preload();
             if (failed.isEmpty())
-                self->m_messages->showNotification(tr("插件已装好"),
-                    tr("%1 不再随 Win顺 自带，已经自动为你装上，设置照旧。").arg(installed.join(u"、"_s)));
+                (void)0;
         }
         self->setPluginRecoveryState(failed.isEmpty() ? QString()
             : tr("以下功能尚未恢复：%1。原来的设置和数据仍在，可以重试或从本地安装插件包。").arg(failed.join(u"；"_s)));
         if (!failed.isEmpty())
-            self->m_messages->showNotification(tr("部分功能尚未恢复"), self->m_pluginRecoveryMessage, [self] {
-                if (!self)
-                    return;
-                self->showSettings([](QQuickWindow* window) {
-                    QMetaObject::invokeMethod(window, "showPage",
-                        Q_ARG(QVariant, window->property("pluginsPage")), Q_ARG(QVariant, QVariant(0)));
-                });
-            });
+            (void)0;
     });
 }
 

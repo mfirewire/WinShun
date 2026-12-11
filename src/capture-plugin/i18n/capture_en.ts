@@ -444,6 +444,10 @@
         <translation>Read text</translation>
     </message>
     <message>
+        <source>识别表格</source>
+        <translation>Read table</translation>
+    </message>
+    <message>
         <source>取消</source>
         <translation>Cancel</translation>
     </message>
@@ -474,6 +478,10 @@
     <message>
         <source>识别文字：打开识别结果窗口；右键直接复制为表格</source>
         <translation>Recognise text: open the OCR result window; right-click to copy directly as a table</translation>
+    </message>
+    <message>
+        <source>识别表格：保留合并单元格，可直接粘贴进 Excel / WPS</source>
+        <translation>Read table: keeps merged cells; paste straight into Excel / WPS</translation>
     </message>
     <message>
         <source>按键</source>
@@ -2050,6 +2058,10 @@
     <message>
         <source>挂到晾衣绳</source>
         <translation>Hang on clothesline</translation>
+    </message>
+    <message>
+        <source>识别表格</source>
+        <translation>Read table</translation>
     </message>
 </context>
 <context>

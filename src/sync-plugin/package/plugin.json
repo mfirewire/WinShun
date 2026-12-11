@@ -9,7 +9,7 @@
   "license": "MIT",
   "minWinShun": "0.42.0",
   "runtime": {"mode": "resident", "program": "WinShunSync.exe", "start": "eager", "sandbox": "normal", "timeoutMs": 3000, "idleExitSec": 0, "memoryMB": 512},
-  "permissions": ["network", {"network:listen": ["TCP 37219", "UDP 37220"]}, "clipboard:read", "clipboard:write", "files:write", "notifications"],
+  "permissions": ["network", {"network:listen": ["TCP 37219", "UDP 37220"]}, "clipboard:read", "clipboard:write", "files:write"],
   "commands": [{
     "id": "sync",
     "keyword": ["同步", "sync"],

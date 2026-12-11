@@ -1598,7 +1598,8 @@ void Settings::load()
             }
             webplugin::mergeLegacyCommands(webShortcuts, config, legacyCommands);
             webplugin::store(config, webShortcuts, webSuggestions, webFallback, webBrowser);
-            config.enabled = !firstRun || legacy || config.enabled;
+            // This branch has no web search plugin to turn on (and never fetches
+            // one): what the settings say stays as it is.
             if (config.enabled && config.confirmed.isEmpty())
                 config.confirmed = {u"none"_s}; // URL-only; the migration adds no permission.
         }

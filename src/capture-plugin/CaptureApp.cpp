@@ -469,18 +469,17 @@ void CaptureApp::requested(const QJsonValue& id, const QString& method, const QJ
                 QString err;
                 if (const auto created = pins().createGroup(name, nullptr, &err)) {
                     pins().switchGroup(created->id);
-                    notify(tr("贴图分组"), tr("已新建并切换到分组「%1」").arg(created->name));
+                    (void)0;
                 } else if (!err.isEmpty()) {
-                    notify(tr("贴图分组"), err);
+                    (void)0;
                 }
             } else if (item == u"pinGroup:*") {
                 pins().showAllGroups();
-                notify(tr("贴图分组"), tr("已显示全部分组（共 %1 张）").arg(pins().count()));
+                (void)0;
             } else if (item.startsWith(u"pinGroup:")) {
                 const QString groupId = item.mid(9);
                 pins().switchGroup(groupId);
-                notify(tr("贴图分组"), tr("已切换到分组「%1」（%2 张）")
-                    .arg(pins().groups().nameOf(groupId)).arg(pins().pinCountInGroup(groupId)));
+                (void)0;
             } else if (m_capture && item == u"delay")
                 m_capture->startDelayed(m_settings.options().delay);
             else if (item == u"last")
@@ -667,7 +666,7 @@ void CaptureApp::apply()
             m_stallWatch.reset();
             m_idleTrim->poke();
         };
-        callbacks.cannotShow = [this](const QString& why) { notify(tr("截图"), why); };
+        callbacks.cannotShow = [this](const QString& why) { (void)0; };
         callbacks.openCaptureSurface = [this](HWND fullScreenHwnd, const QString& pipeName,
                                            std::function<void(capture::CaptureSurfaceBridge::OpenReply)> done) {
             m_protocol.tool(u"capture_surface_open"_s,
@@ -751,7 +750,7 @@ void CaptureApp::apply()
         callbacks.longCapture = [this](const QImage& picture) {
             capture::CaptureEditor* editor = this->editor();
             if (!editor || !editor->openImage(picture))
-                notify(tr("长截图"), tr("没能打开编辑窗口。"));
+                (void)0;
         };
         callbacks.copyText = [this](const QString& text) { copyText(text); };
         callbacks.qr = [this](const QStringList& codes, const QRect& where) { showCaptureOcr(QImage(), 1.0, where, &codes); };
@@ -918,7 +917,7 @@ void CaptureApp::apply()
         m_settings.update([&](CaptureOptions& next) { next.printScreenBefore = before; });
     }
     if (!note.isEmpty() && !(m_settingsWindow && m_settingsWindow->isVisible()))
-        notify(tr("截图"), note);
+        (void)0;
     CaptureSettings::Problems problems;
     problems.note = note;
     m_settings.setProblems(problems); // the hotkeys' come next
@@ -970,7 +969,7 @@ void CaptureApp::printScreenChanged()
         problems.note = note;
         m_settings.setProblems(problems);
         if (!(m_settingsWindow && m_settingsWindow->isVisible()))
-            notify(tr("截图"), note);
+            (void)0;
         return;
     }
     qInfo().noquote() << u"PrtScn: taken back from the Snipping Tool (value was %1)"_s.arg(printscreen::encode(value));
@@ -1119,7 +1118,7 @@ void CaptureApp::reportHotkeyProblems(const CaptureSettings::Problems& problems)
                  problems.presentHotkey, problems.ocrHotkey, problems.ocrTableHotkey, problems.translateHotkey,
                  problems.pinCaptureHotkey, problems.pinGroupHotkey, problems.copyCaptureHotkey}) {
             if (!error.isEmpty()) {
-                notify(tr("快捷键不可用"), error);
+                (void)0;
                 break;
             }
         }
@@ -1733,7 +1732,7 @@ void CaptureApp::captureOcrThen(const QImage& image, double dpr, const QRect& wh
             return;
         }
         if (text.trimmed().isEmpty()) {
-            self->notify(CaptureApp::tr("识别文字"), message);
+            (void)0;
             return;
         }
         if (then == OcrThen::Search)
@@ -1943,7 +1942,7 @@ void CaptureApp::showOcrBubble(const QString& phase, const QString& words, const
             delete object;
             m_bubbleFrame.reset();
             if (phase != u"reading") // said the old way
-                notify(tr("识别文字"), phase == u"copied" ? tr("已复制识别的文字") : tr("图片里没有找到文字。"));
+                (void)0;
             return;
         }
         prepareWindow(window, true);
@@ -2032,7 +2031,7 @@ void CaptureApp::editOcrText(const QString& text)
 void CaptureApp::notifySaved(const QString& path, const QString& error, bool toSource)
 {
     if (!error.isEmpty()) {
-        notify(toSource ? tr("没能保存到原文件") : tr("截图没能保存"), error);
+        (void)0;
         return;
     }
     // Not the file's name: a toast stays in the Action Center.
@@ -2042,8 +2041,7 @@ void CaptureApp::notifySaved(const QString& path, const QString& error, bool toS
     const QString heading = toSource ? tr("已保存到原文件")
         : capture::isPdfExtension(path) ? tr("已保存为 PDF")
                                         : tr("截图已保存");
-    notify(heading, tr("点击打开所在文件夹"), QDir::toNativeSeparators(folder),
-        target.show == saved::Show::File ? QDir::toNativeSeparators(target.path) : QString());
+    (void)0;
 }
 
 void CaptureApp::saveToSource(capture::PinWindow* pin, const QImage& image, const QString& path)
@@ -2076,7 +2074,7 @@ capture::PinManager& CaptureApp::pins()
         callbacks.copyFile = [this](const QImage& image) {
             copyPictureAsFile(this, image, QDir(m_dataDir).filePath(u"copied"_s), [this](const QString& file) {
                 if (file.isEmpty())
-                    notify(tr("没能复制为文件"), tr("图片没能写到磁盘，或剪贴板正被别的程序占用"), {}, {});
+                    (void)0;
             });
         };
         callbacks.save = [this](const QImage& image, const QString& path) {
@@ -2138,7 +2136,7 @@ capture::PinManager& CaptureApp::pins()
             return pinKeyCardLook(m_qml.singletonInstance<QObject*>(u"WinShun"_s, u"Theme"_s), isDarkMode(), win::roundedCorners());
         };
         callbacks.groupsChanged = [this] { persistPinGroups(); };
-        callbacks.groupNotice = [this](const QString& text) { notify(tr("贴图分组"), text); };
+        callbacks.groupNotice = [this](const QString& text) { (void)0; };
         callbacks.requestNewGroup = [this](capture::PinWindow* pin) { promptNewPinGroup(pin); };
         m_pins = std::make_unique<capture::PinManager>(std::move(callbacks));
         m_pins->setDoubleClick(capture::pinDoubleClickFromName(m_settings.options().pinDoubleClick));
@@ -2219,7 +2217,7 @@ void CaptureApp::hangOnLine(const QImage& image, const QByteArray& project)
 void CaptureApp::hangByUser(const QImage& image, const QByteArray& project)
 {
     if (!lineOn()) {
-        notify(tr("没能挂到晾衣绳"), tr("截图晾衣绳已关闭，请在“截图设置 › 截图 › 截图晾衣绳”里打开。"));
+        (void)0;
         return;
     }
     m_line->hang(image, project, true);
@@ -2241,7 +2239,7 @@ void CaptureApp::applyLine()
             m_history[key] = HistoryPicture {file, project};
             capture::CaptureEditor* editor = this->editor();
             if (!editor || !editor->openHistory(key))
-                notify(tr("没能编辑这张图片"), tr("读不出这张图片。"));
+                (void)0;
         };
         callbacks.pin = [this](const QImage& image, const QByteArray& project, QPoint at) {
             if (capture::PinWindow* pin = pins().pin(image, at, true, project)) {
@@ -2497,7 +2495,7 @@ void CaptureApp::editPicture(qint64 clipId, const QString& file, const QString& 
     m_history[clipId] = std::move(picture);
     capture::CaptureEditor* editor = this->editor();
     if (editor && !editor->openHistory(clipId))
-        notify(tr("没能编辑这张图片"), tr("它已不在历史里，或读不出来。"));
+        (void)0;
 }
 
 void CaptureApp::editPin(capture::PinWindow* pin)
@@ -2533,7 +2531,7 @@ void CaptureApp::editPin(capture::PinWindow* pin)
         saveToSource(alive() ? pin : nullptr, image, path);
     };
     if (!editor->openPin(std::move(target)))
-        notify(tr("没能编辑这张图片"), tr("读不出这张图。"));
+        (void)0;
 }
 
 // 贴到屏幕 on a picture file's row (the launcher) or a picture in the
@@ -2582,7 +2580,7 @@ void CaptureApp::pinInTurn(quint64 ticket, QImage image, QPoint origin, QPoint a
         m_pinsRead.erase(next);
         ++m_pinTurn;
         if (read.image.isNull()) {
-            notify(tr("没能贴到屏幕"), tr("读不出这张图片。"));
+            (void)0;
         } else if (capture::PinWindow* pin = pins().pinFitted(read.image, read.origin, read.anchor, read.screenshot)) {
             if (!read.sourcePath.isEmpty())
                 pin->setSourcePath(read.sourcePath);
@@ -2621,11 +2619,11 @@ void CaptureApp::editFile(const QString& path)
             if (!self)
                 return;
             if (image.isNull()) {
-                self->notify(tr("没能编辑这张图片"), tr("读不出这张图片。"));
+                (void)0;
                 return;
             }
             if (capture::CaptureEditor* editor = self->editor(); !editor || !editor->openImage(image, source))
-                self->notify(tr("没能编辑这张图片"), tr("没能打开编辑窗口。"));
+                (void)0;
         }, Qt::QueuedConnection);
     }).detach();
 }
@@ -2664,7 +2662,7 @@ void CaptureApp::editFor(const QString& session, const QString& file, const QStr
             };
             capture::CaptureEditor* editor = self->editor();
             if (!editor || !editor->openOwned(image, project, std::move(owner))) {
-                self->notify(tr("没能编辑这张图片"), tr("读不出这张图片。"));
+                (void)0;
                 self->m_protocol.tool(u"picture_edit_done"_s, {{u"session"_s, session}});
             }
         }, Qt::QueuedConnection);
@@ -2720,7 +2718,7 @@ void CaptureApp::hangPicture(const QString& path)
     if (path.isEmpty())
         return;
     if (!lineOn()) {
-        notify(tr("没能挂到晾衣绳"), tr("截图晾衣绳已关闭，请在“截图设置 › 截图 › 截图晾衣绳”里打开。"));
+        (void)0;
         return;
     }
     QPointer<CaptureApp> self(this);
@@ -2734,7 +2732,7 @@ void CaptureApp::hangPicture(const QString& path)
             if (!self)
                 return;
             if (image.isNull())
-                self->notify(tr("没能挂到晾衣绳"), tr("读不出这张图片。"));
+                (void)0;
             else if (self->m_line)
                 self->m_line->hang(image, {}, true);
         }, Qt::QueuedConnection);
@@ -2753,7 +2751,7 @@ capture::PinWindow* CaptureApp::pinText(const QString& text)
     pinimage::RenderedText rendered = pinimage::renderTextWithLines(text, placement->dpi, look);
     auto prepared = pinimage::prepare(std::move(rendered.image), *placement);
     if (prepared.image.isNull()) {
-        notify(tr("贴图"), tr("这段文字只有空白，没有可贴的内容。"));
+        (void)0;
         return nullptr;
     }
     return pins().pinFitted(prepared.image, prepared.origin, prepared.anchor, false, text, std::move(rendered.lines));
@@ -2877,9 +2875,9 @@ void CaptureApp::loadNextDiskHistory(bool clipboardEmpty)
     }
     if (nextId.isEmpty()) {
         if (m_pinHistory.count() > 0)
-            notify(tr("贴图"), tr("历史截图已全部贴在屏幕上。"));
+            (void)0;
         else if (clipboardEmpty || !m_capture || !m_capture->hasLast())
-            notify(tr("贴图"), tr("剪贴板里没有可用图片或文字，也没有最近截图。请先复制，或截一张。"));
+            (void)0;
         else
             m_capture->pinLast();
         return;
@@ -2971,7 +2969,7 @@ void CaptureApp::pinCurrentImage()
                 switch (status) {
                 case Status::Image:
                     if (prepared.image.isNull()) {
-                        self->notify(tr("贴图"), tr("剪贴板里的图片读不出来，请重新复制。"));
+                        (void)0;
                         break;
                     }
                     if (self->m_pinHistory.enabled()) {
@@ -3029,16 +3027,16 @@ void CaptureApp::pinCurrentImage()
                         self->m_lastPinnedClipboardSeq = seq;
                         self->pinNextFromHistory(status == Status::Empty);
                     } else if (!self->m_capture || !self->m_capture->hasLast()) {
-                        self->notify(tr("贴图"), tr("剪贴板里没有可用图片或文字，也没有最近截图。请先复制，或截一张。"));
+                        (void)0;
                     } else {
                         self->m_capture->pinLast();
                     }
                     break;
                 case Status::Busy:
-                    self->notify(tr("贴图"), tr("剪贴板正被别的程序占用，请再试一次。"));
+                    (void)0;
                     break;
                 case Status::Unreadable:
-                    self->notify(tr("贴图"), tr("剪贴板里的图片读不出来，请重新复制。"));
+                    (void)0;
                     break;
                 }
             },
@@ -3125,13 +3123,12 @@ void CaptureApp::cyclePinGroup()
     capture::PinManager& manager = pins();
     const std::optional<QString> next = manager.cycleGroup();
     if (!next) {
-        notify(tr("贴图分组"), tr("还没有其他贴图分组，可在贴图右键菜单或截图设置里新建。"));
+        (void)0;
         return;
     }
     const QString name = manager.groups().nameOf(*next);
     const int n = manager.pinCountInGroup(*next);
-    notify(tr("贴图分组"), n > 0 ? tr("已切换到「%1」（%2 张贴图）").arg(name).arg(n)
-                                 : tr("已切换到「%1」（暂无贴图）").arg(name));
+    (void)0;
 }
 
 void CaptureApp::ensureGroupPrompt()
@@ -3212,7 +3209,7 @@ void CaptureApp::onGroupPromptSubmitted(const QString& name)
     m_groupPromptWindow->hide();
     if (!target) {
         pins().switchGroup(created->id);
-        notify(tr("贴图分组"), tr("已新建并切换到分组「%1」").arg(created->name));
+        (void)0;
     }
 }
 
@@ -3313,7 +3310,7 @@ void CaptureApp::menuChosen(const QString& id)
         if (!groups.showingAll() && !groups.activeGroupId().isEmpty()) {
             const QString removedName = groups.nameOf(groups.activeGroupId());
             if (pins().deleteGroup(groups.activeGroupId()))
-                notify(tr("贴图分组"), tr("已删除分组「%1」，组内贴图已移回默认分组").arg(removedName));
+                (void)0;
         }
     } else if (id == u"pinGroup:*") {
         pins().showAllGroups();
@@ -3422,19 +3419,6 @@ void CaptureApp::copyText(const QString& text)
     });
 }
 
-void CaptureApp::notify(const QString& title, const QString& text, const QString& folder, const QString& file)
-{
-    QJsonObject params {{u"toast"_s, true}, {u"title"_s, title}, {u"text"_s, text}};
-    // A click goes to one place, the first the host knows: reveal, else open.
-    QJsonArray click;
-    if (!file.isEmpty())
-        click.append(QJsonObject {{u"type"_s, u"reveal"_s}, {u"path"_s, file}});
-    if (!folder.isEmpty())
-        click.append(QJsonObject {{u"type"_s, u"open"_s}, {u"path"_s, folder}});
-    if (!click.isEmpty())
-        params.insert(u"click"_s, click);
-    m_protocol.notify(u"winshun/notify"_s, params);
-}
 
 void CaptureApp::searchText(const QString& text, bool web)
 {
