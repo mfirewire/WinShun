@@ -761,6 +761,8 @@ private:
     // It lost the front right after it came: said in the log (GitHub #111).
     // The tick it was brought to the front: input after that is not its
     // own empty one (bringToFront).
+    void rustyfilesStateOff(); // Rustyfiles was asked, its state pipe off (filemanager::setRustyfilesOff)
+    bool m_rustyfilesOffLogged = false; // this run
     void logLauncherLostFront(HWND front);
     // It is no longer in front (Qt's activeChanged, or foregroundChanged):
     // hidden, unless what took the front is one that keeps it.

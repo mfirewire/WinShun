@@ -968,6 +968,7 @@ QStringList PluginSettings::searchTitles(int row) const
     if (card->webSearch && m_editor) {
         terms << QCoreApplication::translate("SettingsWindow", "关键词")
               << QCoreApplication::translate("SettingsWindow", "网页搜索建议");
+    }
     terms.removeAll(QString());
     terms.removeDuplicates();
     return terms;
