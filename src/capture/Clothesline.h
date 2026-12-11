@@ -38,10 +38,10 @@ inline constexpr int kCardBelowRope = 8; // the card's top under the rope, at it
 inline constexpr int kBelowCards = 44; // the shadow, and 已复制 under a card
 inline constexpr int kThumbFile = 3; // the kept thumbnail's pixels per logical px: sharp up to 300%
 
-// How the line looks ([Capture] LineStyle). 玻璃丝: a clear thread, a small
-// flat clip, the pictures bare. 麻绳木夹: twine, a wooden clothes peg, a
-// white border round each picture like a print's. What differs in where
-// things are is here; how they are painted is the window's.
+// How the line looks. This branch keeps 玻璃丝 only: a clear thread, a small
+// flat clip, the pictures bare. The twine style's geometry stays in Fit and
+// fit() for that unreachable renderer. What differs in where things are is
+// here; how they are painted is the window's.
 enum class Style { Glass, Twine };
 struct Fit {
     int inset; // the card's frame round the picture

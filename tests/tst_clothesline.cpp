@@ -305,8 +305,8 @@ private slots:
             QVERIFY2(qFuzzyCompare(card.width() * scale, std::round(card.width() * scale)), qPrintable(QString::number(scale)));
             QVERIFY(qFuzzyCompare(card.height() * scale, std::round(card.height() * scale)));
         }
-        const QRectF rect = line::cardRect(960, 1920, QSizeF(160, 112));
-        QCOMPARE(rect, QRectF(880, line::ropeY(960, 1920) + line::kCardBelowRope, 160, 112));
+        const QRectF rect = line::cardRect(960, 1920, QSizeF(160, 112), line::Style::Glass);
+        QCOMPARE(rect, QRectF(880, line::ropeY(960, 1920) + 3, 160, 112));
 
         // 玻璃丝: the picture bare, nearer the thread. Neither style's card is
         // larger or lower than the window and the cards' spacing allow for.

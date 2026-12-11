@@ -3298,11 +3298,6 @@ void CaptureApp::menuChosen(const QString& id)
         QTimer::singleShot(200ms, this, [this] { startOcr(OcrMode::Translate); });
     } else if (id == u"pinLast") {
         pinCurrentImage();
-    } else if (id == u"line") {
-        QTimer::singleShot(200ms, this, [this] { // once the menu is gone
-            if (m_line)
-                m_line->toggle();
-        });
     } else if (id == u"present") {
         QTimer::singleShot(200ms, this, &CaptureApp::togglePresenter); // once the menu is gone
     } else if (id == u"restoreDraft" && m_capture) {

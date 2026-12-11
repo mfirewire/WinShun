@@ -5463,6 +5463,8 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
             [this] { restart({u"--settings"_s, u"--settings-at"_s, u"indexAccess"_s}, Elevation::Elevated); });
         connect(editor, &SettingsEditor::indexServiceInstallRequested, this, &App::installIndexService);
         connect(editor, &SettingsEditor::rebuildIndexRequested, this, [this] {
+            if (m_background->rebuilding())
+                return; // a round already asked for: another would start it over
             m_index->rebuild();
             m_background->rebuildRequested();
             m_apps->refresh(true); // the apps too: what people mean by it (#207)
