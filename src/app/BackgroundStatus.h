@@ -39,7 +39,7 @@ public:
 
     BackgroundStatus(IndexService* index, QObject* parent = nullptr);
 
-    // The user asked for the index to be built again (the tray's 重建索引).
+    // The user asked for the index to be built again (设置里的重建索引).
     void rebuildRequested();
     // Whether the index being refreshed was asked for again by the user.
     bool rebuilding() const noexcept { return m_rebuilding; }

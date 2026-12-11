@@ -711,6 +711,7 @@ public:
     // The app restarts Win顺 as administrator (UAC asks once), installs or
     // uninstalls the index service (WinShunService.exe, elevated, UAC once).
     Q_INVOKABLE void restartAsAdministrator() { emit elevatedRestartRequested(); }
+    Q_INVOKABLE void rebuildIndex() { emit rebuildIndexRequested(); }
     Q_INVOKABLE void installIndexService() { emit indexServiceInstallRequested(true); }
     Q_INVOKABLE void uninstallIndexService() { emit indexServiceInstallRequested(false); }
     QString indexScope() const { return m_settings.indexScope; }
@@ -1410,6 +1411,7 @@ signals:
     void signedIn(const QString& path, const QString& problem); // empty problem: connected
     void indexAccessStateChanged();
     void elevatedRestartRequested();
+    void rebuildIndexRequested(); // the file index, read again (设置 › 索引引擎与服务)
     void indexServiceInstallRequested(bool install); // false: uninstall
     // A favorite that is a page or an option of these settings, tried here
     // (FavoritesSettings; GitHub #601): its command, "winshun:settings/…".

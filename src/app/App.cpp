@@ -235,7 +235,6 @@ enum TrayCommand {
     IndexInfo,
     AccessInfo, // the index service wanted and not reached: walking meanwhile
     ContentInfo,
-    RebuildCommand,
     AutostartCommand,
     SettingsCommand,
     RestartCommand,
@@ -807,9 +806,9 @@ void App::finishOnboarding(const StartOptions& options)
                 if (!settingsAt.isEmpty())
                     QMetaObject::invokeMethod(window, "showPlace", Q_ARG(QVariant, QVariant(settingsAt)));
             });
-        } else {
-            // Finishing a visible welcome screen is an explicit interaction,
-            // including an installer or login start that originally used --background.
+        } else if (!options.query.isEmpty()) {
+            // Nothing is opened when the guide is finished: a word handed over
+            // as the guide began (a winshun:// link) is the one reason to.
             showLauncher(options.query);
         }
     });
@@ -5463,6 +5462,12 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         connect(editor, &SettingsEditor::elevatedRestartRequested, this,
             [this] { restart({u"--settings"_s, u"--settings-at"_s, u"indexAccess"_s}, Elevation::Elevated); });
         connect(editor, &SettingsEditor::indexServiceInstallRequested, this, &App::installIndexService);
+        connect(editor, &SettingsEditor::rebuildIndexRequested, this, [this] {
+            m_index->rebuild();
+            m_background->rebuildRequested();
+            m_apps->refresh(true); // the apps too: what people mean by it (#207)
+            m_messages->showNotification(tr("正在重建索引"), tr("可以照常搜索，完成后结果会自动更新。"));
+        });
         connect(editor, &SettingsEditor::dialogRuleLearnRequested, this, [this] { dialogRules().learn(); });
         connect(editor, &SettingsEditor::dialogRulesFileRequested, this, [this] {
             const QString file = dialogRules().ensureFile();
@@ -9749,7 +9754,6 @@ void App::showTrayMenu()
         {PauseClipboardCommand, tr("暂停记录剪贴板"), m_clipboardPaused, m_settings.clipboard},
         shell::MenuItem::separator(),
         {IndexInfo, info, false, false},
-        {RebuildCommand, tr("重建索引")},
         shell::MenuItem::separator(),
         {AutostartCommand, tr("开机自动启动"), autostart::isEnabled()},
         {SettingsCommand, tr("设置…")},
@@ -9781,7 +9785,12 @@ void App::showTrayMenu()
     if (m_settings.contentSearch && m_settings.contentIndex) {
         const ContentIndexer::Status content = m_index->contentIndexer()->status();
         if (m_settings.contentIndexPaused || (content.reading && content.total >= activity::kBigRound)) {
-            const auto at = std::ranges::find_if(items, [](const shell::MenuItem& i) { return i.id == RebuildCommand; });
+            auto at = std::ranges::find_if(items, [](const shell::MenuItem& i) { return i.id == IndexInfo; });
+            if (at != items.end()) { // under the index's own lines, above the rest
+                ++at;
+                while (at != items.end() && (at->id == AccessInfo || at->id == ContentInfo))
+                    ++at;
+            }
             items.insert(at, {PauseContentIndexCommand, tr("暂停建立内容索引"), m_settings.contentIndexPaused});
         }
     }
@@ -9847,7 +9856,6 @@ void App::showTrayMenu()
         case IndexInfo: glyph = 0xE968; break;
         case ContentInfo: glyph = 0xE8A5; break;
         case AccessInfo: glyph = 0xE7BA; break;
-        case RebuildCommand: glyph = 0xE895; break;
         case AutostartCommand: glyph = 0xE7E8; break;
         case SettingsCommand: glyph = 0xE713; break;
         case PluginUpdatesCommand: glyph = 0xE896; break;
@@ -9887,12 +9895,6 @@ void App::showTrayMenu()
         break;
     case PauseContentIndexCommand:
         setContentIndexPaused(!m_settings.contentIndexPaused);
-        break;
-    case RebuildCommand:
-        m_index->rebuild();
-        m_background->rebuildRequested();
-        m_apps->refresh(true); // the apps too: what people mean by it (#207)
-        m_messages->showNotification(tr("正在重建索引"), tr("可以照常搜索，完成后结果会自动更新。"));
         break;
     case AutostartCommand:
         setAutostart(!autostart::isEnabled());

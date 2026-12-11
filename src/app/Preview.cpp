@@ -20443,8 +20443,7 @@ bool probeOnboarding(const QStringList& args, const QDir& out, QJsonObject& repo
     }
     pump(150);
     check(u"guide_closes_after_completion"_s, !guideWindow());
-    check(u"runtime_created_after_confirmation"_s, launcherWindow());
-    check(u"launcher_visible_after_setup"_s, launcherWindow() && launcherWindow()->isVisible());
+    check(u"launcher_stays_closed_after_setup"_s, !launcherWindow() || !launcherWindow()->isVisible());
     Settings saved;
     saved.load();
     check(u"completion_saved"_s, saved.onboardingComplete);

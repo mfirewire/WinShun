@@ -81,9 +81,9 @@ QList<double> centresWithout(const QList<double>& centres, int taken);
 QSize thumbPixels(QSize picture, double dpr);
 // Its card: the picture at that size (a tiny one's is no smaller than the
 // floor) and the frame round it. Whole device pixels at this scale.
-QSizeF cardSize(QSize picture, double dpr, Style style = Style::Twine);
+QSizeF cardSize(QSize picture, double dpr, Style style = Style::Glass);
 // Where the card with its middle at `centre` hangs, in the window.
-QRectF cardRect(double centre, double width, QSizeF card, Style style = Style::Twine);
+QRectF cardRect(double centre, double width, QSizeF card, Style style = Style::Glass);
 // The thumbnail kept beside a picture's file: fitted into the box at kThumbFile.
 QImage thumbnail(const QImage& picture);
 

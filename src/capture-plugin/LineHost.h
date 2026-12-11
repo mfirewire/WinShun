@@ -65,7 +65,7 @@ public:
     void setDoubleClick(DoubleClick action) { m_doubleClick = action; }
     // The pointer resting on a picture shows it at its own size ([Capture] LineZoom, GitHub #596).
     void setZoom(bool on) { m_window.setZoom(on); }
-    // 玻璃丝 or 麻绳木夹 ([Capture] LineStyle).
+    // 玻璃丝 (the only look kept in this branch).
     void setStyle(capture::line::Style style) { m_window.setStyle(style); }
     const LineWindow& window() const { return m_window; } // for the preview's checks
     bool on() const { return m_on; }

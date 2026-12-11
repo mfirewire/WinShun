@@ -4276,6 +4276,20 @@ Window {
                 glyph: "\uE950"
 
                 SettingRow {
+                    id: rebuildIndexRow
+                    title: qsTr("重建索引")
+                    keywords: qsTr("重建;索引;刷新;重新扫描;rebuild;reindex;index").split(";")
+                    description: qsTr("重新读取磁盘上的文件名。搜索照常可用，完成后结果自动更新")
+
+                    FlatButton {
+                        dpr: window.dpr
+                        objectName: "rebuildIndexButton"
+                        text: qsTr("重建")
+                        onClicked: window.editor.rebuildIndex()
+                    }
+                }
+
+                SettingRow {
                     id: indexAccessRow
 
                     // How NTFS disks are read (GitHub #21): the choices, 管理员直读

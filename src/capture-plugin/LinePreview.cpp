@@ -240,7 +240,7 @@ int runLine(const QStringList& args)
             return look;
         };
         LineHost host(data, std::move(callbacks));
-        host.setStyle(args.contains(u"--twine"_s) ? line::Style::Twine : line::Style::Glass); // 玻璃丝 as in the plugin, unless asked
+        host.setStyle(line::Style::Glass); // 玻璃丝, as in the plugin
         // As in the plugin, where the capture's overlays are made and drawn out of sight
         // three seconds after it starts (Capture::prewarm): Qt Quick, the Theme, the fonts
         // and the graphics driver are in the process before the line is ever asked for.

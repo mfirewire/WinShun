@@ -2315,7 +2315,7 @@ void CaptureApp::applyLine()
     m_line->setDoubleClick(o.lineDoubleClick == u"pin" ? LineHost::DoubleClick::Pin
             : o.lineDoubleClick == u"ocr" ? LineHost::DoubleClick::Ocr : LineHost::DoubleClick::Edit);
     m_line->setZoom(o.lineZoom);
-    m_line->setStyle(o.lineStyle == u"twine" ? capture::line::Style::Twine : capture::line::Style::Glass);
+    m_line->setStyle(capture::line::Style::Glass);
     m_line->setKey(o.lineKey == u"ctrl" ? capture::line::Key::Ctrl
             : o.lineKey == u"shift" ? capture::line::Key::Shift : capture::line::Key::None);
     m_line->setOptions(o.line, o.lineEdge, o.linePeek, o.lineCount);
@@ -3233,20 +3233,12 @@ QJsonArray CaptureApp::trayMenu() const
     QJsonArray items;
     if (m_capture) {
         items.append(menuItem(u"capture"_s, withKey(tr("开始截图"), key)));
-        items.append(menuItem(u"capturePin"_s, withKey(tr("截图并贴图"), o.pinCaptureHotkey)));
-        items.append(menuItem(u"captureCopy"_s, withKey(tr("截图并复制"), o.copyCaptureHotkey)));
-        items.append(menuItem(u"captureWindow"_s, tr("截当前窗口")));
-        items.append(menuItem(u"captureScreen"_s, tr("截当前屏幕")));
         items.append(menuItem(u"ocr"_s, withKey(tr("识别屏幕文字"), o.ocrHotkey)));
-        items.append(menuItem(u"ocrTable"_s, withKey(tr("识别屏幕表格"), o.ocrTableHotkey)));
-        items.append(menuItem(u"translate"_s, withKey(tr("截图翻译"), o.translateHotkey)));
         QJsonObject delay {{u"title"_s, tr("延时截图")},
             {u"children"_s, QJsonArray {menuItem(u"delay3"_s, tr("3 秒"), o.delay == 3), menuItem(u"delay5"_s, tr("5 秒"), o.delay == 5),
                                  menuItem(u"delay10"_s, tr("10 秒"), o.delay == 10)}}};
         items.append(delay);
         items.append(menuItem(u"pinLast"_s, withKey(tr("贴图"), o.lastPinHotkey)));
-        if (o.line)
-            items.append(menuItem(u"line"_s, tr("截图晾衣绳")));
         items.append(menuItem(u"present"_s, withKey(presenterOpen() ? tr("结束演示") : tr("演示 / 白板"), o.presentHotkey)));
         items.append(menuItem(u"restoreDraft"_s, tr("找回刚放弃的标注"), false, m_capture->hasDraft()));
         items.append(separator());
