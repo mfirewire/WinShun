@@ -4321,8 +4321,6 @@ void App::turnOffSpacePreview()
     if (m_backup)
         m_backup->soon();
     applyTypeToSearch();
-    if (m_messages && m_messages->trayVisible())
-        m_messages->showNotification(tr("空格预览已关掉"), tr("想要时在 设置 › 系统整合 › 文件管理器 里重新打开。"));
 }
 
 void App::applyTypeToSearch()
