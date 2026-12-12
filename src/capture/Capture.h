@@ -11,6 +11,7 @@
 #include "Grabber.h"
 #include "GraphicsLoss.h"
 #include "LongCapture.h"
+#include "PictureElements.h"
 #include "PinManager.h"
 #include "Recorder.h"
 #include "SizePresets.h"
@@ -210,8 +211,9 @@ public:
     // On an HDR monitor, saving writes an HDR file (.jxr) beside the PNG too
     // ([Capture] HdrFile, GitHub #133); copies and pins stay as they are.
     void setHdrFile(bool on) { m_hdrFile = on; }
-    // UI Automation for the controls that are not child windows ([Capture] ControlsUia).
-    void setControlDetection(bool on) { m_uiaEnabled = on; }
+    // The hover picks the elements inside a window too ([Capture] ControlsUia):
+    // UI Automation's controls and what the frozen picture shows.
+    void setElementDetection(bool on) { m_detectElements = on; }
     // The hover picks whole windows only, not their controls ([Capture] WindowsOnly, #360).
     void setWindowsOnly(bool on) { m_session.setWindowsOnly(on); }
     void setColorFormat(ColorFormat format) { m_session.setColorFormat(format); }
@@ -259,6 +261,11 @@ public:
     // the capture's own, which goes on to the toolbar. Again, during a
     // capture and during another picking: as triggerPin().
     void triggerCopy();
+    // 录屏 and 长截图 by name (the search box, the tray): the same picking, and
+    // the region picked goes straight to the recording bar or starts the long
+    // screenshot, as those buttons of the toolbar do.
+    void triggerRecord();
+    void triggerLong();
     // 截当前窗口, 截当前屏幕: a capture that begins with its selection made,
     // the window in front (as the picture has it) or the monitor the pointer
     // is on, and then does `after` by itself: "copy", "save", "pin", or
@@ -316,7 +323,12 @@ private:
     enum class State { Idle, Waiting, Showing, ChoosingSave, Closing };
     struct Overlay {
         QPointer<QScreen> screen;
-        HMONITOR monitor = nullptr;
+        // Its monitor's handle as it is now: asked each time, never kept. A
+        // monitor that went and came back can have a new one at the same
+        // place and size with no signal from Qt, and the old one tells
+        // nothing: the screen showed black and every selection came out one
+        // pixel (website feedback da227800).
+        HMONITOR monitor() const;
         CaptureScreen* model = nullptr;
         QPointer<QQuickWindow> window;
         bool cloaked = false; // shown cloaked until its first frame is drawn
@@ -329,12 +341,12 @@ private:
         int closingFrames = 0; // frames to draw without the picture, shrunk, before hiding
     };
 
-    enum class QuickPurpose { None, ReadText, ReadTable, Translate, Pin, Copy };
+    enum class QuickPurpose { None, ReadText, ReadTable, Translate, Pin, Copy, Record, Long };
     // The picking a purpose is in the session.
     static CaptureSession::QuickMode quickMode(QuickPurpose purpose);
-    // What a purpose that takes the picture as it is (Pin, Copy) does with
-    // it, a selection made in a capture before its key too; none for those
-    // that read words.
+    // What a purpose that takes the region as it is (Pin, Copy, Record, Long)
+    // does with it, a selection made in a capture before it too; none for
+    // those that read words.
     static std::optional<CaptureSession::Action> pictureAction(QuickPurpose purpose);
 
     Grabber& grabber();
@@ -365,6 +377,8 @@ private:
     void drawCursorInShots(); // [Capture] IncludeCursor
     void askUia(std::size_t window, QPoint point); // the hover is in top-level window `window`
     void uiaAnswered(const UiaProbe::Answer& answer);
+    // CaptureSession::Windows::elements, from the picture shown on the monitor there.
+    std::vector<QRect> elementsAt(const QRect& area, QPoint point);
     // Diagnostics (CaptureDiagnostics.h): a tick every 50 ms while the overlay
     // shows tells how long the GUI thread was held up and whether the pointer
     // over the overlay is hidden; recordCapture() writes the capture's summary.
@@ -411,7 +425,8 @@ private:
     QElapsedTimer m_clock; // since the hotkey
     bool m_includeCursor = false;
     bool m_hdrFile = false;
-    bool m_uiaEnabled = true;
+    bool m_detectElements = true;
+    std::unique_ptr<ElementReader> m_elements; // made with the first question of a capture
     std::unique_ptr<UiaProbe> m_uia; // made with the first question of a capture
     UiaGate m_uiaGate;
     int m_uiaLogged = 0;

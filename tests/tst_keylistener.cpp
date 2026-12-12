@@ -3,6 +3,7 @@
 // --console service on WINSHUN_KEY_TEST_PIPE, without installing/replacing it.
 #include "KeyListener.h"
 #include "KeyListenerProtocol.h"
+#include "LoneAlt.h"
 #include "NumberKeys.h"
 #include "OwnInput.h"
 #include "PlainHotkeys.h"
@@ -15,6 +16,7 @@
 #include <QFile>
 #include <QProcess>
 #include <QScopeGuard>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QUuid>
 
@@ -277,6 +279,93 @@ private slots:
         QCOMPARE(count.load(), 3);
     }
 
+    // The search's key and the clipboard's own: both told, the side being
+    // the search's alone.
+    void twoKeys()
+    {
+        std::vector<std::uint32_t> told; // the listener's thread adds them while the test waits in SendMessage
+        KeyListener listener({.doubleCtrl = [&](const KeyListener::Tap& tap) { told.push_back(tap.key); }});
+        QVERIFY(listener.isActive());
+        constexpr DWORD pid = 12345;
+        DWORD time = ::GetTickCount() - 100;
+        ready(listener, pid);
+        listener.setKeys(KeyListener::Keys::Ctrl | KeyListener::Keys::Shift);
+        listener.setSide(DoubleTapDetector::Side::Right, KeyListener::Keys::Ctrl);
+        tap(listener, pid, VK_LCONTROL, ++time); // not its side
+        tap(listener, pid, VK_LMENU, ++time); // not a key set
+        tap(listener, pid, VK_RCONTROL, ++time);
+        tap(listener, pid, VK_LSHIFT, ++time); // either of its two
+        QCOMPARE(told, (std::vector<std::uint32_t> {VK_RCONTROL, VK_LSHIFT}));
+        // A service from before double Shift does not tell of one of them:
+        // both are left to this process's own Raw Input.
+        ready(listener, pid, keyproto::kReportsAlt);
+        tap(listener, pid, VK_RCONTROL, ++time);
+        QCOMPARE(told.size(), std::size_t {2});
+        listener.setKeys(KeyListener::Keys::None);
+        ready(listener, pid);
+        tap(listener, pid, VK_RCONTROL, ++time);
+        QCOMPARE(told.size(), std::size_t {2});
+    }
+
+    // A browser takes the keyboard to its menu on a lone Alt and keeps it
+    // there: the listener asks about the window in front as an Alt whose
+    // double tap counts goes down, to mask it. The answer here is no, so
+    // nothing is sent. The keys come as a hook of Win顺's hands them over.
+    void loneAltAskedAboutAsItGoesDown()
+    {
+        QVERIFY(loneAltTakesKeyboard(L"Chrome_WidgetWin_1")); // Chrome, Edge and the like
+        QVERIFY(!loneAltTakesKeyboard(L"OpusApp")); // Word gives the keyboard back by itself
+        QVERIFY(!loneAltTakesKeyboard(L"Notepad"));
+        if (!::GetForegroundWindow())
+            QSKIP("no window in front");
+        std::atomic<int> asked {0};
+        KeyListener listener({.doubleCtrl = [](const KeyListener::Tap&) {},
+            .keepLoneAltFrom = [&](HWND) {
+                ++asked;
+                return false;
+            }});
+        QVERIFY(listener.isActive());
+        const KeyboardRawInputAside aside; // what the user types meanwhile stays out of it
+        const auto key = [](DWORD vk, bool up, ULONG_PTR extra = 0) {
+            KBDLLHOOKSTRUCT event {};
+            event.vkCode = vk;
+            event.scanCode = 0x38;
+            event.flags = (up ? LLKHF_UP : 0) | (vk == VK_RMENU ? LLKHF_EXTENDED : 0);
+            event.time = ::GetTickCount();
+            event.dwExtraInfo = extra;
+            KeyListener::hookedKey(event);
+        };
+        const auto press = [&](DWORD vk, ULONG_PTR extra = 0) {
+            key(vk, false, extra);
+            key(vk, true, extra);
+        };
+        // Each batch is read on the listener's thread, with the keys set then.
+        const auto askedAfter = [&] {
+            QTest::qWait(150);
+            return asked.exchange(0);
+        };
+        listener.setKeys(KeyListener::Keys::Ctrl);
+        press(VK_LMENU);
+        QCOMPARE(askedAfter(), 0); // Alt's double tap does not count
+        listener.setKeys(KeyListener::Keys::Alt);
+        press(VK_LMENU);
+        press(VK_RMENU);
+        QCOMPARE(askedAfter(), 2);
+        key(VK_LMENU, false);
+        key(VK_LMENU, false); // held: its repeats
+        key(VK_LMENU, false);
+        key(VK_LMENU, true);
+        QCOMPARE(askedAfter(), 1);
+        press(VK_LMENU, kOwnInput); // Win顺's own keys
+        press(VK_LMENU, kOwnMask);
+        QCOMPARE(askedAfter(), 0);
+        listener.setSide(DoubleTapDetector::Side::Right);
+        press(VK_LMENU);
+        QCOMPARE(askedAfter(), 0);
+        press(VK_RMENU);
+        QCOMPARE(askedAfter(), 1);
+    }
+
     void recordingShortcutPausesRemoteTaps()
     {
         std::atomic<int> count {0};
@@ -351,6 +440,38 @@ private slots:
         channel.close();
         server.kill(); // only the isolated child this test started
         QVERIFY(server.waitForFinished());
+    }
+
+    // The service goes when Win顺 does: with no program of its name running
+    // for a while, it stops. A copy of ping.exe stands in for Win顺.
+    void serviceStopsOnceNoAppRuns()
+    {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const QString name = u"wsidle-"_s + QUuid::createUuid().toString(QUuid::Id128).left(8) + u".exe"_s;
+        const QString app = folder.filePath(name);
+        QVERIFY(QFile::copy(qEnvironmentVariable("SystemRoot") + u"/System32/ping.exe"_s, app));
+        const auto start = [&](QProcess& server) {
+            server.start(QString::fromUtf8(WINSHUN_SERVICE_EXE),
+                {u"--console"_s, u"--pipe"_s, u"WinShun.Test.Idle."_s + QUuid::createUuid().toString(QUuid::Id128),
+                    u"--no-privileges"_s, u"--idle-stop"_s, u"1"_s, u"--app-name"_s, name});
+            return server.waitForStarted() && server.waitForReadyRead();
+        };
+        { // nobody there: gone after the wait
+            QProcess server;
+            QVERIFY(start(server));
+            QVERIFY(server.waitForFinished(8000));
+            QCOMPARE(server.exitCode(), 0);
+        }
+        QProcess running;
+        running.start(app, {u"-n"_s, u"6"_s, u"127.0.0.1"_s}); // about 5 s
+        QVERIFY(running.waitForStarted());
+        QProcess server;
+        QVERIFY(start(server));
+        QVERIFY(!server.waitForFinished(3000)); // it runs: the service stays
+        QVERIFY(running.waitForFinished(10000));
+        QVERIFY(server.waitForFinished(8000)); // gone: so is the service
+        QCOMPARE(server.exitCode(), 0);
     }
 
     void workerCannotBeStartedWithoutUiAccess()

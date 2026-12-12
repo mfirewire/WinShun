@@ -10,6 +10,7 @@ qt_add_library(wscore STATIC
     RunLine.cpp RunLine.h
     ClipStore.cpp ClipStore.h
     LinkPage.cpp LinkPage.h
+    CfHtml.h
     ContentIndex.cpp ContentIndex.h
     ContentIndexer.cpp ContentIndexer.h
     ContentPattern.cpp ContentPattern.h
@@ -79,6 +80,7 @@ qt_add_library(wscore STATIC
     Snapshot.cpp Snapshot.h
     RenameCheck.h
     SearchTyping.h
+    SpacePreview.h
     SwitchCommand.cpp SwitchCommand.h SwitchIntent.h
     TapTeller.h
     SystemCatalog.cpp SystemCatalog.h

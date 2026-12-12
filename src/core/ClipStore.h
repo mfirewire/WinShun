@@ -222,6 +222,10 @@ struct ClipImportItem {
     // empty: the import's own group. Their order in a batch is their order in it.
     QString group;
     bool keepForever = false; // source's explicit protection: import into the built-in Fixed group (#56)
+    QString note; // as Clip::note
+    // Its user put it in this group (CopyQ's tabs): left out only when the
+    // group has it already, not when it is somewhere else in the history.
+    bool perGroup = false;
 };
 
 struct ClipImportResult {
@@ -281,7 +285,8 @@ struct ClipFilter {
 // program yet to be named, asks for nothing.
 class ClipMatcher {
 public:
-    explicit ClipMatcher(const QString& query);
+    // With history, a single complete source word selects that program alone.
+    explicit ClipMatcher(const QString& query, std::span<const Clip> history = {});
 
     bool empty() const { return m_terms.isEmpty() && m_sourceTerms.isEmpty(); }
     // Whether a program is being named ("@", "@wx"): the ones to choose from
@@ -302,6 +307,7 @@ private:
 
     QList<Term> m_terms;
     QList<Term> m_sourceTerms; // "@微信"
+    bool m_exactSource = false;
     bool m_namesSource = false;
 };
 

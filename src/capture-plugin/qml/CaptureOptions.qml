@@ -395,7 +395,7 @@ Column {
 
                     SettingRow {
                         title: qsTr("游戏和全屏程序里按截图快捷键")
-                        description: qsTr("玩游戏或其他程序全屏时按到截图快捷键、PrtScn：“再按一次”先在屏幕上方提示，提示还在时再按一次才截图（独占全屏的游戏里没有提示）；“不响应”什么都不发生。从菜单开始的截图不受影响")
+                        description: qsTr("玩游戏或其他程序全屏时按到截图快捷键、PrtScn：“再按一次”先在屏幕上方提示，提示还在时再按一次才截图（独占全屏的游戏里没有提示）；“不响应”不截图，按键照常交给游戏。从菜单开始的截图不受影响")
 
                         ScopeTabs {
                             objectName: "captureGuardedKeysTabs"
@@ -439,7 +439,7 @@ Column {
                         id: ocrTableHotkeyRow
                         objectName: "captureOcrTableHotkey"
                         title: qsTr("识别表格快捷键")
-                        description: qsTr("按下后直接拖选表格区域，松开鼠标就识别表格并复制（保留合并单元格，可直接粘贴进 Excel / WPS）。不设时可从搜索“识别屏幕表格”、贴图菜单或右键截图工具条“识别文字”使用")
+                        description: qsTr("按下后直接拖选表格区域，松开鼠标就识别表格并复制（保留合并单元格，可直接粘贴进 Excel / WPS）。不设时可点截图工具条的“识别表格”，或从托盘菜单、贴图菜单、搜索“识别屏幕表格”使用")
                         hotkey: card.editor.captureOcrTableHotkey
                         error: card.editor.captureOcrTableHotkeyError
                         onRecorded: (hotkey) => card.editor.captureOcrTableHotkey = hotkey
@@ -663,9 +663,10 @@ Column {
                         }
                     }
                     ToggleRow {
+                        visible: !card.editor.captureWindowsOnly // nothing inside a window is looked for then
                         key: "captureControlsUia"
-                        title: qsTr("识别 WinUI 等程序里的控件")
-                        description: qsTr("自动框选设置、计算器等程序中的按钮和侧栏。Chrome、Edge、VS Code 这类 Chromium 程序不问（一问它们就打开屏幕阅读器模式），只框子窗口或整个窗口，可手动框选；管理员权限程序中的控件可能不可用。")
+                        title: qsTr("识别窗口里的元素")
+                        description: qsTr("鼠标指到哪，就框出那里的按钮、图片、卡片或一段文字，浏览器、VS Code、微信里也行；滚轮向上框得更大。关闭后只框窗口和系统控件。")
                     }
                     ToggleRow {
                         key: "captureGridLines"
@@ -883,7 +884,7 @@ Column {
 
                     SettingRow { // the delayed capture's seconds
                         title: qsTr("延时截图")
-                        description: qsTr("从托盘菜单“截图 › 延时截图”开始，或截图时按 D，适合截菜单和悬停提示。再次按截图快捷键或点击倒计时可取消。")
+                        description: qsTr("从托盘菜单“截图 › 其他截图方式”选几秒后截图，或截图时按 D，适合截菜单和悬停提示。再次按截图快捷键或点击倒计时可取消。")
 
                         ScopeTabs {
                             objectName: "captureDelayTabs"

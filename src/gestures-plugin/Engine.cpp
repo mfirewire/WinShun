@@ -42,7 +42,9 @@ enum : UINT {
     kWheeledDown, // l: new WheelPayload
     kTrigger, // w: point, l: 0-3 a corner (kCorners), 4-7 an edge (kEdges), 8-15 the wheel at an edge (kEdgeWheels)
     kEdgeMark, // w: point, l: 1-4 the edge the pointer is pushed against (kEdges, one more), 0 none
-    kPressed, // w: point: a button pressed anywhere while the bubble is up
+    kPressed, // w: point: a button pressed anywhere while the bubble or the bar is up
+    kBarOffer, // l: new SelectWatch::Span: the left button looks to have just selected words
+    kBarGone, // the wheel turned while the bar is up
     // Within the window thread, or from other threads.
     kSelected, // w: which gesture, l: new std::wstring, the words selected
     kRun, // l: new std::function<void()>
@@ -57,6 +59,11 @@ constexpr UINT_PTR kPendingTimer = 2;
 constexpr UINT_PTR kScreenOffTimer = 3;
 constexpr UINT_PTR kShortcutTimer = 4;
 constexpr UINT_PTR kHeldKeysTimer = 5;
+constexpr UINT_PTR kBarOfferTimer = 6; // the program is given a moment to take the release in
+constexpr UINT_PTR kBarWatchTimer = 7; // while the bar is up: still the same window in front
+constexpr UINT kBarOfferMs = 40;
+constexpr UINT kBarWatchMs = 200;
+constexpr int kSelectDrag = 6; // logical pixels dragged for words to have been selected
 constexpr ULONGLONG kShortcutLetGoMs = 1000; // a shortcut's modifiers held longer: it acts all the same
 constexpr ULONGLONG kHeldKeysLetGoMs = 5000; // a gesture's keys held longer: it is dropped (it would press the wrong keys)
 constexpr DWORD kKeysHoldMs = 40; // a shortcut's keys held down this long before they are let go (sendKeys, #472)
@@ -178,6 +185,66 @@ bool shellWindow(HWND root)
     return c == L"Progman" || c == L"WorkerW" || c == L"Shell_TrayWnd" || c == L"Shell_SecondaryTrayWnd";
 }
 
+// Whether the pointer is the one for text, the I-beam: over words in nearly
+// every program, browsers among them.
+bool textPointer()
+{
+    CURSORINFO info {sizeof info};
+    return ::GetCursorInfo(&info) && info.hCursor == ::LoadCursorW(nullptr, MAKEINTRESOURCEW(32513)); // IDC_IBEAM
+}
+
+// Whether `window` is an edit box that says nothing is selected in it (a drag
+// in the empty space of a text file in Notepad). Others are not asked.
+bool nothingSelected(HWND window)
+{
+    const std::wstring name = className(window);
+    if (name != L"Edit" && !name.starts_with(L"RichEdit") && !name.starts_with(L"RICHEDIT"))
+        return false;
+    DWORD_PTR result = 0;
+    if (!::SendMessageTimeoutW(window, EM_GETSEL, 0, 0, SMTO_ABORTIFHUNG, 100, &result))
+        return false;
+    // -1: past 65535 characters, not told. Both 0: its very start, or a program that would not say.
+    const auto both = static_cast<DWORD>(result);
+    return both != 0xFFFFFFFF && LOWORD(both) == HIWORD(both) && HIWORD(both) != 0;
+}
+
+// The icon of a button of the bar, and its name there: short, as there is a row of them.
+BarButton barButton(const Rule& rule, bool chinese)
+{
+    BarButton button;
+    button.title = ruleTitle(rule, chinese);
+    switch (rule.action.kind) {
+    case Action::Kind::Keys: button.icon = BarIcon::Keys; break;
+    case Action::Kind::Open: button.icon = BarIcon::Open; break;
+    case Action::Kind::Type: button.icon = BarIcon::Type; break;
+    case Action::Kind::Run: button.icon = BarIcon::Run; break;
+    case Action::Kind::Nothing:
+    case Action::Kind::Invalid: break;
+    case Action::Kind::Builtin: {
+        const auto set = [&](BarIcon icon, const wchar_t* zh = nullptr, const wchar_t* en = nullptr) {
+            button.icon = icon;
+            if (zh && rule.name.empty())
+                button.title = chinese ? zh : en;
+        };
+        switch (rule.action.builtin) {
+        case Builtin::Copy: set(BarIcon::Copy); break;
+        case Builtin::Cut: set(BarIcon::Cut); break;
+        case Builtin::Paste: set(BarIcon::Paste); break;
+        case Builtin::Undo: set(BarIcon::Undo); break;
+        case Builtin::Redo: set(BarIcon::Redo); break;
+        case Builtin::SelectAll: set(BarIcon::SelectAll); break;
+        case Builtin::WebSearch: set(BarIcon::Search, L"搜索", L"Search"); break;
+        case Builtin::FindInWinShun: set(BarIcon::Find, L"找文件", L"Find"); break;
+        case Builtin::Translate: set(BarIcon::Translate); break;
+        case Builtin::QrCode: set(BarIcon::QrCode, L"二维码", L"QR code"); break;
+        default: break;
+        }
+        break;
+    }
+    }
+    return button;
+}
+
 std::optional<DWORD> levelOf(HANDLE token)
 {
     alignas(TOKEN_MANDATORY_LABEL) BYTE buffer[64];
@@ -216,6 +283,20 @@ bool aboveUs(HANDLE process)
     const std::optional<DWORD> level = levelOf(token);
     ::CloseHandle(token);
     return !level || *level > ownLevel();
+}
+
+// The process of the window in front when it runs above this one, else 0.
+DWORD aboveInFront()
+{
+    DWORD pid = 0;
+    const HWND front = ::GetForegroundWindow();
+    if (!front || !::GetWindowThreadProcessId(front, &pid) || pid == 0)
+        return 0;
+    const HANDLE process = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    const bool above = aboveUs(process);
+    if (process)
+        ::CloseHandle(process);
+    return above ? pid : 0;
 }
 
 // The program's file name in lower case, as the rules name programs.
@@ -301,8 +382,11 @@ bool fullScreen(HWND root)
     MONITORINFO monitor {sizeof monitor};
     if (!::GetMonitorInfoW(::MonitorFromWindow(root, MONITOR_DEFAULTTONEAREST), &monitor))
         return false;
-    return window.left <= monitor.rcMonitor.left && window.top <= monitor.rcMonitor.top
-        && window.right >= monitor.rcMonitor.right && window.bottom >= monitor.rcMonitor.bottom;
+    const LONG_PTR style = ::GetWindowLongPtrW(root, GWL_STYLE);
+    const bool framed = (style & WS_CAPTION) == WS_CAPTION || (style & WS_THICKFRAME) != 0;
+    const RECT& screen = monitor.rcMonitor;
+    return coversAsFullScreen({window.left, window.top, window.right, window.bottom},
+        {screen.left, screen.top, screen.right, screen.bottom}, (style & WS_MAXIMIZE) != 0 && framed);
 }
 
 bool anyButtonDown()
@@ -375,6 +459,36 @@ std::wstring fromUtf8(const std::string& s)
     return w;
 }
 
+// A code's picture on the clipboard, about 512 pixels a side.
+bool copyPicture(HWND owner, const QrCode& code)
+{
+    const QrPicture picture = qrPicture(code, std::max(4, 512 / (code.size + 2 * kQrQuiet)));
+    const HGLOBAL memory = ::GlobalAlloc(GMEM_MOVEABLE, sizeof(BITMAPINFOHEADER) + picture.pixels.size() * 4);
+    if (!memory)
+        return false;
+    auto* header = static_cast<BITMAPINFOHEADER*>(::GlobalLock(memory));
+    if (!header) {
+        ::GlobalFree(memory);
+        return false;
+    }
+    *header = {sizeof(BITMAPINFOHEADER), picture.side, picture.side, 1, 32, BI_RGB};
+    auto* out = reinterpret_cast<std::uint32_t*>(header + 1);
+    for (int y = picture.side - 1; y >= 0; --y) // a bitmap's rows go from the bottom
+        out = std::copy_n(picture.pixels.data() + static_cast<std::size_t>(y) * picture.side, picture.side, out);
+    ::GlobalUnlock(memory);
+    for (int attempt = 0; attempt < 10; ++attempt, ::Sleep(10)) {
+        if (!::OpenClipboard(owner))
+            continue;
+        const bool done = ::EmptyClipboard() && ::SetClipboardData(CF_DIB, memory) != nullptr;
+        ::CloseClipboard();
+        if (!done)
+            ::GlobalFree(memory); // still ours
+        return done;
+    }
+    ::GlobalFree(memory);
+    return false;
+}
+
 // The first words of a selection, on one line, for the hint.
 std::wstring snippet(const std::wstring& words, std::size_t length = 10)
 {
@@ -439,6 +553,7 @@ void Engine::configure(Settings settings, Look look)
     next->corners = anyFor(settings.rules, TriggerKind::Corner);
     next->edges = anyFor(settings.rules, TriggerKind::Edge);
     next->wheel = anyFor(settings.rules, TriggerKind::Wheel);
+    next->bar = settings.bar && !barButtons(settings.rules).empty();
     for (std::size_t i = 0; i < next->edgeWheelOn.size(); ++i) {
         const Rule* rule = match(settings.rules, kEdgeWheels[i], Context {});
         next->edgeWheelOn[i] = rule && rule->action.kind != Action::Kind::Nothing;
@@ -459,8 +574,11 @@ void Engine::configure(Settings settings, Look look)
 void Engine::setPaused(bool paused)
 {
     m_paused = paused;
-    if (m_window)
+    if (m_window) {
         ::PostMessageW(m_window, kShortcuts, 0, 0);
+        if (paused)
+            ::PostMessageW(m_window, kBarGone, 0, 0);
+    }
 }
 
 void Engine::setRecording(bool recording)
@@ -574,6 +692,16 @@ bool Engine::eligible(POINT pt, MouseButton button, HWND& under, std::wstring& p
         post([this, pid] { m_options.log("press left alone: pid " + std::to_string(pid) + " runs with higher rights than this plugin"); });
     if (above || (!s->settings.excluded.empty() && listed(s->settings.excluded, program)))
         return false;
+    // The window in front counts too, wherever the pointer is: while one run
+    // with higher rights is there (an administrator's, Task Manager), Windows
+    // drops what this plugin sends and says it was sent. A press held back
+    // could not be given back: right clicks on the desktop and the taskbar
+    // were lost (GitHub #588).
+    if (const DWORD front = aboveInFront()) {
+        if (std::exchange(m_aboveSaid, front) != front)
+            post([this, front] { m_options.log("press left alone: pid " + std::to_string(front) + ", in front, runs with higher rights than this plugin"); });
+        return false;
+    }
     if (!s->settings.fullScreen && root == ::GetForegroundWindow() && fullScreen(root))
         return false;
     return modifiers == 0 || modifiersMatter(s->settings.rules, modifiers, button, program);
@@ -589,7 +717,8 @@ bool Engine::frontEligible(std::wstring* program)
     if (!s->settings.fullScreen && fullScreen(root))
         return false;
     const std::wstring name = programOfWindow(root);
-    if (!s->settings.excluded.empty() && listed(s->settings.excluded, name))
+    // A program left alone has its corners and edges too when the setting says so (GitHub #651).
+    if (!s->settings.cornersInExcluded && !s->settings.excluded.empty() && listed(s->settings.excluded, name))
         return false;
     if (program)
         *program = name;
@@ -668,10 +797,18 @@ bool Engine::onMouse(WPARAM message, const MSLLHOOKSTRUCT& info)
         std::fflush(stderr);
     }
     const bool asHand = m_options.handInput != 0 && info.dwExtraInfo == m_options.handInput;
+    // The words scroll away from under the bar whoever turned the wheel: a
+    // remote desktop's or a smooth scrolling program's counts too.
+    if (m_barShown && (message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL))
+        ::PostMessageW(m_window, kBarGone, 0, 0);
     if ((sent && !asHand) || (info.dwExtraInfo & kTouchMask) == kTouchSignature)
         return false;
-    if (m_bubbleShown && (message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN || message == WM_MBUTTONDOWN || message == WM_XBUTTONDOWN))
+    if ((m_bubbleShown || m_barShown)
+        && (message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN || message == WM_MBUTTONDOWN || message == WM_XBUTTONDOWN))
         ::PostMessageW(m_window, kPressed, packPoint(info.pt), 0);
+    // The left button on its own (with a trigger button held it is that gesture's).
+    if ((message == WM_LBUTTONDOWN || message == WM_LBUTTONUP) && m_session.state() == GestureSession::State::Idle)
+        watchSelect(message == WM_LBUTTONDOWN, info);
 
     bool isDown = false;
     if (const auto btn = mouseButtonOf(message, info, &isDown)) {
@@ -739,6 +876,77 @@ void Engine::onHoldTimer()
     applySessionResult(m_session.onHoldTimer(), {});
 }
 
+// The hook thread: whether this press and release selected words (the bar's
+// turn then). Cheap, and only while the bar is turned on.
+void Engine::watchSelect(bool down, const MSLLHOOKSTRUCT& info)
+{
+    if (!shared()->bar || m_paused) {
+        m_select.reset();
+        return;
+    }
+    SelectWatch::Limits limits;
+    limits.drag = static_cast<int>(std::lround(kSelectDrag * scaleAt(info.pt)));
+    limits.doubleX = ::GetSystemMetrics(SM_CXDOUBLECLK);
+    limits.doubleY = ::GetSystemMetrics(SM_CYDOUBLECLK);
+    limits.doubleMs = ::GetDoubleClickTime();
+    if (down) {
+        m_select.down(info.pt.x, info.pt.y, info.time, textPointer(), keyDown(VK_SHIFT), limits);
+        return;
+    }
+    if (const auto span = m_select.up(info.pt.x, info.pt.y, textPointer(), limits)) {
+        auto* payload = new SelectWatch::Span(*span);
+        if (!::PostMessageW(m_window, kBarOffer, 0, reinterpret_cast<LPARAM>(payload)))
+            delete payload;
+    }
+}
+
+// The window thread, a moment after the release: the bar by the words, unless
+// this is a window that gets none.
+void Engine::offerBar()
+{
+    const std::shared_ptr<const Shared> s = shared();
+    if (!s->bar || m_paused || m_recording || m_drawing || m_cards.confirming())
+        return;
+    const POINT from {m_span.fromX, m_span.fromY};
+    const POINT to {m_span.toX, m_span.toY};
+    const HWND under = ::WindowFromPoint(from);
+    const HWND root = under ? ::GetAncestor(under, GA_ROOT) : nullptr;
+    // The words are in the window in front, where the press brought it.
+    if (!root || root != ::GetAncestor(::GetForegroundWindow(), GA_ROOT))
+        return;
+    // Run with higher rights than this plugin: nothing it sends arrives there
+    // (#588), so no button could do anything with the words.
+    if (aboveInFront())
+        return;
+    DWORD pid = 0;
+    ::GetWindowThreadProcessId(root, &pid);
+    if (pid == 0 || pid == ::GetCurrentProcessId() || pid == m_ownProcess)
+        return;
+    const std::wstring program = programOfWindow(root);
+    if ((!s->settings.excluded.empty() && listed(s->settings.excluded, program)) || (!s->settings.fullScreen && fullScreen(root))
+        || nothingSelected(under))
+        return;
+    std::vector<Rule> rules = barButtons(s->settings.rules);
+    std::vector<BarButton> buttons;
+    buttons.reserve(rules.size());
+    for (const Rule& rule : rules)
+        buttons.push_back(barButton(rule, s->look.chinese));
+    Target target;
+    target.under = under;
+    target.root = root;
+    target.at = to;
+    target.context.program = program;
+    target.context.selection = true;
+    m_cards.bar(from, to, std::move(buttons), [this, rules = std::move(rules), target](int chosen) {
+        if (chosen >= 0 && chosen < static_cast<int>(rules.size()))
+            perform(rules[static_cast<std::size_t>(chosen)], target); // its words are read now, not before
+    });
+    m_barRoot = root;
+    m_barShown = m_cards.barShown();
+    if (m_barShown)
+        ::SetTimer(m_window, kBarWatchTimer, kBarWatchMs, nullptr);
+}
+
 // The pointer moved with no button held for a gesture: into a corner, along
 // an edge? Only the sides that end the desktop count (no screen beyond).
 void Engine::watchScreen(POINT pt)
@@ -772,7 +980,7 @@ void Engine::watchScreen(POINT pt)
     if (s->corners && m_cornerWatch.move(pt.x, pt.y, screen, now)) {
         if (m_dwellTimer)
             ::KillTimer(nullptr, m_dwellTimer);
-        m_dwellTimer = ::SetTimer(nullptr, 0, CornerWatch::kDwellMs + 20, nullptr);
+        m_dwellTimer = ::SetTimer(nullptr, 0, static_cast<UINT>(clampCornerDwell(s->settings.cornerDwellMs) + 20), nullptr);
     }
     if (s->edges) {
         const std::string_view edge = m_rubWatch.move(pt.x, pt.y, screen, now);
@@ -851,7 +1059,8 @@ void Engine::onDwellTimer()
 {
     if (m_dwellTimer)
         ::KillTimer(nullptr, std::exchange(m_dwellTimer, 0));
-    const std::string_view corner = m_cornerWatch.due(static_cast<std::int64_t>(::GetTickCount64()));
+    const std::string_view corner = m_cornerWatch.due(static_cast<std::int64_t>(::GetTickCount64()),
+        clampCornerDwell(shared()->settings.cornerDwellMs));
     if (corner.empty() || m_session.state() != GestureSession::State::Idle || !frontEligible(nullptr))
         return;
     POINT at {};
@@ -874,8 +1083,13 @@ void Engine::windowThread(std::promise<bool>* ready)
     ::RegisterClassExW(&wc);
     m_window = ::CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         wc.lpszClassName, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, wc.hInstance, this);
-    if (m_window && m_cards.create())
+    if (m_window && m_cards.create()) {
         m_cards.setLook(shared()->look);
+        m_cards.onBarClosed([this] {
+            m_barShown = false;
+            ::KillTimer(m_window, kBarWatchTimer);
+        });
+    }
     ready->set_value(m_window != nullptr);
     if (m_window) {
         registerShortcuts(); // the rules configured before the start
@@ -885,6 +1099,7 @@ void Engine::windowThread(std::promise<bool>* ready)
     }
     m_cards.destroy();
     m_edgeMark.destroy();
+    m_black.close();
     if (m_memory)
         ::DeleteDC(m_memory);
     if (m_bitmap)
@@ -945,12 +1160,30 @@ LRESULT Engine::onWindowMessage(HWND window, UINT message, WPARAM wParam, LPARAM
             }
         } else if (wParam == kScreenOffTimer) {
             ::KillTimer(window, kScreenOffTimer);
-            ::DefWindowProcW(window, WM_SYSCOMMAND, SC_MONITORPOWER, 2);
+            screenOff();
         } else if (wParam == kShortcutTimer) {
             shortcutLetGo();
         } else if (wParam == kHeldKeysTimer) {
             heldKeysLetGo();
+        } else if (wParam == kBarOfferTimer) {
+            ::KillTimer(window, kBarOfferTimer);
+            offerBar();
+        } else if (wParam == kBarWatchTimer) {
+            // Alt+Tab by the taskbar, a window that came up by itself: the words are gone from sight.
+            if (::GetAncestor(::GetForegroundWindow(), GA_ROOT) != m_barRoot)
+                m_cards.closeBar();
         }
+        return 0;
+    case kBarOffer: {
+        const std::unique_ptr<SelectWatch::Span> span(reinterpret_cast<SelectWatch::Span*>(lParam));
+        if (span) {
+            m_span = *span;
+            ::SetTimer(window, kBarOfferTimer, kBarOfferMs, nullptr);
+        }
+        return 0;
+    }
+    case kBarGone:
+        m_cards.closeBar();
         return 0;
     case kEnd: {
         hideTrail();
@@ -975,11 +1208,12 @@ LRESULT Engine::onWindowMessage(HWND window, UINT message, WPARAM wParam, LPARAM
         m_pending = false;
         return 0;
     case kSelected: {
-        std::unique_ptr<std::wstring> words(reinterpret_cast<std::wstring*>(lParam));
+        std::unique_ptr<Selected> selected(reinterpret_cast<Selected*>(lParam));
         if (static_cast<int>(wParam) != m_ask || m_selectionKnown)
             return 0; // an earlier gesture's
         m_selectionKnown = true;
-        m_selection = std::move(*words);
+        m_selectionUnread = !selected->readable && selected->text.empty();
+        m_selection = std::move(selected->text);
         m_target.context.selection = !m_selection.empty();
         if (m_pending) {
             ::KillTimer(window, kPendingTimer);
@@ -1025,7 +1259,7 @@ LRESULT Engine::onWindowMessage(HWND window, UINT message, WPARAM wParam, LPARAM
         return 0;
     }
     case kLook:
-        m_cards.setLook(shared()->look);
+        m_cards.setLook(shared()->look); // takes the bar away: its buttons may have changed too
         return 0;
     case kShortcuts:
         registerShortcuts();
@@ -1074,6 +1308,7 @@ LRESULT Engine::onWindowMessage(HWND window, UINT message, WPARAM wParam, LPARAM
 // the hint can say what will happen before the button is let go.
 void Engine::began(POINT down, HWND under, MouseButton button, Modifiers modifiers)
 {
+    m_cards.closeBar(); // a gesture now
     const std::shared_ptr<const Shared> s = shared();
     m_target = {};
     m_target.under = under;
@@ -1091,13 +1326,13 @@ void Engine::began(POINT down, HWND under, MouseButton button, Modifiers modifie
     m_drawing = true;
     m_pending = false;
     m_selection.clear();
+    m_selectionUnread = false;
     ++m_ask;
     const auto wantsWords = [&] {
         if (selectionMatters(s->settings.rules, "", m_target.context.program, m_target.context.button, modifiers))
             return true;
         return std::ranges::any_of(s->settings.rules, [&](const Rule& r) {
-            return r.action.kind == Action::Kind::Builtin && takesSelection(r.action.builtin)
-                && (r.triggerButton() == MouseButton::Any || r.triggerButton() == m_target.context.button)
+            return needsWords(r.action) && (r.triggerButton() == MouseButton::Any || r.triggerButton() == m_target.context.button)
                 && r.modifiers() == modifiers && (r.apps.empty() || listed(r.apps, m_target.context.program));
         });
     };
@@ -1107,7 +1342,7 @@ void Engine::began(POINT down, HWND under, MouseButton button, Modifiers modifie
         const HWND window = m_window;
         const int ask = m_ask;
         m_reader.ask(m_target.root, [window, ask](Selected selected) {
-            auto* carried = new std::wstring(std::move(selected.text));
+            auto* carried = new Selected(std::move(selected));
             if (!::PostMessageW(window, kSelected, static_cast<WPARAM>(ask), reinterpret_cast<LPARAM>(carried)))
                 delete carried;
         });
@@ -1148,7 +1383,34 @@ void Engine::hideTrail()
 // it will do it on).
 std::string Engine::taken(const std::string& gesture, const std::string& loose, const std::string& slant) const
 {
-    return settled(shared()->settings.rules, gesture, loose, m_target.context, slant);
+    const std::shared_ptr<const Shared> s = shared();
+    std::string read = settled(s->settings.rules, gesture, loose, m_target.context, slant);
+    if (m_selectionUnread && !match(s->settings.rules, read, m_target.context)) {
+        // Only a rule for words selected may mean it (ruleFor).
+        Context withWords = m_target.context;
+        withWords.selection = true;
+        std::string other = settled(s->settings.rules, gesture, loose, withWords, slant);
+        if (match(s->settings.rules, other, withWords))
+            return other;
+    }
+    return read;
+}
+
+const Rule* Engine::ruleFor(const Shared& s, const std::string& gesture, bool* forWords) const
+{
+    if (forWords)
+        *forWords = false;
+    const Rule* rule = match(s.settings.rules, gesture, m_target.context);
+    if (!m_selectionUnread || (rule && rule->action.kind != Action::Kind::Nothing))
+        return rule;
+    Context withWords = m_target.context;
+    withWords.selection = true;
+    const Rule* other = match(s.settings.rules, gesture, withWords);
+    if (!other || !other->selection || other->action.kind == Action::Kind::Nothing)
+        return rule;
+    if (forWords)
+        *forWords = true;
+    return other;
 }
 
 Engine::Hint Engine::hintFor(const std::string& gesture) const
@@ -1164,7 +1426,7 @@ Engine::Hint Engine::hintFor(const std::string& gesture) const
         hint.action = zh ? L"太长了，松开不做什么" : L"Too long: nothing on release";
         return hint;
     }
-    const Rule* rule = match(s->settings.rules, gesture, m_target.context);
+    const Rule* rule = ruleFor(*s, gesture);
     const auto parsed = parseGestureTrigger(gesture);
     if (parsed && parsed->stroke.empty() && parsed->chord != MouseButton::Any) {
         const MouseButton active = m_target.context.button != MouseButton::Any ? m_target.context.button : parsed->trigger;
@@ -1188,8 +1450,8 @@ Engine::Hint Engine::hintFor(const std::string& gesture) const
         return hint;
     }
     hint.action = ruleTitle(*rule, zh); // its name, when it was given one (GitHub #472)
-    if (a.kind == Action::Kind::Builtin && !m_selection.empty()
-        && (takesSelection(a.builtin) || a.builtin == Builtin::Copy || a.builtin == Builtin::Cut))
+    const bool copies = a.kind == Action::Kind::Builtin && (a.builtin == Builtin::Copy || a.builtin == Builtin::Cut);
+    if (!m_selection.empty() && (needsWords(a) || copies))
         hint.words = L"「" + snippet(m_selection) + L"」";
     hint.known = a.kind != Action::Kind::Invalid;
     return hint;
@@ -1251,7 +1513,9 @@ void Engine::render()
     // does something, grey when not), then the corner in the caption colour,
     // what it does in the text colour and the words in the caption colour.
     // A slant alone reads as no direction (it favours neither axis): what it is taken as says whether there is a hint.
-    const std::string read = taken(m_gesture, m_loose, m_slant);
+    std::string read = taken(m_gesture, m_loose, m_slant);
+    if (read.empty())
+        read = m_slant; // a slant not set is said too ("↗ 没有设置"): with no word of it, slants looked unsupported
     const bool hinted = !read.empty();
     const Hint hint = hinted ? hintFor(read) : Hint {};
     const auto px = [this](double logical) { return static_cast<Gdiplus::REAL>(std::round(logical * m_scale)); };
@@ -1619,8 +1883,9 @@ void Engine::finish(const std::string& gesture, POINT end)
         return;
     m_target.at = end;
     m_target.words = m_selection;
+    m_target.wordsRead = false;
     const std::shared_ptr<const Shared> s = shared();
-    const Rule* rule = match(s->settings.rules, gesture, m_target.context);
+    const Rule* rule = ruleFor(*s, gesture, &m_target.onlyWithWords);
     if (!rule || rule->action.kind == Action::Kind::Nothing || rule->action.kind == Action::Kind::Invalid)
         return;
     const Modifiers held = heldModifiers();
@@ -1630,7 +1895,7 @@ void Engine::finish(const std::string& gesture, POINT end)
     }
     // A shortcut that has the keys held itself (Ctrl + a stroke for Ctrl+Up):
     // the hand holds them for it, the rest is pressed at once.
-    if (rule->action.kind == Action::Kind::Keys && !winDown() && m_heldKeysWaiting.empty()) {
+    if (rule->action.kind == Action::Kind::Keys && !m_target.onlyWithWords && !winDown() && m_heldKeysWaiting.empty()) {
         if (std::optional<std::vector<std::uint16_t>> rest = keysUnderHeld(rule->action.keys, held)) {
             Rule under = *rule;
             under.action.keys = std::move(*rest);
@@ -1672,32 +1937,39 @@ void Engine::heldKeysLetGo()
         perform(rule, target);
 }
 
-// The wheel, a corner, an edge: nothing was asked for beforehand, so the
-// words selected in the window in front are read now when the rule acts on
-// them (a moment later), else it acts at once.
-void Engine::performWithWords(const Rule& rule, const Target& target)
+// The words selected in the window in front, read now that something is about
+// to be done with them (the button is up: Win顺 may copy them where it cannot
+// see them, a browser's), then the rule acts on them. None: a note says so.
+void Engine::readWords(const Rule& rule, const Target& target)
 {
-    const Action& a = rule.action;
-    if (a.kind != Action::Kind::Builtin || !takesSelection(a.builtin)) {
-        perform(rule, target);
-        return;
-    }
     const HWND root = ::GetAncestor(::GetForegroundWindow(), GA_ROOT);
     if (!root || root != target.root) {
-        perform(rule, target); // the selection is the front window's: none here
+        noWords(target.at, true); // the selection is the front window's: none here
         return;
     }
     const HWND window = m_window;
     ++m_ask; // a gesture's answer still on its way is dropped
     m_reader.ask(root, [this, window, rule, target](Selected selected) {
-        auto* work = new std::function<void()>([this, rule, target, words = std::move(selected.text)] {
+        auto* work = new std::function<void()>([this, rule, target, selected = std::move(selected)] {
+            if (selected.text.empty()) {
+                noWords(target.at, selected.readable);
+                return;
+            }
             Target t = target;
-            t.words = words;
+            t.words = selected.text;
+            t.wordsRead = true;
             perform(rule, t);
         });
         if (!::PostMessageW(window, kRun, 0, reinterpret_cast<LPARAM>(work)))
             delete work;
-    });
+    }, true);
+}
+
+void Engine::noWords(POINT at, bool readable)
+{
+    const bool zh = shared()->look.chinese;
+    note(at, NoteIcon::Info, readable ? (zh ? L"没有选中的文字" : L"Nothing selected")
+                                      : (zh ? L"读不到这个窗口里选中的文字" : L"The words selected here cannot be read"));
 }
 
 // A notch with a trigger button held: its rule over the window pressed on
@@ -1715,7 +1987,7 @@ void Engine::wheel(bool up, POINT at, HWND root, MouseButton button)
     t.context.button = button;
     const std::shared_ptr<const Shared> s = shared();
     if (const Rule* rule = match(s->settings.rules, up ? gestures::kWheelUp : gestures::kWheelDown, t.context))
-        performWithWords(*rule, t);
+        perform(*rule, t);
 }
 
 // A corner pushed into or an edge rubbed: its rule over the window in front,
@@ -1731,12 +2003,14 @@ void Engine::triggered(std::string_view on, POINT at)
     const Rule* rule = match(s->settings.rules, on, t.context);
     if (!rule || rule->action.kind == Action::Kind::Nothing)
         return;
-    const bool asks = rule->action.kind == Action::Kind::Builtin && asksFirst(rule->action.builtin);
+    const bool builtin = rule->action.kind == Action::Kind::Builtin;
+    const bool asks = builtin && asksFirst(rule->action.builtin);
+    const bool pictures = builtin && screenshotItem(rule->action.builtin); // the note would be in the picture
     // The wheel at an edge says nothing each notch: the mark on the edge
     // shows it is taken there, and what it does is seen (the volume, the tab).
-    if (!asks && triggerKind(on) != TriggerKind::EdgeWheel)
+    if (!asks && !pictures && triggerKind(on) != TriggerKind::EdgeWheel)
         note(at, triggerIcon(on), ruleTitle(*rule, s->look.chinese), triggerTitle(on, s->look.chinese) + L" · ");
-    performWithWords(*rule, t);
+    perform(*rule, t);
 }
 
 // The mark on the side the pointer is pushed against (-1: none), where the
@@ -1834,13 +2108,13 @@ void Engine::shortcutPressed(const std::string& on)
     const std::shared_ptr<const Shared> s = shared();
     const bool wantsWords = std::ranges::any_of(s->settings.rules, [&](const Rule& r) {
         return r.on == on && r.action.kind != Action::Kind::Nothing && (r.apps.empty() || listed(r.apps, t.context.program))
-            && (r.selection || (r.action.kind == Action::Kind::Builtin && takesSelection(r.action.builtin)));
+            && (r.selection || needsWords(r.action));
     });
     if (!wantsWords || !t.root) {
         if (const Rule* rule = match(s->settings.rules, on, t.context); rule && rule->action.kind != Action::Kind::Nothing)
             perform(*rule, t);
         else if (wantsWords)
-            note(t.at, NoteIcon::Info, s->look.chinese ? L"没有选中的文字" : L"Nothing selected");
+            noWords(t.at, true);
         return;
     }
     const HWND window = m_window;
@@ -1849,15 +2123,15 @@ void Engine::shortcutPressed(const std::string& on)
         auto* work = new std::function<void()>([this, on, t, selected = std::move(selected)] {
             Target target = t;
             target.words = selected.text;
+            target.wordsRead = true;
             target.context.selection = !selected.text.empty();
             const std::shared_ptr<const Shared> s = shared();
-            if (const Rule* rule = match(s->settings.rules, on, target.context); rule && rule->action.kind != Action::Kind::Nothing) {
+            if (const Rule* rule = match(s->settings.rules, on, target.context); rule && rule->action.kind != Action::Kind::Nothing
+                && (!needsWords(rule->action) || !target.words.empty())) {
                 perform(*rule, target);
                 return;
             }
-            const bool zh = s->look.chinese;
-            note(target.at, NoteIcon::Info, selected.readable ? (zh ? L"没有选中的文字" : L"Nothing selected")
-                                                              : (zh ? L"读不到这个窗口里选中的文字" : L"The words selected here cannot be read"));
+            noWords(target.at, selected.readable);
         });
         if (!::PostMessageW(window, kRun, 0, reinterpret_cast<LPARAM>(work)))
             delete work;
@@ -1867,6 +2141,13 @@ void Engine::shortcutPressed(const std::string& on)
 void Engine::perform(const Rule& rule, const Target& target)
 {
     const Action& a = rule.action;
+    if (target.words.empty() && (needsWords(a) || target.onlyWithWords)) {
+        if (target.wordsRead)
+            noWords(target.at, true);
+        else
+            readWords(rule, target);
+        return;
+    }
     switch (a.kind) {
     case Action::Kind::Nothing:
     case Action::Kind::Invalid:
@@ -1875,11 +2156,20 @@ void Engine::perform(const Rule& rule, const Target& target)
         keysTo(target.root, a.keys);
         break;
     case Action::Kind::Open: {
+        // An address as it is; a path with its %VARIABLES% (those of the
+        // rule, not any the words selected may spell).
+        if (isWebAddress(a.target)) {
+            m_options.open(addressWithWords(a.target, target.words));
+            break;
+        }
         wchar_t expanded[2048] {};
         const DWORD n = ::ExpandEnvironmentStringsW(a.target.c_str(), expanded, 2048);
-        m_options.open(n > 0 && n <= 2048 ? std::wstring(expanded) : a.target);
+        m_options.open(pathWithWords(n > 0 && n <= 2048 ? std::wstring_view(expanded) : std::wstring_view(a.target), target.words));
         break;
     }
+    case Action::Kind::Run:
+        m_options.run(a.target, target.words, a.hidden, a.admin);
+        break;
     case Action::Kind::Type:
         if (target.root && bringToFront(target.root))
             typeText(a.target);
@@ -1942,6 +2232,7 @@ void Engine::performBuiltin(Builtin builtin, const Target& target)
     case Builtin::Desktop: sendKeys({VK_LWIN, 'D'}); break;
     case Builtin::TaskView: sendKeys({VK_LWIN, VK_TAB}); break;
     case Builtin::LastWindow: sendKeys({VK_MENU, VK_TAB}); break;
+    case Builtin::ExcludeProgram: excludeProgram(target); break;
     case Builtin::Copy:
         keysTo(root, {VK_CONTROL, 'C'});
         note(target.at, NoteIcon::Check, zh ? L"已复制" : L"Copied");
@@ -1959,7 +2250,15 @@ void Engine::performBuiltin(Builtin builtin, const Target& target)
     case Builtin::Translate:
         textAction(builtin, target);
         break;
+    case Builtin::QrCode: showQrCode(target); break;
     case Builtin::Search: m_options.showSearch(); break;
+    case Builtin::Screenshot:
+    case Builtin::PinPicture:
+    case Builtin::ReadText:
+        m_cards.hideNote(); // nothing of this plugin's in the picture
+        m_edgeMark.hide();
+        m_options.screenshot(screenshotItem(builtin));
+        break;
     case Builtin::Mute: sendKeys({VK_VOLUME_MUTE}); break;
     case Builtin::VolumeUp: sendKeys({VK_VOLUME_UP}); break;
     case Builtin::VolumeDown: sendKeys({VK_VOLUME_DOWN}); break;
@@ -1982,16 +2281,84 @@ void Engine::performBuiltin(Builtin builtin, const Target& target)
     }
 }
 
+// 这个程序里不用手势 (GitHub #651): the program of the window the rule was
+// done over joins those left alone, without a trip to the settings. Said where
+// it was done, with where to take it back.
+void Engine::excludeProgram(const Target& target)
+{
+    const std::shared_ptr<const Shared> s = shared();
+    const bool zh = s->look.chinese;
+    const std::wstring& program = target.context.program;
+    if (!program.empty() && listed(s->settings.excluded, program)) {
+        note(target.at, NoteIcon::Info, program + (zh ? L" 已经在排除名单里" : L" is already left alone"));
+        return;
+    }
+    const std::wstring text = programTextWith(s->settings.excluded, program);
+    if (text.empty() || !m_options.saveExcluded) {
+        note(target.at, NoteIcon::Info, zh ? L"认不出这个窗口属于哪个程序" : L"Cannot tell which program this window belongs to");
+        return;
+    }
+    m_options.saveExcluded(text);
+    note(target.at, NoteIcon::Check,
+        (zh ? L"已排除 " : L"Left alone: ") + program + (zh ? L"（在手势设置的“通用”里可以改回来）" : L" (take it back in the settings, General)"));
+}
+
+// The display off. On a computer with Modern Standby that is the computer
+// going to sleep, what it plays with it (GitHub #636): the screens go black
+// there instead.
+void Engine::screenOff()
+{
+    if (!BlackScreen::displayOffSleeps()) {
+        ::DefWindowProcW(m_window, WM_SYSCOMMAND, SC_MONITORPOWER, 2);
+        return;
+    }
+    const int left = ::GetSystemMetrics(SM_XVIRTUALSCREEN);
+    const int top = ::GetSystemMetrics(SM_YVIRTUALSCREEN);
+    const RECT all {left, top, left + ::GetSystemMetrics(SM_CXVIRTUALSCREEN), top + ::GetSystemMetrics(SM_CYVIRTUALSCREEN)};
+    POINT at {};
+    ::GetCursorPos(&at);
+    const HMONITOR monitor = ::MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info {sizeof info};
+    UINT dpi = USER_DEFAULT_SCREEN_DPI;
+    UINT unused = 0;
+    ::GetMonitorInfoW(monitor, &info);
+    ::GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpi, &unused);
+    const bool zh = shared()->look.chinese;
+    if (m_black.show(all, info.rcMonitor,
+            zh ? L"这台电脑一关屏幕就会睡眠，所以改为黑屏，播放不会停" : L"This PC sleeps when its screen is turned off, so it goes black instead",
+            zh ? L"动一下鼠标或按任意键恢复" : L"Move the mouse or press a key to come back", dpi / static_cast<double>(USER_DEFAULT_SCREEN_DPI)))
+        bringToFront(m_black.window()); // the key that brings it back stays here
+}
+
+// The words selected as a QR code by the pointer, to scan with a phone; a
+// click copies the picture of it.
+void Engine::showQrCode(const Target& target)
+{
+    const bool zh = shared()->look.chinese;
+    std::optional<QrCode> code = qrCode(utf8(target.words));
+    if (!code) {
+        note(target.at, NoteIcon::Info, zh ? L"选中的文字太长，放不进一个二维码" : L"Too many words for one QR code");
+        return;
+    }
+    const auto shown = std::make_shared<const QrCode>(std::move(*code));
+    m_cards.qr(target.at, *shown, target.words, [this, shown] {
+        POINT at {};
+        ::GetCursorPos(&at);
+        const bool zh = shared()->look.chinese;
+        if (copyPicture(m_window, *shown))
+            note(at, NoteIcon::Check, zh ? L"已复制二维码图片" : L"QR code copied");
+        else
+            note(at, NoteIcon::Info, zh ? L"没能复制：剪贴板正被别的程序占用" : L"Not copied: another program holds the clipboard");
+    });
+    m_bubbleShown = m_cards.bubbleShown();
+}
+
 // Searched, found or translated: the words selected where the gesture was
-// drawn (read when it began). None: a note says so.
+// drawn (perform() has made sure there are some).
 void Engine::textAction(Builtin builtin, const Target& target)
 {
     const bool zh = shared()->look.chinese;
     const std::wstring& words = target.words;
-    if (words.empty()) {
-        note(target.at, NoteIcon::Info, zh ? L"没有选中的文字" : L"Nothing selected");
-        return;
-    }
     if (builtin == Builtin::WebSearch) {
         m_options.webSearch(words);
         return;

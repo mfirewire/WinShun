@@ -5,7 +5,7 @@
 ## 1. 渲染、字体、主题与语言
 
 - **D3D11 + FreeType**：内置阿里巴巴普惠体 3.0 常规字库（`fonts/`，无 hinting）。FreeType 将中文横笔画对齐像素网格，但 Qt 软件渲染器会裁剪 FreeType 溢出笔画，因此 FreeType 必须配 D3D11；省内存模式（`software`）切回 GDI。`Settings::defaultRenderer` 按内存择优（≥8 GB 默认 D3D11）。
-- **字体加载与防退化**：Qt 合成粗体（`Theme.fontStrong` 用 `Font.Bold`，FreeType 不合成 `DemiBold`）；非 ASCII 路径先读入内存再 `addApplicationFontFromData`；界面避免普惠体缺失符号防触发系统字体回退；`main()` 首句调用 `_setmaxstdio(8192)` 防 FreeType 耗尽默认 512 句柄。
+- **字体加载与防退化**：Qt 合成粗体（`Theme.fontStrong` 用 `Font.Bold`，FreeType 不合成 `DemiBold`）；非 ASCII 路径经 `ws::addFontFromFile` 内存映射后交给 `addApplicationFontFromData`；界面避免普惠体缺失符号防触发系统字体回退；`main()` 首句调用 `_setmaxstdio(8192)` 防 FreeType 耗尽默认 512 句柄。
 - **主题与圆角/直角**：颜色令牌与 4 套风格（`fluent`/`brand`/`tactile`/`liquid`）见 [colors.md](../colors.md) 与 [themes/README.md](../../src/app/qml/themes/README.md)。`[Appearance] Corners` 仅在 Windows 11 生效（Win10 恒为直角）；`WindowEffects::setWindowCorners()` 加锁枚举全部已登记顶层窗口（含菜单、提示与非 Qt 预览页）统一设 `DONOTROUND` 或恢复原 DWM 偏好；任务栏框经 `Look` 消息同步。
 - **窗口预热（Prewarm）与空闲图形回收（`WindowGraphics`）**：启动 1 s（启动器）、1.5 s（剪贴板）后隐身无焦点绘制首帧并隐藏，消除首次呼出冷延迟；拖放圆盘（`DropPie`）启动只注册 HWND 与 OLE 拖放目标，不再预热第 3 套 D3D11 设备；文件夹菜单（`FolderMenuWindow`）、行右键菜单（`ContextMenu`）、完整搜索面板（`Panel.qml`）以及剪贴板预览/文件预览/文字编辑器均按需创建，不在启动时预先构建。`ComWorker` 在首次 `post()` 时懒建 COM 线程。隐藏的常驻窗口（主搜索框、剪贴板）在隐藏 3 s 后由 `win::attachIdleGraphics` 调 `IDXGIDevice3::Trim()` 归还驱动缓存；次级窗口（预览、对话框栏、文件夹菜单、圆盘、提示窗及 `PopupReveal` 托管的菜单）在隐藏 3 s 后做驱动整理、满 60 s 释放 `QQuickWindow` 图形设备与场景图。应用切入后台满 60 s（`m_idleCacheTrim`）或手动点“现在就归还”（`App::giveMemoryBack`）时同步收紧缩略图/字形/像素图缓存并触发引擎 GC。
 - **弹出窗口画好才现身（`PopupReveal`）**：菜单、名称提示、快捷键浮窗各是独立窗口、各有自己的图形设备，第一帧可能很慢；显示时先隐身，等这次显示的新帧画好再现身（2 s 兜底，慢于 150 ms 记 `popup-slow`）。菜单窗口做出来后随宿主窗口隐藏只关不毁（启动器、剪贴板、对话框栏）。
@@ -15,9 +15,11 @@
 
 ### 2.1 主搜索框（`Launcher`）
 
+- **结果文件操作**（#660、#661）在 `Results/TerminalHotkey` 和 `ResultPrograms` 保存终端快捷键及各程序的路径和快捷键。它们只由 `Main.qml` 在搜索窗口处理，沿用 `previewkeys::normalizedOpen` 的输入保留键。程序菜单和按键共用 `Launcher::trigger`，异步核对网络路径前固定要启动的程序。`shell::openWith` 将结果完整路径作为单个参数交给普通权限的程序，保留文件名中的百分号。
+
 - **输入区内 Logo 与拖动**：主搜索、面板、剪贴板与对话框搜索栏统一内置程序 Logo；左侧 Logo 与顶部横条由 `WindowFrame::addHandle` 登记为拖动把手，`WM_NCLBUTTONDOWN` 经 `DragDetect` 区分拖动与点击。
 - **类型条顺序**：“不限”固定在首位，其后为 `Settings::fileTypes` 的顺序，“文件夹”插在 `Results/FolderChipAt`（0 到类型数）处；类型条拖动（`TypeStrip` 内 `MouseArea` 里的 `DragHandler`，越过拖动距离才从 `MouseArea` 接管，点击不受影响）与设置页把手、上移下移都走 `Settings::moveStripChip`，`Launcher::setFileTypes` 按类型本身搬运已选类型和角标数量，只换顺序时不重搜。拖动中所有标签都显示（让位越过边缘的由视图裁掉），按住停在两端时逐个滚动；松手后标签按新顺序重建，`finishDrag` 先 `row.forceLayout()`，再从当前完整可见的第一个标签起滚到整标签位置并让松手的标签可见。离屏验证 `--preview-results <dir> --type-strip-drag` 与 `--preview-settings <dir> --file-types` 的鼠标经 `qt_handleMouseEvent` 走 `QGuiApplication`；直接 `sendEvent` 的 `QMouseEvent` 没有按下位置，`DragHandler` 会在按下时就误判越过阈值。
-- **文件类型多选与大小**：`selectedFileTypes` 合并多选扩展名并与 `ext:` 取交集（文件夹与其他类型互斥）；扩展名 `*`（`kEveryFileExtension`，`Settings::fileTypeExtensions` 把 `*`、`*.*` 归成它）表示所有文件：多选里有它就是它，引擎 `withTypes` 只置 `ParsedQuery::filesOnly`（匹配器拒绝文件夹，其余同“不限”，单个词不去匹配所在文件夹名），`ext:` 照常缩小；`TallyMap::everyFile` 计数所有文件；插件 `filters.extensions` 与内容范围收到空列表（不限）；`Results/ShowFileSize` 复用 `ResultModel::SizeRole` 不访盘，面板文件夹列由 `FolderSizes` 后台遍历内存索引显示 `≈`。
+- **文件类型多选与大小**：`selectedFileTypes` 合并多选扩展名并与 `ext:` 取交集（文件夹与其他类型互斥）；单击类型标签只选这一类（再点回不限），`Ctrl`+单击多选（`Launcher::pickFileType`）；扩展名 `*`（`kEveryFileExtension`，`Settings::fileTypeExtensions` 把 `*`、`*.*` 归成它）表示所有文件：多选里有它就是它，引擎 `withTypes` 只置 `ParsedQuery::filesOnly`（匹配器拒绝文件夹，其余同“不限”，单个词不去匹配所在文件夹名），`ext:` 照常缩小；`TallyMap::everyFile` 计数所有文件；插件 `filters.extensions` 与内容范围收到空列表（不限）；`Results/ShowFileSize` 复用 `ResultModel::SizeRole` 不访盘，面板文件夹列由 `FolderSizes` 后台遍历内存索引显示 `≈`。
 - **拖拽出窗口（`dragout::drag`）**：`SHCreateDataObject` 构造完整 PIDL 列表并写 `CF_HDROP` 与 `Preferred DropEffect = Copy`；左键只允许复制/快捷方式（防同盘误移），右键允许移动以弹出目标拖放菜单；管理员拖给普通目标不受 UIPI 阻断；网络共享先探测 1.5 s 防卡界面。
 - **系统右键菜单（`platform/ShellContextMenu`）**：GUI 队列异步弹出 `IContextMenu3`（`Shift` 带 `CMF_EXTENDEDVERBS`）；同目录多项经 `IShellItemArray::BindToHandler(BHID_SFUIObject)` 取其文件夹的菜单，跨目录多项经 `SHCreateDefaultContextMenu` 以桌面文件夹为父、各项绝对 PIDL 为子、首项的 `IQueryAssociations` 为关联建菜单（#464，资源管理器搜索结果的做法），以独立隐藏窗 `WinShun.MenuOwner` 作为外壳命令对话框属主防止启动器隐藏带走确认框；`shellcontext::watchKeys` 绕过中文 IME `VK_PROCESSKEY`。
 - **行按键跟着后动的那只手（`PointerAfterKeys`）**：搜索框（`Main.qml`）、剪贴板（`ClipboardPage.qml`）和对话框搜索栏（`DialogBarWindow.qml`）各有一个 `PointerAfterKeys`。方向键、翻页、数字和字母直达、打字、换结果、窗口出现时调 `keysMoved()` 记下指针位置；按作用于一行的键（`Enter` 一族、`Ctrl+C`、`F2`、`Ctrl+O`、菜单键、预览键、剪贴板的 `Delete` 和动作键）时先 `takePointerRow`：`moved()` 在指针离开记下的位置不少于 `startDragDistance` 时给出位置，那一行先成为 `currentIndex`（高亮跟过去），再执行动作。悬停本身仍不改选中行（#174）；方向键（含 `→` 开菜单、剪贴板 `Ctrl+↑↓`）从键盘的行走；多选时按键仍归选中的几行，只有单行预览会把指针那行从多选里拿出来。剪贴板的动作键在匹配到动作后才取指针行，免得打字时每个字母都去改选中行。离屏回归 `--pointer-row-keys`（`tst_pointerrowkeys`）用 `PointerAfterKeys::setSource` 注入替身指针、`Launcher::setRevealer` 截下 `Ctrl+Enter`，不动真鼠标、不开资源管理器。
@@ -48,7 +50,16 @@
 ### 2.5 文件预览（`Alt+P`、`FilePreview`、`PreviewHost`）
 
 - **调度**：`PreviewWith=auto` 优先调用运行中的 QuickLook（命名管道）或 Seer（`WM_COPYDATA` + 200 ms 节流），否则启内置无焦点工具窗 `PreviewWindow.qml`（`PreviewPlacement.h` 优先左右空侧）。标题栏的放大键或双击标题栏切换 `FilePreview::enlarged`（存 `state.ini` 的 `Launcher/PreviewEnlarged`）：放大后不看文件想要的尺寸，`enlargedPreview` 取工作区整高，从搜索框宽度 40% 处（文件名列之后）盖到屏幕右缘，左侧更宽时改放左侧不遮挡；键盘仍归搜索框，换文件尺寸不变。窗口带系统缩放边框（`WindowFrame::setResizable`）：拖边得到的大小由 `SavedWindowSize` 的 owner-placed 模式存 `state.ini` 的 `[Preview] Width/Height`（整个窗口大小，逻辑像素；受“记住窗口大小”控制），经 `FilePreview::setUserSize` 成为之后每个文件的大小（`chosenPreview`：不超过所在空位、不小于 360×280），位置仍由 `placePreview` 贴着搜索框；双击边缘清除，回到按文件定大小；放大盖在它上面，还原回到它。换文件时已画出的文本/图片/文件信息保留到新文件读完或 250 ms（`reading()`；`kind`/`name`/`path` 说的是屏幕上那份，`isShowing` 说的是要的那份），不先清成空白；`Handler` 类文件读完即显示缩略图占位（只取系统已有的缩略图，否则图标），行停稳（`kFollowedHandlerWait`）后才启动预览程序，其弹窗画好后盖住占位。读取走 `ComWorker` 通道池（单文件阻塞 >2 s 切新线程，最多 4 条）。
-- **隔离 STA 预览宿主（`platform/PreviewHost`）**：严格以 `CLSCTX_LOCAL_SERVER` 进程外加载系统 `IPreviewHandler`（防崩溃拖垮主进程），独占 STA 线程建无父无属主 `WS_EX_NOACTIVATE` 弹出浮层叠在预览区上；GUI 仅异步操作；10 s 卡死则丢弃线程并本轮拉黑该处理器；对 `Zone.Identifier` ZoneId 3/4 网传文件拒交 `IPreviewHandler`。
+- **隔离 STA 预览宿主（`platform/PreviewHost`）**：严格以 `CLSCTX_LOCAL_SERVER` 进程外加载系统 `IPreviewHandler`（防崩溃拖垮主进程），独占 STA 线程建无父无属主 `WS_EX_NOACTIVATE` 弹出浮层叠在预览区上；GUI 仅异步操作；10 s 卡死则丢弃线程，同一处理器连着两次超时（中间成功一次就清零）才本轮不再用它——只超时一次可能只是 Word 在慢盘上第一次启动；对 `Zone.Identifier` ZoneId 3/4 网传文件拒交 `IPreviewHandler`。没按原样显示时 `FilePreview::plain` 说明原因（没有处理器 / 处理器没打开 / 网上下载 / 解除锁定失败），`PreviewBody.qml` 在底部写出来并给“重试”或“解除锁定”（删掉文件的 `Zone.Identifier` 流；Office 的处理器自己也拒绝带这个标记的文件，只放行不删标记没有用）。
+
+### 2.6 空格预览（`QuickLook`，#637）
+
+资源管理器、Directory Opus 和桌面里选中文件按空格预览（`Launcher/SpacePreview`，默认开）。
+
+- **按键归属**（`core/SpacePreview.h`，纯逻辑，`tst_spacepreview`）：由 `TypeToSearch` 的低级键盘钩子询问 `spacepreview::Keys`，只在文件列表有键盘焦点时（`explorerFocused` / `opusFocused` / 原生桌面）介入；Opus 的钩子不依赖它“打字即搜”的开关。空格带修饰键、鼠标按着、正在连续打字定位文件名（距上一个字符 1 s 内）、开着 QuickLook/Seer（`extpreview::othersRunning`）时放行。预览开着时：`Esc` 关、`Enter` 放行并关、方向键放行并让预览跟随、选了字时 `Ctrl+C` 复制文字、视频或文档预览占着文件时 `Delete`/`F2` 先关预览 250 ms 后补发。空格按住 ≥ 600 ms 松开即关。
+- **控制器**（`QuickLook`）：独立 STA `ComWorker` 经 `explorerselection::Reader` 读选中项（`IShellWindows` → `IFolderView2`，缓存 `IShellBrowser`，`ComCallLimit` 500 ms）。开着时每 150 ms 复查前台窗口与选中项（鼠标点别的文件也跟随）；前台换到别的窗口、资源管理器最小化或关闭时收起；点进文档预览导致前台落到预览浮层时把前台还给资源管理器（否则按键收不到：进程占着键盘 Raw Input 时自己的窗口在前台钩子不被调用）。
+- **Directory Opus**：选中项用 `dopusrt /info <文件>,listsel,<tab>` 问（`tab` 是文件列表的父窗口 `dopus.filedisplaycontainer`，约 30 ms，解析在 `pathtext::opusSelection`）。每问一次起一个进程，所以**不按定时器轮询**：只在钩子报方向键等、鼠标点击松开后、焦点换到另一栏/标签页时问（`QuickLook::watchOpus`）。Opus 不说多选里哪个有焦点：取刚加进选择的那个，没有就保持正在看的（`pathtext::opusPick`）。zip 内部、手机、FTP 项磁盘上没有对应文件，提示没法预览。Opus 默认下空格对已选中项不做任何事（13.25 实测），所以不另给开关。
+- **窗口**：复用 `FilePreview` + `PreviewWindow.qml`（独立实例，图片 provider `quicklook`），`setStandalone` 后用 `placeCentred`/`centredPreview` 居中于该文件夹所在屏（拖动过则以拖到的位置为中心），尺寸单独存 `state.ini [QuickLook]`。不抢焦点。前 3 次显示带“关掉空格预览”的提示条。
 
 ## 3. 收藏夹、自定义命令、网页搜索与设置
 
@@ -70,9 +81,10 @@
 
 ### 4.2 `DialogJump`、`FileDialog` 与 `DialogBar`
 
-- **`DialogJump`**：仅在同权限受支持对话框在前台时按需 `RegisterHotKey(Ctrl+G)`；自动跳转（默认关）跟踪“文件管理器 → 对话框”切换并防重复跳回，隐藏复用型对话框（如 Qt/WPS）时重置已见状态；WPS 冷启动 UIA 探测去重且未就绪不永久缓存，按需单次重试。
+- **`DialogJump`** 在受支持的对话框位于前台且能导航时按需注册 Ctrl+G。自动跳转（默认关）跟踪“文件管理器 → 对话框”切换并防重复跳回，隐藏复用型对话框（如 Qt/WPS）时重置已见状态。WPS 冷启动 UIA 探测去重且未就绪不永久缓存，按需单次重试。
+- **映射网络盘**（#663）同一会话保留可用盘符。盘符在当前会话不可见时，`jumptargets::destination` 尝试恢复持久映射。跨权限导航由 `ServiceDialogNav` 的工作线程在发送前解析共享路径，覆盖手动跳转、自动跳转及对话框搜索栏，服务端继续核验实际目录。
 - **`FileDialog`**：支持现代 `#32770` 地址栏（无地址栏回退文件名框）、XP 传统对话框、`SHBrowseForFolder`（`VirtualAllocEx` + `BFFM_SETSELECTIONW`）、WPS `KcfdFileDialog`（UIA）、Inno `TSelectFolderForm`（仅写框不回车）、AutoCAD/AutoCAD LT、Bandizip/7-Zip/WinRAR 路径框、用户自定义规则（`dialogs.json`）及 Blender 官方扩展命名管道。Tessoa 接管后的自绘打开/另存为窗口由 `isTessoaPicker` 认出但不属任何 `kind`（无法驱动）。完整兼容清单见 [dialog-compatibility.md](../dialog-compatibility.md)。
-- **`DialogBar`**：无焦点置顶工具窗，**不挂外部对话框为 owner**（防合并输入队列），通过 `win::followDialog` 维持 z 序；`roomAlong` 优先下方、不足放左右，必要时异步调整对话框尺寸腾位（每框仅一次）；空框工具栏在“更多”左侧提供“收藏”（`ph:star`，`Alt+B`）与“最近”（`ph:clock`，`Alt+R`）快捷视图切换（受“常用位置里列出的内容”与历史开关约束，无条目或关闭对应来源时隐藏），切换后仅列该来源且不跨源去重（“最近”展示最多 20 条，混合视图保留 10 条上限），打字自动退出视图进入正常搜索；通过搜索框跳转的目标会写入 `History` 并即时置顶至“最近”，`RecentFolders::mergeRecent` 按真实访问时间戳合并 Windows 最近目录与 Win顺 历史（同时间戳优先 Win顺，无时间戳旧记录排后，对话框栏与文件夹菜单共用）。搜索范围三档（设置页“搜索的范围”，`dialogbar::searchScope` 定请求）：默认整个电脑（#507：多用于换目录，不读对话框路径）；`DialogBarFolderFirst` 当前文件夹优先（`Request::currentFolder` + `ownBox`：收藏关键词、收藏置顶与同音近似照常，`dialogbar::arrangeFound` 按收藏 → 当前文件夹 → 其他位置分段再各自排类型；上限 100 条时其他位置可能排不进）；`Ctrl+Shift+D`（`DialogBarFolderOnly`，切回时回到前两档中选定的那档）仅搜当前目录；另有路径实时补全。转不过去的窗口（无服务的管理员对话框、Tessoa 自己的窗口）进入只复制模式：`copyOnlyHint` 决定提示语，选中结果只复制路径；`App::adminDialogFront` / `App::tessoaPickerFront` 负责日志、诊断记录与一次性通知。
+- **`DialogBar`**：无焦点置顶工具窗，**不挂外部对话框为 owner**（防合并输入队列），通过 `win::followDialog` 维持 z 序；`roomAlong` 优先下方、不足放左右，必要时异步调整对话框尺寸腾位（每框仅一次）；空框工具栏在“更多”左侧提供“收藏”（`ph:star`，`Alt+B`）与“最近”（`ph:clock`，`Alt+R`）快捷视图切换（受“常用位置里列出的内容”与历史开关约束，无条目或关闭对应来源时隐藏），切换后仅列该来源且不跨源去重（“最近”展示最多 20 条，混合视图保留 10 条上限），打字自动退出视图进入正常搜索；通过搜索框跳转的目标会写入 `History` 并即时置顶至“最近”，`RecentFolders::mergeRecent` 按真实访问时间戳合并 Windows 最近目录与 Win顺 历史（同时间戳优先 Win顺，无时间戳旧记录排后，对话框栏与文件夹菜单共用）。搜索范围三档（设置页“搜索的范围”，`dialogbar::searchScope` 定请求）：默认整个电脑（#507：多用于换目录，不读对话框路径）；`DialogBarFolderFirst` 当前文件夹优先（`Request::currentFolder` + `ownBox`：收藏关键词、收藏置顶与同音近似照常，`dialogbar::arrangeFound` 按收藏 → 当前文件夹 → 其他位置分段再各自排类型；上限 100 条时其他位置可能排不进）；`Ctrl+Shift+D`（`DialogBarFolderOnly`，切回时回到前两档中选定的那档）仅搜当前目录及子目录。“打开方式”按应用名补充程序时，先按 `m_scopeFolder` 限定范围，再取前几项。空框建议按 `pathtext::pathKey` 去重后计数，统一斜杠和目录末尾分隔符，保留 WSL 路径的大小写差异。另有路径实时补全。转不过去的窗口（无服务的管理员对话框、Tessoa 自己的窗口）进入只复制模式：`copyOnlyHint` 决定提示语，选中结果只复制路径；`App::adminDialogFront` / `App::tessoaPickerFront` 负责日志、诊断记录与一次性通知。
 
 ### 4.3 `FileManagers` 支持矩阵
 
@@ -106,5 +118,5 @@
 
 ## 6. 相关测试与预览入口
 
-- **单元测试**：`tst_displaygeometry`、`tst_filedialog`、`tst_dialogrules`、`tst_pathbox`、`tst_dialognav`、`tst_piegeometry`、`tst_pielabels`、`tst_pastefile`、`tst_foldermenu`、`tst_searchtyping`、`tst_taskbarroom`、`tst_favorites`、`tst_websearch`、`tst_websuggest`、`tst_svgicon`、`tst_contentdetails`、`tst_shelllaunch`、`tst_settings`。
+- **单元测试**：`tst_displaygeometry`、`tst_filedialog`、`tst_dialogrules`、`tst_pathbox`、`tst_dialognav`、`tst_piegeometry`、`tst_pielabels`、`tst_pastefile`、`tst_foldermenu`、`tst_core`（打字搜索、网页搜索与建议）、`tst_taskbarroom`、`tst_favorites`、`tst_explorerview`、`tst_siteicon`（含 `SvgIcon`）、`tst_contentdetails`、`tst_shelllaunch`、`tst_settings`、`tst_spacepreview`、`tst_previewplacement`。
 - **离屏预览与探针**：`WinShun.exe --preview-settings`、`--preview-results`（含 `--file-gallery`、`--content-pane`、`--drop-pie-pages`、`--style-buttons`、`--search-logo`、`--dialog-rule-settings`、`--home-apps`）、`--probe-runtime`（含 `--onboarding-probe`、`--settings-motion-check`），均应带 `--renderer d3d11`。

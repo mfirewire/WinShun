@@ -336,6 +336,18 @@
 <context>
     <name>AnnotateToolbar</name>
     <message>
+        <source>圆角</source>
+        <translation>Rounded corners</translation>
+    </message>
+    <message>
+        <source>圆角 %1 像素：再点一下换下一档，右键改回直角</source>
+        <translation>Corners rounded by %1 px: click again for the next step, right-click for square corners</translation>
+    </message>
+    <message>
+        <source>圆角：点一下，复制、保存、贴图的图片四角变圆（6、12、20 像素三档），这次截图有效</source>
+        <translation>Rounded corners: click to round the four corners of what you copy, save or pin (6, 12 or 20 px), for this capture only</translation>
+    </message>
+    <message>
         <source>另存为：选择保存位置</source>
         <translation>Save as: choose where to save</translation>
     </message>
@@ -532,8 +544,16 @@
         <translation>Hold Shift while drawing</translation>
     </message>
     <message>
-        <source>正方形、正圆；线吸附 15°；画笔、荧光笔画直线；序号拖出一个指向别处的箭头</source>
-        <translation>Squares and circles; lines snap to 15°; the pen and highlighter draw straight; a number dragged gets an arrow to where you let go</translation>
+        <source>正方形、正圆；线和箭头吸附 15°；画笔、荧光笔画直线</source>
+        <translation>Squares and circles; lines and arrows snap to 15°; the pen and highlighter draw straight</translation>
+    </message>
+    <message>
+        <source>用序号时拖动</source>
+        <translation>Dragging with the number tool</translation>
+    </message>
+    <message>
+        <source>序号放在按下的地方，拉出一个箭头指到松手处</source>
+        <translation>The number goes where you press, with an arrow to where you let go</translation>
     </message>
     <message>
         <source>画线、箭头时按住 Ctrl</source>
@@ -670,6 +690,22 @@
     <message>
         <source>识别文字：安装增强文字识别后继续，安装后可离线使用</source>
         <translation>Text recognition: install enhanced recognition to continue, then use it offline</translation>
+    </message>
+    <message>
+        <source>识别文字：打开识别结果窗口</source>
+        <translation>Read text: open the result window</translation>
+    </message>
+    <message>
+        <source>识别表格</source>
+        <translation>Read table</translation>
+    </message>
+    <message>
+        <source>识别表格：直接复制成表格，可以粘进 Excel / WPS</source>
+        <translation>Read table: copies it as a table, ready to paste into Excel or WPS</translation>
+    </message>
+    <message>
+        <source>识别表格：安装增强文字识别后继续，安装后可离线使用</source>
+        <translation>Read table: install enhanced text recognition to go on; it then works offline</translation>
     </message>
 </context>
 <context>
@@ -972,6 +1008,14 @@
         <translation>Before you select: select at a preset size or ratio; after: type a size, lock the ratio, pick a preset</translation>
     </message>
     <message>
+        <source>拖动时按住 Shift</source>
+        <translation>Hold Shift while dragging</translation>
+    </message>
+    <message>
+        <source>框选时拖出正方形；拖选区的边或角时保持原来的比例</source>
+        <translation>Drawing the area: a square; dragging its edge or corner: keeps its shape</translation>
+    </message>
+    <message>
         <source>写完文字、放下工具、放弃标注；都没有就关闭截图</source>
         <translation>Finish the text, put the tool down, drop the annotations; with none of these, close the capture</translation>
     </message>
@@ -1135,8 +1179,8 @@
         <translation>Read table hotkey</translation>
     </message>
     <message>
-        <source>按下后直接拖选表格区域，松开鼠标就识别表格并复制（保留合并单元格，可直接粘贴进 Excel / WPS）。不设时可从托盘菜单、搜索“识别屏幕表格”、贴图菜单或右键截图工具条“识别文字”使用</source>
-        <translation>Press to drag over a table and copy it straight to the clipboard with merged cells preserved for Excel or WPS. Leave empty to use it from the tray menu, searching &quot;Read screen table&quot;, pin menu, or right-clicking Read text on the toolbar.</translation>
+        <source>按下后直接拖选表格区域，松开鼠标就识别表格并复制（保留合并单元格，可直接粘贴进 Excel / WPS）。不设时可点截图工具条的“识别表格”，或从托盘菜单、贴图菜单、搜索“识别屏幕表格”使用</source>
+        <translation>Press to drag over a table and copy it straight to the clipboard with merged cells preserved for Excel or WPS. Leave empty to use Read table on the capture toolbar, the tray menu, the pin menu, or search &quot;Read screen table&quot;.</translation>
     </message>
     <message>
         <source>2 秒</source>
@@ -1383,8 +1427,8 @@
         <translation>After capturing the current screen</translation>
     </message>
     <message>
-        <source>“截当前窗口”截的是最前面的那个窗口，不用框选。在托盘菜单“截图”里，或在搜索框输入 cap 选它；收藏后可以在 Win顺 设置里给它设快捷键。</source>
-        <translation>“Capture current window” takes the window in front, with nothing to select. It is under Screenshot in the tray menu and under cap in the search box; once it is a favorite, WinShun's settings can give it a shortcut.</translation>
+        <source>“截当前窗口”截的是最前面的那个窗口，不用框选。在托盘菜单“截图 › 其他截图方式”里，或在搜索框输入 cap 选它；收藏后可以在 Win顺 设置里给它设快捷键。</source>
+        <translation>“Capture current window” takes the window in front, with nothing to select. It is under Screenshot › More ways to capture in the tray menu and under cap in the search box; once it is a favorite, WinShun's settings can give it a shortcut.</translation>
     </message>
     <message>
         <source>“截当前屏幕”截的是鼠标所在的整块屏幕，入口和快捷键的设法同上。选“留下标注”时停在截图界面，可以接着调整和标注。</source>
@@ -1439,8 +1483,8 @@
         <translation>When you save a screenshot on a screen with HDR on, a .jxr of the same name goes beside the PNG and keeps the bright parts as bright. Open it in Windows Photos. Copies and pins don&apos;t change.</translation>
     </message>
     <message>
-        <source>识别 WinUI 等程序里的控件</source>
-        <translation>Find controls in WinUI and similar programs</translation>
+        <source>识别窗口里的元素</source>
+        <translation>Find elements inside windows</translation>
     </message>
     <message>
         <source>挂到晾衣绳</source>
@@ -1475,12 +1519,12 @@
         <translation>While editing a picture</translation>
     </message>
     <message>
-        <source>自动框选设置、计算器等程序中的按钮和侧栏。Chrome、Edge、VS Code 这类 Chromium 程序不问（一问它们就打开屏幕阅读器模式），只框子窗口或整个窗口，可手动框选；管理员权限程序中的控件可能不可用。</source>
-        <translation>Detect buttons and sidebars in apps such as Settings and Calculator. Chromium apps (Chrome, Edge, VS Code) are not asked, because asking makes them switch to screen reader mode: only their child windows or the whole window are picked; select manually when you need more. Controls in administrator apps may be unavailable.</translation>
+        <source>鼠标指到哪，就框出那里的按钮、图片、卡片或一段文字，浏览器、VS Code、微信里也行；滚轮向上框得更大。关闭后只框窗口和系统控件。</source>
+        <translation>Frames the button, picture, card or paragraph under the pointer, in browsers, VS Code and chat apps too; scroll up for a larger area. When off, only windows and system controls are framed.</translation>
     </message>
     <message>
-        <source>截图挂在屏幕顶部的一根绳上，平时收在屏幕外。单击复制，拖到聊天窗口、文档或文件夹里就是图片文件，双击继续编辑，右键还有贴到屏幕、识别文字、固定等。也可以从托盘菜单的“截图晾衣绳”放下它</source>
-        <translation>Screenshots hang on a line along the top of the screen, out of sight until wanted. Click one to copy it, drag it into a chat, a document or a folder as a picture file, double-click to go on editing, right-click to pin it to the screen, recognize its text, keep it and more. “Screenshot clothesline” in the tray menu brings the line down too</translation>
+        <source>截图挂在屏幕顶部的一根绳上，平时收在屏幕外。单击复制，拖到聊天窗口、文档或文件夹里就是图片文件，双击继续编辑，右键还有贴到屏幕、识别文字、固定等。也可以从托盘菜单“截图 › 贴图 › 截图晾衣绳”放下它</source>
+        <translation>Screenshots hang on a line along the top of the screen, out of sight until wanted. Click one to copy it, drag it into a chat, a document or a folder as a picture file, double-click to go on editing, right-click to pin it to the screen, recognize its text, keep it and more. Screenshot › Pins › Screenshot clothesline in the tray menu brings the line down too</translation>
     </message>
     <message>
         <source>复制、保存或贴图的截图也自动挂上</source>
@@ -1507,8 +1551,8 @@
         <translation>Delayed capture</translation>
     </message>
     <message>
-        <source>从托盘菜单“截图 › 延时截图”开始，或截图时按 D，适合截菜单和悬停提示。再次按截图快捷键或点击倒计时可取消。</source>
-        <translation>Start from the tray menu’s Screenshot › Delayed capture, or press D during capture. Useful for menus and tooltips. Press the capture shortcut again or click the countdown to cancel.</translation>
+        <source>从托盘菜单“截图 › 其他截图方式”选几秒后截图，或截图时按 D，适合截菜单和悬停提示。再次按截图快捷键或点击倒计时可取消。</source>
+        <translation>Pick a delay under Screenshot › More ways to capture in the tray menu, or press D during capture. Useful for menus and tooltips. Press the capture shortcut again or click the countdown to cancel.</translation>
     </message>
     <message>
         <source>%1 秒</source>
@@ -1737,8 +1781,8 @@
         <translation>Capture hotkeys in games and full-screen apps</translation>
     </message>
     <message>
-        <source>玩游戏或其他程序全屏时按到截图快捷键、PrtScn：“再按一次”先在屏幕上方提示，提示还在时再按一次才截图（独占全屏的游戏里没有提示）；“不响应”什么都不发生。从菜单开始的截图不受影响</source>
-        <translation>When a capture hotkey or PrtScn is pressed in a game or while another app is full screen. Press again: a hint shows at the top of the screen, and pressing again while it is up starts the capture (no hint over a game in exclusive full screen). Ignore: nothing happens. Captures started from the menus are not affected.</translation>
+        <source>玩游戏或其他程序全屏时按到截图快捷键、PrtScn：“再按一次”先在屏幕上方提示，提示还在时再按一次才截图（独占全屏的游戏里没有提示）；“不响应”不截图，按键照常交给游戏。从菜单开始的截图不受影响</source>
+        <translation>When a capture hotkey or PrtScn is pressed in a game or while another app is full screen. Press again: a hint shows at the top of the screen, and pressing again while it is up starts the capture (no hint over a game in exclusive full screen). Ignore: no capture, and the game gets the key as usual. Captures started from the menus are not affected.</translation>
     </message>
     <message>
         <source>直接截图</source>
@@ -1999,6 +2043,10 @@
 </context>
 <context>
     <name>CaptureToolbarButtons</name>
+    <message>
+        <source>圆角</source>
+        <translation>Rounded corners</translation>
+    </message>
     <message>
         <source>撤销</source>
         <translation>Undo</translation>
@@ -2415,6 +2463,14 @@
 <context>
     <name>OcrPanel</name>
     <message>
+        <source>复制</source>
+        <translation>Copy</translation>
+    </message>
+    <message>
+        <source>复制选中的文字</source>
+        <translation>Copy the selected text</translation>
+    </message>
+    <message>
         <source>翻译</source>
         <translation>Translate</translation>
     </message>
@@ -2493,6 +2549,10 @@
     <message>
         <source>还原原始换行</source>
         <translation>Restore original line breaks</translation>
+    </message>
+    <message>
+        <source>识别语言：认韩文、俄文、阿拉伯文等其他语言…</source>
+        <translation>Recognition language: read Korean, Russian, Arabic and other languages…</translation>
     </message>
     <message>
         <source>合并段落内的换行</source>
@@ -3153,6 +3213,14 @@ The unfinished recording is kept at: %1</translation>
         <translation>Capture &amp; copy: drag over an area, or click a window · Esc cancels</translation>
     </message>
     <message>
+        <source>录屏：拖选要录的区域，或单击窗口 · Esc 取消</source>
+        <translation>Record: drag over the area to record, or click a window · Esc cancels</translation>
+    </message>
+    <message>
+        <source>长截图：拖选要滚动的区域，或单击窗口 · Esc 取消</source>
+        <translation>Long screenshot: drag over the area that scrolls, or click a window · Esc cancels</translation>
+    </message>
+    <message>
         <source>没有保存之前的画面，可在设置 › 截图里打开</source>
         <translation>Earlier pictures are not being kept; turn this on in Settings › Screenshot</translation>
     </message>
@@ -3434,6 +3502,10 @@ The unfinished recording is kept at: %1</translation>
     <message>
         <source>已放弃这次的标注 · Ctrl+Z 恢复</source>
         <translation>Annotations given up · Ctrl+Z brings them back</translation>
+    </message>
+    <message>
+        <source>已取消选区 · 再点一次右键退出截图</source>
+        <translation>Selection cleared · right-click again to leave the screenshot</translation>
     </message>
     <message>
         <source>截图晾衣绳已关闭，在截图设置里打开后才能挂</source>
@@ -3902,6 +3974,10 @@ click here to cancel</translation>
         <source>透明度 %1%</source>
         <translation>Opacity %1%</translation>
     </message>
+    <message>
+        <source>编辑后不再是透明底</source>
+        <translation>No longer see-through after editing</translation>
+    </message>
 </context>
 <context>
     <name>ws::capture::Presenter</name>
@@ -4056,6 +4132,18 @@ Original video kept at: %2</translation>
     <message>
         <source>截当前屏幕</source>
         <translation>Capture current screen</translation>
+    </message>
+    <message>
+        <source>录屏</source>
+        <translation>Record screen</translation>
+    </message>
+    <message>
+        <source>框选要滚动的区域，一边滚一边拼成长图</source>
+        <translation>Pick the area that scrolls; it is stitched into one tall picture as you go</translation>
+    </message>
+    <message>
+        <source>框选区域录成 MP4 或 GIF</source>
+        <translation>Pick an area and record it as MP4 or GIF</translation>
     </message>
     <message>
         <source>截下来直接复制</source>
@@ -4410,22 +4498,6 @@ Original video kept at: %2</translation>
         <translation>Save</translation>
     </message>
     <message>
-        <source>延时截图</source>
-        <translation>Delayed capture</translation>
-    </message>
-    <message>
-        <source>3 秒</source>
-        <translation>3 s</translation>
-    </message>
-    <message>
-        <source>5 秒</source>
-        <translation>5 s</translation>
-    </message>
-    <message>
-        <source>10 秒</source>
-        <translation>10 s</translation>
-    </message>
-    <message>
         <source>找回刚放弃的标注</source>
         <translation>Get back the annotations just given up</translation>
     </message>
@@ -4508,6 +4580,51 @@ Original video kept at: %2</translation>
     <message>
         <source>截图晾衣绳</source>
         <translation>Screenshot clothesline</translation>
+    </message>
+    <message>
+        <source>开始</source>
+        <translation>Start</translation>
+    </message>
+    <message>
+        <source>打开</source>
+        <translation>Open</translation>
+    </message>
+    <message>
+        <source>切换</source>
+        <translation>Switch</translation>
+    </message>
+    <message>
+        <source>新建</source>
+        <translation>Create</translation>
+    </message>
+    <message>
+        <source>其他截图方式</source>
+        <translation>More ways to capture</translation>
+    </message>
+    <message>
+        <source>3 秒后截图</source>
+        <translation>Capture in 3 s</translation>
+    </message>
+    <message>
+        <source>5 秒后截图</source>
+        <translation>Capture in 5 s</translation>
+    </message>
+    <message>
+        <source>10 秒后截图</source>
+        <translation>Capture in 10 s</translation>
+    </message>
+    <message>
+        <source>识别和翻译</source>
+        <translation>Read and translate</translation>
+    </message>
+    <message>
+        <source>贴到屏幕</source>
+        <translation>Pin to the screen</translation>
+    </message>
+    <message>
+        <source>贴图</source>
+        <comment>tray submenu</comment>
+        <translation>Pins</translation>
     </message>
 </context>
 <context>

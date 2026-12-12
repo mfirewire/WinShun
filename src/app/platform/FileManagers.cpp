@@ -74,7 +74,12 @@ std::wstring caption(HWND hwnd)
 
 bool isFolder(const std::wstring& path)
 {
-    const DWORD attributes = ::GetFileAttributesW(path.c_str());
+    DWORD attributes = ::GetFileAttributesW(path.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+        const auto resolved = jumptargets::destination(path, false);
+        if (resolved != path)
+            attributes = ::GetFileAttributesW(resolved.c_str());
+    }
     return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY);
 }
 
@@ -1205,38 +1210,52 @@ std::vector<std::wstring> totalCommanderFolders(HWND window)
     return folders;
 }
 
-// What Directory Opus answers when asked which folders its windows show (the
-// XML of pathtext::opusTabs); nothing when it did not, or has no window open:
-// asking would start it.
-std::optional<QByteArray> opusPathsAnswer()
+// What Directory Opus answers to `dopusrt /info <file>,<what>` (XML);
+// nothing when it did not, or has no window open: asking would start it.
+// Why it did not goes to the log: all the user sees is that Space, or a
+// jump, did nothing (GitHub #642).
+std::optional<QByteArray> opusAnswer(const std::wstring& what)
 {
     if (!::FindWindowW(L"dopus.lister", nullptr))
         return std::nullopt;
+    const auto failed = [&what](const char* why) {
+        qWarning().noquote() << "Directory Opus not asked" << QString::fromStdWString(what) << "-" << why;
+        return std::nullopt;
+    };
     const std::wstring rt = opusProgram();
+    if (rt.empty())
+        return failed("its dopusrt.exe was not found");
     wchar_t temp[MAX_PATH + 1] {};
     const DWORD n = ::GetTempPathW(MAX_PATH + 1, temp);
-    if (rt.empty() || n == 0 || n > MAX_PATH)
-        return std::nullopt;
+    if (n == 0 || n > MAX_PATH)
+        return failed("no temporary folder");
     static std::atomic<unsigned> asked {0};
     const std::wstring file = std::wstring(temp, n) + L"WinShun-opus-" + std::to_wstring(::GetCurrentProcessId()) + L'-'
         + std::to_wstring(++asked) + L".xml";
     // It answers in a file, written by the time dopusrt.exe ends (some 50 ms).
-    const win32::UniqueHandle process = shell::startUnelevated(rt, L"/info " + quoted(file) + L",paths");
+    const win32::UniqueHandle process = shell::startUnelevated(rt, L"/info " + quoted(file) + L',' + what);
     if (!process.valid())
-        return std::nullopt;
+        return failed("dopusrt.exe did not start");
     if (::WaitForSingleObject(process.get(), 3000) != WAIT_OBJECT_0) {
         ::TerminateProcess(process.get(), 1);
         ::DeleteFileW(file.c_str());
-        qWarning() << "Directory Opus did not say which folders it shows";
-        return std::nullopt;
+        return failed("no answer in 3 s");
     }
     QFile answer(QString::fromStdWString(file));
-    std::optional<QByteArray> xml;
-    if (answer.open(QIODevice::ReadOnly))
-        xml = answer.readAll();
+    if (!answer.open(QIODevice::ReadOnly)) {
+        answer.remove();
+        return failed("it left no answer");
+    }
+    const QByteArray xml = answer.readAll();
     answer.close();
     answer.remove();
     return xml;
+}
+
+// Which folders its windows show (the XML of pathtext::opusTabs).
+std::optional<QByteArray> opusPathsAnswer()
+{
+    return opusAnswer(L"paths");
 }
 
 // The tabs of Directory Opus's windows; none while it has no window open.
@@ -2036,6 +2055,22 @@ std::optional<std::wstring> opusPlace(HWND view)
 std::wstring opusFolder(HWND view)
 {
     return opusPlace(view).value_or({});
+}
+
+std::optional<QList<pathtext::OpusItem>> opusSelection(HWND view)
+{
+    if (!folderview::isOpusFileDisplay(::GetAncestor(view, GA_ROOT), view))
+        return std::nullopt;
+    // listsel is asked by the tab, which is the display's container (see opusPlace).
+    const auto tab = reinterpret_cast<quintptr>(::GetParent(view));
+    const std::optional<QByteArray> answer = opusAnswer(L"listsel,0x" + QString::number(tab, 16).toStdWString());
+    if (!answer)
+        return std::nullopt;
+    if (!pathtext::opusAnswered(*answer)) { // a version that does not know the question, say
+        qWarning().noquote() << "Directory Opus did not say what is selected:" << QString::fromUtf8(answer->left(200));
+        return std::nullopt;
+    }
+    return pathtext::opusSelection(*answer);
 }
 
 bool goToInOpusView(HWND root, HWND tab, const std::wstring& folder, const std::wstring& select)

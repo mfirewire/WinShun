@@ -80,10 +80,10 @@ foreach ($name in 'Lib.dll', 'fonts\Font.ttf', 'WsSetupTest.exe') {
 
 # ---- helpers ---------------------------------------------------------------------
 $started = [Collections.Generic.List[Diagnostics.Process]]::new()
-function Install([string] $setup, [string] $app, [string] $log) {
+function Install([string] $setup, [string] $app, [string] $log, [string] $more = '') {
     # As Updater::runSetup starts it; the folder only for the first install (an update finds it by the AppId... not here:
     # the test build writes no uninstall entry, so the folder is given every time).
-    $arguments = "/SILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CURRENTUSER /DIR=`"$app`" /LOG=`"$log`""
+    $arguments = "/SILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CURRENTUSER /DIR=`"$app`" /LOG=`"$log`" $more".TrimEnd()
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $process = Start-Process -FilePath $setup -ArgumentList $arguments -PassThru
     if (-not $process.WaitForExit($TimeLimitSec * 1000)) {
@@ -213,6 +213,25 @@ Case 'file-nobody-may-touch' {
     Release $locked
     $again = Install $setup2 $app "$log.again.log"
     & $check ($again.exit -eq 0 -and (Version $app) -eq '2' -and (Is $app 'fonts\Font.ttf' 2)) 'the update did not go through once the file was free'
+    $r
+}
+Case 'desktop-shortcut-removed' {
+    # The desktop shortcut (the test build's is in a folder of its own, its task ticked on every run as
+    # UsePreviousTasks ticks the real one): an update keeps the one that is there, does not bring back
+    # the one the user removed, and makes it again when the command line asks for it by name.
+    param($app, $log, $check)
+    $links = { @(Get-ChildItem -LiteralPath "$app\test-desktop" -Filter '*.lnk' -ErrorAction SilentlyContinue) }
+    & $check (@(& $links).Count -eq 1) 'the first install did not make the shortcut'
+    $r = Install $setup2 $app $log
+    & $check ($r.exit -eq 0 -and (Version $app) -eq '2') "exit $($r.exit): version 2 is not in place"
+    & $check (@(& $links).Count -eq 1) 'the update removed the shortcut that was there'
+    & $links | Remove-Item -Force
+    $again = Install $setup2 $app "$log.removed.log"
+    & $check ($again.exit -eq 0) "exit $($again.exit) with the shortcut removed"
+    & $check (@(& $links).Count -eq 0) 'the update brought back the shortcut the user had removed'
+    & $check (LogHas "$log.removed.log" 'No desktop shortcut now') 'the log does not say why no shortcut was made'
+    $asked = Install $setup2 $app "$log.asked.log" '/MERGETASKS=desktopicon'
+    & $check ($asked.exit -eq 0 -and @(& $links).Count -eq 1) 'asked for by name, the shortcut was not made'
     $r
 }
 Case 'delta-setup' {

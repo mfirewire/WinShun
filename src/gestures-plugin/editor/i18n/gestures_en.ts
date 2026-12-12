@@ -8,12 +8,16 @@
         <translation>Press keys…</translation>
     </message>
     <message>
-        <source>打开程序或文件…</source>
-        <translation>Open app or file…</translation>
+        <source>打开文件夹或程序…</source>
+        <translation>Open a folder or app…</translation>
     </message>
     <message>
         <source>打开网址…</source>
         <translation>Open a web page…</translation>
+    </message>
+    <message>
+        <source>运行命令…</source>
+        <translation>Run a command…</translation>
     </message>
     <message>
         <source>输入文字…</source>
@@ -48,24 +52,64 @@
         <translation>OK</translation>
     </message>
     <message>
-        <source>写下它的位置，或者点“浏览”选一个</source>
-        <translation>Write its location, or click Browse to choose one</translation>
+        <source>常用位置，点一下就选好</source>
+        <translation>Common places: one click</translation>
+    </message>
+    <message>
+        <source>其他的写在下面，或者选一个</source>
+        <translation>Anything else: write it below, or choose it</translation>
+    </message>
+    <message>
+        <source>选文件…</source>
+        <translation>File…</translation>
     </message>
     <message>
         <source>例如 notepad.exe，或完整的位置</source>
         <translation>For example notepad.exe, or its full location</translation>
     </message>
     <message>
-        <source>浏览…</source>
-        <translation>Browse…</translation>
-    </message>
-    <message>
         <source>选择程序或文件</source>
         <translation>Choose a program or file</translation>
     </message>
     <message>
+        <source>选文件夹…</source>
+        <translation>Folder…</translation>
+    </message>
+    <message>
+        <source>选择文件夹</source>
+        <translation>Choose a folder</translation>
+    </message>
+    <message>
         <source>用默认浏览器打开这个网址</source>
         <translation>Open this address in the default browser</translation>
+    </message>
+    <message>
+        <source>地址里写 %1 的地方会换成选中的文字，比如在 B 站搜它：</source>
+        <translation>%1 in the address becomes the selected text. To search Bilibili for it:</translation>
+    </message>
+    <message>
+        <source>和在“运行”框（Win+R）里输入一样：程序、脚本或一条命令，可以带参数</source>
+        <translation>As in the Run box (Win+R): a program, a script or a command, with arguments</translation>
+    </message>
+    <message>
+        <source>例如 ipconfig /all</source>
+        <translation>For example ipconfig /all</translation>
+    </message>
+    <message>
+        <source>要运行的命令</source>
+        <translation>Command to run</translation>
+    </message>
+    <message>
+        <source>不显示窗口</source>
+        <translation>No window</translation>
+    </message>
+    <message>
+        <source>以管理员身份运行</source>
+        <translation>Run as administrator</translation>
+    </message>
+    <message>
+        <source>命令里写 %1 的地方会换成选中的文字，比如 ping %1</source>
+        <translation>%1 in the command becomes the selected text, as in ping %1</translation>
     </message>
     <message>
         <source>这段文字会打到光标所在的地方</source>
@@ -82,6 +126,25 @@
     <message>
         <source>提示里显示的字，不填就显示动作</source>
         <translation>Shown in the hint; empty: the action</translation>
+    </message>
+</context>
+<context>
+    <name>BarRow</name>
+    <message>
+        <source>选一个动作</source>
+        <translation>Choose an action</translation>
+    </message>
+    <message>
+        <source>往前移</source>
+        <translation>Move earlier</translation>
+    </message>
+    <message>
+        <source>往后移</source>
+        <translation>Move later</translation>
+    </message>
+    <message>
+        <source>删除这个按钮</source>
+        <translation>Remove this button</translation>
     </message>
 </context>
 <context>
@@ -133,6 +196,26 @@
     <message>
         <source>清除</source>
         <translation>Clear</translation>
+    </message>
+    <message>
+        <source>角落停留多久才触发</source>
+        <translation>Time in a corner before it triggers</translation>
+    </message>
+    <message>
+        <source>鼠标推到角落后要停留这么久才做事，防止手滑碰到（默认 0.15 秒）</source>
+        <translation>How long the pointer stays in a corner before its rule is done, so that a slip does not trigger it (0.15 s by default)</translation>
+    </message>
+    <message>
+        <source>%1 秒</source>
+        <translation>%1 s</translation>
+    </message>
+    <message>
+        <source>缩短停留时间</source>
+        <translation>Shorten the time</translation>
+    </message>
+    <message>
+        <source>延长停留时间</source>
+        <translation>Lengthen the time</translation>
     </message>
     <message>
         <source>贴着屏幕边滚滚轮</source>
@@ -226,10 +309,6 @@
         <translation>While paused, mouse buttons, corners and edges act normally; type “gestures” in WinShun to pause or resume too</translation>
     </message>
     <message>
-        <source>这些程序里鼠标按键和平常一样，角落和屏幕边也不触发</source>
-        <translation>Mouse buttons act normally there, and corners and edges do nothing</translation>
-    </message>
-    <message>
         <source>暂停鼠标手势</source>
         <translation>Pause mouse gestures</translation>
     </message>
@@ -258,12 +337,24 @@
         <translation>No gestures in these programs</translation>
     </message>
     <message>
+        <source>这些程序里鼠标按键和平常一样，角落和屏幕边也不触发（想让角落和屏幕边照常用，打开下一项）。在要排除的程序里，用手势、角落或快捷键做“这个程序里不用手势”，也能直接加进来</source>
+        <translation>Mouse buttons act normally there, and corners and edges do nothing (turn on the next option to keep them). A gesture, corner or shortcut set to “No gestures in this program”, done in the program, adds it too</translation>
+    </message>
+    <message>
         <source>添加程序</source>
         <translation>Add a program</translation>
     </message>
     <message>
         <source>还没有</source>
         <translation>None yet</translation>
+    </message>
+    <message>
+        <source>排除的程序里，角落和屏幕边照常用</source>
+        <translation>Corners and edges still work in those programs</translation>
+    </message>
+    <message>
+        <source>开着时，上面的程序只是鼠标按键不触发手势，推到角落、在屏幕边蹭或滚滚轮照常做事。比如 Photoshop 里右键留给它自己，贴着屏幕边调音量仍然可以</source>
+        <translation>On: the programs above only keep the mouse buttons plain; pushing into a corner, rubbing an edge or turning the wheel at an edge still works there. For example the right button stays Photoshop's while the volume at the screen's edge still works</translation>
     </message>
     <message>
         <source>恢复</source>
@@ -297,6 +388,22 @@
 <context>
     <name>GestureList</name>
     <message>
+        <source>划词工具条</source>
+        <translation>Selection toolbar</translation>
+    </message>
+    <message>
+        <source>选中文字后弹出工具条</source>
+        <translation>A toolbar when you select words</translation>
+    </message>
+    <message>
+        <source>拖选或双击一段文字，旁边弹出一排按钮，点一下就用这段字，浏览器里也能用。点别处或按任意键收起</source>
+        <translation>Drag over or double-click some words and a row of buttons comes up beside them; browsers too. A click elsewhere or any key puts it away</translation>
+    </message>
+    <message>
+        <source>添加按钮</source>
+        <translation>Add a button</translation>
+    </message>
+    <message>
         <source>画一个新手势</source>
         <translation>Draw a new gesture</translation>
     </message>
@@ -313,12 +420,12 @@
         <translation>Gestures drawn</translation>
     </message>
     <message>
-        <source>这些手势只在这个程序里生效，并且优先于其它页上的同一个手势；设成“什么都不做”可以在这个程序里关掉某个手势</source>
-        <translation>These gestures count only in this program and win over the same gesture on the other pages; set one to “Do nothing” to turn it off in this program</translation>
+        <source>先选中一段文字，再按住手势键画：只在有选中文字时生效，没选中时还是上一页的手势。浏览器、VS Code、微信里画的时候看不到选中的字：上一页也设了的手势按上一页的做，只在这一页设的松手后照样生效</source>
+        <translation>Select some text, then hold a trigger button and draw: these apply only with text selected, else the gestures of the first page. In browsers, VS Code and WeChat the selection can&apos;t be seen while drawing: a gesture also set on the first page does that one, one set only here still works on release</translation>
     </message>
     <message>
-        <source>先选中一段文字，再按住手势键画：只在有选中文字时生效，没选中时还是上一页的手势。浏览器、VS Code、微信等用 Chromium 做的程序和 Firefox 里读不到选中的字（读了会让它们变慢），在那里还是上一页的手势</source>
-        <translation>Select some words first, then draw with a gesture button: these count only while words are selected; with none selected the gestures of the Gestures page hold. Browsers, VS Code, WeChat and other programs made with Chromium, and Firefox, are not read (asking them makes them slower): the Gestures page holds there</translation>
+        <source>这些手势只在这个程序里生效，并且优先于其它页上的同一个手势；设成“什么都不做”可以在这个程序里关掉某个手势</source>
+        <translation>These gestures count only in this program and win over the same gesture on the other pages; set one to “Do nothing” to turn it off in this program</translation>
     </message>
     <message>
         <source>还没有手势：在上面的框里画一个</source>
@@ -400,12 +507,12 @@
         <translation>Any enabled</translation>
     </message>
     <message>
-        <source>按住手势键画方向，或点另一个键组合，松开选动作</source>
-        <translation>Hold a trigger button to draw, or click a second mouse button for a chord; release to choose an action</translation>
+        <source>按住手势键画一下，松开选动作：横、竖、斜线 ↗ ↘、画圈 ↻ 都行</source>
+        <translation>Hold a trigger button, draw and release: straight lines, slants ↗ ↘ or circles ↻</translation>
     </message>
     <message>
-        <source>同时按住 Ctrl、Alt 或 Shift 画，是另一个手势</source>
-        <translation>Draw with Ctrl, Alt or Shift held for a gesture of its own</translation>
+        <source>再点另一个鼠标键，或按住 Ctrl、Alt、Shift 画，是另一个手势</source>
+        <translation>A second mouse button, or Ctrl, Alt or Shift held, makes a gesture of its own</translation>
     </message>
     <message>
         <source>已记录组合键，松开后选它要做的事</source>
@@ -539,8 +646,28 @@
         <translation>%1 (not enabled)</translation>
     </message>
     <message>
+        <source>把复制的图钉在屏幕上</source>
+        <translation>The copied picture, kept on screen</translation>
+    </message>
+    <message>
+        <source>框一下就复制文字</source>
+        <translation>Box some text to copy it</translation>
+    </message>
+    <message>
         <source>不用选中文字</source>
         <translation>No selection needed</translation>
+    </message>
+    <message>
+        <source>不显示窗口，管理员身份</source>
+        <translation>No window, as administrator</translation>
+    </message>
+    <message>
+        <source>不显示窗口</source>
+        <translation>No window</translation>
+    </message>
+    <message>
+        <source>管理员身份</source>
+        <translation>As administrator</translation>
     </message>
 </context>
 <context>

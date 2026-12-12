@@ -7,10 +7,12 @@
 // settings read into rules, the screen's corners pushed into and edges
 // rubbed along, and the programs left alone.
 
+#include "BlackScreen.h"
 #include "Brightness.h"
 #include "EditorWire.h"
 #include "Gesture.h"
 
+#include <QImage>
 #include <QTest>
 
 #include <cmath>
@@ -20,6 +22,40 @@
 #include <windows.h>
 
 using namespace gestures;
+
+namespace {
+
+// What `window` paints, taken from the window itself.
+QImage printed(HWND window)
+{
+    RECT client {};
+    ::GetClientRect(window, &client);
+    BITMAPINFO info {};
+    info.bmiHeader = {sizeof(BITMAPINFOHEADER), client.right, -client.bottom, 1, 32, BI_RGB};
+    void* bits = nullptr;
+    const HDC dc = ::CreateCompatibleDC(nullptr);
+    const HBITMAP bitmap = ::CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    const HGDIOBJ before = ::SelectObject(dc, bitmap);
+    ::SendMessageW(window, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
+    ::GdiFlush();
+    const QImage image = QImage(static_cast<const uchar*>(bits), client.right, client.bottom, QImage::Format_RGB32).copy();
+    ::SelectObject(dc, before);
+    ::DeleteObject(bitmap);
+    ::DeleteDC(dc);
+    return image;
+}
+
+int litPixels(const QImage& image)
+{
+    int lit = 0;
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = 0; x < image.width(); ++x)
+            lit += qGray(image.pixel(x, y)) > 40 ? 1 : 0;
+    }
+    return lit;
+}
+
+} // namespace
 
 class GesturesTest : public QObject {
     Q_OBJECT
@@ -422,6 +458,108 @@ private slots:
     }
 
     // GitHub #472: a rule's own words for the hint, in place of its action's.
+    // 运行命令: kept with its switches, read back as written; a rule without a
+    // line does nothing.
+    void commandsRun()
+    {
+        // Written as moc can read it (no raw string with quotes in it).
+        const auto read = parseRules("{\"version\": 2, \"rules\": ["
+                                     "{\"on\": \"9\", \"run\": \" ipconfig /all \"},"
+                                     "{\"on\": \"3\", \"run\": \"backup.bat \\\"D:\\\\my files\\\"\", \"hidden\": true, \"admin\": true},"
+                                     "{\"on\": \"1\", \"run\": \"   \"},"
+                                     "{\"on\": \"7\", \"do\": \"qrcode\"}]}");
+        QVERIFY(read);
+        QCOMPARE(read->size(), 4u);
+        QCOMPARE((*read)[0].action, runAction(L"ipconfig /all"));
+        QCOMPARE((*read)[1].action, runAction(L"backup.bat \"D:\\my files\"", true, true));
+        QCOMPARE((*read)[2].action.kind, Action::Kind::Nothing);
+        QCOMPARE((*read)[3].action, builtinAction(Builtin::QrCode));
+        QVERIFY(parseRules(rulesJson(*read)).value() == *read);
+        // A switch off is not written.
+        const std::string json = rulesJson({(*read)[0]});
+        QVERIFY2(json.find("hidden") == std::string::npos && json.find("admin") == std::string::npos, json.c_str());
+
+        QCOMPARE(actionTitle((*read)[0].action, true), std::wstring(L"运行 ipconfig /all"));
+        // A long command is cut for the hint.
+        QCOMPARE(actionTitle(runAction(L"powershell -NoProfile -Command Get-Process"), false),
+            std::wstring(L"Run powershell -NoProfile -C…"));
+        QCOMPARE(actionTitle((*read)[3].action, true), std::wstring(L"生成二维码"));
+    }
+
+    // 截图, 贴图, 识别文字: kept by name, and each the screenshot plugin's own
+    // item (its `cap` list's ids, which Win顺's screenshot tool takes).
+    void screenshotActions()
+    {
+        const auto read = parseRules("{\"version\": 2, \"rules\": [{\"on\": \"DRUL\", \"do\": \"screenshot\"},"
+                                     "{\"on\": \"9\", \"do\": \"pin\"}, {\"on\": \"corner:tl\", \"do\": \"ocr\"}]}");
+        QVERIFY(read);
+        QCOMPARE(read->size(), 3u);
+        QCOMPARE((*read)[0].action, builtinAction(Builtin::Screenshot));
+        QCOMPARE((*read)[1].action, builtinAction(Builtin::PinPicture));
+        QCOMPARE((*read)[2].action, builtinAction(Builtin::ReadText));
+        QVERIFY(parseRules(rulesJson(*read)).value() == *read);
+
+        QCOMPARE(std::string(screenshotItem(Builtin::Screenshot)), std::string("start"));
+        QCOMPARE(std::string(screenshotItem(Builtin::PinPicture)), std::string("last"));
+        QCOMPARE(std::string(screenshotItem(Builtin::ReadText)), std::string("ocr"));
+        int pictures = 0;
+        for (const BuiltinInfo& b : builtins()) {
+            if (screenshotItem(b.builtin)) {
+                ++pictures;
+                QCOMPARE(b.category, Category::WinShun);
+                // Nothing selected is needed, and nothing is asked first.
+                QVERIFY(!takesSelection(b.builtin) && !asksFirst(b.builtin));
+            }
+        }
+        QCOMPARE(pictures, 3);
+        QCOMPARE(actionTitle(builtinAction(Builtin::ReadText), true), std::wstring(L"识别文字"));
+        // As someone may have written it in 1.0's "more".
+        QCOMPARE(parseAction(L"截图"), builtinAction(Builtin::Screenshot));
+    }
+
+    // The places offered by name, and a folder by its path.
+    void placesAndFolders()
+    {
+        QCOMPARE(actionTitle(openAction(L"shell:Downloads"), true), std::wstring(L"打开下载文件夹"));
+        QCOMPARE(actionTitle(openAction(L"SHELL:downloads"), false), std::wstring(L"Open Downloads"));
+        QCOMPARE(actionTitle(openAction(L"shell:RecycleBinFolder"), true), std::wstring(L"打开回收站"));
+        QVERIFY(placeFor(L"shell:startup") == nullptr);
+        for (const Place& place : places()) {
+            QCOMPARE(placeFor(place.target), &place);
+            const Action a = openAction(place.target);
+            QCOMPARE(a.kind, Action::Kind::Open);
+        }
+        // A folder's path ending in a backslash still has a name; a drive is itself.
+        QCOMPARE(actionTitle(openAction(L"D:\\Work\\Reports\\"), true), std::wstring(L"打开 Reports"));
+        QCOMPARE(actionTitle(openAction(L"D:\\"), true), std::wstring(L"打开 D:\\"));
+    }
+
+    // {query}: where the words selected go, in an address or a command.
+    void wordsInAnAddressOrACommand()
+    {
+        QVERIFY(needsWords(builtinAction(Builtin::QrCode)));
+        QVERIFY(needsWords(builtinAction(Builtin::Translate)));
+        QVERIFY(needsWords(openAction(L"https://example.com/?q={query}")));
+        QVERIFY(needsWords(runAction(L"ping {query}")));
+        QVERIFY(!needsWords(builtinAction(Builtin::Copy))); // presses Ctrl+C: reads nothing
+        QVERIFY(!needsWords(openAction(L"https://example.com/")));
+        QVERIFY(!needsWords(runAction(L"ipconfig")));
+        QVERIFY(!needsWords(typeAction(L"{query}"))); // typed as it is
+        QVERIFY(!needsWords(keysAction(L"Ctrl+C")));
+
+        QCOMPARE(addressWithWords(L"https://a.b/s?q={query}&again={query}", L"  C++ 手势\r\n  & 50% "),
+            std::wstring(L"https://a.b/s?q=C%2B%2B%20%E6%89%8B%E5%8A%BF%20%26%2050%25"
+                         L"&again=C%2B%2B%20%E6%89%8B%E5%8A%BF%20%26%2050%25"));
+        QCOMPARE(addressWithWords(L"https://a.b/", L"unused"), std::wstring(L"https://a.b/"));
+        // Words that spell {query} themselves stay words.
+        QCOMPARE(pathWithWords(L"D:\\notes\\{query}.txt", L"{query}"), std::wstring(L"D:\\notes\\{query}.txt"));
+
+        QVERIFY(isWebAddress(L"HTTPS://a.b"));
+        QVERIFY(!isWebAddress(L"shell:Downloads"));
+        QCOMPARE(actionTitle(openAction(L"https://search.bilibili.com/all?keyword={query}"), true),
+            std::wstring(L"在 search.bilibili.com 搜索"));
+    }
+
     void rulesNamedForTheHint()
     {
         QCOMPARE(cleanName(L"  上移段落 \t"), std::wstring(L"上移段落"));
@@ -480,6 +618,32 @@ private slots:
         QVERIFY(listed(list, L"mstsc.exe"));
         QVERIFY(!listed(list, L"notepad.exe"));
         QVERIFY(!listed(list, L""));
+    }
+
+    // GitHub #651: 这个程序里不用手势 adds the program in front to the list as
+    // the setting keeps it.
+    void programAddedToTheLeftAlone()
+    {
+        const std::vector<std::wstring> list {L"mstsc.exe"};
+        QCOMPARE(programText(list), std::wstring(L"mstsc.exe"));
+        QCOMPARE(programText({}), std::wstring());
+        QCOMPARE(programTextWith(list, L"Photoshop.exe"), std::wstring(L"mstsc.exe;photoshop.exe"));
+        QCOMPARE(programTextWith({}, L"C:\\Adobe\\PHOTOSHOP.EXE"), std::wstring(L"photoshop.exe"));
+        QCOMPARE(programList(programTextWith(list, L"vmware")), (std::vector<std::wstring> {L"mstsc.exe", L"vmware.exe"}));
+        QVERIFY(programTextWith(list, L"MSTSC.EXE").empty()); // there already: nothing to keep
+        QVERIFY(programTextWith(list, L"").empty()); // no program (a window of a higher right's)
+        QVERIFY(programTextWith(list, L"a.exe;b.exe").empty()); // not one program
+
+        // The action is one a rule can have, drawn, in a corner or by a key.
+        QVERIFY(builtinById("excludeprogram").has_value());
+        QCOMPARE(*builtinById("excludeprogram"), Builtin::ExcludeProgram);
+        const auto read = parseRules(R"({"version": 2, "rules": [{"on": "corner:tr", "do": "excludeprogram"}]})");
+        QVERIFY(read && read->size() == 1u);
+        QCOMPARE((*read)[0].action, builtinAction(Builtin::ExcludeProgram));
+        QVERIFY(parseRules(rulesJson(*read)).value() == *read);
+        QVERIFY(!takesSelection(Builtin::ExcludeProgram) && !asksFirst(Builtin::ExcludeProgram));
+        QVERIFY(!actionTitle(builtinAction(Builtin::ExcludeProgram), true).empty());
+        QVERIFY(!actionTitle(builtinAction(Builtin::ExcludeProgram), false).empty());
     }
 
     void circles()
@@ -778,6 +942,42 @@ private slots:
         QCOMPARE(zoneAt(1900, 1070, {0, 0, 1920, 1080}), Zone::BottomRight);
         QCOMPARE(zoneAt(1900, 500, {0, 0, 1920, 1080}), Zone::Anywhere);
         QCOMPARE(zoneAt(3500, 100, {1920, 0, 3840, 1080}), Zone::TopRight);
+    }
+
+    // GitHub #651: how long the pointer must stay is the setting's.
+    void cornerWaitsForItsDelay()
+    {
+        Screen screen;
+        screen.bounds = {0, 0, 1920, 1080};
+        screen.hardLeft = screen.hardTop = screen.hardRight = screen.hardBottom = true;
+        CornerWatch w;
+        QVERIFY(w.move(1919, 0, screen, 1000));
+        QVERIFY(w.due(1400, 500).empty()); // 400 ms in: not yet
+        QVERIFY(w.due(1499, 500).empty());
+        QCOMPARE(w.due(1500, 500), std::string_view("corner:tr"));
+        QVERIFY(w.due(1600, 500).empty()); // once
+
+        // Slipped through and out again before the time: nothing, and the clock starts anew.
+        QVERIFY(w.move(1900, 500, screen, 2000) == false); // away from where it was: ready again
+        QVERIFY(w.move(1919, 0, screen, 3000));
+        QVERIFY(!w.move(1800, 100, screen, 3300));
+        QVERIFY(w.due(3600, 500).empty());
+        QVERIFY(w.move(1919, 1, screen, 4000));
+        QVERIFY(w.due(4300, 500).empty());
+        QCOMPARE(w.due(4500, 500), std::string_view("corner:tr"));
+
+        // The default is the one it had.
+        QCOMPARE(CornerWatch::kDwellMs, 150);
+        CornerWatch fast;
+        QVERIFY(fast.move(0, 0, screen, 0));
+        QCOMPARE(fast.due(150), std::string_view("corner:tl"));
+
+        QCOMPARE(clampCornerDwell(0), kMinCornerDwellMs);
+        QCOMPARE(clampCornerDwell(-5), kMinCornerDwellMs);
+        QCOMPARE(clampCornerDwell(300), 300);
+        QCOMPARE(clampCornerDwell(100000), kMaxCornerDwellMs);
+        QCOMPARE(Settings {}.cornerDwellMs, kDefaultCornerDwellMs);
+        QVERIFY(!Settings {}.cornersInExcluded); // as it was: the programs left alone have no corners either
     }
 
     void edgesRubbed()
@@ -1599,6 +1799,159 @@ private slots:
         QVERIFY(out["brightnessStep"].isNumber());
         QCOMPARE(out["brightnessStep"].toInt(), 5LL);
         QVERIFY(out["ignored"].isNull());
+    }
+
+    // GitHub #635: where the taskbar hides itself, or on a second screen
+    // without one, a maximized window covers the whole screen; it is no
+    // full-screen program, and gestures go on in it.
+    void maximizedIsNotFullScreen()
+    {
+        const Rect screen {0, 0, 2560, 1440};
+        const Rect maximized {-8, -8, 2568, 1448}; // its sizing border past the edges
+        QVERIFY(!coversAsFullScreen(maximized, screen, true));
+        // A game, a video, a slide show: the screen's size, no frame left.
+        QVERIFY(coversAsFullScreen(screen, screen, false));
+        // Not covering it: the taskbar below, or any ordinary window.
+        QVERIFY(!coversAsFullScreen({-8, -8, 2568, 1400}, screen, true));
+        QVERIFY(!coversAsFullScreen({100, 100, 900, 700}, screen, false));
+        // A second screen to the left of the first.
+        QVERIFY(coversAsFullScreen({-1920, 0, 0, 1080}, {-1920, 0, 0, 1080}, false));
+        QVERIFY(!coversAsFullScreen({-1928, -8, 8, 1088}, {-1920, 0, 0, 1080}, true));
+    }
+
+    // 关闭屏幕 where the display off would put the PC to sleep (GitHub #636):
+    // black, a few words for a moment, back at a key, a click, the wheel or
+    // the mouse moved -- not at what ends the gesture that asked for it. The
+    // window here is nowhere on the desktop and never gets the keyboard.
+    void blackScreenInPlaceOfTheDisplayOff()
+    {
+        BlackScreen black;
+        const RECT area {-32000, -32000, -31200, -31400};
+        const auto show = [&] {
+            return black.show(area, area, L"这台电脑一关屏幕就会睡眠，所以改为黑屏，播放不会停", L"动一下鼠标或按任意键恢复", 1.0);
+        };
+        const auto send = [&](UINT message, int x = 0, int y = 0) {
+            if (black.window())
+                ::SendMessageW(black.window(), message, 0, MAKELPARAM(x, y));
+        };
+        QVERIFY(show());
+        QVERIFY(::IsWindowVisible(black.window()));
+        const QImage first = printed(black.window());
+        QCOMPARE(first.size(), QSize(800, 600));
+        QCOMPARE(first.pixel(2, 2), qRgb(0, 0, 0));
+        QVERIFY(litPixels(first) > 200); // the words
+        if (const QString to = qEnvironmentVariable("WINSHUN_TEST_PICTURE"); !to.isEmpty())
+            QVERIFY(first.save(to));
+
+        // The button let go, the hand still moving: nothing yet.
+        send(WM_RBUTTONDOWN);
+        send(WM_KEYDOWN);
+        send(WM_MOUSEMOVE, 100, 100);
+        send(WM_MOUSEMOVE, 300, 100);
+        QVERIFY(black.window());
+        QTest::qWait(static_cast<int>(BlackScreen::kSettleMs) + 50);
+        send(WM_MOUSEMOVE, 305, 104); // a mouse that trembles
+        QVERIFY(black.window());
+        send(WM_MOUSEMOVE, 340, 100);
+        QVERIFY(!black.window());
+
+        for (const UINT press : {UINT(WM_KEYDOWN), UINT(WM_SYSKEYDOWN), UINT(WM_LBUTTONDOWN), UINT(WM_MOUSEWHEEL), UINT(WM_CLOSE)}) {
+            QVERIFY(show());
+            QTest::qWait(static_cast<int>(BlackScreen::kSettleMs) + 50);
+            send(press);
+            QVERIFY2(!black.window(), QByteArray::number(press).constData());
+        }
+
+        // Left alone, the words go and it stays black.
+        QVERIFY(show());
+        QTest::qWait(static_cast<int>(BlackScreen::kWordsMs) + 300);
+        QVERIFY(black.window());
+        QCOMPARE(litPixels(printed(black.window())), 0);
+    }
+
+    // The selection bar comes up after a drag, a double click or a Shift+click
+    // with the pointer for text, and after nothing else.
+    void selectingIsToldByDragOrDoubleClickOverText()
+    {
+        const SelectWatch::Limits limits;
+        SelectWatch watch;
+        const auto press = [&](int x, int y, std::int64_t ms, bool text, bool shift = false) { watch.down(x, y, ms, text, shift, limits); };
+
+        press(100, 100, 1000, true);
+        const auto drag = watch.up(180, 102, true, limits);
+        QVERIFY(drag.has_value());
+        QCOMPARE(drag->fromX, 100);
+        QCOMPARE(drag->toX, 180);
+
+        // A plain click, and a hand that trembles.
+        press(100, 100, 5000, true);
+        QVERIFY(!watch.up(100, 100, true, limits));
+        press(300, 100, 9000, true);
+        QVERIFY(!watch.up(303, 101, true, limits));
+
+        // A window dragged by its title, a rubber band on the desktop: the arrow.
+        press(100, 100, 13000, false);
+        QVERIFY(!watch.up(300, 200, false, limits));
+        // Begun in a margin (the arrow), ended on words.
+        press(10, 100, 15000, false);
+        QVERIFY(watch.up(200, 100, true, limits).has_value());
+
+        // A double click: the second release.
+        press(50, 50, 20000, true);
+        QVERIFY(!watch.up(50, 50, true, limits));
+        press(51, 50, 20200, true);
+        QVERIFY(watch.up(51, 50, true, limits).has_value());
+        // Too late, or too far away, to be one.
+        press(50, 50, 30000, true);
+        QVERIFY(!watch.up(50, 50, true, limits));
+        press(50, 50, 30900, true);
+        QVERIFY(!watch.up(50, 50, true, limits));
+        press(90, 50, 31000, true);
+        QVERIFY(!watch.up(90, 50, true, limits));
+        // A click right after a drag is no double click.
+        press(200, 200, 40000, true);
+        QVERIFY(watch.up(260, 200, true, limits).has_value());
+        press(200, 200, 40100, true);
+        QVERIFY(!watch.up(200, 200, true, limits));
+
+        // Shift+click carries the selection on.
+        press(400, 100, 50000, true, true);
+        QVERIFY(watch.up(400, 100, true, limits).has_value());
+        // A release whose press was not seen.
+        watch.reset();
+        QVERIFY(!watch.up(500, 100, true, limits));
+    }
+
+    void barButtonsAreRulesInTheirOrder()
+    {
+        QCOMPARE(triggerKind("bar:1"), TriggerKind::Bar);
+        QCOMPARE(triggerKind("bar:8"), TriggerKind::Bar);
+        for (const char* no : {"bar:0", "bar:9", "bar:", "bar:x", "bar:01"})
+            QCOMPARE(triggerKind(no), TriggerKind::Unknown);
+
+        const std::vector<Rule> usual = defaultBarRules();
+        QCOMPARE(usual.size(), 4u);
+        QCOMPARE(usual[3].on, std::string("bar:4"));
+        QVERIFY(usual[3].action == builtinAction(Builtin::QrCode));
+
+        // Kept with the other rules and read back; shown by their numbers, those that do nothing left out.
+        // (Not a raw string: moc takes the // of an address in one for a comment.)
+        const auto read = parseRules("{\"version\": 2, \"rules\": ["
+            "{\"on\": \"bar:3\", \"open\": \"https://example.com/?q={query}\", \"name\": \"查一下\"},"
+            "{\"on\": \"D\", \"do\": \"bottom\"}, {\"on\": \"bar:1\", \"do\": \"qrcode\"}, {\"on\": \"bar:2\"}]}");
+        QVERIFY(read.has_value());
+        QVERIFY(parseRules(rulesJson(*read)).value() == *read);
+        const std::vector<Rule> shown = barButtons(*read);
+        QCOMPARE(shown.size(), 2u);
+        QCOMPARE(shown[0].on, std::string("bar:1"));
+        QCOMPARE(shown[1].name, std::wstring(L"查一下"));
+        QVERIFY(needsWords(shown[1].action));
+
+        // A button is no gesture: nothing that is drawn means it.
+        QVERIFY(!match(*read, "D", Context {.selection = true})->on.starts_with("bar:"));
+        // Not there for who never turned it on.
+        QVERIFY(barButtons(defaultRules()).empty());
+        QVERIFY(!Settings {}.bar);
     }
 };
 

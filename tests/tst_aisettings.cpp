@@ -233,6 +233,7 @@ private slots:
                  "Mcp/Plugins", "Mcp/PluginActions", "Mcp/Settings", "Plugin.winshun.tools/Enabled", "Plugin.x/Setting.token",
                  "Plugin.winshun.gestures/Setting.layout", // a hidden setting (0.41.0) is no more AI's than a shown one
                  "Plugins/DeveloperMode", "Launcher/FileManagerOpenCommand", "Launcher/FileManagerRevealCommand", "Backup/Folder",
+                 "Sync/Enabled",
                  "Index/Folder", "Shares/size", "Shares/1\\Path", "Capture/PrintScreenBefore", "Launcher/FolderMenuOpusBefore",
                  "Launcher/FolderMenuOpusMiddleBefore", "Launcher/FolderMenuOpusSingleMiddleBefore",
                  "Launcher/DialogAutoJumpAsked", "Network/Threads", "Proxy/Mode", "Proxy/Address"})
@@ -729,7 +730,7 @@ private slots:
         QVERIFY(!makePlan(shots, one(u"Clipboard/Screenshots"_s, u"copied"_s), env).askAlways());
         QVERIFY(!makePlan(shots, one(u"Clipboard/Screenshots"_s, u"off"_s), env).askAlways());
         // A switch that shows nothing more is not asked.
-        QVERIFY(!makePlan(state, one(u"Clipboard/ClickToPaste"_s, !state.settings.clipboardClickToPaste), env).askAlways());
+        QVERIFY(!makePlan(state, one(u"Clipboard/ClickAction"_s, u"copy"_s), env).askAlways());
         // The model is told which ones ask.
         Query q;
         q.keys = {u"Clipboard/Enabled"_s};

@@ -113,7 +113,9 @@ qt_add_executable(WinShun WIN32
     platform/DialogJump.cpp platform/DialogJump.h platform/JumpTargets.h
     platform/DragOut.cpp platform/DragOut.h
     platform/ExternalPreview.cpp platform/ExternalPreview.h
+    platform/ExplorerSelection.cpp platform/ExplorerSelection.h # the file selected, for 空格预览 (GitHub #637)
     platform/FileDialog.cpp platform/FileDialog.h
+    platform/FileTypeName.cpp platform/FileTypeName.h
     platform/DialogRules.cpp platform/DialogRules.h
     DialogRuleStore.cpp DialogRuleStore.h
     platform/BlenderFileDialog.cpp platform/BlenderFileDialog.h
@@ -158,6 +160,7 @@ qt_add_executable(WinShun WIN32
     platform/Paster.cpp platform/Paster.h
     platform/PointerWatch.cpp platform/PointerWatch.h
     platform/Power.cpp platform/Power.h
+    platform/ScreenScale.cpp platform/ScreenScale.h
     platform/ScintillaText.cpp platform/ScintillaText.h
     platform/SelectedText.cpp platform/SelectedText.h
     platform/PreviewHost.cpp platform/PreviewHost.h
@@ -199,6 +202,7 @@ set(qml_files
     qml/ScopeTabSub.qml
     qml/ScopeTabPluginSub.qml
     qml/HealthPage.qml
+    qml/GuidePage.qml
     qml/TypeStrip.qml
     qml/ResultRow.qml
     qml/ElsewhereCaption.qml
@@ -224,6 +228,8 @@ set(qml_files
     qml/ClipTabs.qml
     qml/ClipTabChip.qml
     qml/ClipSources.qml
+    qml/RowWheel.qml
+    qml/RowEnd.qml
     qml/ClipRow.qml
     qml/ClipPreview.qml
     qml/ClipFilePreview.qml
@@ -320,6 +326,7 @@ set(qml_files
     qml/PluginsSection.qml
     qml/OcrPackageRow.qml
     qml/OcrModelRow.qml
+    qml/OcrLanguageRow.qml
     qml/FormulaModelRow.qml
     qml/CopyLinkButton.qml
     qml/PluginCard.qml
@@ -389,6 +396,7 @@ qt_add_qml_module(WinShun
         ClipFiles.cpp ClipFiles.h
         PictureEdits.cpp PictureEdits.h
         ClipImport.cpp ClipImport.h
+        CopyQFiles.cpp CopyQFiles.h
         ClipImportJob.cpp ClipImportJob.h
         ClipModel.cpp ClipModel.h
         Clipboard.cpp Clipboard.h
@@ -401,6 +409,7 @@ qt_add_qml_module(WinShun
         FileFacts.cpp FileFacts.h
         KeyPresser.cpp KeyPresser.h
         FilePreview.cpp FilePreview.h
+        QuickLook.cpp QuickLook.h # 空格预览 over File Explorer and the desktop
         VideoView.cpp VideoView.h # a video in the preview, by Windows' media engine
         LineHighlighter.cpp LineHighlighter.h
         TextLineSpacing.cpp TextLineSpacing.h # a TextEdit's lines spaced as a Text's lineHeight
@@ -445,6 +454,7 @@ qt_add_qml_module(WinShun
         UiSize.h
         UpdatePackage.cpp UpdatePackage.h UninstallCleanup.cpp UninstallCleanup.h
         Backup.cpp Backup.h BackupFiles.cpp BackupFiles.h BackupSecrets.cpp BackupSecrets.h
+        SettingsSync.cpp SettingsSync.h SettingsSyncFiles.cpp SettingsSyncFiles.h # 多台电脑同步
         ClipBackupFiles.cpp ClipBackupFiles.h
         WindowFrame.cpp WindowFrame.h
         WindowPlacer.cpp WindowPlacer.h # moved and sized in one go; resized, off the screen until drawn so (GitHub #414)

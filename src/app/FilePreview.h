@@ -27,6 +27,7 @@
 #include <vector>
 
 class QQuickItem;
+class QScreen;
 class QWindow;
 using HWND = struct HWND__*;
 
@@ -89,10 +90,19 @@ class FilePreview : public QObject {
     // click on the header. Kept from one file to the next, and by whoever
     // owns it from one run to the next.
     Q_PROPERTY(bool enlarged READ enlarged WRITE setEnlarged NOTIFY enlargedChanged FINAL)
+    // A document shown without its formatting (its text, or only what is
+    // known of it): why, which PreviewBody says under it.
+    Q_PROPERTY(Plain plain READ plain NOTIFY contentChanged FINAL)
 
 public:
     enum Kind { Loading, Picture, Text, Handler, Facts, Message, Video };
     Q_ENUM(Kind)
+    // Formatted: nothing to say. NoHandler: nothing on this PC draws its
+    // kind. HandlerFailed: what does would not, this time. FromInternet:
+    // downloaded, so not handed to it until unblocked (showFormatted).
+    // StaysLocked: it could not be unblocked.
+    enum Plain { Formatted, NoHandler, HandlerFailed, FromInternet, StaysLocked };
+    Q_ENUM(Plain)
 
     struct Item {
         QString path; // the file; a plugin's row with none of its own: that row's (winshun-plugin:…)
@@ -129,6 +139,10 @@ public:
     // The launcher went over every other window, or back among them: its
     // window goes with it, beside (or over) the launcher as before.
     void restack();
+    // A window of its own with no launcher to go by (空格预览, QuickLook):
+    // centred on `screen`, larger than beside the search box, and where its
+    // user drags it for as long as it stays open.
+    void setStandalone(QScreen* screen);
     void setBuiltInOnly(bool on) { m_builtInOnly = on || m_embedded; } // 预览方式: 内置
     void setDark(bool dark);
     // Text files besides the usual ones (the content search's kinds).
@@ -186,6 +200,7 @@ public:
     // of one long line joined again. Gone with the content.
     Q_INVOKABLE void setSelection(int fromRow, int fromPos, int toRow, int toPos);
     Q_INVOKABLE QString selectedText() const;
+    bool hasSelection() const { return m_selFromRow != m_selToRow || m_selFromPos != m_selToPos; }
     QStringList facts() const { return m_facts; }
     QString message() const { return m_message; }
     bool slow() const { return m_slow; }
@@ -193,6 +208,9 @@ public:
     bool enlarged() const { return m_enlarged; }
     void setEnlarged(bool on);
     Q_INVOKABLE void toggleEnlarged() { setEnlarged(!m_enlarged); }
+    // What the window has under the content (空格预览's hint, logical px): a
+    // window sized to a file (placeCentred) is that much taller.
+    Q_INVOKABLE void setFooterHeight(int height) { m_footerHeight = height; }
     // The size its user dragged the window to at an edge (GitHub #186; kept
     // by the window's owner, SavedWindowSize): the window's for every file
     // from then on, as much of it as there is room for beside the launcher,
@@ -202,6 +220,10 @@ public:
     QSize userSize() const { return m_userSize; }
 
     Q_INVOKABLE void openFile(); // 打开 in the header: as Enter on the row
+    Plain plain() const { return m_plain; }
+    // The button under it: the downloaded file unblocked and drawn, or the
+    // handler that failed asked once more.
+    Q_INVOKABLE void showFormatted();
     // The content area, where a preview handler draws (PreviewBody.qml).
     Q_INVOKABLE void setHandlerArea(QQuickItem* area);
     // The window holding the area moved: the handler's window goes along.
@@ -221,6 +243,7 @@ signals:
     void contentChanged();
     void slowChanged();
     void enlargedChanged();
+    void selectionChanged(); // text picked, or none any more (hasSelection)
     void closedByUser();
     void openRequested(const QString& path); // 打开: the launcher opens it, as Enter would
 
@@ -235,6 +258,7 @@ private:
     void showWindow(QSize wanted); // logical
     void placeAgain(); // the window, if it is up: its size or its place is another now
     QRect placeBeside(QSize wanted); // the window's place by the launcher (logical)
+    QRect placeCentred(QSize wanted); // ... with none (setStandalone)
     void startHandlerOnceStayed(quint64 generation, const QUuid& handler);
     void startHandler(quint64 generation, const QUuid& handler);
     void handlerFailed(quint64 generation);
@@ -269,6 +293,7 @@ private:
     std::shared_ptr<Images> m_images;
 
     Kind m_kind = Loading;
+    Plain m_plain = Formatted;
     QString m_summary;
     QString m_imageUrl;
     QSize m_imageSize;
@@ -285,6 +310,11 @@ private:
     QRect m_sideArea; // reset the side only when the monitor/work area changes
     bool m_overLauncher = false; // no room beside it: in front of it
     bool m_enlarged = false;
+    bool m_standalone = false;
+    QPointer<QScreen> m_screen; // setStandalone
+    QRect m_placed; // where placeCentred put it last
+    std::optional<QPoint> m_draggedTo; // its middle, once its user moved it
+    int m_footerHeight = 0; // setFooterHeight
     QSize m_userSize; // setUserSize; empty: none
     QStringList m_facts;
     QString m_message;
@@ -293,7 +323,7 @@ private:
     QTimer m_slowTimer; // Loading: slow after a moment, stalled after seconds
     QTimer m_relayout; // the launcher moved or changed size: placed again
     QTimer m_externalCheck; // Seer asked: did it show anything? (GitHub #131)
-    QString m_noHandlerFor; // a handler failed on it: shown as facts instead
+    QString m_noHandlerFor; // the file shown, its handler having failed: its text or facts instead
 };
 
 } // namespace ws

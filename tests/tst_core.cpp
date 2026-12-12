@@ -15,6 +15,7 @@
 #include "MenuHotkey.h"
 #include "MissingFiles.h"
 #include "DoubleTapDetector.h"
+#include "TapKey.h"
 #include "Extract.h"
 #include "Render.h"
 #include "GameGuard.h"
@@ -1782,6 +1783,39 @@ private slots:
         QVERIFY(!pathtext::opusAnswered({}));
     }
 
+    // What a Directory Opus tab has selected, for 空格预览 there.
+    void opusSelectionText()
+    {
+        // As Opus 13.25 answers /info <file>,listsel,<tab>.
+        const QByteArray xml = QByteArray("\xEF\xBB\xBF") + R"(<?xml version="1.0" encoding="UTF-8"?>
+<results command="listsel,0x600a00" result="1">
+    <items display_path="C:\用户\me" lister="0x480a5e" path="C:\Users\me" tab="0x600a00">
+        <item id="3" name="子文件夹" path="C:\Users\me\子文件夹" type="1" />
+        <item id="1" name="a &amp; b.txt" path="C:\Users\me\a &amp; b.txt" type="0" />
+    </items>
+</results>)";
+        const QList<pathtext::OpusItem> items = pathtext::opusSelection(xml);
+        QCOMPARE(items.size(), 2);
+        QCOMPARE(items[0].name, u"子文件夹"_s);
+        QCOMPARE(items[1].path, u"C:\\Users\\me\\a & b.txt"_s);
+        QVERIFY(pathtext::opusSelection("<results result=\"1\"><items path=\"此电脑\"/></results>").isEmpty());
+        QVERIFY(pathtext::opusSelection("not xml").isEmpty());
+
+        // Which of several to show (Opus does not say which has the focus).
+        const QList<pathtext::OpusItem> three {{u"C:\\a"_s, u"a"_s}, {u"C:\\b"_s, u"b"_s}, {u"C:\\c"_s, u"c"_s}};
+        QCOMPARE(pathtext::opusPick({}, {}, {}), -1);
+        QCOMPARE(pathtext::opusPick(three, {}, {}), 0); // opened with several selected
+        // Shift+↓ added one: that one.
+        QCOMPARE(pathtext::opusPick(three, {u"C:\\a"_s, u"C:\\b"_s}, u"C:\\b"_s), 2);
+        // ↓ moved the selection: the new one.
+        QCOMPARE(pathtext::opusPick({three[1]}, {u"C:\\a"_s}, u"C:\\a"_s), 0);
+        // Nothing new, or many at once (Ctrl+A): the one shown stays.
+        QCOMPARE(pathtext::opusPick(three, {u"C:\\a"_s, u"C:\\b"_s, u"C:\\c"_s}, u"C:\\b"_s), 1);
+        QCOMPARE(pathtext::opusPick(three, {u"C:\\b"_s}, u"C:\\b"_s), 1);
+        // The one shown deselected: the first.
+        QCOMPARE(pathtext::opusPick({three[0], three[2]}, {u"C:\\a"_s, u"C:\\b"_s, u"C:\\c"_s}, u"C:\\b"_s), 0);
+    }
+
     // What XYplorer answers (filemanager::), and what goes into its scripts.
     void xyplorerText()
     {
@@ -2714,6 +2748,22 @@ private slots:
         QCOMPARE(release::summary(u"No Chinese at all."_s, true), u"No Chinese at all."_s);
     }
 
+    // The update dialog shows the notes as Markdown, and Qt draws a `code`
+    // span in the system's fixed font (Courier New): the span comes without
+    // its backticks, and what was in it stays as written.
+    void releaseNotesCodeSpans()
+    {
+        const QString notes = u"按 `Ctrl+A` 全选。\n"
+                              u"\n"
+                              u"## 新功能 · What's new\n"
+                              u"\n"
+                              u"- **打 `cap`** 找 `*.ts`，``a`b`` 和单个 ` 照旧。\n"
+                              u"  Type `cap`.\n"_s;
+        QCOMPARE(release::summary(notes, true), u"按 Ctrl\\+A 全选。"_s);
+        QCOMPARE(release::highlights(notes, true).value(0).text, u"**打 cap** 找 \\*\\.ts，a\\`b 和单个 ` 照旧。"_s);
+        QCOMPARE(release::highlights(notes, false).value(0).text, u"Type cap."_s);
+    }
+
     void wtf8RoundTrip()
     {
         const std::u16string samples[]
@@ -2821,8 +2871,29 @@ private slots:
         QCOMPARE(q.filter.minSize, packSize(mb));
         QCOMPARE(q.filter.maxSize, packSize(16 * mb - 1));
         q = ws::parseQuery(u"size:>100mb size:<1gb"_s); // both: the narrower bounds
-        QCOMPARE(q.filter.minSize, packSize(100 * mb + 1));
-        QCOMPARE(q.filter.maxSize, packSize(1024 * mb - 1));
+        QVERIFY(!q.filter.fits(0, packSize(100 * mb), false));
+        QVERIFY(!q.filter.fits(0, packSize(1024 * mb), false));
+        QVERIFY(q.filter.fits(0, packSize(101 * mb), false));
+        QVERIFY(q.filter.fits(0, packSize(1023 * mb), false));
+        q = ws::parseQuery(u"size:>=100mb size:<=1gb"_s);
+        QVERIFY(q.filter.fits(0, packSize(100 * mb), false));
+        QVERIFY(q.filter.fits(0, packSize(1024 * mb), false));
+        QVERIFY(!ws::parseQuery(u"size:huge"_s).filter.fits(0, packSize(128 * mb), false));
+        QVERIFY(ws::parseQuery(u"size:gigantic"_s).filter.fits(0, packSize(128 * mb), false));
+        QVERIFY(!ws::parseQuery(u"size:>18446744073709551615"_s).filter.fits(0, packSize(1), false));
+        QVERIFY(!ws::parseQuery(u"size:>=0"_s).filter.fits(0, kUnknownSize, true));
+        QVERIFY(ws::parseQuery(u"size:>=0"_s).filter.fits(0, packSize(0), false));
+        EntryFilter knownSize;
+        knownSize.merge(ws::parseQuery(u"size:>=0"_s).filter);
+        QVERIFY(knownSize.bySize());
+        QVERIFY(!knownSize.fits(0, kUnknownSize, false));
+        QCOMPARE(knownSize.maxSize, kUnknownSize); // no upper bound to send to plugins
+        QVERIFY(ws::parseQuery(u"size:>1073741823"_s).filter.fits(0, packSize(1024 * mb), false));
+        QVERIFY(ws::parseQuery(u"size:<1073741825"_s).filter.fits(0, packSize(1024 * mb), false));
+        QVERIFY(!ws::parseQuery(u"size:=1mb"_s).filter.fits(0, packSize(2 * mb), false));
+        QVERIFY(ws::parseQuery(u"size:=1mb"_s).filter.fits(0, packSize(mb), false));
+        QVERIFY(!ws::parseQuery(u"size:<0"_s).filter.fits(0, packSize(0), false));
+        QVERIFY(!ws::parseQuery(u"size:>1gb"_s).filter.fits(0, packSize(1024 * mb), false));
         q = ws::parseQuery(u"size:abc"_s); // not a size: a word
         QCOMPARE(q.terms.size(), std::size_t {1});
         QVERIFY(!q.filter.any());
@@ -4693,6 +4764,7 @@ private slots:
             service.shutdown();
         }
         {
+            QVERIFY(ws::diagnostics::flush());
             QFile events(QDir(profile.path()).filePath(u"diagnostics/events.jsonl"_s));
             QVERIFY(events.open(QIODevice::ReadOnly | QIODevice::Text));
             const QByteArray text = events.readAll();
@@ -4786,6 +4858,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(indexedIn(service, later + u"\\later.txt"_s), 30'000);
         service.shutdown();
 
+        QVERIFY(ws::diagnostics::flush());
         QFile events(QDir(profile.path()).filePath(u"diagnostics/events.jsonl"_s));
         QVERIFY(events.open(QIODevice::ReadOnly | QIODevice::Text));
         const QByteArray text = events.readAll();
@@ -4926,6 +4999,7 @@ private slots:
             service.shutdown();
         }
 
+        QVERIFY(ws::diagnostics::flush());
         QFile events(QDir(profile.path()).filePath(u"diagnostics/events.jsonl"_s));
         QVERIFY(events.open(QIODevice::ReadOnly | QIODevice::Text));
         const QByteArray text = events.readAll();
@@ -7182,6 +7256,26 @@ private slots:
         const EntryId folder = index.findPath(L"C:\\work");
         QCOMPARE(index.remove(folder), sizes.size() + 1);
         QCOMPARE(index.liveCount(), std::size_t {1});
+    }
+
+    // An index that cannot be saved says at which step and why (a user's log
+    // had "cannot save the index" nine minutes running, and nothing more).
+    void snapshotSaysWhyItWasNotSaved()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        FileIndex index;
+        index.addRoot("C:");
+        // Where the file is to go, a file is in the way of its folder.
+        QFile inTheWay(dir.filePath(u"taken"_s));
+        QVERIFY(inTheWay.open(QIODevice::WriteOnly));
+        inTheWay.close();
+        QString why;
+        QVERIFY(!snapshot::save(index, {}, {}, {}, dir.filePath(u"taken/index.bin"_s), {}, &why));
+        QVERIFY2(why.startsWith(u"its temporary file could not be made: "_s) && why.size() > 40, qPrintable(why));
+        why.clear();
+        QVERIFY(snapshot::save(index, {}, {}, {}, dir.filePath(u"index.bin"_s), {}, &why));
+        QVERIFY(why.isEmpty());
     }
 
     // While the index is saved (a long read), a writer waits at its gate, not
@@ -12958,6 +13052,28 @@ private slots:
         QVERIFY(!NameMatcher(ws::parseQuery(u"报告"_s)).isExactName(u"报告书.docx"_s, false));
     }
 
+    void catalogShortcutsRespectQuickFilters()
+    {
+        AppInfo app;
+        app.name = u"Visual Studio Code"_s;
+        app.prepare();
+        PlaceInfo place;
+        place.name = u"查看网络连接"_s;
+        place.ownKeywords = {u"网卡"_s};
+        place.prepare();
+        // SearchEngine passes the typed query and a matcher with the panel's conditions.
+        const auto filtered = [](ParsedQuery query) {
+            query.conditions = parseConditions({u"ext:pdf"_s});
+            return NameMatcher(query);
+        };
+        for (const auto& text : {u"vsc"_s, u"vscode"_s, u"vcode"_s}) {
+            const auto query = ws::parseQuery(text);
+            QVERIFY(searchApps({app}, query, filtered(query), {}, {}, FuzzyMode::On).empty());
+        }
+        const auto query = ws::parseQuery(u"网卡"_s);
+        QVERIFY(searchPlaces({place}, query, filtered(query), {}).empty());
+    }
+
     void appSearch()
     {
         const auto app = [](const QString& name, const QString& id, const QString& target,
@@ -13011,6 +13127,9 @@ private slots:
         QCOMPARE(names(u"jsq"_s), QStringList {u"计算器"_s}); // pinyin initials
         QCOMPARE(names(u"jisuan"_s), QStringList {u"计算器"_s});
         QCOMPARE(names(u"vsc"_s), QStringList {u"Visual Studio Code"_s}); // initials of the words
+        QVERIFY(names(u"^vsc$"_s).isEmpty());
+        QVERIFY(names(u"vsc size:>1mb"_s).isEmpty());
+        QCOMPARE(names(u"^Visual"_s), QStringList {u"Visual Studio Code"_s});
         QCOMPARE(names(u"winword"_s), QStringList {u"Word"_s}); // the program's file name
         QCOMPARE(names(u"telegram"_s), (QStringList {u"Telegram"_s, u"Telegram FAQ"_s, u"Uninstall Telegram"_s}));
         QCOMPARE(names(u"telegram !faq"_s), (QStringList {u"Telegram"_s, u"Uninstall Telegram"_s}));
@@ -13776,6 +13895,50 @@ private slots:
         QVERIFY(choosePageUri(u"SettingsPageX"_s, QString()).isEmpty());
     }
 
+    // A mouse gesture's 运行命令 (the run_line tool): run hidden, the prompt
+    // ends with its command; the text selected goes where the line has {query}.
+    void runLinesWithWords()
+    {
+        using namespace ws::runline;
+        const commandlaunch::Tools tools = commandlaunch::systemTools();
+        Plan p = plan(u"ipconfig /all"_s, tools, {}, false);
+        QVERIFY(p.terminal);
+        QCOMPARE(p.arguments, u"/s /c \"ipconfig /all\""_s);
+
+        // A program's argument: one argument, quoted as it needs.
+        p = plan(u"regedit {query}"_s, tools);
+        QVERIFY(putWords(p, u"two words"_s, tools));
+        QCOMPARE(p.arguments, u"\"two words\""_s);
+
+        // Through cmd: plain words pass; what cmd would obey refuses the run.
+        p = plan(u"ping {query}"_s, tools);
+        QVERIFY(putWords(p, u"example.com"_s, tools));
+        QCOMPARE(p.arguments, u"/s /k \"ping example.com\""_s);
+        for (const QString& words : {u"a & del *"_s, u"a|b"_s, u"%PATH%"_s, u"x\ny"_s, u"\" & calc"_s}) {
+            p = plan(u"ping {query}"_s, tools);
+            QVERIFY2(!putWords(p, words, tools), qPrintable(words));
+        }
+        // The user's own quotes round {query} are not doubled.
+        p = plan(u"ping \"{query}\""_s, tools, {}, false);
+        QVERIFY(putWords(p, u"example.com"_s, tools));
+        QCOMPARE(p.arguments, u"/s /c \"ping example.com\""_s);
+        // No {query}: the words are not used, whatever they hold.
+        p = plan(u"ipconfig"_s, tools);
+        QVERIFY(putWords(p, u"a & b"_s, tools));
+        QCOMPARE(p.arguments, u"/s /k \"ipconfig\""_s);
+
+        // A script of PowerShell's, hidden: no window kept, nothing asked.
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString script = QDir::toNativeSeparators(dir.filePath(u"a.ps1"_s));
+        QFile file(script);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.close();
+        p = plan(script, tools, {}, false);
+        QCOMPARE(p.file, tools.powershell);
+        QCOMPARE(p.arguments, u"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%1\""_s.arg(script));
+    }
+
     // GitHub #582: a line typed after ">" is run as the Run box or a command
     // prompt would run it. Only with the sign: words typed for a file never
     // become a program's row ("sort list": sort.exe is on every PC).
@@ -14067,6 +14230,8 @@ private slots:
         };
 
         QCOMPARE(names(u"网卡"_s).value(0), u"查看网络连接"_s); // an own keyword
+        QVERIFY(names(u"^网卡$"_s).isEmpty()); // anchors apply to the name
+        QCOMPARE(names(u"^查看网络连接$"_s), QStringList {u"查看网络连接"_s});
         QCOMPARE(names(u"NCPA.cpl"_s), QStringList {u"查看网络连接"_s});
         // Pinyin of a keyword, above a name the initials merely touch (我看)...
         QCOMPARE(names(u"wk"_s), (QStringList {u"查看网络连接"_s, u"当我看向别处时，自动调暗屏幕"_s}));
@@ -14150,6 +14315,31 @@ private slots:
         applyPlaceExtras(english, text, false);
         QCOMPARE(english[0].name, u"Dark mode"_s);
         QCOMPARE(english[0].switchId, u"theme"_s);
+    }
+
+    // 剪贴板 typed in the search box opens Win顺's clipboard history, not only
+    // the page of Windows' settings that has the same words.
+    void clipboardPlaceLeads()
+    {
+        PlaceList places = switchPlaces();
+        PlaceInfo windows;
+        windows.name = u"剪贴板设置"_s;
+        windows.key = u"windows-clipboard"_s;
+        windows.command = u"ms-settings:clipboard"_s;
+        windows.kind = AppKind::Setting;
+        windows.page = true;
+        windows.keywords = {u"剪贴板"_s, u"clipboard"_s};
+        windows.ownKeywords = {u"剪贴板"_s, u"剪切板"_s, u"剪贴板历史"_s, u"粘贴历史"_s};
+        windows.prepare();
+        places.insert(places.begin(), windows); // Windows' own come first in the list, as in the catalog
+        for (const QString& typed : {u"剪贴板"_s, u"剪切板"_s, u"剪贴板历史"_s, u"jtb"_s, u"jiantieban"_s}) {
+            const ParsedQuery query = ws::parseQuery(typed);
+            const NameMatcher matcher(query);
+            const std::vector<PlaceHit> hits = searchPlaces(places, query, matcher, {});
+            QVERIFY2(!hits.empty(), qPrintable(typed));
+            QVERIFY2(places[hits.front().index].command == kClipboardCommand,
+                qPrintable(typed + u" → "_s + places[hits.front().index].name));
+        }
     }
 
     void switchPlacesShipped()
@@ -14482,8 +14672,18 @@ private slots:
             {u"gj", u"winshun:power/shutdown", true},
             {u"guanji", u"winshun:power/shutdown", true},
             {u"关机", u"winshun:power/shutdown", true},
+            {u"shutdown", u"winshun:power/shutdown", true},
             {u"cq", u"winshun:power/restart", true},
             {u"cqdn", u"winshun:power/restart", true},
+            // 重 reads chong here; each command by its words, its pinyin and
+            // its English alike (website feedback e0182498).
+            {u"chongqi", u"winshun:power/restart", true},
+            {u"重启", u"winshun:power/restart", true},
+            {u"restart", u"winshun:power/restart", true},
+            {u"shuimian", u"winshun:power/sleep", true},
+            {u"xiumian", u"winshun:power/hibernate", true},
+            {u"zhuxiao", u"winshun:power/signout", true},
+            {u"suoping", u"winshun:power/lock", true},
             {u"sm", u"winshun:power/sleep", true},
             {u"zx", u"winshun:power/signout", true},
             {u"sp", u"winshun:power/lock", true},
@@ -14541,6 +14741,17 @@ private slots:
         QVERIFY2(listed.indexOf(u"重启电脑"_s) >= 0 && listed.indexOf(u"重启电脑"_s) <= 1, qPrintable(listed.join(u", ")));
         listed = order(u"guanji"_s);
         QVERIFY2(listed.indexOf(u"关机"_s) == 0, qPrintable(listed.join(u", ")));
+        // Each of the two by its words, its pinyin and its English alike
+        // (website feedback e0182498: 关机 said to come by pinyin only, 重启
+        // by English only).
+        for (const QString& words : {u"shutdown"_s, u"shut down"_s}) {
+            listed = order(words);
+            QVERIFY2(listed.indexOf(u"关机"_s) == 0, qPrintable(words + u": "_s + listed.join(u", ")));
+        }
+        for (const QString& words : {u"重启"_s, u"chongqi"_s, u"restart"_s, u"reboot"_s}) {
+            listed = order(words);
+            QVERIFY2(listed.indexOf(u"重启电脑"_s) == 0, qPrintable(words + u": "_s + listed.join(u", ")));
+        }
         listed = order(u"dy"_s);
         QVERIFY2(listed.indexOf(u"电影"_s) >= 0 && listed.indexOf(u"电影"_s) < listed.indexOf(u"关机"_s), qPrintable(listed.join(u", ")));
         listed = order(u"sp"_s);
@@ -19091,6 +19302,17 @@ private slots:
             down = true;
             QVERIFY(!tapTwice(d, alt, 20'000));
         }
+        // Looked at as the listener starts (lookAtKeys), such a key is known
+        // by the first double tap already (End and Insert stuck down on a
+        // computer lost the first one after every start); and a reset (the
+        // service's listener come or gone) keeps what was seen.
+        {
+            DoubleTapDetector d({.key = Key::Alt, .isDown = [](std::uint32_t vk) { return vk == 0x23 || vk == 0x2D; }});
+            d.lookAtKeys(0);
+            QVERIFY(tapTwice(d, alt, 5'000));
+            d.reset();
+            QVERIFY(tapTwice(d, alt, 10'000));
+        }
         // GitHub #606: keys may have gone unseen (a window run as
         // administrator came to the front, KeyListener): what was seen
         // before does not make a double tap with what is seen after.
@@ -19217,6 +19439,71 @@ private slots:
                 d.keyDown(alt, t, 0, 0);
             QVERIFY(!d.keyUp(alt, 4'010, 0, 0));
         }
+    }
+
+    // The clipboard's own double tap: which keys it can be (tapkey), and the
+    // detector for the ones without a pair (Caps Lock, an F key).
+    void clipboardTapKeys()
+    {
+        namespace tk = ws::tapkey;
+        QCOMPARE(tk::fromPress(Qt::Key_Control, 0x1D), u"lctrl"_s);
+        QCOMPARE(tk::fromPress(Qt::Key_Control, 0x11D), u"rctrl"_s);
+        QCOMPARE(tk::fromPress(Qt::Key_Alt, 0x38), u"lalt"_s);
+        QCOMPARE(tk::fromPress(Qt::Key_AltGr, 0x138), u"ralt"_s);
+        QCOMPARE(tk::fromPress(Qt::Key_Shift, 0x2A), u"lshift"_s);
+        QCOMPARE(tk::fromPress(Qt::Key_Shift, 0x36), u"rshift"_s);
+        QCOMPARE(tk::fromPress(Qt::Key_CapsLock, 0x3A), u"capslock"_s);
+        QCOMPARE(tk::fromPress(Qt::Key_F8, 0x42), u"f8"_s);
+        QCOMPARE(tk::fromPress(Qt::Key_A, 0x1E), QString()); // types
+        QCOMPARE(tk::fromPress(Qt::Key_Space, 0x39), QString());
+        QCOMPARE(tk::fromPress(Qt::Key_Meta, 0x15B), QString()); // the Start menu
+        for (const char* key : {"ctrl", "alt", "shift", "lctrl", "ralt", "rshift", "capslock", "insert", "scrolllock", "f1", "f24"})
+            QVERIFY2(tk::valid(QString::fromLatin1(key)), key);
+        for (const char* key : {"", "a", "win", "xctrl", "f0", "f25", "f08", "fx"})
+            QVERIFY2(!tk::valid(QString::fromLatin1(key)), key);
+        QVERIFY(tk::matches(u"ctrl", 0xA2) && tk::matches(u"ctrl", 0xA3));
+        QVERIFY(tk::matches(u"rctrl", 0xA3) && !tk::matches(u"rctrl", 0xA2));
+        QVERIFY(tk::matches(u"lshift", 0xA0) && !tk::matches(u"lshift", 0xA1));
+        QVERIFY(tk::matches(u"capslock", 0x14) && tk::matches(u"f8", 0x77) && !tk::matches(u"f8", 0x78));
+        QVERIFY(!tk::matches(u"", 0) && !tk::matches(u"", 0xA2));
+        // Against the search's: the same key, unless each keeps to its own side.
+        QVERIFY(tk::overlaps(u"rctrl", u"ctrl", u"both"));
+        QVERIFY(tk::overlaps(u"ctrl", u"ctrl", u"left"));
+        QVERIFY(tk::overlaps(u"lctrl", u"ctrl", u"left"));
+        QVERIFY(!tk::overlaps(u"rctrl", u"ctrl", u"left"));
+        QVERIFY(!tk::overlaps(u"ralt", u"ctrl", u"both"));
+        QVERIFY(!tk::overlaps(u"capslock", u"ctrl", u"both"));
+
+        using Key = DoubleTapDetector::Key;
+        constexpr std::uint32_t caps = 0x14, shift = 0xA0, letter = 0x48;
+        const auto tap = [](DoubleTapDetector& d, std::uint32_t vk, std::uint32_t t, std::uint32_t press = 50) {
+            d.keyDown(vk, t, 0, 0);
+            return d.keyUp(vk, t + press, 0, 0);
+        };
+        DoubleTapDetector d({.key = Key::Other, .other = caps});
+        QVERIFY(d.isKey(caps) && !d.isKey(shift) && !d.isKey(letter));
+        QVERIFY(!tap(d, caps, 0));
+        QVERIFY(tap(d, caps, 150));
+        QVERIFY(!tap(d, caps, 1'000));
+        QVERIFY(!tap(d, letter, 1'100)); // typing between them
+        QVERIFY(!tap(d, caps, 1'200));
+        d.keyDown(shift, 2'000, 0, 0); // with a modifier held it is a chord
+        QVERIFY(!tap(d, caps, 2'050));
+        QVERIFY(!tap(d, caps, 2'200));
+        d.keyUp(shift, 2'300, 0, 0);
+        QVERIFY(!tap(d, caps, 4'000, 600)); // held, not tapped
+        QVERIFY(!tap(d, caps, 6'000));
+        QVERIFY(tap(d, caps, 6'150));
+        // Set to another key, it forgets the tap before.
+        QVERIFY(!tap(d, caps, 8'000));
+        d.setOtherKey(0x77);
+        QVERIFY(!tap(d, 0x77, 8'100));
+        QVERIFY(tap(d, 0x77, 8'250));
+        QVERIFY(!d.isKey(caps));
+        // No key set: nothing is one.
+        d.setOtherKey(0);
+        QVERIFY(!d.isKey(0));
+        QVERIFY(!tap(d, caps, 9'000) && !tap(d, caps, 9'150));
     }
 
     void doubleTapShift()
@@ -19500,30 +19787,19 @@ private slots:
         QCOMPARE(focusOf(0x01, true), Focus::ItemsView); // a caret blinking says nothing of menus
         QVERIFY(!starts('R', true, false, focusOf(0x14, true))); // 属性(R) goes to the menu
         QVERIFY(starts('R', true, false, focusOf(0, true))); // the menu closed (Esc): typing searches again
-        // Which Explorer window a key counts in: the one really in front. A
-        // window opened in the background said it came forward and got to
-        // the front later with no event (a click on it): it counts once it
-        // is in front, not before; the window seen at the last event no
-        // longer does once another is in front.
-        QCOMPARE(typingWindow(1, 1, 0), 1); // in front at the event, still
-        QCOMPARE(typingWindow(2, 0, 2), 2); // opened behind, clicked to the front since
-        QCOMPARE(typingWindow(3, 0, 2), 0); // opened behind, still behind (Chrome in front)
-        QCOMPARE(typingWindow(2, 1, 2), 2); // opened behind another Explorer window, clicked forward
-        QCOMPARE(typingWindow(1, 1, 2), 1); // ... that one still in front
-        QCOMPARE(typingWindow(3, 1, 0), 0); // another window came forward silently
-        QCOMPARE(typingWindow(0, 1, 2), 0); // nothing in front (switching)
-        QCOMPARE(typingWindow(0, 0, 0), 0); // no Explorer window: the hook is not there
-        // ... and one opened behind before Win顺 started (its event unseen),
-        // kept as `behind` at the start: the topmost not in front that is
-        // still the active window of its own thread.
-        using Folders = std::vector<OpenFolder<int>>;
-        QCOMPARE(openedBehind(9, Folders {}), 0); // no folder window open
-        QCOMPARE(openedBehind(9, Folders {{1, false}, {2, false}}), 0); // switched away from: they come back with an event
-        QCOMPARE(openedBehind(9, Folders {{1, false}, {2, true}}), 2); // opened behind Notepad (9)
-        QCOMPARE(openedBehind(2, Folders {{2, true}}), 0); // in front itself: the first look takes it as `seen`
-        QCOMPARE(openedBehind(1, Folders {{1, true}, {2, true}}), 2); // behind the folder window in front
-        QCOMPARE(openedBehind(9, Folders {{3, true}, {2, true}}), 3); // two: the topmost (only one is kept)
-        QCOMPARE(openedBehind(0, Folders {{2, true}}), 2); // nothing in front (switching): kept, the key looks
+        // A window that may come to the front with no event to say so keeps
+        // the hook there: a folder window opened in the background, the
+        // desktop after it was asked to select a file while another window
+        // was in front (GitHub #648).
+        using Waiting = std::vector<Behind<int>>;
+        QCOMPARE(waitingBehind(9, Waiting {}), 0); // nothing whose keys count
+        QCOMPARE(waitingBehind(9, Waiting {{1, false}, {2, false}}), 0); // switched away from: they come back with an event
+        QCOMPARE(waitingBehind(9, Waiting {{0, true}}), 0); // named by the event, but its keys do not count
+        QCOMPARE(waitingBehind(9, Waiting {{1, false}, {2, true}}), 2); // opened behind Notepad (9)
+        QCOMPARE(waitingBehind(2, Waiting {{2, true}}), 0); // it is in front: nothing to wait for
+        QCOMPARE(waitingBehind(1, Waiting {{1, true}, {2, true}}), 2); // behind the folder window in front
+        QCOMPARE(waitingBehind(9, Waiting {{3, true}, {2, true}}), 3); // two: the first, one is enough
+        QCOMPARE(waitingBehind(0, Waiting {{2, true}}), 2); // nothing in front (switching): kept, the key looks
         // The keys typed again go by first; the ones typed meanwhile wait
         // behind the last of them (GitHub #39: "qz" came out "zq").
         Retyped retyped;

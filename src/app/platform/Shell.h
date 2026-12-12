@@ -84,6 +84,7 @@ void openUrl(const QString& url); // https:, mailto: ...
 // In that program (a browser's .exe), the address as its one argument; the
 // default way (openUrl) when it cannot be started.
 void openUrlWith(const QString& program, const QString& url);
+void openWith(const QString& program, const QString& path, std::function<void(bool)> done);
 // The browsers Windows lists (Clients\StartMenuInternet, the user's and the
 // machine's), each once: what it calls itself and its program.
 struct InstalledBrowser {
@@ -147,6 +148,17 @@ void runCustom(const QString& command, const QString& directory, const QString& 
 // or as administrator (UAC asks; declined, nothing is reported).
 void runLine(const QString& line, bool administrator, std::function<void(bool)> done = {},
     const QString& workingDirectory = {});
+// A command set on a mouse gesture (the run_line tool): as runLine runs it in
+// the user's home folder, with `words` where it has {query} (runline::putWords).
+// `hidden`: what would run in a command prompt runs with no window, and the
+// prompt does not stay open. `done` on the worker thread.
+enum class LineResult {
+    Started,
+    Failed,
+    WordsRefused, // cmd.exe would read some of the words as its own: nothing run
+};
+void runCommandLine(const QString& line, const QString& words, bool hidden, bool administrator,
+    std::function<void(LineResult)> done);
 // The elevated half of a command run as administrator through Win顺 itself
 // (silent, or a script that keeps its window): when this process was started
 // as "WinShun.exe --run-hidden <command line>" (or --run-shown), creates that
@@ -170,6 +182,10 @@ void rename(const QString& path, const QString& newName, HWND owner, std::functi
 
 void copyText(const QString& text);
 void copyFiles(const QStringList& paths); // the files, as Explorer copies them (no text)
+// As Explorer cuts them: pasted in a folder, they are moved there. They stay
+// where they are until then (nothing marks them: they are not Explorer's rows).
+void cutFiles(const QStringList& paths);
+bool clipboardHasFiles(); // files copied or cut, in any program: what a folder's 粘贴 takes
 
 bool canRunAsAdministrator(const QString& path);
 

@@ -627,7 +627,16 @@ Launcher::Launcher(IndexService* index, AppCatalog* apps, SystemCatalog* places,
     m_detailsTimer.setSingleShot(true);
     m_detailsTimer.setInterval(120ms); // as a once plugin's queries: not for each row the keys pass
     connect(&m_detailsTimer, &QTimer::timeout, this, &Launcher::askDetails);
-    connect(this, &Launcher::resultsReplaced, this, [this] { m_detailsFailed.clear(); });
+    connect(this, &Launcher::resultsReplaced, this, [this] {
+        m_detailsFailed.clear();
+        m_selectingAll = false; // another search: its rows were not asked for
+    });
+    // Ctrl+A with more to list (selectAllRows): each page taken as it comes,
+    // from the event loop (the status is said in the middle of a search's work).
+    connect(this, &Launcher::statusChanged, this, [this] {
+        if (m_selectingAll)
+            QMetaObject::invokeMethod(this, &Launcher::continueSelectAll, Qt::QueuedConnection);
+    });
     m_pluginWait.setSingleShot(true);
     m_pluginWait.setInterval(150ms); // a plugin that answers within it shows nothing of the wait
     connect(&m_pluginWait, &QTimer::timeout, this, [this] {
@@ -2685,6 +2694,32 @@ void Launcher::setOpenHotkey(const QString& shortcut)
 bool Launcher::isOpenKey(int key, int modifiers) const
 {
     return previewkeys::matches(m_openSequence, key, modifiers);
+}
+
+// Menu IDs are separate from plugin commands. Capture the chosen path at
+// dispatch so editing the list while a remote file is checked cannot retarget it.
+static constexpr int kProgramAction = 10000;
+
+void Launcher::setFileActions(const QString& terminalKey, const QList<rowactions::Program>& programs)
+{
+    if (m_terminalHotkey == terminalKey && m_resultPrograms == programs)
+        return;
+    m_terminalHotkey = terminalKey;
+    m_resultPrograms = programs;
+    m_fileActionKeys.clear();
+    const auto bind = [&](const QString& key, int action) {
+        const auto sequence = QKeySequence::fromString(key, QKeySequence::PortableText);
+        if (!sequence.isEmpty())
+            m_fileActionKeys.insert(sequence[0].toCombined(), action);
+    };
+    bind(terminalKey, OpenTerminal);
+    for (int i = 0; i < programs.size(); ++i)
+        bind(programs[i].hotkey, kProgramAction + i);
+}
+
+int Launcher::fileActionKey(int key, int modifiers) const
+{
+    return m_fileActionKeys.value(key | (modifiers & ~int(Qt::KeypadModifier)), -1);
 }
 
 void Launcher::setNumberKeysLeft(unsigned digits)
@@ -4946,30 +4981,20 @@ EntryFilter Launcher::panelFilter() const
     constexpr std::uint64_t mb = 1 << 20;
     switch (m_sizeChoice) {
     case 1:
-        f.maxSize = packSize(mb - 1);
+        narrowBySize(f, 0, mb - 1);
         break;
     case 2:
-        f.minSize = packSize(mb);
-        f.maxSize = packSize(100 * mb);
+        narrowBySize(f, mb, 100 * mb);
         break;
     case 3:
-        f.minSize = packSize(100 * mb);
-        f.maxSize = packSize(1024 * mb);
+        narrowBySize(f, 100 * mb, 1024 * mb);
         break;
     case 4:
-        f.minSize = packSize(1024 * mb + 1);
+        narrowBySize(f, 1024 * mb + 1);
         break;
-    case 5: {
-        const auto min = sizeBoundOf(m_sizeMin);
-        const auto max = sizeBoundOf(m_sizeMax);
-        if (min)
-            f.minSize = packSize(*min);
-        if (max)
-            f.maxSize = packSize(*max);
-        if (!min && !max)
-            f.minSize = 1; // a bound all the same (packSize(0) is 0: none)
+    case 5:
+        narrowBySize(f, sizeBoundOf(m_sizeMin).value_or(0), sizeBoundOf(m_sizeMax));
         break;
-    }
     default:
         break;
     }
@@ -5034,9 +5059,17 @@ QJsonObject Launcher::pluginFilters() const
         kinds.append(u"files"_s);
     else if (m_scope == Content)
         kinds.append(u"content"_s);
+    const auto size = [](FileSize bound) -> QJsonValue {
+        if (bound == kUnknownSize)
+            return QJsonValue::Null;
+        if (bound >= packSize(std::numeric_limits<qint64>::max()))
+            return std::numeric_limits<qint64>::max();
+        return qint64(unpackSize(bound));
+    };
+    const bool hasMinimum = filter.minSize != 0 || (filter.requireKnownSize && filter.maxSize == kUnknownSize);
     QJsonObject result {{u"modifiedFrom"_s, time(filter.after)}, {u"modifiedTo"_s, time(filter.before)},
-        {u"minSize"_s, filter.minSize == 0 ? QJsonValue(QJsonValue::Null) : QJsonValue(qint64(unpackSize(filter.minSize)))},
-        {u"maxSize"_s, filter.maxSize == kUnknownSize ? QJsonValue(QJsonValue::Null) : QJsonValue(qint64(unpackSize(filter.maxSize)))},
+        {u"minSize"_s, hasMinimum ? size(filter.minSize) : QJsonValue(QJsonValue::Null)},
+        {u"maxSize"_s, size(filter.maxSize)},
         {u"kinds"_s, kinds}, {u"extensions"_s, QJsonArray::fromStringList(extensions)},
         {u"folder"_s, m_folderFilter}};
     for (auto it = content.begin(); it != content.end(); ++it)
@@ -5627,6 +5660,47 @@ void Launcher::copyFiles(const QStringList& files)
         shell::copyFiles(files);
 }
 
+void Launcher::cutFiles(const QStringList& files)
+{
+    if (m_fileCutter)
+        m_fileCutter(files);
+    else
+        shell::cutFiles(files);
+}
+
+void Launcher::pasteInto(const SearchResult& folder)
+{
+    if (!folder.isDir || folder.isApp() || folder.missing || folder.offline || !m_window)
+        return;
+    if (!shell::clipboardHasFiles()) {
+        flash(tr("剪贴板里没有文件：先在别处复制或剪切文件"));
+        return;
+    }
+    dropServerWait(); // a server still being waited for no longer matters
+    const auto paste = [this, path = folder.path, name = folder.name] {
+        if (!m_window)
+            return;
+        const bool pasted = shellcontext::invoke({path}, L"paste", reinterpret_cast<HWND>(m_window->winId()));
+        flash(pasted ? tr("已粘贴到“%1”").arg(name) : tr("没能粘贴到“%1”").arg(name));
+    };
+    if (onServer(folder.path)) {
+        // Asked off the UI thread first, as before its menu (showSystemMenu):
+        // a share that does not answer would hold the shell up for long.
+        checkServersThen({folder.path}, [this, paste, path = folder.path, name = folder.name](const ServerFound& found) {
+            if (found.value(path, share::Reach::Unreachable) == share::Reach::There)
+                paste(); // from the event loop already
+            else if (const QString why = whyNot({path}, found); !why.isEmpty())
+                flash(why);
+            else
+                flash(tr("“%1” 已不存在").arg(name));
+        });
+        return;
+    }
+    // From the event loop, not from inside the menu's click: the paste may
+    // show windows of its own, and the rows may change under it meanwhile.
+    QMetaObject::invokeMethod(this, paste, Qt::QueuedConnection);
+}
+
 void Launcher::copyText(const QString& text)
 {
     if (m_textCopier)
@@ -5879,6 +5953,20 @@ void Launcher::toggleFileType(int type)
     refreshKeyHints();
     rememberScope(); // a chip of the strip: the user's own (chooseScope)
     search();
+}
+
+void Launcher::pickFileType(int type, bool add)
+{
+    if (type < 0 || type >= m_fileTypes.size()) {
+        chooseFileType(type); // 不限, 文件夹: never one of several
+        return;
+    }
+    if (add) {
+        toggleFileType(type);
+        return;
+    }
+    const QList<int> chosen = m_scope == Content ? m_contentTypes : m_scope == Files ? selectedFileTypes() : QList<int>();
+    chooseFileType(chosen == QList<int> {type} ? -1 : type);
 }
 
 void Launcher::chooseFileType(int type)
@@ -6749,6 +6837,14 @@ void Launcher::trigger(int row, int action)
         showSystemMenu(row);
         return;
     }
+    if (action >= kProgramAction) {
+        const auto* r = m_results.at(row);
+        if (!r || r->isApp() || r->isCommand() || r->clipId > 0 || r->missing || r->path.isEmpty())
+            return;
+        if (action - kProgramAction < m_resultPrograms.size())
+            perform(*r, OpenWithProgram, false, OpenSource::Search, m_resultPrograms[action - kProgramAction].path);
+        return;
+    }
     if (action >= PluginFileAction) { // one request for the whole selection, not one per row
         runFileCommand(row, action - PluginFileAction);
         return;
@@ -6883,9 +6979,20 @@ void Launcher::dragOut(int row)
         flash(tr("连不上 %1（离线或不在同一网络）").arg(away));
     if (paths.isEmpty() || !m_window)
         return;
-    const auto hwnd = reinterpret_cast<HWND>(m_window->winId());
-    const DragPicture picture = dragPicture(paths, m_window->devicePixelRatio());
-    dragout::drag(paths, hwnd, true, picture.image, picture.hotspot);
+    // From the event loop, not from here: this is called by the row's own
+    // signal handler, and the drag runs Windows' message loop until the
+    // button is let go. Rows replaced meanwhile (the file moved, another
+    // search, the launcher put away) delete that row under its handler, which
+    // Qt ends the program for ("destroyed while one of its QML signal
+    // handlers is in progress": three times in one user's log, website
+    // feedback d2e51511). The button is still down when the loop comes to it.
+    QMetaObject::invokeMethod(this, [this, paths] {
+        if (!m_window || dragout::inProgress())
+            return;
+        const auto hwnd = reinterpret_cast<HWND>(m_window->winId());
+        const DragPicture picture = dragPicture(paths, m_window->devicePixelRatio());
+        dragout::drag(paths, hwnd, true, picture.image, picture.hotspot);
+    }, Qt::QueuedConnection);
 }
 
 void Launcher::toggleSelected(int row)
@@ -6893,6 +7000,7 @@ void Launcher::toggleSelected(int row)
     const SearchResult* r = m_results.at(row);
     if (!r || drawsSwitch(*r)) // a switch's row is acted on alone: Enter switches it
         return;
+    m_selectingAll = false; // a choice of the user's own: no more rows are added to it
     QSet<QString> paths = m_results.selectedPaths();
     if (!paths.remove(r->path))
         paths.insert(r->path);
@@ -6901,6 +7009,7 @@ void Launcher::toggleSelected(int row)
 
 void Launcher::selectRange(int from, int to, bool add)
 {
+    m_selectingAll = false;
     QSet<QString> paths = add ? m_results.selectedPaths() : QSet<QString>();
     for (int row = std::max(0, std::min(from, to)); row <= std::max(from, to); ++row) {
         if (const SearchResult* r = m_results.at(row); r && !drawsSwitch(*r))
@@ -6911,10 +7020,52 @@ void Launcher::selectRange(int from, int to, bool add)
 
 void Launcher::clearSelection()
 {
+    m_selectingAll = false;
     m_results.setSelection({});
 }
 
-void Launcher::perform(const SearchResult& result, Action action, bool fileChecked, OpenSource source)
+void Launcher::selectAllRows()
+{
+    if (m_results.count() == 0)
+        return;
+    m_selectingAll = true;
+    continueSelectAll();
+}
+
+void Launcher::continueSelectAll()
+{
+    if (!m_selectingAll)
+        return;
+    if (!m_window || !m_window->isVisible()) {
+        m_selectingAll = false; // put away meanwhile: what is picked stays, no more is fetched
+        return;
+    }
+    QSet<QString> paths;
+    for (int row = 0; row < m_results.count(); ++row) {
+        if (const SearchResult* r = m_results.at(row); r && !drawsSwitch(*r))
+            paths.insert(r->path);
+    }
+    m_results.setSelection(std::move(paths));
+    if (searching())
+        return; // a page on its way: taken when it is here (statusChanged)
+    if (moreAvailable()) {
+        loadMore();
+        return;
+    }
+    m_selectingAll = false;
+    // As many as are ever listed, and there are more: said, so that "all"
+    // is not taken for every match.
+    if (m_moreNames || m_moreContent)
+        flash(tr("已选中前 %Ln 项；结果太多，缩小范围后再全选", nullptr, m_results.selectedCount()));
+}
+
+bool Launcher::canCutRow(int row) const
+{
+    const SearchResult* r = m_results.at(row);
+    return r && recyclable(*r) && !r->isPlugin();
+}
+
+void Launcher::perform(const SearchResult& result, Action action, bool fileChecked, OpenSource source, QString program)
 {
     const SearchResult r = result; // the model may change underneath us
     const bool fromSearch = source == OpenSource::Search;
@@ -7020,7 +7171,7 @@ void Launcher::perform(const SearchResult& result, Action action, bool fileCheck
     }
     const bool needsFile
         = action == Open || action == Reveal || action == RunAsAdmin || action == Recycle
-        || action == OpenTerminal || action == OpenTerminalAdmin;
+        || action == OpenTerminal || action == OpenTerminalAdmin || action == OpenWithProgram;
     const std::wstring sourcePath = r.path.toStdWString();
     const auto distro = unc::wslDistribution(sourcePath);
     if (needsFile && !distro.empty() && !fileChecked) {
@@ -7031,24 +7182,25 @@ void Launcher::perform(const SearchResult& result, Action action, bool fileCheck
         // The user may just have started WSL elsewhere. Refresh and check the
         // actual file off the UI thread, including a slow first access to 9P.
         flash(tr("正在连接 WSL…"));
-        std::thread([guard = QPointer(this), r, action, key, source] {
-            const auto state = wsl::probe(r.path.toStdWString(), true);
+        std::thread([guard = QPointer(this), r, action, key, source, program] {
+            const auto state = action == Recycle ? wsl::probe(r.path.toStdWString(), true)
+                                                 : wsl::connectForOpen(r.path.toStdWString());
             const bool exists = state == wsl::State::Running && QFileInfo::exists(r.path);
-            QMetaObject::invokeMethod(qApp, [guard, r, action, key, state, exists, source] {
+            QMetaObject::invokeMethod(qApp, [guard, r, action, key, state, exists, source, program] {
                 if (!guard)
                     return;
                 guard->m_wslOpening.remove(key);
                 if (state != wsl::State::Running) {
                     const std::wstring path = r.path.toStdWString();
                     const auto name = unc::wslDistribution(path);
-                    guard->flash(state == wsl::State::Stopped
+                    guard->flash(state == wsl::State::Stopped && action == Recycle
                         ? tr("WSL：请先启动 %1，再重试；也可以在设置的“网络与 WSL”中启动")
                             .arg(QString::fromStdWString(std::wstring(name)))
                         : tr("暂时无法连接这个 WSL 发行版，请在终端检查后重试"));
                 } else if (!exists) {
                     guard->flash(tr("“%1” 已不存在，或当前 Linux 用户没有访问权限").arg(r.name));
                 } else {
-                    guard->perform(r, action, true, source);
+                    guard->perform(r, action, true, source, program);
                 }
             });
         }).detach();
@@ -7061,10 +7213,10 @@ void Launcher::perform(const SearchResult& result, Action action, bool fileCheck
         // half a minute (even seconds after it last answered), and a NAS just
         // started takes seconds. The probe and Windows at once; the action
         // once they answered.
-        checkServersThen({serverCheckPath}, [this, r, action, source, serverCheckPath](const ServerFound& found) {
+        checkServersThen({serverCheckPath}, [this, r, action, source, serverCheckPath, program](const ServerFound& found) {
             switch (found.value(serverCheckPath, share::Reach::Unreachable)) {
             case share::Reach::There:
-                perform(r, action, true, source);
+                perform(r, action, true, source, program);
                 break;
             case share::Reach::Missing:
                 forgetMissing(r, action);
@@ -7107,6 +7259,11 @@ void Launcher::perform(const SearchResult& result, Action action, bool fileCheck
         return;
     }
     switch (action) {
+    case OpenWithProgram:
+        remember(r.path, m_shownText);
+        shell::openWith(program, r.path, reportFailure(QFileInfo(program).fileName()));
+        emit dismissRequested();
+        break;
     case Open:
     case RunAsAdmin:
         remember(r.path, fromSearch ? m_shownText : QString());
@@ -7152,6 +7309,17 @@ void Launcher::perform(const SearchResult& result, Action action, bool fileCheck
         recycleFiles({r.path}, [this, r](bool ok) { onRecycled(r, ok); });
         break;
     }
+    case CutItem:
+        if (!recyclable(r)) { // what cannot be moved away: a drive, a share's root, a file gone
+            flash(tr("“%1”不能剪切").arg(r.name));
+            break;
+        }
+        cutFiles({r.path});
+        flash(tr("已剪切，在目标文件夹里粘贴就移过去"));
+        break;
+    case PasteInto:
+        pasteInto(r);
+        break;
     case EditWebShortcuts:
     case AddFavorite:
     case RemoveFavorite:
@@ -7249,11 +7417,17 @@ void Launcher::performPlace(const SearchResult& place, Action action, bool fromS
     if (fromSearch && !place.switchId.isEmpty() && performSwitch(place, action))
         return;
     const bool own = ws::isOwnCommand(place.target); // Win顺's settings, or a plugin's (GitHub #389, #390)
-    if (own && (action == Alternate || action == Reveal))
+    const bool clipboard = place.target == ws::kClipboardCommand;
+    if ((own || clipboard) && (action == Alternate || action == Reveal))
         action = Open; // where else would it go
     switch (action) {
     case Open:
     case RunAsAdmin:
+        if (clipboard) {
+            remember(place.path, fromSearch ? m_shownText : QString());
+            emit clipboardRequested(); // App takes the box away first
+            return;
+        }
         if (place.target == ws::kRestartElevatedCommand) { // Win顺's own: nothing for the shell
             emit dismissRequested();
             emit elevatedRestartRequested();
@@ -7303,7 +7477,7 @@ void Launcher::performPlace(const SearchResult& place, Action action, bool fromS
         break;
     case CopyItem:
     case CopyPath:
-        if (place.target == ws::kRestartElevatedCommand || ws::isPowerCommand(place.target)) {
+        if (clipboard || place.target == ws::kRestartElevatedCommand || ws::isPowerCommand(place.target)) {
             flash(tr("“%1”没有可复制的命令").arg(place.name));
             break;
         }
@@ -7653,8 +7827,9 @@ void Launcher::performMany(const SearchResults& items, Action action, const Serv
                 continue; // not remembered (see performWeb)
             }
             if (r.isPlace()) {
-                if (admin || drawsSwitch(r) || ws::isPowerCommand(r.target) || r.target == ws::kRestartElevatedCommand)
-                    continue; // switches and power/elevation actions are never batch-opened with others
+                if (admin || drawsSwitch(r) || ws::isPowerCommand(r.target) || r.target == ws::kRestartElevatedCommand
+                    || r.target == ws::kClipboardCommand)
+                    continue; // switches, power/elevation actions and the clipboard are never batch-opened with others
                 if (ws::isOwnCommand(r.target)) // Win顺's own (GitHub #389, #390, #601): never the shell
                     openOwnPlace(r.target);
                 else
@@ -7717,6 +7892,27 @@ void Launcher::performMany(const SearchResults& items, Action action, const Serv
         }
         copyFiles(files);
         flash(tr("已复制 %Ln 项，可在资源管理器中粘贴", nullptr, static_cast<int>(files.size())));
+        break;
+    }
+    case CutItem: {
+        // The files and folders among them that can be moved away, each once;
+        // apps, settings and what is gone are left out. On a server: not
+        // asked (as copying), the paste finds out.
+        QStringList files;
+        QSet<QString> seen;
+        for (const SearchResult& r : items) {
+            const QString key = pathtext::pathKey(r.path);
+            if (!recyclable(r) || r.isPlugin() || seen.contains(key) || !(onServer(r.path) || exists(r.path)))
+                continue;
+            seen.insert(key);
+            files.append(r.path);
+        }
+        if (files.isEmpty()) {
+            flash(tr("选中的项目没有可以剪切的文件"));
+            return;
+        }
+        cutFiles(files);
+        flash(tr("已剪切 %Ln 项，在目标文件夹里粘贴就移过去", nullptr, static_cast<int>(files.size())));
         break;
     }
     case CopyPath: {
@@ -8127,7 +8323,7 @@ QVariantList Launcher::menuItems(int row) const
     const SearchResult* r = m_results.at(row);
     if (!r)
         return {};
-    const auto entry = [](Action action, const QString& text, const QString& shortcut, const QString& glyph,
+    const auto entry = [](int action, const QString& text, const QString& shortcut, const QString& glyph,
                            bool danger = false) {
         QVariantMap map {
             {u"action"_s, static_cast<int>(action)},
@@ -8186,6 +8382,8 @@ QVariantList Launcher::menuItems(int row) const
             items.append(entry(Reveal, tr("打开所在位置"), u"Ctrl+Enter"_s, u"\uE8DA"_s));
         fileCommandItems(items);
         items.append(separator);
+        if (any([](const SearchResult& r) { return recyclable(r) && !r.isPlugin(); }))
+            items.append(entry(CutItem, tr("剪切"), u"Ctrl+X"_s, u"ph:scissors"_s));
         if (any([](const SearchResult& r) { return !r.isApp() || r.hasCopyableTarget() || !plugin::fileOf(r).isEmpty(); }))
             items.append(entry(CopyItem, tr("复制"), u"Ctrl+C"_s, u"\uE8C8"_s));
         items.append(entry(CopyPath, any([](const SearchResult& r) { return r.isWindow(); })
@@ -8411,7 +8609,14 @@ QVariantList Launcher::menuItems(int row) const
         items.append(entry(PinPicture, tr("贴到屏幕"), QString(), u"\uE718"_s)); // Pin
     if (picture && m_pictureVerbs.edit)
         items.append(entry(EditPicture, tr("编辑"), QString(), u"\uE70F"_s)); // Edit
-    items.append(entry(OpenTerminal, tr("在终端中打开"), QString(), u"\uE756"_s)); // CommandPrompt
+    if (!r->missing) {
+        for (int i = 0; i < m_resultPrograms.size(); ++i) {
+            const auto& program = m_resultPrograms.at(i);
+            items.append(entry(kProgramAction + i, tr("用 %1 打开").arg(QFileInfo(program.path).completeBaseName()),
+                program.hotkey, u"ph:app-window"_s));
+        }
+    }
+    items.append(entry(OpenTerminal, tr("在终端中打开"), m_terminalHotkey, u"\uE756"_s)); // CommandPrompt
     if (!r->missing && !r->offline)
         items.append(entry(OpenTerminalAdmin, tr("以管理员身份在终端中打开"), QString(), u"\uE7EF"_s)); // Admin shield
     if (r->isDir && m_contentEnabled && !r->path.startsWith(u"\\\\"_s)) // shares: contents are not read there
@@ -8426,7 +8631,19 @@ QVariantList Launcher::menuItems(int row) const
     if (aliasable(*r) && m_results.selectedCount() <= 1) // a program: found by a name of the user's, as an app
         items.append(entry(SetAlias, tr("设置别名"), QString(), u"\uE70F"_s));
     items.append(separator);
+    // As Explorer has them: cut, copy, and for a folder what is on the
+    // clipboard into it (website feedback 21191b3a: 粘贴 was two menus away,
+    // under 更多选项). 粘贴 is there for every folder, quiet when no files are
+    // copied: where it was the next time.
+    if (recyclable(*r))
+        items.append(entry(CutItem, tr("剪切"), u"Ctrl+X"_s, u"ph:scissors"_s));
     items.append(entry(CopyItem, tr("复制"), u"Ctrl+C"_s, u"\uE8C8"_s));
+    if (r->isDir && !r->missing && !r->offline) {
+        QVariantMap paste = entry(PasteInto, tr("粘贴到此文件夹"), u"Ctrl+V"_s, u"ph:clipboard-text"_s);
+        if (!shell::clipboardHasFiles())
+            paste.insert(u"enabled"_s, false);
+        items.append(paste);
+    }
     items.append(entry(CopyPath, tr("复制完整路径"), u"Ctrl+Shift+C"_s, u"copyPath"_s));
     items.append(entry(CopyName, tr("复制名称"), QString(), u"\uE8AC"_s));
     favoriteItems();
@@ -9230,9 +9447,7 @@ void Launcher::onPluginResults(std::uint64_t queryId, const QString& pluginId, c
                     < 0)
                 return true;
             if (item.modified != 0 && filter.byTime()) {
-                EntryFilter time = filter;
-                time.minSize = 0;
-                time.maxSize = kUnknownSize;
+                const EntryFilter time {.after = filter.after, .before = filter.before};
                 if (!time.fits(item.modified, kUnknownSize, false))
                     return true;
             }

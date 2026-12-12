@@ -9,8 +9,11 @@
 #include "CaptureHistory.h"
 #include "CaptureSession.h"
 #include "Geometry.h"
+#include "Grabber.h"
 #include "Hdr.h"
 #include "PrintScreen.h"
+#include "RoundedCorners.h"
+#include "ToolbarLayout.h"
 #include "TranslateOverlay.h"
 #include "WindowSnapshot.h"
 
@@ -245,6 +248,152 @@ private slots:
     {
         qRegisterMetaType<CaptureSession::Action>();
         qRegisterMetaType<ColorFormat>("ws::capture::ColorFormat");
+    }
+
+    // ---- grabbing --------------------------------------------------------
+
+    // A monitor that went and came back has a new handle at the same place
+    // and size, and nothing tells of it. A picture taken under the old one
+    // matches no overlay: the screen showed black and every selection came
+    // out one pixel, until the screenshot was started again (website
+    // feedback da227800).
+    void picturesNameTheMonitorsAsTheyAreNow()
+    {
+        Grabber grabber;
+        const std::vector<Grabber::Shot> before = grabber.grab();
+        if (before.empty() || before.front().image.isNull())
+            QSKIP("no screen to take a picture of");
+        grabber.forgetMonitorsForTest();
+        const std::vector<Grabber::Shot> after = grabber.grab();
+        QCOMPARE(after.size(), before.size());
+        for (const Grabber::Shot& shot : after) {
+            MONITORINFO info {sizeof info};
+            QVERIFY2(::GetMonitorInfoW(shot.monitor, &info), "a picture under a handle that is no monitor's");
+            QCOMPARE(shot.image.size(), QSize(info.rcMonitor.right - info.rcMonitor.left, info.rcMonitor.bottom - info.rcMonitor.top));
+        }
+    }
+
+    // ---- 圆角 -------------------------------------------------------------
+
+    // The four corners fade out along an arc a pixel wide; the colour under the
+    // transparent pixels stays, so a program that takes no transparency shows
+    // the square picture it had.
+    void roundedCornersFadeOnlyTheCorners()
+    {
+        QImage image(60, 40, QImage::Format_RGB32);
+        image.fill(qRgb(200, 100, 50));
+        const QImage out = ws::capture::roundedCorners(image, 12);
+        QCOMPARE(out.size(), image.size());
+        QVERIFY(out.hasAlphaChannel());
+        for (const QPoint corner : {QPoint(0, 0), QPoint(59, 0), QPoint(0, 39), QPoint(59, 39)}) {
+            QCOMPARE(qAlpha(out.pixel(corner)), 0);
+            QCOMPARE(qRed(out.pixel(corner)), 200); // the colour under it is kept
+            QCOMPARE(qBlue(out.pixel(corner)), 50);
+        }
+        // The middle and the straight edges are as they were.
+        for (const QPoint kept : {QPoint(30, 20), QPoint(30, 0), QPoint(0, 20), QPoint(59, 20), QPoint(30, 39), QPoint(12, 0), QPoint(0, 12)})
+            QCOMPARE(out.pixel(kept), image.pixel(kept));
+        // On the arc itself (centre of the pixel 12.02 from the arc's centre) about half is there.
+        const int onArc = qAlpha(out.pixel(3, 3));
+        QVERIFY2(onArc > 100 && onArc < 150, qPrintable(QString::number(onArc)));
+        // The same at all four corners.
+        QCOMPARE(out.pixel(59 - 3, 3), out.pixel(3, 3));
+        QCOMPARE(out.pixel(3, 39 - 3), out.pixel(3, 3));
+        QCOMPARE(out.pixel(59 - 3, 39 - 3), out.pixel(3, 3));
+        // Nothing outside the corner squares changes.
+        for (int y = 0; y < out.height(); ++y) {
+            for (int x = 0; x < out.width(); ++x) {
+                const bool inCorner = (x < 12 || x >= 48) && (y < 12 || y >= 28);
+                if (!inCorner)
+                    QCOMPARE(out.pixel(x, y), image.pixel(x, y));
+            }
+        }
+    }
+
+    void roundedGrabIgnoresUnusedAlphaBytes()
+    {
+        QImage image(60, 40, QImage::Format_RGB32);
+        image.fill(qRgb(30, 120, 220));
+        // A desktop grab is BGRX. Its spare byte can be zero even in the middle.
+        reinterpret_cast<QRgb*>(image.scanLine(20))[30] = 0x001e78dc;
+        image.setDevicePixelRatio(1.5);
+        const auto rounded = ws::capture::roundedCorners(std::move(image), 12);
+        QCOMPARE(rounded.devicePixelRatio(), 1.5);
+        QCOMPARE(rounded.pixel(30, 20), qRgb(30, 120, 220));
+        QCOMPARE(qAlpha(rounded.pixel(0, 0)), 0);
+    }
+
+    void roundedCornersHoldToWhatThePictureCanTake()
+    {
+        QImage image(60, 40, QImage::Format_RGB32);
+        image.fill(Qt::white);
+        QVERIFY(ws::capture::roundedCorners(QImage(), 12).isNull());
+        QCOMPARE(ws::capture::roundedCorners(image, 0), image);
+        QCOMPARE(ws::capture::roundedCorners(image, -5), image);
+        // Too big for the picture: half of its shorter side, which makes the short ends round.
+        const QImage cut = ws::capture::roundedCorners(image, 500);
+        QCOMPARE(qAlpha(cut.pixel(0, 0)), 0);
+        QCOMPARE(qAlpha(cut.pixel(30, 20)), 255);
+        QCOMPARE(qAlpha(cut.pixel(30, 0)), 255); // the straight part of the long edge
+        QVERIFY(qAlpha(cut.pixel(0, 20)) >= 250); // where the short end's two arcs meet
+        // A picture too small for any corner has none.
+        QImage dot(1, 1, QImage::Format_RGB32);
+        QCOMPARE(ws::capture::roundedCorners(dot, 12), dot);
+    }
+
+    void theCornerButtonGoesThroughItsStepsForThisCaptureOnly()
+    {
+        using ws::capture::nextCornerRadius;
+        QCOMPARE(nextCornerRadius(0), 6);
+        QCOMPARE(nextCornerRadius(6), 12);
+        QCOMPARE(nextCornerRadius(12), 20);
+        QCOMPARE(nextCornerRadius(20), 0);
+        QCOMPARE(nextCornerRadius(9), 12); // between two steps: the next above
+        QCOMPARE(nextCornerRadius(64), 0);
+
+        CaptureSession session;
+        QSignalSpy changed(&session, &CaptureSession::cornerRadiusChanged);
+        QCOMPARE(session.cornerRadius(), 0);
+        session.stepCornerRadius();
+        QCOMPARE(session.cornerRadius(), 6);
+        session.setCornerRadius(6);
+        QCOMPARE(changed.size(), 1); // no change, no signal
+        session.setCornerRadius(500);
+        QCOMPARE(session.cornerRadius(), ws::capture::kMaxCornerRadius);
+        session.setCornerRadius(-3);
+        QCOMPARE(session.cornerRadius(), 0);
+        QCOMPARE(changed.size(), 3);
+        session.setCornerRadius(12);
+        session.end(); // the capture is over: the next one is square again
+        QCOMPARE(session.cornerRadius(), 0);
+    }
+
+    // Only what leaves as a picture of the selection is rounded.
+    void onlyPicturesOfTheSelectionAreRounded()
+    {
+        using Action = CaptureSession::Action;
+        const QMetaEnum actions = QMetaEnum::fromType<Action>();
+        const QList<Action> rounded {Action::Copy, Action::CopyPin, Action::Save, Action::SaveAs, Action::SavePrevious,
+            Action::SavePdf, Action::Pin, Action::Hang};
+        for (int i = 0; i < actions.keyCount(); ++i) {
+            const auto action = static_cast<Action>(actions.value(i));
+            QCOMPARE(CaptureSession::roundsPicture(action), rounded.contains(action));
+        }
+    }
+
+    void theCornerButtonStandsBeforePinAndFollowsRedoInAnOlderArrangement()
+    {
+        const ws::capture::toolbar::Rows own = ws::capture::toolbar::defaultRows();
+        const qsizetype round = own[0].indexOf(u"round"_s);
+        QVERIFY(round > 0);
+        QCOMPARE(own[0].at(round - 1), u"redo"_s);
+        QCOMPARE(own[0].at(round + 1), u"pin"_s);
+        // Arranged before the button existed: it comes after 重做, wherever that stands.
+        const ws::capture::toolbar::Rows older = ws::capture::toolbar::rowsFrom(u"pen,undo,redo,pin,save|ocr,help"_s);
+        QCOMPARE(older[0].indexOf(u"round"_s), older[0].indexOf(u"redo"_s) + 1);
+        QCOMPARE(older[0].indexOf(u"pin"_s), older[0].indexOf(u"round"_s) + 1);
+        const ws::capture::toolbar::Rows apart = ws::capture::toolbar::rowsFrom(u"redo,pen|pin,ocr"_s);
+        QCOMPARE(apart[0].indexOf(u"round"_s), apart[0].indexOf(u"redo"_s) + 1);
     }
 
     // ---- geometry --------------------------------------------------------
@@ -1132,6 +1281,9 @@ private slots:
         QVERIFY(!rig.session.hasSelection());
         QVERIFY(rig.screen.dimmed()); // back to hover: outside the prospective selection stays dim
         QCOMPARE(finished.count(), 0);
+        // With a maximized window under the pointer this screen looks as before
+        // the capture, another monitor still dark: said that it goes on.
+        QCOMPARE(rig.screen.notice(), u"已取消选区 · 再点一次右键退出截图"_s);
         rig.session.pointerPress(0, {50, 50}, Qt::RightButton);
         QCOMPARE(finished.count(), 1);
         QCOMPARE(finished[0][0].value<CaptureSession::Action>(), CaptureSession::Action::Cancel);
@@ -1408,8 +1560,14 @@ private slots:
         QCOMPARE(finished.count(), 2);
         QCOMPARE(finished[1][0].value<CaptureSession::Action>(), CaptureSession::Action::Ocr);
         QCOMPARE(finished[1][2].toRect(), QRect(10, 20, 50, 20));
-        rig.session.act(99); // not an action
+        rig.begin();
+        rig.drag({10, 20}, {59, 39});
+        rig.session.act(99); // reject unknown actions even with a live selection
         QCOMPARE(finished.count(), 2);
+        rig.session.act(int(CaptureSession::Action::OcrTable));
+        QCOMPARE(finished.count(), 3);
+        QCOMPARE(finished[2][0].value<CaptureSession::Action>(), CaptureSession::Action::OcrTable);
+        QCOMPARE(finished[2][2].toRect(), QRect(10, 20, 50, 20));
     }
 
     // 挂到晾衣绳 (F4, the toolbar, a mouse button): where the picture goes when
@@ -1725,6 +1883,54 @@ private slots:
             rig.session.key(Qt::Key_Escape, Qt::NoModifier);
             QCOMPARE(finished.count(), 1);
             QCOMPARE(actionOf(finished[0]), Action::Cancel);
+        }
+    }
+
+    // 录屏 and 长截图 by name (the search box, the tray): the region picked goes
+    // straight on, with no toolbar. One too small for either is said so, and
+    // picked again: the picking has nothing else to go on with.
+    void recordAndLongOnlyCaptures()
+    {
+        using Action = CaptureSession::Action;
+        using QuickMode = CaptureSession::QuickMode;
+        const auto actionOf = [](const QList<QVariant>& call) { return call[0].value<Action>(); };
+        for (const auto& [mode, action] : {std::pair {QuickMode::Record, Action::Record}, std::pair {QuickMode::Long, Action::Long}}) {
+            {
+                Rig rig;
+                rig.session.setQuickMode(mode);
+                rig.begin();
+                QVERIFY(rig.session.quickPicking());
+                QCOMPARE(rig.session.keyHintRows(), (QStringList {u"wheel"_s, u"tab"_s, u"wasd"_s, u"quit"_s}));
+                QSignalSpy finished(&rig.session, &CaptureSession::finished);
+                rig.drag({100, 100}, {399, 299});
+                QCOMPARE(finished.count(), 1);
+                QCOMPARE(actionOf(finished[0]), action);
+                QCOMPARE(finished[0][2].toRect(), QRect(100, 100, 300, 200));
+            }
+            {
+                Rig rig;
+                rig.session.setQuickMode(mode);
+                rig.begin();
+                QSignalSpy finished(&rig.session, &CaptureSession::finished);
+                const int tooShort = CaptureSession::kLongMinimum - 8;
+                rig.drag({100, 100}, {100 + tooShort, 100 + tooShort});
+                QCOMPARE(finished.count(), 0);
+                QVERIFY(!rig.session.hasSelection());
+                QVERIFY(rig.session.quickPicking());
+                rig.drag({100, 100}, {399, 299}); // again, large enough
+                QCOMPARE(finished.count(), 1);
+                QCOMPARE(actionOf(finished[0]), action);
+            }
+            {
+                Rig rig;
+                rig.session.setQuickMode(mode);
+                rig.begin();
+                QSignalSpy finished(&rig.session, &CaptureSession::finished);
+                rig.session.pointerMove(0, {200, 200});
+                rig.session.key(Qt::Key_Escape, Qt::NoModifier);
+                QCOMPARE(finished.count(), 1);
+                QCOMPARE(actionOf(finished[0]), Action::Cancel);
+            }
         }
     }
 
@@ -2529,6 +2735,76 @@ private slots:
         s.lockRatio(4, 3);
         rig.begin();
         QVERIFY(!s.ratioLocked());
+    }
+
+    // Shift held while the selection is drawn: a square from the corner
+    // pressed; while an edge or corner is dragged: the shape it had. Pressed
+    // or let go of with the mouse still, the shape follows at once; let go
+    // of, the drag is free again. Such a Shift is not the "Shift alone" that
+    // changes the colour's format, and a shape held by the lock stays that one.
+    void shiftHoldsTheShapeWhileDragging()
+    {
+        Rig rig;
+        CaptureSession& s = rig.session;
+        rig.begin();
+        const ColorFormat format = s.colorFormat();
+        s.pointerMove(0, {100, 100});
+        s.pointerPress(0, {100, 100}, Qt::LeftButton);
+        s.pointerMove(0, {300, 160});
+        QCOMPARE(s.selectionRect(), QRect(100, 100, 201, 61)); // free
+        s.pointerMove(0, {399, 160}, Qt::ShiftModifier);
+        QCOMPARE(s.selectionRect(), QRect(100, 100, 300, 300)); // the side dragged further leads
+        s.pointerMove(0, {399, 160});
+        QCOMPARE(s.selectionRect(), QRect(100, 100, 300, 61));
+        s.key(Qt::Key_Shift, Qt::ShiftModifier); // the mouse still: a square at once
+        QCOMPARE(s.selectionRect(), QRect(100, 100, 300, 300));
+        s.keyReleased(Qt::Key_Shift);
+        QCOMPARE(s.selectionRect(), QRect(100, 100, 300, 61));
+        s.pointerMove(0, {20, 60}, Qt::ShiftModifier); // up and left of the press: the corner pressed stays
+        QCOMPARE(s.selectionRect(), QRect(20, 20, 81, 81));
+        s.pointerMove(0, {959, 700}, Qt::ShiftModifier); // no larger than the screen has room for
+        QCOMPARE(s.selectionRect(), QRect(100, 100, 700, 700));
+        s.pointerMove(0, {419, 279}, Qt::ShiftModifier);
+        s.pointerMove(0, {419, 279});
+        s.pointerRelease(0, {419, 279}, Qt::LeftButton);
+        QCOMPARE(s.selectionRect(), QRect(100, 100, 320, 180));
+        QVERIFY(!s.ratioLocked()); // held for the drag only
+        QCOMPARE(s.colorFormat(), format);
+
+        // The bottom right corner: free without Shift, 16 : 9 as it was with it.
+        s.pointerMove(0, {420, 280});
+        s.pointerPress(0, {420, 280}, Qt::LeftButton);
+        s.pointerMove(0, {580, 290});
+        QCOMPARE(s.selectionRect(), QRect(100, 100, 480, 190));
+        s.key(Qt::Key_Shift, Qt::ShiftModifier);
+        QCOMPARE(s.selectionRect(), QRect(100, 100, 480, 270));
+        s.keyReleased(Qt::Key_Shift);
+        QCOMPARE(s.selectionRect(), QRect(100, 100, 480, 190));
+        s.pointerMove(0, {580, 290}, Qt::ShiftModifier);
+        s.pointerRelease(0, {580, 290}, Qt::LeftButton);
+        QCOMPARE(s.selectionRect(), QRect(100, 100, 480, 270));
+        QCOMPARE(s.colorFormat(), format);
+        // An edge: it leads, the other side grows about its middle.
+        s.pointerMove(0, {580, 235});
+        s.pointerPress(0, {580, 235}, Qt::LeftButton); // the right edge
+        s.pointerMove(0, {740, 235}, Qt::ShiftModifier);
+        s.pointerRelease(0, {740, 235}, Qt::LeftButton);
+        QCOMPARE(s.selectionRect(), QRect(100, 55, 640, 360));
+        // Moved with Shift: moved, the size as it is.
+        s.pointerMove(0, {400, 200});
+        s.pointerPress(0, {400, 200}, Qt::LeftButton);
+        s.pointerMove(0, {410, 230}, Qt::ShiftModifier);
+        s.pointerRelease(0, {410, 230}, Qt::LeftButton);
+        QCOMPARE(s.selectionRect(), QRect(110, 85, 640, 360));
+
+        // A shape held by the lock is the one kept, Shift or not.
+        s.lockRatio(4, 3);
+        s.pointerPress(0, {400, 200}, Qt::RightButton); // back to picking
+        s.pointerMove(0, {100, 100});
+        s.pointerPress(0, {100, 100}, Qt::LeftButton);
+        s.pointerMove(0, {499, 150}, Qt::ShiftModifier);
+        s.pointerRelease(0, {499, 150}, Qt::LeftButton);
+        QCOMPARE(s.selectionRect(), QRect(100, 100, 400, 300));
     }
 
     void sizePresetsApplyAndAreKept()
@@ -3695,6 +3971,50 @@ private slots:
         QVERIFY(asked.isEmpty());
         rig.session.refreshHover(); // and refreshing then changes nothing
         QCOMPARE(rig.session.selectionRect(), QRect(300, 300, 100, 100));
+    }
+
+    // What the picture shows inside a window (a browser's, which cannot be
+    // asked for its controls) is picked like a control: the innermost first,
+    // the wheel out from it to the window. Not with whole windows only.
+    void elementsSeenInThePictureAreHovered()
+    {
+        Rig rig;
+        const QRect window(100, 100, 600, 500);
+        const QRect card(150, 200, 300, 200);
+        const QRect picture(170, 220, 120, 90);
+        QList<QRect> areas;
+        std::vector<QRect> seen; // nothing until the picture has been read
+        CaptureSession::Windows windows;
+        windows.tops = {window};
+        windows.elements = [&](const QRect& area, QPoint) {
+            areas.append(area);
+            return seen;
+        };
+        rig.session.begin({&rig.screen}, std::move(windows));
+        rig.session.pointerMove(0, {200, 250});
+        QCOMPARE(rig.screen.hover(), window);
+        QCOMPARE(areas.constLast(), window); // asked about the window's part of the picture
+        seen = {picture, card};
+        rig.session.refreshHover();
+        QCOMPARE(rig.screen.hover(), picture);
+        rig.session.wheel(0, {200, 250}, 1);
+        QCOMPARE(rig.screen.hover(), card);
+        rig.session.wheel(0, {200, 250}, 1);
+        QCOMPARE(rig.screen.hover(), window);
+        QVERIFY(rig.session.keyPressed(Qt::Key_Tab, Qt::NoModifier));
+        areas.clear();
+        rig.session.pointerMove(0, {201, 251});
+        QCOMPARE(rig.screen.hover(), window);
+        QVERIFY(areas.isEmpty()); // the picture is not read then
+        QVERIFY(rig.session.keyPressed(Qt::Key_Tab, Qt::NoModifier));
+        QCOMPARE(rig.screen.hover(), picture);
+        // Off every window, the monitor's picture is asked about.
+        seen = {};
+        rig.session.pointerMove(0, {900, 700});
+        QCOMPARE(areas.constLast(), QRect(0, 0, 1000, 800));
+        seen = {picture, card};
+        rig.click({201, 251});
+        QCOMPARE(rig.session.selectionRect(), picture);
     }
 
     void hoverDimsEveryMonitorWithoutMakingASelection()

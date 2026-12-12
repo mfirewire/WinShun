@@ -37,6 +37,7 @@ QtObject {
         { where: "global", group: qsTr("打开"), keys: c => c.clipboardHotkey, text: qsTr("打开剪贴板"), setting: { page: "clipboard", tab: 1, part: "clipboardWinVRow" } },
         { where: "global", group: qsTr("打开"), keys: c => c.folderMenuHotkey ?? "", text: qsTr("弹出文件夹快捷菜单"), setting: { page: "integration", tab: 2, part: "folderMenuHotkeyRow" } },
         { where: "global", group: qsTr("打开"), keys: c => c.captureKeys, text: qsTr("截图"), setting: { page: "plugins", tab: 0, capture: true } },
+        { where: "global", group: qsTr("打开"), keys: c => c.spacePreviewKey ?? "", text: qsTr("在资源管理器、桌面里预览选中的文件"), setting: { page: "integration", tab: 1, part: "spacePreviewRow" } },
         { where: "global", group: qsTr("打开"), keys: c => c.pastePlainHotkey ?? "", text: qsTr("在任何程序里粘贴为纯文本"), setting: { page: "clipboard", tab: 1, part: "pastePlainHotkeyRow" } },
         // the search box
         { where: "launcher", group: qsTr("移动"), brief: true, keys: "↑ ↓", text: qsTr("上下移动，PgUp PgDn 翻页") },
@@ -64,6 +65,8 @@ QtObject {
         { where: "launcher", group: qsTr("打开与操作"), keys: "Ctrl+Shift+Enter", text: qsTr("以管理员身份运行") },
         { where: "launcher", group: qsTr("打开与操作"), keys: "Ctrl+C", text: qsTr("复制文件") },
         { where: "launcher", group: qsTr("打开与操作"), keys: "Ctrl+Shift+C", text: qsTr("复制路径") },
+        { where: "launcher", group: qsTr("打开与操作"), keys: "Ctrl+X", text: qsTr("剪切文件，到目标文件夹粘贴就移过去") },
+        { where: "launcher", group: qsTr("打开与操作"), keys: "Ctrl+A", text: qsTr("全选结果（搜索框里的字没全选时，先全选文字）") },
         { where: "launcher", group: qsTr("打开与操作"), keys: "Shift+F10", text: qsTr("右键菜单") },
         { where: "launcher", group: qsTr("窗口"), brief: true, keys: "Ctrl+E", text: qsTr("展开为搜索面板，或收回搜索框") },
         { where: "launcher", group: qsTr("窗口"), keys: "F11", text: qsTr("搜索面板铺满屏幕，再按一次还原") },

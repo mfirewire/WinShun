@@ -13,8 +13,9 @@
 using namespace Qt::StringLiterals;
 
 namespace ws::shell {
-// src/app/platform/ShellDialogs.cpp: the standard "open file" dialog (modal); empty when cancelled.
+// src/app/platform/ShellDialogs.cpp: the standard "open file" and "choose a folder" dialogs (modal); empty when cancelled.
 QString pickFile(HWND owner, const QString& title, const std::vector<std::pair<QString, QString>>& filters);
+QString pickFolder(HWND owner, const QString& title, const QString& start);
 }
 
 namespace ws::gestureseditor {
@@ -211,15 +212,19 @@ QVariantList GestureEditor::categories() const
             const gestures::Action action = gestures::builtinAction(b.builtin);
             if (icon.isEmpty())
                 icon = actionIcon(action);
-            QString note;
-            if (gestures::takesSelection(b.builtin))
-                note = Text::tr("用选中的文字");
-            else if (gestures::asksFirst(b.builtin))
-                note = Text::tr("会先倒数 5 秒，可取消");
-            items.append(QVariantMap {{u"id"_s, QString::fromLatin1(b.id)}, {u"title"_s, qstr(m_chinese ? b.zh : b.en)}, {u"note"_s, note}});
+            items.append(QVariantMap {{u"id"_s, QString::fromLatin1(b.id)}, {u"title"_s, qstr(m_chinese ? b.zh : b.en)},
+                {u"note"_s, builtinNote(b.builtin)}});
         }
         out.append(QVariantMap {{u"title"_s, qstr(gestures::categoryTitle(category, m_chinese))}, {u"icon"_s, icon}, {u"items"_s, items}});
     }
+    return out;
+}
+
+QVariantList GestureEditor::places() const
+{
+    QVariantList out;
+    for (const gestures::Place& place : gestures::places())
+        out.append(QVariantMap {{u"target"_s, qstr(place.target)}, {u"title"_s, qstr(m_chinese ? place.zh : place.en)}});
     return out;
 }
 
@@ -252,6 +257,62 @@ void GestureEditor::setFullScreen(bool on)
     emit saveRequested({{u"fullScreen"_s, on}});
 }
 
+void GestureEditor::setBar(bool on)
+{
+    if (m_bar == on)
+        return;
+    m_bar = on;
+    remember(m_pendingBar, onOff(on));
+    const bool none = std::ranges::none_of(m_rules.saved(), [](const gestures::Rule& r) { return gestures::barNumber(r.on) != 0; });
+    if (on && none) {
+        for (gestures::Rule& rule : gestures::defaultBarRules())
+            m_rules.add(std::move(rule), false);
+        m_saveLater.stop();
+        saveRules();
+    }
+    emit barChanged();
+    emit saveRequested({{u"bar"_s, on}});
+}
+
+int GestureEditor::addBarButton()
+{
+    m_rules.discardProvisional();
+    const auto count = std::ranges::count_if(m_rules.rules(), [](const gestures::Rule& r) { return gestures::barNumber(r.on) != 0; });
+    if (count >= gestures::kMaxBarButtons)
+        return -1;
+    m_rules.renumberBar();
+    gestures::Rule rule;
+    rule.on = gestures::barTrigger(static_cast<int>(count) + 1);
+    return m_rules.add(std::move(rule), true);
+}
+
+void GestureEditor::moveBarButton(int row, int by)
+{
+    const auto& rules = m_rules.rules();
+    std::vector<int> rows; // the bar's, in order
+    for (std::size_t i = 0; i < rules.size(); ++i) {
+        if (gestures::barNumber(rules[i].on) && static_cast<int>(i) != m_rules.provisionalRow())
+            rows.push_back(static_cast<int>(i));
+    }
+    const auto at = std::ranges::find(rows, row);
+    if (at == rows.end())
+        return;
+    const auto to = (at - rows.begin()) + by;
+    if (to < 0 || to >= static_cast<std::ptrdiff_t>(rows.size()))
+        return;
+    const int other = rows[static_cast<std::size_t>(to)];
+    const gestures::Rule mine = rules[static_cast<std::size_t>(row)];
+    const gestures::Rule theirs = rules[static_cast<std::size_t>(other)];
+    m_rules.setAction(row, theirs.action, theirs.name);
+    m_rules.setAction(other, mine.action, mine.name);
+}
+
+void GestureEditor::removeBarButton(int row)
+{
+    m_rules.removeAt(row);
+    m_rules.renumberBar();
+}
+
 void GestureEditor::setPaused(bool on)
 {
     if (m_paused == on)
@@ -271,6 +332,27 @@ void GestureEditor::setBrightnessStep(int step)
     remember(m_pendingBrightnessStep, QString::number(clamped));
     emit brightnessStepChanged();
     emit saveRequested({{u"brightnessStep"_s, clamped}});
+}
+
+void GestureEditor::setCornersInExcluded(bool on)
+{
+    if (m_cornersInExcluded == on)
+        return;
+    m_cornersInExcluded = on;
+    remember(m_pendingCornersInExcluded, onOff(on));
+    emit cornersInExcludedChanged();
+    emit saveRequested({{u"cornersInExcluded"_s, on}});
+}
+
+void GestureEditor::setCornerDelay(int ms)
+{
+    const int clamped = gestures::clampCornerDwell(ms);
+    if (m_cornerDelay == clamped)
+        return;
+    m_cornerDelay = clamped;
+    remember(m_pendingCornerDelay, QString::number(clamped));
+    emit cornerDelayChanged();
+    emit saveRequested({{u"cornerDelay"_s, clamped}});
 }
 
 // An answer to what was saved, or a change from elsewhere? `incoming` that is what this window
@@ -352,7 +434,23 @@ void GestureEditor::applyState(const QJsonObject& state, bool first)
     };
     flag("trail", m_trail, m_pendingTrail, m_heardTrail, &GestureEditor::trailChanged);
     flag("fullScreen", m_fullScreen, m_pendingFullScreen, m_heardFullScreen, &GestureEditor::fullScreenChanged);
+    flag("bar", m_bar, m_pendingBar, m_heardBar, &GestureEditor::barChanged);
     flag("paused", m_paused, m_pendingPaused, m_heardPaused, &GestureEditor::pausedChanged);
+    flag("cornersInExcluded", m_cornersInExcluded, m_pendingCornersInExcluded, m_heardCornersInExcluded,
+        &GestureEditor::cornersInExcludedChanged);
+    if (state.value(u"cornerDelay"_s).isDouble()) {
+        const int incoming = gestures::clampCornerDwell(state.value(u"cornerDelay"_s).toInt(gestures::kDefaultCornerDwellMs));
+        const QString text = QString::number(incoming);
+        if (first) {
+            m_pendingCornerDelay.clear();
+            m_heardCornerDelay = text;
+        }
+        if ((first || accept(m_pendingCornerDelay, m_heardCornerDelay, text, QString::number(m_cornerDelay)))
+            && m_cornerDelay != incoming) {
+            m_cornerDelay = incoming;
+            emit cornerDelayChanged();
+        }
+    }
     if (state.value(u"brightnessStep"_s).isDouble()) {
         const int incoming = std::clamp(state.value(u"brightnessStep"_s).toInt(5), 1, 25);
         const QString text = QString::number(incoming);
@@ -399,6 +497,12 @@ void GestureEditor::useSample()
     add("x1:U", gestures::builtinAction(gestures::Builtin::NewTab));
     add("shift:L", gestures::builtinAction(gestures::Builtin::PrevTab));
     add("shift:R", gestures::builtinAction(gestures::Builtin::NextTab));
+    add("9", gestures::openAction(L"shell:Downloads")); // a slant (GitHub #616)
+    add("3", gestures::runAction(L"ipconfig /all"));
+    add("7", gestures::builtinAction(gestures::Builtin::QrCode));
+    add("1", gestures::builtinAction(gestures::Builtin::Screenshot));
+    add("DRUL", gestures::builtinAction(gestures::Builtin::ReadText)); // a square
+    add("DLUR", gestures::builtinAction(gestures::Builtin::PinPicture));
     add("ctrl:U", gestures::keysAction(L"Ctrl+Up"));
     rules.back().name = L"上移段落"; // its own words for the hint (GitHub #472)
     add("cw", gestures::builtinAction(gestures::Builtin::Shutdown), {}, gestures::Zone::BottomRight);
@@ -417,6 +521,10 @@ void GestureEditor::useSample()
         rule.action = gestures::builtinAction(builtin);
         rules.push_back(std::move(rule));
     }
+    for (gestures::Rule& rule : gestures::defaultBarRules())
+        rules.push_back(std::move(rule));
+    m_bar = true;
+    emit barChanged();
     m_taken = {u"key:Ctrl+Alt+G"_s}; // as if another program held it
     emit takenChanged();
     m_buttons = {gestures::MouseButton::Right, gestures::MouseButton::X1};
@@ -665,12 +773,12 @@ QVariantMap GestureEditor::slot(const QString& on, const QString& app) const
     const int row = slotRow(on, app);
     if (row < 0)
         return {{u"has"_s, false}, {u"kind"_s, u"none"_s}, {u"title"_s, QString()}, {u"icon"_s, u"ph:plus"_s}, {u"note"_s, QString()},
-            {u"id"_s, QString()}, {u"name"_s, QString()}};
+            {u"id"_s, QString()}, {u"flags"_s, QString()}, {u"name"_s, QString()}};
     const QModelIndex index = m_rules.index(row);
     return {{u"has"_s, true}, {u"kind"_s, m_rules.data(index, RulesModel::KindRole)},
         {u"title"_s, m_rules.data(index, RulesModel::ActionTitleRole)}, {u"icon"_s, m_rules.data(index, RulesModel::ActionIconRole)},
         {u"note"_s, m_rules.data(index, RulesModel::ActionNoteRole)}, {u"id"_s, m_rules.data(index, RulesModel::ActionIdRole)},
-        {u"name"_s, m_rules.data(index, RulesModel::NameRole)}};
+        {u"flags"_s, m_rules.data(index, RulesModel::ActionFlagsRole)}, {u"name"_s, m_rules.data(index, RulesModel::NameRole)}};
 }
 
 void GestureEditor::setSlot(const QString& on, const QString& app, const QString& kind, const QString& value,
@@ -775,7 +883,12 @@ void GestureEditor::removeExcluded(const QString& program)
 
 void GestureEditor::restoreDefaults()
 {
-    m_rules.setRules(gestures::defaultRules());
+    std::vector<gestures::Rule> rules = gestures::defaultRules();
+    if (m_bar) { // on, it has its usual buttons
+        for (gestures::Rule& rule : gestures::defaultBarRules())
+            rules.push_back(std::move(rule));
+    }
+    m_rules.setRules(std::move(rules));
     m_added.clear();
     ++m_revision;
     emit revisionChanged();
@@ -797,6 +910,12 @@ QString GestureEditor::browseFile(const QString& title)
 {
     const HWND owner = m_window ? reinterpret_cast<HWND>(m_window->winId()) : nullptr;
     return ws::shell::pickFile(owner, title, {{Text::tr("所有文件"), u"*.*"_s}});
+}
+
+QString GestureEditor::browseFolder(const QString& title)
+{
+    const HWND owner = m_window ? reinterpret_cast<HWND>(m_window->winId()) : nullptr;
+    return ws::shell::pickFolder(owner, title, QString());
 }
 
 QString GestureEditor::keyText(int key, int modifiers, quint32 scanCode) const

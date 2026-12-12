@@ -452,12 +452,12 @@ void DialogJump::setDialog(HWND dialog, bool fromManager)
     if (m_callbacks.dialogChanged)
         m_callbacks.dialogChanged(dialog);
 
-    if (dialog && m_autoJump && canFollow(dialog)) {
+    if (dialog && m_autoJump && canFollow(dialog) && !(m_callbacks.keptOut && m_callbacks.keptOut(dialog))) {
         std::erase_if(m_seen, [dialog](HWND seen) { return seen != dialog && (!::IsWindow(seen) || !::IsWindowVisible(seen)); });
         const bool first = std::ranges::find(m_seen, dialog) == m_seen.end();
         if (first)
             m_seen.push_back(dialog);
-        if (fromManager || (first && m_atOpen)) {
+        if (jumptargets::goesByItself(first, fromManager, m_atOpen, first && filedialog::hasFolderBox(dialog))) {
             m_worker.post([this, dialog, first = first && !fromManager, told = watchTold(&m_recheck, "auto"_L1, dialog)] {
                 autoJump(dialog, first, *told);
             });
@@ -527,7 +527,7 @@ void DialogJump::autoJump(HWND dialog, bool first, std::atomic<bool>& told)
         recordSkipped("auto"_L1, dialog, "no-folder"_L1);
         return;
     }
-    const std::wstring& folder = folders.front().path;
+    const std::wstring folder = elevated ? folders.front().path : jumptargets::destination(folders.front().path, false);
     std::erase_if(m_sentTo, [dialog](const auto& sent) {
         return sent.first != dialog && (!::IsWindow(sent.first) || !::IsWindowVisible(sent.first));
     });
@@ -585,8 +585,8 @@ void DialogJump::jump()
         ::SetForegroundWindow(dialog); // ours is in front, so it may hand that on
     m_worker.post([this, dialog, elevated, told = watchTold(&m_recheck, "ctrl+g"_L1, dialog)] {
         std::vector<std::wstring> folders;
-        for (filemanager::Folder& folder : filemanager::openFolders())
-            folders.push_back(std::move(folder.path));
+        for (const auto& folder : filemanager::openFolders())
+            folders.push_back(elevated ? folder.path : jumptargets::destination(folder.path, false));
         *told = true;
         if (folders.empty()) {
             recordSkipped("ctrl+g"_L1, dialog, "no-folder"_L1);
@@ -631,7 +631,7 @@ void DialogJump::go(HWND dialog, std::wstring path, filedialog::Destination dest
             return;
         }
         if (destination == filedialog::Destination::Folder) {
-            const bool went = filedialog::goTo(dialog, path);
+            const bool went = filedialog::goTo(dialog, jumptargets::destination(path, false));
             recordMove("bar-folder"_L1, dialog, went, began, path);
             if (!went)
                 qWarning() << "The file dialog did not go to a folder found in it";

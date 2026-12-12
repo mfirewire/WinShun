@@ -2,6 +2,8 @@
 
 #include <QStringList>
 
+#include <functional>
+
 class QDir;
 namespace ws {
 class App;
@@ -85,6 +87,13 @@ bool checkDialogLive(App& app, const QStringList& args, const QDir& output);
 bool seedDropPieLive(const QString& dataDir, const QStringList& args); // before the App starts
 bool checkDropPieLive(App& app, const QStringList& args, const QDir& output);
 
+// For a probe that needs files on the real clipboard (a folder's 粘贴): the
+// clipboard as it is saved, `files` put on it as Explorer copies them and
+// marked so that no history records them (Windows' own, Win顺's that runs),
+// `during` run, and the clipboard put back as it was. False when it could
+// not be saved, set or put back.
+bool withFilesOnClipboard(const QStringList& files, const std::function<void()>& during);
+
 // --probe-runtime <folder> --field-focus-check: the clipboard opened by its
 // own hotkey over a text box of another process (no focus taken, the keys
 // routed), its search field clicked for real: the window takes the focus,
@@ -99,6 +108,13 @@ bool checkFieldFocus(App& app, const QStringList& args, const QDir& output);
 // for real closes it; the chord again only gives the keys back. The chord and
 // history as for --field-focus-check. See the .cpp.
 bool checkPinnedEscLive(App& app, const QStringList& args, const QDir& output);
+
+// --probe-runtime <folder> --pin-typing-check: the clipboard opened by its own
+// hotkey over a text box of another process and pinned by Ctrl+T pressed for
+// real: a letter typed next is still its search; after its keys are given
+// back, a real click on its search field takes them again. The chord and
+// history as for --field-focus-check. See the .cpp.
+bool checkPinTyping(App& app, const QStringList& args, const QDir& output);
 
 // --probe-runtime <folder> --full-screen-game-check <window>: the clipboard
 // opened by its own hotkey over <window>, a game in Direct3D's exclusive full

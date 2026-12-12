@@ -10,7 +10,8 @@
 # diagnostics (Scroll*; docs/design-capture-roadmap.md, 4.2), and stage 7's
 # parts that need no QML: the pins' turning, collapsing and text picking
 # (PinTools), the small features (CaptureTools), the QR reader (QrCode), the
-# UI Automation probe (UiaProbe), the delayed capture's countdown
+# UI Automation probe (UiaProbe), the elements read from the frozen picture
+# (PictureElements), the delayed capture's countdown
 # (CountdownWindow) and a pin's key card (GitHub #343: PinKeyCard), and the keys a recording shows (GitHub #98: Keycaps, which
 # keys and rows; KeycapRender, their picture; KeyStream, the hooks while
 # recording), and the recording's pointer trail (CursorTrail, its line;
@@ -78,9 +79,11 @@ add_library(wscapture STATIC
     Clothesline.cpp Clothesline.h
     PinHistory.cpp PinHistory.h
     PictureWrite.cpp PictureWrite.h
+    RoundedCorners.cpp RoundedCorners.h
     CaptureTools.cpp CaptureTools.h
     CaptureHistory.cpp CaptureHistory.h
     UiaProbe.cpp UiaProbe.h
+    PictureElements.cpp PictureElements.h
     CountdownWindow.cpp CountdownWindow.h
     PinKeyCard.cpp PinKeyCard.h
     PinPill.cpp PinPill.h

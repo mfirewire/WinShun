@@ -252,7 +252,24 @@ QStringList Clip::files() const
 
 // --- ClipMatcher ------------------------------------------------------------
 
-ClipMatcher::ClipMatcher(const QString& query)
+namespace {
+
+QString joinedSource(QStringView source)
+{
+    return source.toString().remove(u' ').remove(QChar(0x3000));
+}
+
+bool sameSourceWord(QStringView source, QStringView word)
+{
+    if (source.size() == word.size())
+        return source.compare(word, Qt::CaseInsensitive) == 0;
+    return source.size() > word.size() && (source.contains(u' ') || source.contains(QChar(0x3000)))
+        && joinedSource(source).compare(word, Qt::CaseInsensitive) == 0;
+}
+
+} // namespace
+
+ClipMatcher::ClipMatcher(const QString& query, std::span<const Clip> history)
 {
     QString spaced = query;
     spaced.replace(QChar(0x3000), u' '); // the full-width space of Chinese input
@@ -266,6 +283,13 @@ ClipMatcher::ClipMatcher(const QString& query)
         if (pinyin::isPinyinTerm(folded))
             term.pinyin.emplace(folded);
         (source ? m_sourceTerms : m_terms).append(std::move(term));
+    }
+    // The source picker marks a complete word as selected. Resolve it before
+    // filtering by category or content so "@微信 工作" cannot find 企业微信.
+    if (m_sourceTerms.size() == 1) {
+        m_exactSource = std::ranges::any_of(history, [&](const Clip& clip) {
+            return sameSourceWord(clip.source, m_sourceTerms.front().text);
+        });
     }
 }
 
@@ -293,6 +317,8 @@ bool ClipMatcher::matchesSource(QStringView source) const
 {
     if (m_sourceTerms.isEmpty())
         return true;
+    if (m_exactSource)
+        return sameSourceWord(source, m_sourceTerms.front().text);
     qsizetype start = 0;
     qsizetype length = 0;
     QString joined; // the name without its spaces, made when a term is not in the name as it is
@@ -300,7 +326,7 @@ bool ClipMatcher::matchesSource(QStringView source) const
         if (find(term, source, &start, &length))
             return true;
         if (joined.isEmpty())
-            joined = source.toString().remove(u' ');
+            joined = joinedSource(source);
         return joined.size() != source.size() && find(term, joined, &start, &length);
     });
 }
@@ -345,9 +371,7 @@ std::vector<ClipSource> clipSources(const std::vector<Clip>& clips)
 
 QString clipSourceWord(QStringView name)
 {
-    QString word = u"@"_s + name;
-    word.remove(u' ').remove(QChar(0x3000));
-    return word;
+    return u'@' + joinedSource(name);
 }
 
 QList<std::pair<qsizetype, qsizetype>> ClipMatcher::spans(QStringView text) const
@@ -1654,13 +1678,17 @@ ClipImportResult ClipStore::importClips(std::vector<ClipImportItem> items, const
     fresh.reserve(items.size());
     QSet<QByteArray> known;
     known.reserve(static_cast<qsizetype>(m_clips.size() + items.size()));
-    for (const Clip& c : m_clips)
+    QSet<std::pair<qint64, QByteArray>> inGroups; // group, hash: for entries that are per group
+    for (const Clip& c : m_clips) {
         known.insert(c.hash);
+        if (c.group != 0)
+            inGroups.insert({c.group, c.hash});
+    }
     QHash<QString, qint64> groupIds; // by name, for this batch
     QHash<qint64, qint64> nextRank; // per group: after what it has
     for (ClipImportItem& item : items) {
         const QByteArray hash = item.hash.isEmpty() ? clipHash(item.kind, item.text) : item.hash;
-        if (known.contains(hash)) {
+        if (!item.perGroup && known.contains(hash)) {
             ++result.duplicates;
             continue;
         }
@@ -1675,6 +1703,11 @@ ClipImportResult ClipStore::importClips(std::vector<ClipImportItem> items, const
             }
             groupIds.insert(name, groupId);
         }
+        if (item.perGroup && inGroups.contains({groupId, hash})) {
+            ++result.duplicates;
+            continue;
+        }
+        inGroups.insert({groupId, hash});
         if (!nextRank.contains(groupId)) {
             qint64 next = 0;
             for (const Clip& c : m_clips) {
@@ -1695,6 +1728,7 @@ ClipImportResult ClipStore::importClips(std::vector<ClipImportItem> items, const
         clip.created = item.created;
         clip.used = std::max(item.used, item.created);
         clip.source = item.source;
+        clip.note = item.note;
         clip.group = groupId;
         clip.rank = nextRank[groupId]++;
         clip.width = item.width;
@@ -1737,8 +1771,8 @@ ClipImportResult ClipStore::importClips(std::vector<ClipImportItem> items, const
         db.transaction();
         QSqlQuery query(db);
         query.prepare(u"INSERT INTO clips (id, kind, text, length, html, rtf, hash, created, used, source, sourcePath, "
-                      u"groupId, rank, width, height, bytes, imageFormat, animated) "
-                      u"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?)"_s);
+                      u"groupId, rank, width, height, bytes, imageFormat, animated, note) "
+                      u"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?)"_s);
         for (const Prepared& p : fresh) {
             const Clip& c = p.clip;
             query.addBindValue(c.id);
@@ -1758,6 +1792,7 @@ ClipImportResult ClipStore::importClips(std::vector<ClipImportItem> items, const
             query.addBindValue(c.bytes);
             query.addBindValue(static_cast<int>(c.imageFormat));
             query.addBindValue(c.animated ? 1 : 0);
+            query.addBindValue(text(c.note));
             bool ok = run(query, "Importing an entry");
             if (c.kind == ClipKind::Image) {
                 QSaveFile file(imagePath(c.id, c.imageFormat));
@@ -1949,7 +1984,7 @@ qint64 ClipStore::quickPasteEntry(int number, bool pinnedFirst) const
 std::vector<int> ClipStore::find(const ClipFilter& filter) const
 {
     using Category = ClipFilter::Category;
-    const ClipMatcher matcher(filter.query);
+    const ClipMatcher matcher(filter.query, m_clips);
     std::vector<int> rows;
     rows.reserve(m_clips.size());
     for (std::size_t i = 0; i < m_clips.size(); ++i) {

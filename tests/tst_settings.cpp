@@ -18,6 +18,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QFile>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -1410,6 +1411,34 @@ private slots:
 
     // GitHub #293: a second key for Enter; none by default, never Space,
     // nor the preview's.
+    void fileActionHotkeys()
+    {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        ws::Settings::useProfile(profile.path());
+        ws::Settings s;
+        s.load();
+        QVERIFY(s.terminalHotkey.isEmpty());
+        s.terminalHotkey = u"alt+t"_s;
+        s.openHotkey = u"Alt+Q"_s;
+        s.resultPrograms = {{u"C:\\Program Files\\编辑器.exe"_s, u"alt+e"_s},
+            {u"D:\\other.exe"_s, u"Alt+T"_s}, {u"D:\\x.exe"_s, u"Alt+E"_s},
+            {u"C:\\y.exe"_s, u"Alt+P"_s}, {u"C:\\z.exe"_s, u"Alt+Q"_s}};
+        s.save();
+        ws::Settings restored;
+        restored.load();
+        QCOMPARE(restored.terminalHotkey, u"Alt+T"_s);
+        QCOMPARE(restored.resultPrograms.size(), 5);
+        QCOMPARE(restored.resultPrograms.first().path, s.resultPrograms.first().path);
+        QCOMPARE(restored.resultPrograms.first().hotkey, u"Alt+E"_s);
+        for (int i = 1; i < 5; ++i)
+            QVERIFY(restored.resultPrograms[i].hotkey.isEmpty());
+        restored.resultPrograms.clear();
+        restored.save();
+        s.load();
+        QVERIFY(s.resultPrograms.isEmpty());
+    }
+
     void openHotkey()
     {
         QTemporaryDir profile;
@@ -1510,6 +1539,67 @@ private slots:
         ws::Settings read;
         read.load();
         QVERIFY(!read.uriProtocol);
+    }
+
+    // GitHub #655: a restart or an elevated start names the data folder with
+    // --profile; the copy is still the portable one (清理并退出 stayed gone).
+    void portableProfileIsTheDataFolderBesideTheProgram()
+    {
+        const QString data = u"D:\\Tools\\WinShun\\data"_s;
+        QVERIFY(ws::Settings::isPortableProfile(data, data));
+        QVERIFY(ws::Settings::isPortableProfile(u"d:/tools/winshun/data/"_s, data)); // case, separators, a trailing one
+        QVERIFY(!ws::Settings::isPortableProfile(u"D:\\Tools\\WinShun\\data2"_s, data));
+        QVERIFY(!ws::Settings::isPortableProfile(u"D:\\Other\\data"_s, data)); // a test run's own profile
+        QVERIFY(!ws::Settings::isPortableProfile({}, data)); // an installed copy
+        QVERIFY(!ws::Settings::isPortableProfile(data, {})); // no data folder beside the program
+        QVERIFY(!ws::Settings::isPortableProfile({}, {}));
+    }
+
+    // GitHub #643: a portable copy is removed by deleting its folder, so a new
+    // one adds nothing to Windows unless asked.
+    void newPortableCopyAddsNothingToWindows()
+    {
+        const auto adds = [](const ws::Settings& s) {
+            return QList<bool> {s.explorerMenu, s.explorerPinPicture, s.explorerHangPicture, s.uriProtocol};
+        };
+        const QList<bool> none {false, false, false, false};
+        const QList<bool> all {true, true, true, true};
+        const auto portable = qScopeGuard([] { ws::Settings::setRemovedByDeleting(false); });
+        ws::Settings::setRemovedByDeleting(true);
+
+        QTemporaryDir fresh;
+        QVERIFY(fresh.isValid());
+        ws::Settings::useProfile(fresh.path());
+        ws::Settings first;
+        first.load();
+        QCOMPARE(adds(first), none);
+        QCOMPARE(adds(ws::Settings::defaults()), none); // 恢复默认设置 too
+        ws::Settings second; // nothing saved in between: loading alone has written to the ini by now
+        second.load();
+        QCOMPARE(adds(second), none);
+        second.explorerMenu = true; // asked for: it stays
+        QVERIFY(second.saveChecked());
+        ws::Settings asked;
+        asked.load();
+        QVERIFY(asked.explorerMenu);
+
+        // A copy used before, whose ini does not say: it had them, it keeps them.
+        QTemporaryDir used;
+        QVERIFY(used.isValid());
+        ws::Settings::useProfile(used.path());
+        QSettings(ws::Settings::filePath(), QSettings::IniFormat).setValue(u"Setup/Completed"_s, true);
+        ws::Settings old;
+        old.load();
+        QCOMPARE(adds(old), all);
+
+        // Installed (and Scoop, which cleans up when uninstalled): as before.
+        ws::Settings::setRemovedByDeleting(false);
+        QTemporaryDir installed;
+        QVERIFY(installed.isValid());
+        ws::Settings::useProfile(installed.path());
+        ws::Settings usual;
+        usual.load();
+        QCOMPARE(adds(usual), all);
     }
 
     // GitHub #351: with the Everything compatibility on, the folders excluded
@@ -2020,6 +2110,44 @@ private slots:
         QCOMPARE(loaded.fileTypes, types);
         QCOMPARE(loaded.folderKeyword, u"dir"_s);
         QVERIFY(loaded.showModifiedTime);
+    }
+
+    // .ts is TypeScript far more often than a recording, so 视频 no longer
+    // has it (website feedback 3c098fef: 视频 full of sources). Everyone's
+    // file holds the kinds since its first run: a list still exactly as it
+    // was written then follows the defaults, one edited since stays as it is.
+    void videoKindLeavesTypeScriptToCode()
+    {
+        const auto extensionsOf = [](const ws::Settings& s, QStringView id) {
+            for (const ws::FileType& type : s.fileTypes) {
+                if (type.id == id)
+                    return type.extensions;
+            }
+            return QStringList();
+        };
+        const ws::Settings defaults = ws::Settings::defaults();
+        QVERIFY(!extensionsOf(defaults, u"videos").contains(u"ts"_s));
+        QVERIFY(extensionsOf(defaults, u"videos").contains(u"m2ts"_s));
+        QVERIFY(extensionsOf(defaults, u"code").contains(u"ts"_s));
+
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        ws::Settings::useProfile(profile.path());
+        ws::Settings::defaults().save();
+        const QString written = u"mp4 mkv avi mov wmv flv webm m4v mpg mpeg ts m2ts 3gp rm rmvb vob"_s; // up to 0.79.0
+        const auto store = [](const QString& extensions) {
+            QSettings ini(settled(ws::Settings::filePath()), QSettings::IniFormat);
+            QCOMPARE(ini.value(u"FileTypes/3/Id"_s).toString(), u"videos"_s);
+            ini.setValue(u"FileTypes/3/Extensions"_s, extensions);
+        };
+        store(written);
+        ws::Settings untouched;
+        untouched.load();
+        QCOMPARE(extensionsOf(untouched, u"videos"), extensionsOf(defaults, u"videos"));
+        store(written + u" mxf"_s);
+        ws::Settings edited;
+        edited.load();
+        QCOMPARE(extensionsOf(edited, u"videos"), (written + u" mxf"_s).split(u' '));
     }
 
     // The strip's order after 不限: 文件夹 among the kinds (folderChipAt), any of
@@ -2822,6 +2950,50 @@ private slots:
             QVERIFY(sc::parse(sc::make(at), &place));
             QCOMPARE(place, at);
         }
+    }
+
+    // 单击一条时: a choice of three. The 单击粘贴 switch it was, left on, is "paste".
+    void clipboardClickActionAndTheOldSwitch()
+    {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        ws::Settings::useProfile(profile.path());
+        ws::Settings fresh;
+        fresh.load();
+        QCOMPARE(fresh.clipboardClickAction, u"select"_s);
+        for (const QString& action : {u"copy"_s, u"paste"_s, u"select"_s}) {
+            fresh.clipboardClickAction = action;
+            QVERIFY(fresh.saveChecked());
+            ws::Settings restored;
+            restored.load();
+            QCOMPARE(restored.clipboardClickAction, action);
+        }
+        const auto write = [](const std::optional<bool>& oldSwitch, const QString& action = {}) {
+            QSettings raw(settled(ws::Settings::filePath()), QSettings::IniFormat);
+            raw.remove(u"Clipboard/ClickAction"_s);
+            raw.remove(u"Clipboard/ClickToPaste"_s);
+            if (oldSwitch)
+                raw.setValue(u"Clipboard/ClickToPaste"_s, *oldSwitch);
+            if (!action.isEmpty())
+                raw.setValue(u"Clipboard/ClickAction"_s, action);
+            raw.sync();
+        };
+        const auto loaded = [] {
+            ws::Settings s;
+            s.load();
+            return s;
+        };
+        write(true);
+        ws::Settings upgraded = loaded();
+        QCOMPARE(upgraded.clipboardClickAction, u"paste"_s);
+        QVERIFY(upgraded.saveChecked());
+        QVERIFY(!QSettings(settled(ws::Settings::filePath()), QSettings::IniFormat).contains(u"Clipboard/ClickToPaste"_s));
+        write(false);
+        QCOMPARE(loaded().clipboardClickAction, u"select"_s);
+        write(true, u"copy"_s); // the new key wins over a left-over switch
+        QCOMPARE(loaded().clipboardClickAction, u"copy"_s);
+        write(std::nullopt, u"bogus"_s);
+        QCOMPARE(loaded().clipboardClickAction, u"select"_s);
     }
 
     void clipboardScreenshotsPreferenceAndPolicy()

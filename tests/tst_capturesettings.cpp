@@ -4,12 +4,17 @@
 // and its keys, so that the settings moved over read as they were.
 
 #include "CaptureSettings.h"
+#include "FeatureWords.h"
 #include "GameGuard.h"
 #include "OcrBubbleWatch.h"
 #include "ToolbarLayout.h"
 #include "platform/IniStore.h"
 
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -63,6 +68,46 @@ class CaptureSettingsTest : public QObject {
     Q_OBJECT
 
 private slots:
+    // The screenshot's functions found in the search box by their own words
+    // (FeatureWords.h): Win顺 asks the plugin only when plugin.json's regex
+    // matches, so it lists the same words as the plugin answers to.
+    void featureWords()
+    {
+        QFile file(QFINDTESTDATA("../src/capture-plugin/package/plugin.json"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QJsonObject command = QJsonDocument::fromJson(file.readAll()).object().value(u"commands"_s).toArray().first().toObject();
+        const QJsonObject trigger = command.value(u"triggers"_s).toArray().first().toObject();
+        const QString pattern = trigger.value(u"regex"_s).toString();
+        QCOMPARE(pattern, ws::featurewords::pattern());
+
+        const QRegularExpression regex(pattern);
+        QVERIFY2(regex.isValid(), qPrintable(regex.errorString()));
+        QSet<QString> seen;
+        for (const auto& feature : ws::featurewords::kFeatures) {
+            for (const QStringView word : feature.words.split(u'|')) {
+                const QString asked = word.toString();
+                QVERIFY2(!seen.contains(asked), qPrintable(asked)); // one word, one function
+                seen.insert(asked);
+                QVERIFY2(regex.match(asked).hasMatch(), qPrintable(asked));
+                QVERIFY2(regex.match(asked.toUpper()).hasMatch(), qPrintable(asked));
+                QCOMPARE(ws::featurewords::itemFor(asked.toUpper()), feature.item.toString());
+                QVERIFY2(asked.size() >= trigger.value(u"minLength"_s).toInt() && asked.size() <= trigger.value(u"maxLength"_s).toInt(),
+                    qPrintable(asked));
+            }
+        }
+        QCOMPARE(ws::featurewords::itemFor(u" 录屏 "), u"record"_s);
+        // Direct searches advertised by the OCR settings and command titles.
+        for (const auto word : {u"识别屏幕文字", u"Read text on screen"})
+            QCOMPARE(ws::featurewords::itemFor(word), u"ocr"_s);
+        for (const auto word : {u"识别屏幕表格", u"Read screen table", u"Read table on screen"})
+            QCOMPARE(ws::featurewords::itemFor(word), u"ocrTable"_s);
+        // Only a word typed whole: the rest are searches for files.
+        for (const QString& other : {u"截图汇总"_s, u"我的录屏"_s, u"贴图素材"_s, u"ocr.py"_s, u"cap"_s, u"截"_s, u""_s}) {
+            QVERIFY2(!regex.match(other).hasMatch(), qPrintable(other));
+            QVERIFY2(ws::featurewords::itemFor(other).isEmpty(), qPrintable(other));
+        }
+    }
+
     void pauseHotkeysInFullScreen()
     {
         QTemporaryDir dir;
@@ -125,6 +170,17 @@ private slots:
         QCOMPARE(guardedKeyPress(GuardedKeys::Again, true, 1, 9000, waited), KeyVerdict::Hint);
         QCOMPARE(guardedKeyPress(GuardedKeys::Again, false, 1, 9100, waited), KeyVerdict::Go);
         QCOMPARE(guardedKeyPress(GuardedKeys::Again, true, 1, 9200, waited), KeyVerdict::Hint);
+    }
+
+    // 不响应: a key held as a hotkey never reaches the game, whatever is done
+    // with the press. In a game the keys are let go of, and only for 不响应:
+    // 再按一次 needs the first press, 直接截图 every one.
+    void ignoredKeysAreLetGoInAGame()
+    {
+        QVERIFY(guardedKeysLetGo(GuardedKeys::Ignore, true));
+        QVERIFY(!guardedKeysLetGo(GuardedKeys::Ignore, false));
+        QVERIFY(!guardedKeysLetGo(GuardedKeys::Again, true));
+        QVERIFY(!guardedKeysLetGo(GuardedKeys::Go, true));
     }
 
     // GitHub #83: the recording's options and the folders, defaults and a round trip.
@@ -755,9 +811,9 @@ private slots:
         namespace toolbar = ws::capture::toolbar;
         const toolbar::Rows own = toolbar::defaultRows();
         QCOMPARE(own[0], (QStringList {u"rect"_s, u"ellipse"_s, u"arrow"_s, u"pen"_s, u"text"_s, u"number"_s, u"mosaic"_s,
-                             u"undo"_s, u"redo"_s, u"pin"_s, u"hang"_s, u"save"_s, u"cancel"_s, u"copy"_s}));
-        QCOMPARE(own[1], (QStringList {u"line"_s, u"marker"_s, u"spotlight"_s, u"ocr"_s, u"table"_s, u"formula"_s, u"translate"_s, u"qr"_s,
-                             u"long"_s, u"record"_s, u"delay"_s, u"help"_s}));
+                             u"undo"_s, u"redo"_s, u"round"_s, u"pin"_s, u"hang"_s, u"save"_s, u"cancel"_s, u"copy"_s}));
+        QCOMPARE(own[1], (QStringList {u"line"_s, u"marker"_s, u"spotlight"_s, u"ocr"_s, u"table"_s, u"formula"_s,
+                             u"translate"_s, u"qr"_s, u"long"_s, u"record"_s, u"delay"_s, u"help"_s}));
         QCOMPARE(toolbar::rowsFrom({}), own);
         QCOMPARE(CaptureOptions::normalizedToolbarOrder({}), QString());
         QCOMPARE(CaptureOptions::normalizedToolbarOrder(toolbar::joined(own)), QString()); // its own order: nothing to keep
@@ -777,11 +833,25 @@ private slots:
         // named follow in the rows they have by themselves.
         const toolbar::Rows typed = toolbar::rowsFrom(u" Copy , pen,bogus,copy | ocr | rect, ocr "_s);
         QCOMPARE(typed[0].first(2), (QStringList {u"copy"_s, u"pen"_s}));
-        QCOMPARE(typed[1].first(2), (QStringList {u"ocr"_s, u"rect"_s}));
+        QCOMPARE(typed[1].first(3), (QStringList {u"ocr"_s, u"table"_s, u"rect"_s}));
         QStringList all = typed[0] + typed[1];
         QCOMPARE(all.size(), qsizetype(toolbar::kButtons.size()));
         QCOMPARE(all.removeDuplicates(), 0);
         QVERIFY(typed[0].indexOf(u"ellipse"_s) > 1 && typed[1].contains(u"help"_s) && !typed[0].contains(u"rect"_s));
+        // An order saved before 识别表格 had a button (#645): it comes after
+        // 识别文字, in the row that one was moved to, not at an end.
+        toolbar::Rows older = own;
+        older[1].removeAll(u"table"_s);
+        older[1].removeAll(u"ocr"_s);
+        older[0].insert(1, u"ocr"_s);
+        const toolbar::Rows updated = toolbar::rowsFrom(toolbar::joined(older));
+        QCOMPARE(updated[0].mid(1, 2), (QStringList {u"ocr"_s, u"table"_s}));
+        QVERIFY(!updated[1].contains(u"table"_s));
+        // Where the user put it since is where it stays.
+        toolbar::Rows apart = own;
+        apart[1].removeAll(u"table"_s);
+        apart[0].prepend(u"table"_s);
+        QCOMPARE(toolbar::rowsFrom(toolbar::joined(apart)), apart);
         // Everything in one row is an order too; the other row is then empty.
         const QString oneRow = (own[0] + own[1]).join(u',') + u'|';
         QCOMPARE(CaptureOptions::normalizedToolbarOrder(oneRow), oneRow);

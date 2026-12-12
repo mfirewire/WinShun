@@ -271,7 +271,11 @@ std::vector<Entry> buildCatalog()
                     "Typing with the desktop in front (its icons focused) opens Win顺 to search the whole PC, instead of the "
                     "desktop's jump to an icon by its first letters. Off by default."},
         &Settings::desktopTyping));
-    add(boolean({"Launcher/OpusTyping", QT_TRANSLATE_NOOP("AiSettings", "在 Directory Opus 里直接打字搜索"),
+    add(boolean({"Launcher/SpacePreview", QT_TRANSLATE_NOOP("AiSettings", "按空格预览文件"), "files_and_dialogs", 1,
+                    "Space on a file selected in File Explorer, Directory Opus or on the desktop shows it in a preview window (as macOS Quick Look); "
+                    "Space or Esc closes it, the arrows move through the files. Left to QuickLook or Seer while one runs. On by default."},
+        &Settings::spacePreview));
+    add(boolean({"Launcher/OpusTyping",QT_TRANSLATE_NOOP("AiSettings", "在 Directory Opus 里直接打字搜索"),
                     "files_and_dialogs", 1,
                     "In a Directory Opus file display, letters and digits open Win顺 to search that tab's folder. "
                     "Off by default and independent of Explorer typing. Punctuation, shortcuts, menus and edit fields "
@@ -459,8 +463,9 @@ std::vector<Entry> buildCatalog()
         &Settings::dialogAutoJumpWhen,
         {{u"open"_s, u"as soon as the dialog comes up"_s, QT_TRANSLATE_NOOP("AiSettings", "打开时")},
             {u"back"_s, u"when the user comes back to the dialog from the file manager"_s, QT_TRANSLATE_NOOP("AiSettings", "切回来时")}}));
-    add(list({"Launcher/DialogBarExcludedApps", QT_TRANSLATE_NOOP("AiSettings", "不在这些程序的对话框下显示搜索框"), "files_and_dialogs", 3,
-                 "Program files (like notepad.exe) whose file dialogs go without the search bar."},
+    add(list({"Launcher/DialogBarExcludedApps", QT_TRANSLATE_NOOP("AiSettings", "在这些程序的对话框里停用"), "files_and_dialogs", 3,
+                 "Program files (like notepad.exe) whose file dialogs are left alone: no search bar under them, and they do "
+                 "not go to a folder by themselves (Ctrl+G still works)."},
         &Settings::dialogBarExcludedApps, ListKind::Programs));
 
     // ---- 常规: 开机启动; 结果列表: 使用记录 ----
@@ -944,9 +949,14 @@ std::vector<Entry> buildCatalog()
             {u"off"_s, u"Win顺 screenshots are not recorded in clipboard history (copying still writes the system clipboard)"_s,
                 QT_TRANSLATE_NOOP("AiSettings", "不记录")}},
         Effect::Now, Widens::More));
-    add(boolean({"Clipboard/ClickToPaste", QT_TRANSLATE_NOOP("AiSettings", "单击粘贴"), "clipboard", 0,
-                    "A click pastes the row (Windows' way); off: a click picks it and a double click pastes."},
-        &Settings::clipboardClickToPaste));
+    add(choice({"Clipboard/ClickAction", QT_TRANSLATE_NOOP("AiSettings", "单击一条时"), "clipboard", 0,
+                   "What a click on a row of the clipboard history does."},
+        &Settings::clipboardClickAction,
+        {{u"select"_s, u"picks the row and previews it; a double click or Enter pastes"_s, QT_TRANSLATE_NOOP("AiSettings", "预览")},
+            {u"copy"_s, u"copies it to the clipboard and closes the window, without pasting"_s,
+                QT_TRANSLATE_NOOP("AiSettings", "复制")},
+            {u"paste"_s, u"pastes it at once, as Windows' own clipboard history does"_s,
+                QT_TRANSLATE_NOOP("AiSettings", "粘贴")}}));
     add(boolean({"Clipboard/PlainByDefault", QT_TRANSLATE_NOOP("AiSettings", "默认粘贴为纯文本"), "clipboard", 0,
                     "Pasting words from the history (a click, Enter, Alt+1-9, the quick paste keys) drops their formatting; "
                     "Shift+Enter or the menu's keep-formatting entry keeps it. Files and pictures paste as they are."},
@@ -1030,6 +1040,21 @@ std::vector<Entry> buildCatalog()
     add(hotkey({"Clipboard/Hotkey", QT_TRANSLATE_NOOP("AiSettings", "另设快捷键"), "clipboard", 1,
                    "Another shortcut that opens the clipboard history, written like Ctrl+Alt+V. Empty: none."},
         &Settings::clipboardHotkey));
+    std::vector<Choice> tapKeys {{u""_s, u"none"_s, QT_TRANSLATE_NOOP("AiSettings", "关闭")},
+        {u"ctrl"_s, u"either Ctrl"_s, "Ctrl"}, {u"alt"_s, u"either Alt"_s, "Alt"}, {u"shift"_s, u"either Shift"_s, "Shift"},
+        {u"lctrl"_s, u"the left Ctrl only"_s, QT_TRANSLATE_NOOP("AiSettings", "左 Ctrl")},
+        {u"rctrl"_s, u"the right Ctrl only"_s, QT_TRANSLATE_NOOP("AiSettings", "右 Ctrl")},
+        {u"lalt"_s, u"the left Alt only"_s, QT_TRANSLATE_NOOP("AiSettings", "左 Alt")},
+        {u"ralt"_s, u"the right Alt only"_s, QT_TRANSLATE_NOOP("AiSettings", "右 Alt")},
+        {u"lshift"_s, u"the left Shift only"_s, QT_TRANSLATE_NOOP("AiSettings", "左 Shift")},
+        {u"rshift"_s, u"the right Shift only"_s, QT_TRANSLATE_NOOP("AiSettings", "右 Shift")},
+        {u"capslock"_s, u"Caps Lock"_s, "Caps Lock"}, {u"insert"_s, u"Insert"_s, "Insert"},
+        {u"scrolllock"_s, u"Scroll Lock"_s, "Scroll Lock"}};
+    for (const char* f : {"F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"})
+        tapKeys.push_back({QString::fromLatin1(f).toLower(), QString::fromLatin1(f), f});
+    add(choice({"Clipboard/DoubleTap", QT_TRANSLATE_NOOP("AiSettings", "双击按键打开"), "clipboard", 1,
+                   "Tapping this key twice quickly opens the clipboard history, beside the double tap that opens the search window (Launcher/DoubleTapKey): while that one is on, its key and side (Launcher/DoubleCtrlKey) stay its own and cannot be used here. An F key that is already a hotkey somewhere will not work. Empty (the default): none."},
+        &Settings::clipboardDoubleTap, std::move(tapKeys)));
     add(hotkey({"Clipboard/PastePlainHotkey", QT_TRANSLATE_NOOP("AiSettings", "粘贴为纯文本的快捷键"), "clipboard", 1,
                    "A shortcut that works in any program, as PureText: what the clipboard holds is pasted as plain text "
                    "(no fonts, colours or links) into the window in front, and the clipboard keeps that plain text. "
@@ -1888,6 +1913,7 @@ const std::vector<Section>& otherPages()
     static const std::vector<Section> all {
         {u"plugins"_s, QT_TRANSLATE_NOOP("AiSettings", "插件"), u"plugins"_s},
         {u"ai"_s, QT_TRANSLATE_NOOP("AiSettings", "AI 助手"), u"ai"_s},
+        {u"guide"_s, QT_TRANSLATE_NOOP("AiSettings", "功能一览"), u"guide"_s},
         {u"health"_s, QT_TRANSLATE_NOOP("AiSettings", "运行状况"), u"health"_s},
     };
     return all;
@@ -1918,6 +1944,7 @@ PlaceList settingsPlaces(const QString& settings, const QString& icon)
         {u"paste_file", u"粘贴成文件 paste"},
         {u"plugins", u"扩展 插件库 plugins extensions"},
         {u"ai", u"MCP 人工智能 命令行 ai"},
+        {u"guide", u"帮助 怎么用 使用说明 教程 help guide"},
         {u"health", u"性能 内存 资源 占用 health performance memory"},
     };
     // What asks for the settings at all (SearchEngine's pluginSettingsQuery).

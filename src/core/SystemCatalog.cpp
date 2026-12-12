@@ -445,7 +445,7 @@ std::vector<PlaceHit> searchPlaces(
     std::vector<Word> words;
     std::vector<std::string> excluded;
     for (const QueryTerm& t : query.terms) {
-        if (t.wildcard || !t.ancestors.empty()) {
+        if (t.wildcard || t.regex || !t.ancestors.empty()) {
             byKeyword = false;
             break;
         }
@@ -478,7 +478,7 @@ std::vector<PlaceHit> searchPlaces(
         bool weak = true; // until every word is shown to be meant
         const bool excludedByName = std::any_of(excluded.begin(), excluded.end(),
             [&](const std::string& x) { return text::findFolded(place.nameUtf8, x) != text::npos; });
-        if (byKeyword && !excludedByName) {
+        if (byKeyword && !excludedByName && matcher.passesNameFilters(place.nameUtf8)) {
             // Each word in the name or in a keyword.
             int byWords = 0;
             std::size_t filled = 0; // characters of the name
@@ -540,11 +540,16 @@ std::vector<PlaceHit> searchPlaces(
             score += affinities.isEmpty() ? 4 : History::affinity(affinities, places[f.index].path()).bonus();
         hits.push_back({f.index, score, f.weak, f.entire});
     }
-    // Equal scores: the shorter name, which is more often the page itself
-    // than one of the tasks on it.
+    // Equal scores: Win顺's own clipboard history before Windows' page found by
+    // the same words (剪贴板 from someone running Win顺 means this one), then
+    // the shorter name, which is more often the page itself than one of the
+    // tasks on it.
     std::stable_sort(hits.begin(), hits.end(), [&](const PlaceHit& a, const PlaceHit& b) {
         if (a.score != b.score)
             return a.score > b.score;
+        const bool ownA = places[a.index].command == kClipboardCommand;
+        if (ownA != (places[b.index].command == kClipboardCommand))
+            return ownA;
         return places[a.index].name.size() < places[b.index].name.size();
     });
 

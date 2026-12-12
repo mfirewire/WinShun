@@ -54,6 +54,7 @@
 #include "Settings.h"
 #include "SettingsCommand.h"
 #include "SettingsEditor.h"
+#include "SettingsSyncFiles.h"
 #include "SystemTheme.h"
 #include "Switches.h"
 #include "WindowAvoidance.h"
@@ -177,6 +178,9 @@ namespace ws::preview {
 // (Clipboard::startPaste), let go before its timer could write it or press
 // a key: the native clipboard untouched.
 struct PasteWriteProbe {
+    // Keeps every write for takeWrite() or written(). Left to its 10 ms timer,
+    // it reached the real clipboard while a check was still settling.
+    static void hold(Clipboard& clipboard) { clipboard.m_keysTimer.setInterval(std::chrono::hours(1)); }
     static ClipWrite takeWrite(Clipboard& clipboard)
     {
         clipboard.m_keysTimer.stop();
@@ -185,6 +189,14 @@ struct PasteWriteProbe {
         return std::exchange(clipboard.m_write, {});
     }
     static bool pending(const Clipboard& clipboard) { return !clipboard.m_write.empty(); } // a paste on its way
+    // The write done, as the clipboard's thread would say it (a copy only: a paste would go on to press keys).
+    static QString written(Clipboard& clipboard)
+    {
+        clipboard.m_keysTimer.stop();
+        const ClipWrite write = std::exchange(clipboard.m_write, {});
+        clipboard.onWritten(DWORD {1});
+        return write.text;
+    }
 };
 
 namespace {
@@ -2056,7 +2068,7 @@ bool previewLazyPages(QQuickWindow* window, const std::function<QQuickWindow*()>
         check(madePages(w) == twoMade && !evaluateIn(w, u"fillTimer.running"_s).toBool() && g_warnings == warned,
             u"refreshAfterOpen: does not eagerly build unused pages"_s);
         QMetaObject::invokeMethod(w, "fillInBackground"); // explicit background filling (e.g. search focus)
-        pump(250);
+        pump(120); // some pages in; at 250 ms a quick PC had made them all
         const QList<int> partly = madePages(w);
         w->hide();
         pump(600);
@@ -2573,6 +2585,8 @@ int runSettings(const QStringList& args)
     if (args.contains(u"--font-picker"_s))
         settings.save(); // the probe starts from a persisted choice, including an unchanged selection
     SystemTheme::setUiSize(settings.uiSize);
+    if (args.contains(u"--file-actions"_s))
+        settings.resultPrograms = {{uR"(C:\Program Files\Sublime Text\sublime_text.exe)"_s, {}}};
     settings.taskbarSearchBox = true; // its style row
     settings.pasteFileEnabled = true; // its card's two ways in
     settings.dialogBar = true; // the rows they keep away when off, whatever the defaults
@@ -3458,6 +3472,49 @@ int runSettings(const QStringList& args)
         return finish(window, ok);
     }
 
+    if (args.contains(u"--guide-page"_s)) {
+        // 功能一览 with the screenshot plugin there and not; each 试一下 row
+        // run, as a click runs it, and what it asks App to try checked.
+        window->resize(QSize(920, 1180));
+        QStringList asked;
+        QObject::connect(editor, &SettingsEditor::featureRequested, window, [&](const QString& what) { asked.append(what); });
+        const auto rows = [&] {
+            QList<QQuickItem*> found;
+            const auto look = [&](auto&& self, QQuickItem* item) -> void {
+                if (QByteArray(item->metaObject()->className()).startsWith("SettingsLinkRow") && item->isVisible())
+                    found.append(item);
+                for (QQuickItem* child : item->childItems())
+                    self(self, child);
+            };
+            look(look, window->contentItem());
+            return found;
+        };
+        bool ok = true;
+        const QString capture = u"winshun:plugin/winshun.capture/capture/"_s;
+        for (const bool installed : {true, false}) {
+            editor->setScreenshotPlugin(installed, installed, installed ? QStringList {u"F1"_s} : QStringList {});
+            QMetaObject::invokeMethod(window, "showPage", Q_ARG(QVariant, window->property("guidePage")), Q_ARG(QVariant, QVariant(0)));
+            settle(window, 5);
+            ok = saveGrab(window, out.filePath(installed ? u"guide.png"_s : u"guide-no-capture.png"_s)) && ok;
+            asked.clear();
+            int shown = 0;
+            for (QQuickItem* row : rows()) {
+                ++shown;
+                if (row->property("destination").toString() == u"试一下"_s)
+                    QMetaObject::invokeMethod(row, "trigger");
+            }
+            settle(window, 2);
+            QStringList expected {u"search"_s, u"content"_s, u"settings"_s, u"clipboard"_s};
+            if (installed)
+                expected << capture + u"start"_s << capture + u"long"_s << capture + u"record"_s << capture + u"ocr"_s << capture + u"last"_s;
+            const bool good = asked == expected && shown == (installed ? 13 : 9);
+            say(u"guide-page (screenshot plugin %1): %2 rows, asked %3%4"_s.arg(installed ? u"on"_s : u"missing"_s).arg(shown)
+                    .arg(asked.join(u", "), good ? QString() : u" -- WRONG"_s));
+            ok = good && ok;
+        }
+        return finish(window, ok);
+    }
+
     if (args.contains(u"--clipboard-screenshots"_s)) {
         bool ok = true;
         const auto check = [&](bool condition, const char* message) {
@@ -3524,6 +3581,44 @@ int runSettings(const QStringList& args)
         return finish(window, ok);
     }
 
+    // 从 CopyQ 导入 (设置 › 剪贴板 › 数据): the button is there when this computer
+    // has CopyQ's data (the run points LOCALAPPDATA at a folder with some),
+    // asks for that folder, and the row says how it went.
+    if (args.contains(u"--clipboard-import"_s)) {
+        bool ok = true;
+        const auto check = [&](bool condition, const char* message) {
+            if (!condition) {
+                qWarning("clipboard import: %s", message);
+                ok = false;
+            }
+        };
+        window->resize(QSize(920, 720));
+        QMetaObject::invokeMethod(window, "showPage", Q_ARG(QVariant, window->property("clipboardPage")), Q_ARG(QVariant, QVariant(2)));
+        settle(window, 3);
+        auto* button = visualNamed(window->contentItem(), u"clipboardImportCopyQButton"_s);
+        if (!button)
+            return finish(window, false);
+        check(button->isVisible(), "no CopyQ button although CopyQ's data is there");
+        ok = saveGrab(window, out.filePath(u"clipboard-import.png"_s)) && ok;
+        QString asked;
+        const auto heard = QObject::connect(editor, &SettingsEditor::clipboardImportRequested, window,
+            [&](const QString& path, int) { asked = path; });
+        const QPointF at = button->mapToScene(QPointF(button->width() / 2, button->height() / 2));
+        systemMouse(window, QEvent::MouseButtonPress, at);
+        systemMouse(window, QEvent::MouseButtonRelease, at);
+        settle(window, 3);
+        QObject::disconnect(heard);
+        check(!asked.isEmpty() && asked == editor->copyqData(), "the button did not ask for CopyQ's folder");
+        clipimport::Report report;
+        report.added = 326;
+        report.duplicates = 4;
+        report.encrypted = {u"私密"_s};
+        editor->setClipboardImportDone(report, u"CopyQ 导入"_s);
+        settle(window, 3);
+        ok = saveGrab(window, out.filePath(u"clipboard-import-done.png"_s)) && ok;
+        return finish(window, ok);
+    }
+
     if (args.contains(u"--backup-settings"_s)) {
         bool ok = true;
         const auto check = [&](bool condition, const char* message) {
@@ -3540,6 +3635,7 @@ int runSettings(const QStringList& args)
         window->resize(args.contains(u"--compact"_s) ? QSize(760, 420) : QSize(920, 720));
         QMetaObject::invokeMethod(window, "goTo", Q_ARG(QVariant, QVariant::fromValue(row)));
         settings.save(); // this preview's isolated profile, never the user's
+        ws::ini::flush(Settings::filePath(), std::chrono::seconds(5)); // written before it is backed up
         const auto waitForBackup = [&] {
             QElapsedTimer timeout;
             timeout.start();
@@ -3578,6 +3674,49 @@ int runSettings(const QStringList& args)
             "failure was hidden with automatic backups off");
         check(button->isEnabled(), "export did not become available after failure");
         saved = saveGrab(window, out.filePath(u"backup-failure.png"_s)) && saved;
+
+        // 多台电脑同步: the switch, and what its row says in each state
+        // (SettingsSync::state(), set here by hand).
+        auto* syncRow = window->findChild<QQuickItem*>(u"settingsSyncRow"_s);
+        auto* syncSwitch = window->findChild<QQuickItem*>(u"settingsSyncSwitch"_s);
+        if (!syncRow || !syncSwitch)
+            return finish(window, false);
+        QStringList said;
+        const auto syncShown = [&](const QVariantMap& state, const QString& picture) {
+            backup.setSync(state);
+            settle(window, 3);
+            QMetaObject::invokeMethod(window, "revealRow", Q_ARG(QVariant, QVariant::fromValue(syncRow)));
+            settle(window, 3);
+            const QString text = syncRow->property("description").toString();
+            check(!text.isEmpty() && !said.contains(text), "two states of settings sync read the same");
+            said.append(text);
+            saved = saveGrab(window, out.filePath(picture)) && saved;
+        };
+        const auto clickSync = [&] {
+            const QPointF at = syncSwitch->mapToScene(QPointF(syncSwitch->width() / 2, syncSwitch->height() / 2));
+            systemMouse(window, QEvent::MouseButtonPress, at);
+            systemMouse(window, QEvent::MouseButtonRelease, at);
+            settle(window, 3);
+        };
+        syncShown({{u"place"_s, true}}, u"sync-off.png"_s);
+        clickSync();
+        check(editor->settingsSync(), "the switch did not turn sync on");
+        {
+            Settings persisted;
+            persisted.load();
+            check(persisted.settingsSync, "sync on was not kept");
+        }
+        syncShown({{u"on"_s, true}, {u"place"_s, true}}, u"sync-waiting.png"_s);
+        syncShown({{u"on"_s, true}, {u"place"_s, true}, {u"others"_s, QStringList {u"OFFICE-PC"_s}},
+                      {u"received"_s, QDateTime::currentDateTime().addSecs(-180)}},
+            u"sync-working.png"_s);
+        syncShown({{u"on"_s, true}, {u"place"_s, true}, {u"problem"_s, u"GitHub：GitHub 令牌不对，或已经过期"_s}}, u"sync-problem.png"_s);
+        syncShown({{u"on"_s, true}, {u"place"_s, false}}, u"sync-nowhere.png"_s);
+        backup.setSync({{u"place"_s, true}});
+        settle(window, 3);
+        clickSync();
+        check(!editor->settingsSync(), "the switch did not turn sync off");
+        backup.setSync({});
 
         // GitHub #502. A backup password (this preview's entry), then a backup
         // whose keys are sealed with another one offered: what it is, a switch
@@ -4511,6 +4650,37 @@ int runSettings(const QStringList& args)
         }
         say(u"entry hotkey settings: 设置快捷键… shows the entry's row recording; Ctrl+Alt+K goes to the app for it"_s);
         return finish(window, okay, editor);
+    }
+    if (args.contains(u"--file-actions"_s)) {
+        QMetaObject::invokeMethod(window, "showPage", Q_ARG(QVariant, QVariant(u"results"_s)), Q_ARG(QVariant, QVariant(2)));
+        window->resize(QSize(920, 690));
+        settle(window, 3);
+        auto* terminal = visualNamed(window->contentItem(), u"terminalRecorder"_s);
+        auto* program = visualNamed(window->contentItem(), u"programRecorder"_s);
+        if (!terminal || !program)
+            return finish(window, false, editor);
+        const auto record = [&](QQuickItem* field, int key) {
+            field->forceActiveFocus();
+            QKeyEvent press(QEvent::KeyPress, key, Qt::AltModifier);
+            QCoreApplication::sendEvent(field, &press);
+            settle(window);
+        };
+        record(terminal, Qt::Key_T);
+        record(program, Qt::Key_T);
+        if (editor->fileActionError().isEmpty())
+            return finish(window, false, editor);
+        record(program, Qt::Key_E);
+        Settings restored;
+        restored.load();
+        if (restored.terminalHotkey != u"Alt+T" || restored.resultPrograms.value(0).hotkey != u"Alt+E")
+            return finish(window, false, editor);
+        auto* row = visualNamed(window->contentItem(), u"terminalRow"_s);
+        auto* content = flick->property("contentItem").value<QQuickItem*>();
+        if (!row || !content)
+            return finish(window, false, editor);
+        flick->setProperty("contentY", row->mapToItem(content, QPointF()).y());
+        settle(window, 3);
+        return finish(window, saveGrab(window, out.filePath(u"file-actions.png"_s)), editor);
     }
     if (args.contains(u"--preview-hotkeys"_s)) {
         QMetaObject::invokeMethod(window, "showPage", Q_ARG(QVariant, QVariant(u"results"_s)), Q_ARG(QVariant, QVariant(1))); // 结果列表 › 显示与预览
@@ -6407,7 +6577,7 @@ bool checkShortcutPanels(QQmlEngine* engine, const QDir& output)
             QDateTime::currentMSecsSinceEpoch() + i);
     ClipboardWatcher watcher({}, {});
     Clipboard clipboard(&store, &watcher);
-    clipboard.setRowOptions(false, u"standard"_s, SystemTheme::uiSize());
+    clipboard.setRowOptions(u"select"_s, u"standard"_s, SystemTheme::uiSize());
     Placement placement(temporary.filePath(u"state.ini"_s), u"Launcher"_s);
     Placement clipPlacement(temporary.filePath(u"clipboard.ini"_s), u"Clipboard"_s);
     WindowFrame frame(false);
@@ -6723,6 +6893,9 @@ bool checkShortcutPanels(QQmlEngine* engine, const QDir& output)
             {.name = u"Installed.exe"_s, .expected = true, .app = AppKind::Desktop},
             {.name = u"StoreApp.exe"_s, .expected = false, .app = AppKind::Store},
         };
+        // Programs made up in the temporary folder: no icon of their own is
+        // what the log should say of them (madeUpProgramIcon), not a warning to count.
+        g_madeUpPrograms.append(temporary.path());
         for (const AdminCase& test : adminCases) {
             SearchResult result;
             result.name = test.name;
@@ -6890,6 +7063,7 @@ bool checkShortcutPanels(QQmlEngine* engine, const QDir& output)
             SearchResult rNestedDir; rNestedDir.name = u"nested"_s; rNestedDir.path = dirNested; rNestedDir.isDir = true;
             SearchResult rNestedFile; rNestedFile.name = u"inner.txt"_s; rNestedFile.path = fileNested;
             SearchResult rB; rB.name = u"beta.txt"_s; rB.path = fileB;
+            g_madeUpPrograms.append(u"app \"Fake\""_s); // as the log names the made-up app below: no icon is expected of it
             SearchResult rApp; rApp.name = u"FakeApp"_s; rApp.path = u"shell:AppsFolder\\Fake"_s; rApp.app = AppKind::Desktop;
             SearchResult rRoot; rRoot.name = u"C:\\"_s; rRoot.path = u"C:\\"_s; rRoot.isDir = true;
             launcher.results()->assign({rA, rNestedDir, rNestedFile, rB, rApp, rRoot}, {});
@@ -6981,7 +7155,7 @@ bool checkShortcutPanels(QQmlEngine* engine, const QDir& output)
         const Step steps[] = {{"dense", 32}, {"compact", 52}, {"standard", 60}, {"roomy", 68}};
         for (const Step& step : steps) {
             const QString name = QString::fromLatin1(step.size);
-            clipboard.setRowOptions(false, u"standard"_s, name);
+            clipboard.setRowOptions(u"select"_s, u"standard"_s, name);
             settle(window);
             pump(200);
             QQuickItem* row = visualNamed(window->contentItem(), u"clipboardRow-0"_s);
@@ -10353,6 +10527,38 @@ void checkLauncherFilters(QQuickWindow* window, QQmlEngine* qmlEngine, const QDi
         check(filesCopied == QStringList {picturePath, notePath} && textsCopied == QStringList {picturePath + u'\n' + notePath},
             "#448: a selection with a plugin's row of a file did not copy both files or both paths");
         launcher.clearSelection();
+
+        // 剪切 (website feedback ff46a6f0) and a folder's 粘贴 (21191b3a): a
+        // file's row offers 剪切 and no 粘贴, a folder's both; Ctrl+X cuts the
+        // row's file, or the files among the rows picked (a plugin's row is
+        // not one to move away); every row picked at once (Ctrl+A). The
+        // clipboard left alone: what would be cut is taken here.
+        QStringList filesCut;
+        launcher.setFileCutter([&](const QStringList& files) { filesCut.append(files); });
+        launcher.results()->assign({SearchResult {.name = u"说明.txt"_s, .path = notePath}}, {});
+        launcher.setCurrentRow(0);
+        check(offers(Launcher::CutItem) && !offers(Launcher::PasteInto) && launcher.canCutRow(0), "a file's row lacks 剪切, or offers 粘贴");
+        launcher.trigger(0, Launcher::CutItem);
+        check(filesCut == QStringList {notePath}
+                && launcher.statusText() == QCoreApplication::translate("ws::Launcher", "已剪切，在目标文件夹里粘贴就移过去"),
+            "Ctrl+X did not cut the row's file, or did not say so");
+        const QString folderPath = QDir::toNativeSeparators(temporary.filePath(u"归档"_s));
+        check(QDir().mkpath(folderPath), "the folder could not be made");
+        SearchResult folderRow {.name = u"归档"_s, .path = folderPath};
+        folderRow.isDir = true;
+        launcher.results()->assign({folderRow}, {});
+        launcher.setCurrentRow(0);
+        check(offers(Launcher::CutItem) && offers(Launcher::PasteInto), "a folder's row lacks 剪切 or 粘贴");
+        filesCut.clear();
+        launcher.results()->assign({ocrRow, SearchResult {.name = u"说明.txt"_s, .path = notePath}, folderRow}, {});
+        launcher.setCurrentRow(0);
+        check(!launcher.canCutRow(0) && launcher.canCutRow(1) && launcher.canCutRow(2), "a plugin's row is taken for a file to cut, or a file's is not");
+        launcher.selectAllRows();
+        check(launcher.results()->selectedCount() == 3, "Ctrl+A did not pick every row");
+        launcher.triggerSelection(Launcher::CutItem);
+        check(filesCut == QStringList {notePath, folderPath}, "the rows picked were not cut as the file and the folder among them");
+        launcher.clearSelection();
+        launcher.setFileCutter({});
         launcher.setFileCopier({});
         launcher.setTextCopier({});
     }
@@ -11579,7 +11785,7 @@ bool checkClipboardInteractions(
         .text = QDir::toNativeSeparators(temporary.filePath(u"不存在的演示文件.txt"_s))}, QDateTime::currentMSecsSinceEpoch());
     ClipboardWatcher watcher({}, {});
     Clipboard clipboard(&store, &watcher);
-    clipboard.setRowOptions(false, u"standard"_s, SystemTheme::uiSize());
+    clipboard.setRowOptions(u"select"_s, u"standard"_s, SystemTheme::uiSize());
     clipboard.setPreviewOpen(false);
     clipboard.setActive(true);
     clipboard.handleShown();
@@ -11870,7 +12076,7 @@ bool checkClipboardInteractions(
                 "simple: short words stay one line");
             check(pictureTitle && !pictureTitle->isVisible(), "simple: a picture must show without its name");
             check(saveGrab(window, output.filePath(u"clipboard-simple.png"_s)), "the simple look did not render");
-            clipboard.setRowOptions(false, u"small"_s, SystemTheme::uiSize());
+            clipboard.setRowOptions(u"select"_s, u"small"_s, SystemTheme::uiSize());
             settle(window);
             QQuickItem* pictureRow = visualNamed(window->contentItem(), u"clipboardRow-2"_s);
             QQuickItem* wordsRow = visualNamed(window->contentItem(), u"clipboardRow-1"_s);
@@ -11878,7 +12084,7 @@ bool checkClipboardInteractions(
             check(pictureRow && wordsRow && pictureRow->height() == wordsRow->height(), "simple + small: a picture's row as high as words'");
             check(thumbnail && thumbnail->height() > 32, "simple + small: the thumbnail as high as its row allows, not an icon's");
             check(saveGrab(window, output.filePath(u"clipboard-simple-small.png"_s)), "the simple look with small pictures did not render");
-            clipboard.setRowOptions(false, u"standard"_s, SystemTheme::uiSize());
+            clipboard.setRowOptions(u"select"_s, u"standard"_s, SystemTheme::uiSize());
             // Something said: the footer comes for it, its room taken from the list.
             const qreal listQuiet = list ? list->height() : 0;
             clipboard.setPinnedFirst(!clipboard.pinnedFirst());
@@ -12455,7 +12661,7 @@ bool checkClipboardFilePreview(QQmlEngine* engine, const QDir& output)
     ClipboardWatcher watcher({}, {});
     Clipboard clipboard(&store, &watcher);
     engine->addImageProvider(u"clippreview"_s, clipboard.filePreview()->imageProvider());
-    clipboard.setRowOptions(false, u"standard"_s, SystemTheme::uiSize());
+    clipboard.setRowOptions(u"select"_s, u"standard"_s, SystemTheme::uiSize());
     clipboard.setActive(true);
     clipboard.handleShown();
     Placement placement(temporary.filePath(u"state.ini"_s), u"Clipboard"_s);
@@ -12592,7 +12798,7 @@ bool checkClipboardPinFiles(QQmlEngine* engine, const QDir& output)
     ClipboardWatcher watcher({}, {});
     Clipboard clipboard(&store, &watcher);
     engine->addImageProvider(u"clippreview"_s, clipboard.filePreview()->imageProvider());
-    clipboard.setRowOptions(false, u"standard"_s, SystemTheme::uiSize());
+    clipboard.setRowOptions(u"select"_s, u"standard"_s, SystemTheme::uiSize());
     clipboard.setActive(true);
     clipboard.handleShown();
     Placement placement(temporary.filePath(u"state.ini"_s), u"Clipboard"_s);
@@ -12763,7 +12969,7 @@ bool checkClipboardEntryHotkey(QQmlEngine* engine, const QDir& output, bool post
     ClipboardWatcher watcher({}, {});
     Clipboard clipboard(&store, &watcher);
     engine->addImageProvider(u"clippreview"_s, clipboard.filePreview()->imageProvider());
-    clipboard.setRowOptions(false, u"standard"_s, SystemTheme::uiSize());
+    clipboard.setRowOptions(u"select"_s, u"standard"_s, SystemTheme::uiSize());
     clipboard.setActive(true);
     clipboard.handleShown();
     Placement placement(temporary.filePath(u"state.ini"_s), u"Clipboard"_s);
@@ -12942,8 +13148,9 @@ bool checkClipboardPastePlain(QQmlEngine* engine, const QDir& output)
 
     ClipboardWatcher watcher({}, {});
     Clipboard clipboard(&store, &watcher);
+    PasteWriteProbe::hold(clipboard);
     engine->addImageProvider(u"clippreview"_s, clipboard.filePreview()->imageProvider());
-    clipboard.setRowOptions(false, u"standard"_s, SystemTheme::uiSize());
+    clipboard.setRowOptions(u"select"_s, u"standard"_s, SystemTheme::uiSize());
     clipboard.setActive(true);
     clipboard.handleShown();
     Placement placement(temporary.filePath(u"state.ini"_s), u"Clipboard"_s);
@@ -13045,9 +13252,9 @@ bool checkClipboardPastePlain(QQmlEngine* engine, const QDir& output)
     // What the window says.
     clipboard.setPinned(true);
     check(clipboard.statusText().endsWith(u"双击粘贴纯文本"_s), "on: the pinned status line does not say a double click pastes plain text");
-    clipboard.setRowOptions(true, u"standard"_s, SystemTheme::uiSize());
+    clipboard.setRowOptions(u"paste"_s, u"standard"_s, SystemTheme::uiSize());
     check(clipboard.statusText().endsWith(u"单击粘贴纯文本"_s), "on: the pinned status line does not say a click pastes plain text");
-    clipboard.setRowOptions(false, u"standard"_s, SystemTheme::uiSize());
+    clipboard.setRowOptions(u"select"_s, u"standard"_s, SystemTheme::uiSize());
     clipboard.setPinned(false);
     texts = shortcutTexts();
     check(texts.contains(u"保留格式粘贴"_s) && texts.contains(u"第几条保留格式粘贴"_s) && !texts.contains(u"粘贴为纯文本"_s),
@@ -13098,8 +13305,9 @@ bool checkClipboardHoldPick(QQmlEngine* engine, const QDir& output)
 
     ClipboardWatcher watcher({}, {});
     Clipboard clipboard(&store, &watcher);
+    PasteWriteProbe::hold(clipboard);
     clipboard.setNumberKeys(u"ctrl"_s);
-    clipboard.setRowOptions(true, u"standard"_s, SystemTheme::uiSize()); // 单击粘贴: a click pastes, unless held
+    clipboard.setRowOptions(u"paste"_s, u"standard"_s, SystemTheme::uiSize()); // 单击粘贴: a click pastes, unless held
     clipboard.setActive(true);
     clipboard.handleShown();
     Placement placement(temporary.filePath(u"state.ini"_s), u"Clipboard"_s);
@@ -13223,9 +13431,32 @@ bool checkClipboardHoldPick(QQmlEngine* engine, const QDir& output)
     clipboard.endSteps();
     clipboard.setNumberKeys(u"ctrl"_s);
 
+    // 单击一条时 = 复制: a click copies the row, and the window goes once it is
+    // on the clipboard; pinned, it stays, says so and gives the keys back.
+    clipboard.setRowOptions(u"copy"_s, u"standard"_s, SystemTheme::uiSize());
+    settle(window);
+    int dismissed = 0;
+    int released = 0;
+    QObject::connect(&clipboard, &Clipboard::dismissRequested, &clipboard, [&dismissed] { ++dismissed; });
+    QObject::connect(&clipboard, &Clipboard::keysReleased, &clipboard, [&released] { ++released; });
+    check(click(1, {}) && pasting() && dismissed == 0, "set to copy, a click did not write the row, or went before it was written");
+    check(PasteWriteProbe::written(clipboard) == words[1] && dismissed == 1 && clipboard.statusText() == u"已复制"_s,
+        "set to copy, the window did not go once the clicked row was on the clipboard");
+    check(click(2, Qt::ControlModifier) && !pasting() && clipboard.items()->selectedCount() == 1,
+        "set to copy, Ctrl+click copied instead of picking the row");
+    clipboard.clearSelection();
+    clipboard.setPinned(true);
+    clipboard.setRowOptions(u"select"_s, u"standard"_s, SystemTheme::uiSize());
+    clipboard.setRowOptions(u"copy"_s, u"standard"_s, SystemTheme::uiSize());
+    settle(window);
+    check(click(3, {}) && PasteWriteProbe::written(clipboard) == words[3] && dismissed == 1 && released == 1,
+        "set to copy and pinned, a click did not copy, closed the window, or kept the keys");
+    check(saveGrab(window, output.filePath(u"clipboard-click-copy.png"_s)), "the window did not render");
+    clipboard.setPinned(false);
+
     check(!watcher.running(), "fixture must never start the native clipboard writer");
     window->hide();
-    say(u"clipboard hold pick: held, Ctrl+3 / a click / Ctrl+click pick rows and letting go pastes them, Ctrl+3 also with the number keys Alt's or off; Ctrl+2 unheld pastes at once; native clipboard untouched"_s);
+    say(u"clipboard hold pick: held, Ctrl+3 / a click / Ctrl+click pick rows and letting go pastes them, Ctrl+3 also with the number keys Alt's or off; Ctrl+2 unheld pastes at once; set to copy, a click copies and the window goes (pinned: stays); native clipboard untouched"_s);
     return ok;
 }
 
@@ -13311,6 +13542,93 @@ bool checkClipboardPinnedEsc(QQmlEngine* engine, const QDir&)
     check(!watcher.running(), "fixture must never start the native clipboard writer");
     window->hide();
     say(u"clipboard pinned Esc: Esc and its hotkey close it pinned or not, Esc after dropping picked rows; a paste only gives the keys back"_s);
+    return ok;
+}
+
+// --clipboard-clear: the footer's 清空 key, after the count (website feedback
+// 1a9469e2: a history grown messy could only be emptied in the settings). A
+// click takes every entry in no group, whatever tab is up, and leaves 固定
+// and the groups; Ctrl+Z brings them back; with nothing to clear, or a
+// message on the line, the key is not there. A temporary history; nothing
+// is copied or pasted.
+bool checkClipboardClear(QQmlEngine* engine, const QDir& output)
+{
+    QTemporaryDir temporary;
+    ClipStore store(temporary.filePath(u"history"_s));
+    bool ok = true;
+    const auto check = [&](bool condition, const char* reason) {
+        ok = condition && ok;
+        if (!condition) qWarning("clipboard clear regression: %s", reason);
+    };
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (!store.open(now)) { check(false, "temporary history could not open"); return false; }
+    std::vector<qint64> ids;
+    for (int i = 4; i >= 0; --i)
+        ids.push_back(store.add(ClipCapture {.kind = ClipKind::Text, .text = u"第 %1 条"_s.arg(i + 1), .source = u"记事本"_s}, now - 1000 * i));
+    const qint64 group = store.addGroup(u"常用"_s);
+    store.setGroup(std::array {ids[0]}, ClipStore::kPinned);
+    store.setGroup(std::array {ids[1]}, group);
+
+    ClipboardWatcher watcher({}, {});
+    Clipboard clipboard(&store, &watcher);
+    clipboard.setActive(true);
+    clipboard.handleShown();
+    Placement placement(temporary.filePath(u"state.ini"_s), u"Clipboard"_s);
+    WindowFrame frame(false);
+    QQmlComponent component(engine, u"WinShun"_s, u"ClipboardWindow"_s);
+    std::unique_ptr<QObject> object(component.createWithInitialProperties({{u"clipboard"_s, QVariant::fromValue(&clipboard)},
+        {u"placement"_s, QVariant::fromValue(&placement)}, {u"frame"_s, QVariant::fromValue(&frame)}}));
+    auto* window = qobject_cast<QQuickWindow*>(object.get());
+    if (!window) { qWarning().noquote() << "clipboard clear regression:" << component.errorString(); return false; }
+    window->create();
+    frame.setWindow(window);
+    showOffScreen(window);
+    clipboard.handlePlaced();
+    settle(window);
+    QQuickItem* key = visualNamed(window->contentItem(), u"clipClearKey"_s);
+    QQuickItem* footer = visualNamed(window->contentItem(), u"clipboardFooter"_s);
+    if (!key || !footer) { check(false, "the footer has no 清空 key"); return false; }
+    check(group != 0 && store.clips().size() == 5 && clipboard.clearable() == 3 && key->property("able").toBool() && key->isVisible(),
+        "three entries in no group are not what the key would take");
+    // Whole in the footer, in its left half after the count; the tabs' row as it was (its + is not pushed out).
+    const QRectF where = key->mapRectToItem(footer, QRectF(0, 0, key->width(), key->height()));
+    check(where.left() > 18 + 20 && where.right() < footer->width() / 2 && where.top() >= 0 && where.bottom() <= footer->height(),
+        "the key is not whole after the count in the footer");
+    check(saveGrab(window, output.filePath(u"clipboard-clear.png"_s)), "the window did not render");
+    const auto click = [&] {
+        const QPointF at = key->mapToScene(QPointF(key->width() / 2, key->height() / 2));
+        for (const auto& [type, buttons] : {std::pair {QEvent::MouseButtonPress, Qt::MouseButtons(Qt::LeftButton)},
+                 {QEvent::MouseButtonRelease, Qt::MouseButtons()}}) {
+            QMouseEvent event(type, at, window->mapToGlobal(at), Qt::LeftButton, buttons, {});
+            QCoreApplication::sendEvent(window, &event);
+        }
+        settle(window);
+    };
+    const auto left = [&] {
+        QList<qint64> groups;
+        for (const Clip& c : store.clips())
+            groups.append(c.group);
+        std::ranges::sort(groups);
+        return groups;
+    };
+    // In another tab (文本): the same key takes the same entries.
+    clipboard.cycleCategory(1);
+    settle(window);
+    click();
+    check(left() == (QList<qint64> {ClipStore::kPinned, group}), "the click did not leave 固定's and the group's entries alone");
+    check(clipboard.clearable() == 0 && !key->property("able").toBool() && !key->isVisible() && clipboard.canUndo(),
+        "with nothing more to clear the key is still there");
+    check(clipboard.statusText().contains(u"3"_s) && clipboard.statusText().contains(u"Ctrl+Z"_s),
+        "nothing says how many went and how to bring them back");
+    clipboard.undo();
+    settle(window);
+    check(store.clips().size() == 5 && clipboard.clearable() == 3 && key->property("able").toBool(), "Ctrl+Z did not bring the three back");
+    // A message has the line to itself ("已恢复 3 条"): the key is back with the count.
+    check(clipboard.flashing() && !key->isVisible(), "the key stands beside a message");
+
+    check(!watcher.running(), "fixture must never start the native clipboard writer");
+    window->hide();
+    say(u"clipboard clear: the key takes what is in no group from any tab, leaves 固定 and the groups, and Ctrl+Z brings it back"_s);
     return ok;
 }
 
@@ -13410,7 +13728,8 @@ bool checkListRowNames(QQmlEngine* engine, const QDir& output)
     {
         ClipboardWatcher watcher({}, {});
         Clipboard clipboard(&store, &watcher);
-        clipboard.setRowOptions(true, u"standard"_s, SystemTheme::uiSize());
+        PasteWriteProbe::hold(clipboard);
+        clipboard.setRowOptions(u"paste"_s, u"standard"_s, SystemTheme::uiSize());
         clipboard.setActive(true);
         clipboard.handleShown();
         Placement placement(temporary.filePath(u"clipboard-state.ini"_s), u"Clipboard"_s);
@@ -13590,7 +13909,7 @@ bool checkClipboardPictureView(QQmlEngine* engine, const QDir& output, const QSt
     ClipboardWatcher watcher({}, {});
     Clipboard clipboard(&store, &watcher);
     engine->addImageProvider(u"clippreview"_s, clipboard.filePreview()->imageProvider());
-    clipboard.setRowOptions(false, u"standard"_s, SystemTheme::uiSize());
+    clipboard.setRowOptions(u"select"_s, u"standard"_s, SystemTheme::uiSize());
     clipboard.setActive(true);
     clipboard.handleShown();
     Placement placement(temporary.filePath(u"state.ini"_s), u"Clipboard"_s);
@@ -13915,7 +14234,7 @@ bool checkClipboardTextSelection(QQmlEngine* engine, const QDir& output)
     store.add(ClipCapture {.kind = ClipKind::Text, .text = text, .source = u"记事本"_s}, now);
     ClipboardWatcher watcher({}, {});
     Clipboard clipboard(&store, &watcher);
-    clipboard.setRowOptions(false, u"standard"_s, SystemTheme::uiSize());
+    clipboard.setRowOptions(u"select"_s, u"standard"_s, SystemTheme::uiSize());
     clipboard.setActive(true);
     clipboard.handleShown();
     Placement placement(temporary.filePath(u"state.ini"_s), u"Clipboard"_s);
@@ -14072,7 +14391,7 @@ bool checkClipboardLinkPage(QQmlEngine* engine, const QDir& output, const QStrin
             return linkpage::Page {title, summary};
         });
     }
-    clipboard.setRowOptions(false, u"standard"_s, SystemTheme::uiSize());
+    clipboard.setRowOptions(u"select"_s, u"standard"_s, SystemTheme::uiSize());
     clipboard.setPreviewOpen(false);
     clipboard.setActive(true);
     clipboard.handleShown();
@@ -14259,7 +14578,7 @@ bool checkClipboardHoverCopy(QQmlEngine* engine, const QDir& output)
     store.add(ClipCapture {.kind = ClipKind::Text, .text = u"另一段文字"_s, .source = u"记事本"_s}, now);
     ClipboardWatcher watcher({}, {});
     Clipboard clipboard(&store, &watcher);
-    clipboard.setRowOptions(false, u"standard"_s, SystemTheme::uiSize());
+    clipboard.setRowOptions(u"select"_s, u"standard"_s, SystemTheme::uiSize());
     clipboard.setPreviewOpen(false);
     clipboard.setActive(true);
     clipboard.handleShown();
@@ -14482,7 +14801,7 @@ bool checkContentKinds(QQmlEngine* qml, const QDir& output)
     check(launcher.scope() == Launcher::Content && launcher.contentFileTypes() == QList<int> {0},
         "choosing a kind in 内容 left 内容 (GitHub #447)");
     check(names() == QStringList {u"牛蛙.txt"_s}, "内容 was not narrowed to 文本");
-    check(launcher.placeholder() == u"搜索文本中的文字", "the placeholder does not name the kind");
+    // (The strip's first chip says the kind; the box's placeholder is the same words everywhere since 0.78.)
     check(firstChip().value(u"kind"_s).toInt() == 0 && firstChip().value(u"type"_s).toString().startsWith(u"type:"),
         "the strip does not show the kind first");
     check(launcher.selectedFileTypes().isEmpty() && launcher.fileType() == -1, "文件's own kind was changed");
@@ -14504,7 +14823,6 @@ bool checkContentKinds(QQmlEngine* qml, const QDir& output)
     check(saveGrab(window, output.filePath(u"content-kinds.png"_s)), "the window did not render");
     check(run([&] { launcher.chooseFolderChip(firstChip().value(u"type"_s).toString()); }), "the chip did not search again");
     check(launcher.contentFileTypes() == QList<int> {1} && names() == QStringList {u"牛蛙.md"_s}, "the chip did not take 图片 off");
-    check(launcher.placeholder() == u"搜索笔记中的文字", "the placeholder does not name what is left");
 
     // Kept through 文件 and back; 不限 clears it; 文件夹 is 文件夹's scope.
     launcher.setScope(Launcher::Files);
@@ -14525,7 +14843,6 @@ bool checkContentKinds(QQmlEngine* qml, const QDir& output)
     check(searchedThere && launcher.folderChip() == u"pin:"_s + folder
             && launcher.contentFileTypes() == QList<int> {0} && names() == QStringList {u"牛蛙.txt"_s},
         "a folder with a kind did not search the kind there");
-    check(launcher.placeholder().contains(u"文本中的文字"_s), "the placeholder does not name the kind in a folder");
     check(run([&] { launcher.cycleFolderChip(1); }) && launcher.folderChip().isEmpty(), "Ctrl+Tab did not go to 不限");
     check(launcher.contentFileTypes() == QList<int> {0} && names() == QStringList {u"牛蛙.txt"_s},
         "Ctrl+Tab over the folders took the kind off");
@@ -15099,17 +15416,40 @@ bool checkTypeStripScroll(QQmlEngine* qml, const QDir& output)
         "the strip did not scroll to its last chip");
     agree("at the end");
     check(saveGrab(window, output.filePath(u"type-strip-end.png"_s)), "the window did not render");
-    // A whole chip still takes its click: the last kind off.
-    QQuickItem* last = chipOf(types.size() - 1);
-    const QPointF at = last->mapToScene(QPointF(last->width() / 2, last->height() / 2));
-    for (const auto& [type, buttons] : {std::pair {QEvent::MouseButtonPress, Qt::MouseButtons(Qt::LeftButton)},
-             {QEvent::MouseButtonRelease, Qt::MouseButtons()}}) {
-        QMouseEvent event(type, at, window->mapToGlobal(at), Qt::LeftButton, buttons, {});
-        QCoreApplication::sendEvent(window, &event);
-    }
-    settle(window);
-    check(!launcher.selectedFileTypes().contains(int(types.size() - 1)) && launcher.selectedFileTypes().size() == types.size() - 1,
-        "a click on a whole chip did not take its kind off");
+    // A whole chip still takes its click: that kind alone, whatever was
+    // chosen (website feedback 342db54d, 51bd44d5); again, any kind; with
+    // Ctrl, one more kind or one less.
+    const int lastType = static_cast<int>(types.size()) - 1;
+    const auto click = [&](int type, Qt::KeyboardModifiers modifiers) {
+        QQuickItem* last = chipOf(type);
+        check(last && last->property("whole").toBool(), "the chip is not there to be clicked");
+        if (!last)
+            return;
+        const QPointF at = last->mapToScene(QPointF(last->width() / 2, last->height() / 2));
+        for (const auto& [type, buttons] : {std::pair {QEvent::MouseButtonPress, Qt::MouseButtons(Qt::LeftButton)},
+                 {QEvent::MouseButtonRelease, Qt::MouseButtons()}}) {
+            QMouseEvent event(type, at, window->mapToGlobal(at), Qt::LeftButton, buttons, modifiers);
+            QCoreApplication::sendEvent(window, &event);
+        }
+        settle(window);
+    };
+    click(lastType, {});
+    check(launcher.selectedFileTypes() == QList<int> {lastType}, "a click on a chip did not leave its kind alone chosen");
+    click(lastType, {});
+    check(launcher.selectedFileTypes().isEmpty(), "a click on the only kind chosen did not go back to any kind");
+    // Back at the start of the strip, its first kinds whole: the Ctrl+clicks are on those.
+    click(0, Qt::ControlModifier);
+    check(launcher.selectedFileTypes() == QList<int> {0}, "Ctrl+click did not choose the kind");
+    click(1, Qt::ControlModifier);
+    check(launcher.selectedFileTypes().size() == 2 && launcher.selectedFileTypes().contains(0) && launcher.selectedFileTypes().contains(1),
+        "with Ctrl, a second kind did not join the first");
+    click(0, Qt::ControlModifier);
+    check(launcher.selectedFileTypes() == QList<int> {1}, "Ctrl+click on a kind chosen did not take it off");
+    click(0, Qt::ControlModifier);
+    click(0, {});
+    check(launcher.selectedFileTypes() == QList<int> {0}, "a click on one of two kinds chosen did not leave it alone chosen");
+    launcher.pickFileType(-1, false);
+    check(launcher.selectedFileTypes().isEmpty(), "不限 did not clear the kinds");
     check(loops == 0, "a binding loop while the chips scroll");
     window->hide();
     say(u"type strip scroll: cut-off chips hidden and not clickable, enabled and as wide (%1)"_s.arg(SystemTheme::uiStyle()));
@@ -15769,7 +16109,7 @@ bool checkHomeApps(QQmlEngine* qmlEngine, const QDir& output)
     return ok;
 }
 
-bool checkNumberColumn(QQmlEngine* qmlEngine, const QDir& output, int width)
+bool checkNumberColumn(QQmlEngine* qmlEngine, const QDir& output, int width, bool fileActions)
 {
     bool ok = true;
     const auto check = [&](bool condition, const char* reason) {
@@ -15835,6 +16175,47 @@ bool checkNumberColumn(QQmlEngine* qmlEngine, const QDir& output, int width)
     if (launcher.results()->count() < 3)
         return false;
     auto* view = window->property("view").value<QObject*>();
+    if (fileActions) {
+        launcher.setFileActions(u"Alt+T"_s, {{uR"(C:\Program Files\Sublime Text\sublime_text.exe)"_s, u"Alt+E"_s}});
+        const int action = launcher.fileActionKey(Qt::Key_E, Qt::AltModifier);
+        const auto menu = launcher.menuItems(0);
+        check(action >= 0 && std::ranges::any_of(menu, [action](const QVariant& value) {
+            const auto item = value.toMap();
+            return item.value(u"action"_s).toInt() == action && item.value(u"shortcut"_s) == u"Alt+E"_s;
+        }), "program shortcut and menu must target the same program");
+        QString folder;
+        int calls = 0;
+        launcher.setTerminalOpener([&](const Launcher::TerminalRequest& request) {
+            ++calls;
+            folder = request.folder;
+            return true;
+        });
+        QMetaObject::invokeMethod(window->property("searchBar").value<QObject*>(), "focusAtEnd");
+        view->setProperty("currentIndex", 0);
+        for (bool repeat : {false, true}) {
+            QKeyEvent press(QEvent::KeyPress, Qt::Key_T, Qt::AltModifier, {}, repeat);
+            QCoreApplication::sendEvent(window, &press);
+        }
+        check(calls == 1 && folder == launcher.results()->at(0)->path, "Alt+T must open the current folder once");
+        launcher.setScope(Launcher::All);
+        query(u"notes"_s);
+        SearchResults rows;
+        for (const QString& name : {u"notes.md"_s, u"notes.txt"_s, u"notes.json"_s}) {
+            SearchResult row;
+            row.name = name;
+            row.path = uR"(\\wsl.localhost\Ubuntu\home\me\project\)"_s + name;
+            row.offline = true;
+            rows.append(row);
+        }
+        launcher.results()->assign(rows, {u"notes"_s});
+        window->resize(width, 320);
+        settle(window, 4);
+        QEvent leave(QEvent::Leave);
+        QCoreApplication::sendEvent(window, &leave);
+        settle(window);
+        check(saveGrab(window, output.filePath(u"wsl-results.png"_s)), "WSL results did not render");
+        return ok;
+    }
     const auto verifyRows = [&] {
         const int first = window->property("firstShownRow").toInt();
         const int last = window->property("lastShownRow").toInt();
@@ -18665,6 +19046,8 @@ int runResults(const QStringList& args)
         return checkClipboardHoldPick(&engine, out) ? std::min(g_warnings, 100) : 4;
     if (args.contains(u"--clipboard-pinned-esc"_s))
         return checkClipboardPinnedEsc(&engine, out) ? std::min(g_warnings, 100) : 4;
+    if (args.contains(u"--clipboard-clear"_s))
+        return checkClipboardClear(&engine, out) ? std::min(g_warnings, 100) : 4;
     if (args.contains(u"--list-row-names"_s))
         return checkListRowNames(&engine, out) ? std::min(g_warnings, 100) : 4;
     if (args.contains(u"--clipboard-entry-hotkey"_s))
@@ -18752,6 +19135,8 @@ int runResults(const QStringList& args)
         engine.addImageProvider(u"thumbnail"_s, new ThumbnailProvider);
         return checkPluginFavoriteReopen(&engine, out) ? std::min(g_warnings, 100) : 4;
     }
+    if (args.contains(u"--file-actions"_s))
+        return checkNumberColumn(&engine, out, 760, true) ? std::min(g_warnings, 100) : 4;
     ResultModel results;
     results.setThumbnails(false); // synthetic paths: no thumbnail handler or real file access
     engine.addImageProvider(u"thumbnail"_s, new ThumbnailProvider);
@@ -18885,7 +19270,7 @@ int runResults(const QStringList& args)
     if (args.contains(u"--pin-hint"_s))
         return finish(window, checkPinHint(window, out) && saved);
     if (args.contains(u"--number-column"_s))
-        return finish(window, checkNumberColumn(&engine, out, valueAfter(args, u"--width", u"760"_s).toInt()) && saved);
+        return finish(window, checkNumberColumn(&engine, out, valueAfter(args, u"--width", u"760"_s).toInt(), false) && saved);
     if (args.contains(u"--footer-tip"_s))
         return finish(window, checkFooterTip(&engine, out, valueAfter(args, u"--width", u"760"_s).toInt()) && saved);
     if (args.contains(u"--footer-update"_s))
@@ -21067,6 +21452,33 @@ bool probeCaptureHotkeys(App& app, const QStringList& args, const QDir& out, QJs
     fire(rebound, u"rebound"_s);
     editor->plugins()->setEnabled(u"winshun.capture"_s, false);
     check(wait([&] { return freeKey(rebound); }), u"final_release"_s);
+    // 不响应: over a program in full screen the key is not held at all (that
+    // program gets it), and is again once it no longer fills the screen. No
+    // key is sent: whether another may register it tells who holds it.
+    {
+        QSettings config(Settings::profile() + u"/plugins/winshun.capture.data/capture.ini"_s, QSettings::IniFormat);
+        config.setValue(u"Capture/GuardedKeys"_s, 2); config.sync();
+    }
+    editor->plugins()->setEnabled(u"winshun.capture"_s, true);
+    ::SetForegroundWindow(fixture);
+    check(wait([&] { return captureWindow() && !freeKey(rebound); }), u"ignore_holds_key_over_a_window"_s);
+    MONITORINFO monitor {sizeof monitor};
+    ::GetMonitorInfoW(::MonitorFromWindow(fixture, MONITOR_DEFAULTTONEAREST), &monitor);
+    const RECT& all = monitor.rcMonitor;
+    ::ShowWindow(fixture, SW_RESTORE);
+    ::SetWindowLongPtrW(fixture, GWL_STYLE, WS_POPUP | WS_VISIBLE);
+    ::SetWindowPos(fixture, nullptr, all.left, all.top, all.right - all.left, all.bottom - all.top,
+        SWP_NOZORDER | SWP_FRAMECHANGED);
+    ::SetForegroundWindow(fixture);
+    pump(100);
+    if (check(::GetForegroundWindow() == fixture, u"full_screen_fixture_in_front"_s)) {
+        check(wait([&] { return freeKey(rebound); }), u"ignore_lets_key_go_over_full_screen"_s);
+        ::SetWindowLongPtrW(fixture, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+        ::SetWindowPos(fixture, nullptr, 80, 80, 640, 400, SWP_NOZORDER | SWP_FRAMECHANGED);
+        check(wait([&] { return !freeKey(rebound); }), u"ignore_holds_key_again"_s);
+    }
+    editor->plugins()->setEnabled(u"winshun.capture"_s, false);
+    check(wait([&] { return freeKey(rebound); }), u"ignore_final_release"_s);
     report.insert(u"capture_hotkey_checks"_s, checks);
     report.insert(u"capture_hotkeys_passed"_s, passed);
     QFile pluginLog(Settings::profile() + u"/plugins.log"_s);
@@ -22038,6 +22450,60 @@ int runWindowMemory(const QStringList& args)
     return ok ? 0 : 4;
 }
 
+// --probe-runtime <folder> --settings-sync-check: 多台电脑同步 in the real App.
+// Before it starts, another computer's file is put into the shared folder: as
+// this profile's settings, but dark and with more rows, and a favorite.
+bool seedSettingsSync(Settings& settings, const QString& dataDir)
+{
+    const QString shared = dataDir + u"/shared"_s;
+    if (!QDir().mkpath(shared))
+        return false;
+    Settings office = settings;
+    office.theme = u"dark"_s;
+    office.maxRows = 13;
+    const QString ini = dataDir + u"/office.ini"_s;
+    {
+        QSettings file(ini, QSettings::IniFormat);
+        office.writeTo(file);
+    }
+    settingssync::Values values = settingssync::settingsValues(ini);
+    values.insert(settingssync::favoriteValues({{favoriteForPath(u"D:\\OfficeProjects", true)}, {}, {}}));
+    settingssync::Ledger ledger {QString(32, u'b')};
+    settingssync::note(ledger, values, QDateTime::currentMSecsSinceEpoch() - 3'600'000, QCoreApplication::applicationVersion());
+    QFile file(shared + u'/' + settingssync::fileName(ledger.device));
+    if (!file.open(QIODevice::WriteOnly) || file.write(settingssync::pack(ledger, u"OFFICE-PC"_s)) < 0)
+        return false;
+    settings.theme = u"light"_s;
+    settings.maxRows = 8;
+    settings.settingsSync = true;
+    settings.backupFolder = shared;
+    return true;
+}
+
+// The running App takes it by itself, with no restart, and writes its own.
+bool probeSettingsSync()
+{
+    const QString shared = Settings::dataDir() + u"/shared"_s;
+    const auto taken = [&] {
+        Settings now;
+        now.load();
+        QFile favorites(Settings::dataDir() + u"/favorites.json"_s);
+        return now.theme == u"dark" && now.maxRows == 13 && favorites.open(QIODevice::ReadOnly)
+            && favorites.readAll().contains("OfficeProjects")
+            && QDir(shared).entryList({u"WinShun-sync-*.json"_s}, QDir::Files).size() == 2;
+    };
+    QElapsedTimer since;
+    since.start();
+    bool ok = false;
+    while (!ok && since.elapsed() < 60000) {
+        pump(500);
+        ok = taken();
+    }
+    say(u"settings sync: the other computer's settings %1 after %2 s"_s.arg(ok ? u"applied"_s : u"NOT applied"_s).arg(since.elapsed() / 1000));
+    pump(3000); // what the App saves from its own memory afterwards must not undo it
+    return ok && taken();
+}
+
 int runRuntime(const QStringList& args)
 {
     if (args.contains(u"--window-memory"_s))
@@ -22273,7 +22739,8 @@ int runRuntime(const QStringList& args)
     const bool activationPaste = args.contains(u"--activation-paste-check"_s);
     const bool gameCheck = args.contains(u"--full-screen-game-check"_s); // GitHub #452
     const bool pinnedEsc = args.contains(u"--pinned-esc-check"_s); // 打开时钉住: Esc closes it
-    const bool fieldFocus = gameCheck || pinnedEsc || args.contains(u"--field-focus-check"_s);
+    const bool pinTyping = args.contains(u"--pin-typing-check"_s); // pinned by Ctrl+T: typing still searches
+    const bool fieldFocus = gameCheck || pinnedEsc || pinTyping || args.contains(u"--field-focus-check"_s);
     settings.clipboardKeepPinned = pinnedEsc;
     if (activationPaste || fieldFocus) { // GitHub #432: the clipboard's own chord, nobody else's
         if (!activationPasteChordFree()) {
@@ -22307,6 +22774,9 @@ int runRuntime(const QStringList& args)
         return 4;
     const bool dropPieLive = args.contains(u"--drop-pie-live-check"_s);
     if (dropPieLive && !seedDropPieLive(Settings::dataDir(), args))
+        return 4;
+    const bool syncCheck = args.contains(u"--settings-sync-check"_s);
+    if (syncCheck && !seedSettingsSync(settings, Settings::dataDir()))
         return 4;
     settings.save(); // prepared profiles normally skip onboarding
     if (entryHotkey && !seedEntryHotkey(Settings::dataDir() + u"/clipboard"_s))
@@ -22380,6 +22850,9 @@ int runRuntime(const QStringList& args)
         // The screenshot's copy made unreadable on purpose (verify-onboarding.ps1, included-broken): the library instead.
         if (args.contains(u"--copy-fallback"_s))
             expectedWarnings += logged.count("WARNING: Onboarding: screenshot not installed from");
+        // The settings file blocked on purpose, to see the guide say it could not save.
+        if (report.value(u"checks"_s).toObject().contains(u"blocked_settings_fixture"_s))
+            expectedWarnings += logged.count("WARNING: Could not write WinShun.ini status");
         report.insert(u"warnings"_s, g_warnings);
         report.insert(u"expected_warnings"_s, static_cast<int>(expectedWarnings));
         const int unexpected = std::max(0, g_warnings - static_cast<int>(expectedWarnings));
@@ -22394,6 +22867,20 @@ int runRuntime(const QStringList& args)
         else
             return 4;
         return passed && saved ? std::min(unexpected, 100) : 4;
+    }
+    if (syncCheck) {
+        bool passed = false;
+        {
+            App app;
+            passed = app.start({.background = true}) && probeSettingsSync();
+        }
+        const int warnings = g_warnings; // the App's end included
+        const QFileInfo profile(Settings::profile());
+        if (profile.fileName().startsWith(u"WinShun-preview-")
+            && QDir::cleanPath(profile.absolutePath()).compare(QDir::cleanPath(QDir::tempPath()), Qt::CaseInsensitive) == 0)
+            QDir(profile.absoluteFilePath()).removeRecursively();
+        say(u"settings sync check: %1, %2 warning(s)"_s.arg(passed ? u"passed"_s : u"FAILED"_s).arg(warnings));
+        return passed ? std::min(warnings, 100) : 4;
     }
     {
         // --idle-open-check, --live …: its profile goes once the App is gone.
@@ -22410,6 +22897,9 @@ int runRuntime(const QStringList& args)
                     || args.contains(u"--dialog-live-check"_s) || args.contains(u"--drop-pie-live-check"_s)
                     || args.contains(u"--duplicates-check"_s) || args.contains(u"--field-focus-check"_s)
                     || args.contains(u"--full-screen-game-check"_s) || args.contains(u"--pinned-esc-check"_s)
+                    || args.contains(u"--pin-typing-check"_s) || args.contains(u"--copy-key-check"_s)
+                    || args.contains(u"--drag-refresh-check"_s) || args.contains(u"--paste-folder-check"_s)
+                    || args.contains(u"--select-all-check"_s)
                     || args.contains(u"--launcher-settings-check"_s) || args.contains(u"--launcher-open-check"_s)
                     || args.contains(u"--settings-memory-check"_s) || args.contains(u"--settings-reopen-check"_s)
                     || args.contains(u"--pinned-stacking-check"_s) || args.contains(u"--panel-fill-check"_s))
@@ -22481,6 +22971,14 @@ int runRuntime(const QStringList& args)
             return checkLauncherOpen(app, args, out) ? 0 : 4; // its profile likewise
         if (args.contains(u"--pinned-stacking-check"_s))
             return checkPinnedStacking(app, args, out) ? 0 : 4; // its profile likewise
+        if (args.contains(u"--select-all-check"_s))
+            return checkSelectAll(app, args, out) ? 0 : 4; // its profile likewise
+        if (args.contains(u"--paste-folder-check"_s))
+            return checkPasteFolder(app, args, out) ? 0 : 4; // its profile likewise
+        if (args.contains(u"--drag-refresh-check"_s))
+            return checkDragRefresh(app, args, out) ? 0 : 4; // its profile likewise
+        if (args.contains(u"--copy-key-check"_s))
+            return checkCopyKey(app, args, out) ? 0 : 4; // its profile likewise
         if (args.contains(u"--panel-fill-check"_s))
             return checkPanelFill(app, args, out) ? 0 : 4; // its profile likewise
         if (args.contains(u"--search-shadow-check"_s))
@@ -22495,6 +22993,8 @@ int runRuntime(const QStringList& args)
             return checkFieldFocus(app, args, out) ? 0 : 4; // its profile likewise
         if (args.contains(u"--pinned-esc-check"_s))
             return checkPinnedEscLive(app, args, out) ? 0 : 4; // its profile likewise
+        if (args.contains(u"--pin-typing-check"_s))
+            return checkPinTyping(app, args, out) ? 0 : 4; // its profile likewise
         if (args.contains(u"--entry-hotkey-check"_s))
             return checkEntryHotkey(app, args, out) ? 0 : 4; // its profile likewise
         if (args.contains(u"--command-hotkey-check"_s))
@@ -22646,7 +23146,7 @@ int runRuntime(const QStringList& args)
                     OcrModel* larger = model->preciseModel();
                     if (!preciseRow || !preciseButton)
                         return 4;
-                    report.insert(u"precise_shown_with_package"_s, preciseRow->isVisible() == model->available());
+                    report.insert(u"precise_shown"_s, preciseRow->isVisible()); // without the package too: it says what comes first
                     QMetaObject::invokeMethod(window, "goTo", Q_ARG(QVariant, QVariant::fromValue(preciseRow)));
                     settle(window, 3);
                     report.insert(u"precise_offer"_s, preciseRow->property("description").toString());
@@ -22703,6 +23203,56 @@ int runRuntime(const QStringList& args)
                     QMetaObject::invokeMethod(preciseButton, "clicked");
                     settle(window, 3);
                     report.insert(u"own_removed"_s, larger->ownName().isEmpty() && ocr::ownModel().file.isEmpty());
+                }
+                // --ocr-language <a language's reading model>: its row is there
+                // with or without the package; the file stands for the download
+                // of the first language, which is then in use and named in the
+                // row, and 不用 takes it away again.
+                if (const QString language = valueAfter(args, u"--ocr-language"); !language.isEmpty()) {
+                    auto* languageRow = qobject_cast<QQuickItem*>(visualNamed(window->contentItem(), u"ocrLanguageRow"_s));
+                    auto* picker = qobject_cast<QQuickItem*>(visualNamed(window->contentItem(), u"ocrLanguagePicker"_s));
+                    OcrModel* larger = model->preciseModel();
+                    QFile file(language);
+                    if (!languageRow || !picker || !file.open(QIODevice::ReadOnly))
+                        return 4;
+                    const QByteArray bytes = file.readAll();
+                    QList<ocr::Language> languages = ocr::languages();
+                    // Under the first language's file name, as its download would be.
+                    const QString named = out.filePath(ocr::fileName(languages[0].model));
+                    QFile::remove(named);
+                    if (!QFile::copy(language, named))
+                        return 4;
+                    languages[0].model = {named, QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex(), bytes.size()};
+                    larger->setLanguages(languages);
+                    QMetaObject::invokeMethod(window, "goTo", Q_ARG(QVariant, QVariant::fromValue(languageRow)));
+                    settle(window, 3);
+                    report.insert(u"language_row_shown"_s, languageRow->isVisible());
+                    report.insert(u"language_picker_enabled"_s, picker->isEnabled());
+                    report.insert(u"language_offer"_s, languageRow->property("description").toString());
+                    report.insert(u"language_offer_pick"_s, picker->property("currentText").toString());
+                    if (!saveGrab(window, out.filePath(u"ocr-language-offer.png"_s)))
+                        return 4;
+                    QElapsedTimer waiting;
+                    waiting.start();
+                    larger->useLanguage(languages[0].id);
+                    while (larger->working() && waiting.elapsed() < 60000)
+                        pump(20);
+                    settle(window, 3);
+                    const QRectF inRow = picker->mapRectToItem(languageRow, QRectF(QPointF(), picker->size()));
+                    report.insert(u"language_in_use"_s, larger->language());
+                    report.insert(u"language_status"_s, larger->languageStatus());
+                    report.insert(u"language_text"_s, languageRow->property("description").toString());
+                    report.insert(u"language_pick"_s, picker->property("currentText").toString());
+                    report.insert(u"language_picker_inside_row"_s, QRectF(QPointF(-1, -1), languageRow->size() + QSizeF(2, 2)).contains(inRow));
+                    if (auto* preciseRow = visualNamed(window->contentItem(), u"preciseOcrRow"_s))
+                        report.insert(u"language_precise_text"_s, preciseRow->property("description").toString());
+                    if (!saveGrab(window, out.filePath(u"ocr-language-used.png"_s)))
+                        return 4;
+                    larger->useLanguage({});
+                    settle(window, 3);
+                    report.insert(u"language_removed"_s, larger->language().isEmpty() && ocr::ownModel().file.isEmpty());
+                    report.insert(u"language_removed_pick"_s, picker->property("currentText").toString());
+                    QFile::remove(named);
                 }
                 report.insert(u"ocr_attempts"_s, attempts);
             } else {

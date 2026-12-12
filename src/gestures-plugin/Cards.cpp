@@ -51,6 +51,7 @@ namespace {
 constexpr wchar_t kNoteClass[] = L"WinShun.Gestures.Note";
 constexpr wchar_t kCardClass[] = L"WinShun.Gestures.Card";
 constexpr wchar_t kBubbleClass[] = L"WinShun.Gestures.Bubble";
+constexpr wchar_t kBarClass[] = L"WinShun.Gestures.SelectionBar";
 constexpr wchar_t kIconResource[] = L"PHOSPHOR_GESTURES"; // RCDATA, resources/WinShunGestures.rc
 
 constexpr UINT_PTR kHideTimer = 1; // the note: its time is up
@@ -553,6 +554,7 @@ enum class Icon : wchar_t {
     SignOut = 0xE42A,
     Moon = 0xE330,
     Translate = 0xE4A2,
+    QrCode = 0xE3E6,
     Check = 0xE182,
     Info = 0xE2CE,
     Up = 0xE08E,
@@ -564,6 +566,18 @@ enum class Icon : wchar_t {
     DownLeft = 0xE040,
     DownRight = 0xE042,
     Cursor = 0xE1DC,
+    Copy = 0xE1CA,
+    Cut = 0xEAE0, // scissors
+    Paste = 0xE196, // clipboard
+    Undo = 0xE038, // arrow-counter-clockwise
+    SelectAll = 0xE746,
+    Search = 0xE30C, // magnifying-glass
+    Find = 0xE238, // file-magnifying-glass
+    Keys = 0xE2D8, // keyboard
+    Open = 0xE5DE, // arrow-square-out
+    Type = 0xE48A, // text-t
+    Run = 0xEAE8, // terminal-window
+    Other = 0xE2DE, // lightning
 };
 
 // The icon font, from the exe's resource into a private collection of GDI+
@@ -645,9 +659,31 @@ Icon iconOf(NoteIcon icon)
     return Icon::Check;
 }
 
+Icon iconOf(BarIcon icon)
+{
+    switch (icon) {
+    case BarIcon::Copy: return Icon::Copy;
+    case BarIcon::Cut: return Icon::Cut;
+    case BarIcon::Paste: return Icon::Paste;
+    case BarIcon::Undo: return Icon::Undo;
+    case BarIcon::Redo: return Icon::Restart; // arrow-clockwise
+    case BarIcon::SelectAll: return Icon::SelectAll;
+    case BarIcon::Search: return Icon::Search;
+    case BarIcon::Find: return Icon::Find;
+    case BarIcon::Translate: return Icon::Translate;
+    case BarIcon::QrCode: return Icon::QrCode;
+    case BarIcon::Keys: return Icon::Keys;
+    case BarIcon::Open: return Icon::Open;
+    case BarIcon::Type: return Icon::Type;
+    case BarIcon::Run: return Icon::Run;
+    case BarIcon::Other: break;
+    }
+    return Icon::Other;
+}
+
 // What a bubble is showing: waiting for the translation (until update() says
 // more), or one of the states update() gives it.
-enum class BubbleKind { Waiting, Result, NoService, NoPlugin, Failed };
+enum class BubbleKind { Waiting, Result, NoService, NoPlugin, Failed, Code };
 
 BubbleKind kindOf(BubbleState state)
 {
@@ -904,12 +940,31 @@ struct Cards::Impl {
         int lineStep = 0;
         int indent = 0; // the icon of a message, before its lines
         int waitWidth = 0; // "正在翻译", before the dots
+        QrCode code; // BubbleKind::Code: what it shows, `text` its words
+        int module = 0; // a module's side
+        RECT plate {}; // the white square the code is on
         int dotsY = 0;
         ULONGLONG dotsStart = 0;
         bool hover = false;
         bool pressed = false;
         Keys keys;
         std::function<void()> clicked;
+    };
+
+    struct Bar {
+        HWND window = nullptr;
+        Surface surface;
+        bool active = false;
+        bool nativeBorder = false;
+        Screen screen;
+        POINT origin {};
+        SIZE size {};
+        std::vector<BarButton> buttons;
+        std::vector<RECT> boxes; // each button's, in the window
+        int hover = -1;
+        int pressed = -1;
+        std::function<void(int)> chosen;
+        std::function<void()> closed;
     };
 
     Impl() = default;
@@ -934,14 +989,23 @@ struct Cards::Impl {
     void setCardHover(Button button);
     LRESULT onCard(HWND window, UINT message, WPARAM w, LPARAM l);
 
-    void openBubble(POINT at, std::function<void()> clicked);
+    // A translation to wait for, or with `code` its QR code and `words`.
+    void openBubble(POINT at, std::function<void()> clicked, const QrCode* code = nullptr, const std::wstring& words = {});
     void updateBubble(BubbleState state, const std::wstring& text);
     void closeBubble();
     void layoutBubble();
     void drawBubble();
+    void drawCode(Gdiplus::Graphics& g, Probe& probe, const Gdiplus::Font& font);
     void setBubbleHover(bool hover);
     void keepDots();
     LRESULT onBubble(HWND window, UINT message, WPARAM w, LPARAM l);
+
+    void openBar(POINT from, POINT to, std::vector<BarButton> buttons, std::function<void(int)> chosen);
+    void drawBar();
+    void closeBar();
+    int hitBar(POINT p) const;
+    void setBarHover(int button);
+    LRESULT onBar(HWND window, UINT message, WPARAM w, LPARAM l);
 
     // One window procedure per kind, all of them this.
     template <LRESULT (Impl::*Handler)(HWND, UINT, WPARAM, LPARAM)>
@@ -966,6 +1030,7 @@ struct Cards::Impl {
     Note note;
     Card card;
     Bubble bubble;
+    Bar bar;
 };
 
 // ---- the windows ----
@@ -987,6 +1052,9 @@ bool Cards::Impl::create()
     wc.lpszClassName = kBubbleClass;
     wc.lpfnWndProc = &Impl::proc<&Impl::onBubble>;
     ::RegisterClassExW(&wc);
+    wc.lpszClassName = kBarClass;
+    wc.lpfnWndProc = &Impl::proc<&Impl::onBar>;
+    ::RegisterClassExW(&wc);
 
     const DWORD ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
     note.window = ::CreateWindowExW(ex | WS_EX_LAYERED | WS_EX_TRANSPARENT, kNoteClass, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, instance, this);
@@ -994,10 +1062,12 @@ bool Cards::Impl::create()
     // DWM needs to give the window its shadow and corners.
     card.window = ::CreateWindowExW(ex, kCardClass, L"", WS_POPUP | WS_CAPTION, 0, 0, 1, 1, nullptr, nullptr, instance, this);
     bubble.window = ::CreateWindowExW(ex, kBubbleClass, L"", WS_POPUP | WS_CAPTION, 0, 0, 1, 1, nullptr, nullptr, instance, this);
-    created = note.window && card.window && bubble.window;
+    bar.window = ::CreateWindowExW(ex, kBarClass, L"", WS_POPUP | WS_CAPTION, 0, 0, 1, 1, nullptr, nullptr, instance, this);
+    created = note.window && card.window && bubble.window && bar.window;
     if (created) {
         card.nativeBorder = styleFrame(card.window, look);
         bubble.nativeBorder = styleFrame(bubble.window, look);
+        bar.nativeBorder = styleFrame(bar.window, look);
     } else {
         destroy();
     }
@@ -1012,11 +1082,14 @@ void Cards::Impl::destroy()
     card.done = nullptr;
     bubble.active = false;
     bubble.clicked = nullptr;
+    bar.closed = nullptr;
+    bar.chosen = nullptr;
+    closeBar(); // lets the keys go
     created = false;
     // The windows take their timers and hotkeys with them. A window that
     // cannot be destroyed from here (this is not its thread) is told to
     // close itself, and no longer finds this object.
-    for (HWND* window : {&note.window, &card.window, &bubble.window}) {
+    for (HWND* window : {&note.window, &card.window, &bubble.window, &bar.window}) {
         if (*window && ::IsWindow(*window)) {
             ::SetWindowLongPtrW(*window, GWLP_USERDATA, 0);
             if (!::DestroyWindow(*window))
@@ -1028,10 +1101,12 @@ void Cards::Impl::destroy()
         ::UnregisterClassW(kNoteClass, instance);
         ::UnregisterClassW(kCardClass, instance);
         ::UnregisterClassW(kBubbleClass, instance);
+        ::UnregisterClassW(kBarClass, instance);
     }
     note.surface.reset();
     card.surface.reset();
     bubble.surface.reset();
+    bar.surface.reset();
     card.keys = {};
     bubble.keys = {};
     note.shown = false;
@@ -1046,6 +1121,8 @@ void Cards::Impl::relook()
         return;
     card.nativeBorder = styleFrame(card.window, look);
     bubble.nativeBorder = styleFrame(bubble.window, look);
+    closeBar(); // there for a moment only: the next one has the new look
+    bar.nativeBorder = styleFrame(bar.window, look);
     if (card.active) {
         layoutCard();
         drawCard();
@@ -1497,7 +1574,7 @@ LRESULT Cards::Impl::onCard(HWND window, UINT message, WPARAM w, LPARAM l)
 
 // ---- the bubble ----
 
-void Cards::Impl::openBubble(POINT at, std::function<void()> clicked)
+void Cards::Impl::openBubble(POINT at, std::function<void()> clicked, const QrCode* code, const std::wstring& words)
 {
     if (!created)
         return;
@@ -1507,8 +1584,9 @@ void Cards::Impl::openBubble(POINT at, std::function<void()> clicked)
     bubble.active = true;
     ++bubble.generation;
     bubble.anchor = at;
-    bubble.kind = BubbleKind::Waiting;
-    bubble.text.clear();
+    bubble.kind = code ? BubbleKind::Code : BubbleKind::Waiting;
+    bubble.code = code ? *code : QrCode {};
+    bubble.text = words;
     bubble.clicked = std::move(clicked);
     bubble.hover = bubble.pressed = false;
     bubble.screen = screenAt(at);
@@ -1528,7 +1606,7 @@ void Cards::Impl::openBubble(POINT at, std::function<void()> clicked)
 
 void Cards::Impl::updateBubble(BubbleState state, const std::wstring& text)
 {
-    if (!created || !bubble.active)
+    if (!created || !bubble.active || bubble.kind == BubbleKind::Code) // a translation that came after the code replaced it
         return;
     bubble.kind = kindOf(state);
     bubble.text = text;
@@ -1602,6 +1680,10 @@ void Cards::Impl::layoutBubble()
     case BubbleKind::Failed:
         bubble.hint = zh ? L"点击关闭" : L"Click to close";
         break;
+    case BubbleKind::Code:
+        bubble.header = zh ? L"二维码" : L"QR code";
+        bubble.hint = zh ? L"点击复制图片" : L"Click to copy the picture";
+        break;
     }
 
     const int padX = px(16, s);
@@ -1612,6 +1694,28 @@ void Cards::Impl::layoutBubble()
     bubble.textTop = px(14, s) + iconSize + px(8, s); // under the header (14 above, 8 below)
 
     Probe probe;
+    const int headerNeed = padX + iconSize + px(8, s) + probe.width(bubble.header, *captionStrong) + px(16, s)
+        + (bubble.hint.empty() ? 0 : probe.width(bubble.hint, *captionFont)) + padX;
+    if (bubble.kind == BubbleKind::Code) {
+        // About 232 pixels, each module the same whole number of them; a code
+        // of many words grows past that (two pixels a module at least, for a
+        // phone to read it), but never past the screen.
+        const int cells = bubble.code.size + 2 * kQrQuiet;
+        const int room = std::min(static_cast<int>(work.right - work.left) - 4 * padX,
+            static_cast<int>(work.bottom - work.top) - px(160, s));
+        const int module = std::max(1, std::min(std::max(px(232, s) / cells, px(2, s)), room / cells));
+        const int side = module * cells;
+        const int width = std::max({side + 2 * padX, headerNeed, px(220, s)});
+        bubble.module = module;
+        bubble.plate = {(width - side) / 2, bubble.textTop, (width - side) / 2 + side, bubble.textTop + side};
+        bubble.lineStep = px(12 * 1.5, s);
+        bubble.lines = wrapLines(probe, bubble.text, *captionFont, fl(width - 2 * padX), 2);
+        const int height = bubble.plate.bottom + px(8, s) + static_cast<int>(bubble.lines.size()) * bubble.lineStep + px(12, s);
+        const RECT box = place(bubble.anchor, width, height, px(16, s), work);
+        bubble.origin = {box.left, box.top};
+        bubble.size = {width, height};
+        return;
+    }
     std::wstring body = bubble.text;
     if (bubble.kind == BubbleKind::Waiting)
         body = zh ? L"正在翻译" : L"Translating"; // and the dots
@@ -1623,8 +1727,6 @@ void Cards::Impl::layoutBubble()
     bubble.waitWidth = bubble.kind == BubbleKind::Waiting ? textW : 0;
     const int dotsW = bubble.kind == BubbleKind::Waiting ? px(8, s) + 3 * px(4, s) + 2 * px(4, s) : 0;
 
-    const int headerNeed = padX + iconSize + px(8, s) + probe.width(bubble.header, *captionStrong) + px(16, s)
-        + (bubble.hint.empty() ? 0 : probe.width(bubble.hint, *captionFont)) + padX;
     int width = std::max({2 * padX + bubble.indent + textW + dotsW, headerNeed, px(220, s)});
     width = std::min(width, widest);
     const int height = bubble.textTop + static_cast<int>(bubble.lines.size()) * bubble.lineStep + px(16, s);
@@ -1656,13 +1758,20 @@ void Cards::Impl::drawBubble()
 
         // The header: the icon and what it is, and on the right what a click does.
         const float rowCentre = fl(px(14, s)) + fl(iconSize) / 2;
-        icons.draw(g, Icon::Translate, iconSize, fl(padX) + fl(iconSize) / 2, rowCentre, look.accent);
+        const bool isCode = bubble.kind == BubbleKind::Code;
+        icons.draw(g, isCode ? Icon::QrCode : Icon::Translate, iconSize, fl(padX) + fl(iconSize) / 2, rowCentre, look.accent);
         const TextSize caption = probe.measure(bubble.header, *captionStrong, kTall, kTall, false);
         const float captionTop = std::round(rowCentre - inkCentre(*captionStrong, zh, caption.h));
         drawText(g, bubble.header, *captionStrong, fl(padX + iconSize + px(8, s)), captionTop, fl(width), caption.h, look.subtext, false, false);
         if (!bubble.hint.empty()) {
             const int hintW = probe.width(bubble.hint, *captionFont);
             drawText(g, bubble.hint, *captionFont, fl(width - padX - hintW), captionTop, fl(hintW) + 2, caption.h, bubble.hover ? look.text : look.subtext, false, false);
+        }
+        if (isCode) {
+            drawCode(g, probe, *captionFont);
+            if (!bubble.nativeBorder)
+                drawWindowEdge(g, width, bubble.size.cy, s, look.edge);
+            return;
         }
 
         // The words.
@@ -1695,6 +1804,42 @@ void Cards::Impl::drawBubble()
         }
         if (!bubble.nativeBorder)
             drawWindowEdge(g, width, bubble.size.cy, s, look.edge);
+    }
+}
+
+// The code, black on white whatever the theme (a phone reads it so), and
+// under it the start of what it holds.
+void Cards::Impl::drawCode(Gdiplus::Graphics& g, Probe& probe, const Gdiplus::Font& font)
+{
+    const double s = bubble.screen.scale;
+    fillRound(g, bubble.plate, fl(px(look.controlRadius, s)), 0xffffffff);
+    {
+        const Gdiplus::SolidBrush ink(Gdiplus::Color(255, 0, 0, 0));
+        const Gdiplus::SmoothingMode before = g.GetSmoothingMode();
+        g.SetSmoothingMode(Gdiplus::SmoothingModeNone); // whole pixels: sharp edges
+        const int m = bubble.module;
+        const int left = bubble.plate.left + kQrQuiet * m;
+        const int top = bubble.plate.top + kQrQuiet * m;
+        for (int y = 0; y < bubble.code.size; ++y) {
+            for (int x = 0; x < bubble.code.size; ++x) {
+                if (!bubble.code.dark(x, y))
+                    continue;
+                int run = 1;
+                while (x + run < bubble.code.size && bubble.code.dark(x + run, y))
+                    ++run;
+                g.FillRectangle(&ink, left + x * m, top + y * m, run * m, m);
+                x += run;
+            }
+        }
+        g.SetSmoothingMode(before);
+    }
+    const TextSize one = probe.measure(L"A", font, kTall, kTall, false);
+    const float centre = inkCentre(font, bubble.cjk, one.h);
+    for (std::size_t i = 0; i < bubble.lines.size(); ++i) {
+        const int w = probe.width(bubble.lines[i], font);
+        const float y = fl(bubble.plate.bottom + px(8, s) + static_cast<int>(i) * bubble.lineStep)
+            + std::round(fl(bubble.lineStep) / 2 - centre);
+        drawText(g, bubble.lines[i], font, fl((bubble.size.cx - w) / 2), y, fl(w) + 2, std::ceil(one.h), look.subtext, false, false);
     }
 }
 
@@ -1780,6 +1925,187 @@ LRESULT Cards::Impl::onBubble(HWND window, UINT message, WPARAM w, LPARAM l)
     return ::DefWindowProcW(window, message, w, l);
 }
 
+// ---- the bar by words selected ----
+
+// One row, 40 high: each button its icon and its name, so none has to be
+// guessed at. Under the end of the drag, the pointer's own line left clear;
+// over it when the drag went upwards (the words are below then) or the work
+// area ends.
+void Cards::Impl::openBar(POINT from, POINT to, std::vector<BarButton> buttons, std::function<void(int)> chosen)
+{
+    if (!created || buttons.empty())
+        return;
+    closeBar();
+    bar.screen = screenAt(to);
+    const double s = bar.screen.scale;
+    const bool zh = look.chinese;
+    const auto font = makeFont(zh, px(13, s), false);
+    Probe probe;
+    bar.buttons = std::move(buttons);
+    bar.boxes.clear();
+    const int pad = px(4, s);
+    const int height = px(32, s);
+    int x = pad;
+    for (const BarButton& button : bar.buttons) {
+        const int w = px(8, s) + px(16, s) + px(6, s) + probe.width(button.title, *font) + px(10, s);
+        bar.boxes.push_back({x, pad, x + w, pad + height});
+        x += w + px(2, s);
+    }
+    bar.size = {x - px(2, s) + pad, height + 2 * pad};
+    const RECT& work = bar.screen.work;
+    const int below = to.y + px(16, s);
+    const int above = to.y - px(20, s) - bar.size.cy;
+    const bool upwards = to.y < from.y - px(8, s);
+    int y = upwards || below + bar.size.cy > work.bottom ? above : below;
+    if (y < work.top)
+        y = below;
+    bar.origin.x = std::clamp(static_cast<int>(to.x - bar.size.cx / 2), static_cast<int>(work.left),
+        std::max(static_cast<int>(work.left), static_cast<int>(work.right - bar.size.cx)));
+    bar.origin.y = y;
+    bar.hover = bar.pressed = -1;
+    bar.chosen = std::move(chosen);
+    bar.nativeBorder = styleFrame(bar.window, look);
+    bar.active = true;
+    drawBar();
+    if (!bar.surface.width()) {
+        closeBar();
+        return;
+    }
+    placeFrame(bar.window, bar.origin, bar.size);
+    blitWindow(bar.window, bar.surface);
+    // Told of the keys pressed anywhere while it is up (and only then): any
+    // key takes it away, and goes where it was going.
+    const RAWINPUTDEVICE keyboard {0x01, 0x06, RIDEV_INPUTSINK, bar.window};
+    ::RegisterRawInputDevices(&keyboard, 1, sizeof keyboard);
+}
+
+void Cards::Impl::drawBar()
+{
+    if (!bar.surface.ensure(bar.size.cx, bar.size.cy))
+        return;
+    const double s = bar.screen.scale;
+    const bool zh = look.chinese;
+    const auto font = makeFont(zh, px(13, s), false);
+    const Icons icons;
+    Probe probe;
+    Canvas canvas(bar.surface);
+    Gdiplus::Graphics& g = canvas.g;
+    fillRectangle(g, 0, 0, bar.size.cx, bar.size.cy, look.background);
+    for (std::size_t i = 0; i < bar.buttons.size(); ++i) {
+        const RECT& box = bar.boxes[i];
+        if (static_cast<int>(i) == bar.hover)
+            fillRound(g, box, fl(look.rounded ? look.controlRadius * s : 0), look.controlHover);
+        const float centre = fl(box.top + box.bottom) / 2;
+        icons.draw(g, iconOf(bar.buttons[i].icon), px(16, s), fl(box.left + px(16, s)), centre, look.text);
+        const TextSize size = probe.measure(bar.buttons[i].title, *font, kTall, kTall, false);
+        drawText(g, bar.buttons[i].title, *font, fl(box.left + px(30, s)), std::round(centre - inkCentre(*font, zh, size.h)),
+            size.w + 2, size.h, look.text, false, false);
+    }
+    if (!bar.nativeBorder)
+        drawWindowEdge(g, bar.size.cx, bar.size.cy, s, look.edge);
+}
+
+void Cards::Impl::closeBar()
+{
+    if (!bar.active)
+        return;
+    bar.active = false;
+    bar.hover = bar.pressed = -1;
+    bar.chosen = nullptr;
+    const RAWINPUTDEVICE keyboard {0x01, 0x06, RIDEV_REMOVE, nullptr};
+    ::RegisterRawInputDevices(&keyboard, 1, sizeof keyboard);
+    if (bar.window) {
+        if (::GetCapture() == bar.window)
+            ::ReleaseCapture();
+        ::ShowWindow(bar.window, SW_HIDE);
+    }
+    bar.surface.reset();
+    if (bar.closed)
+        bar.closed();
+}
+
+int Cards::Impl::hitBar(POINT p) const
+{
+    for (std::size_t i = 0; i < bar.boxes.size(); ++i) {
+        if (::PtInRect(&bar.boxes[i], p))
+            return static_cast<int>(i);
+    }
+    return -1;
+}
+
+void Cards::Impl::setBarHover(int button)
+{
+    if (bar.hover == button)
+        return;
+    bar.hover = button;
+    if (bar.active) {
+        drawBar();
+        blitWindow(bar.window, bar.surface);
+    }
+}
+
+LRESULT Cards::Impl::onBar(HWND window, UINT message, WPARAM w, LPARAM l)
+{
+    LRESULT result = 0;
+    if (frameMessage(window, message, w, bar.surface, result))
+        return result;
+    switch (message) {
+    case WM_SETCURSOR:
+        if (LOWORD(l) == HTCLIENT) {
+            POINT p {};
+            ::GetCursorPos(&p);
+            ::ScreenToClient(window, &p);
+            ::SetCursor(cursor(hitBar(p) >= 0));
+            return TRUE;
+        }
+        break;
+    case WM_MOUSEMOVE: {
+        TRACKMOUSEEVENT track {sizeof track, TME_LEAVE, window, 0};
+        ::TrackMouseEvent(&track);
+        setBarHover(hitBar(pointOf(l)));
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        setBarHover(-1);
+        return 0;
+    case WM_LBUTTONDOWN:
+        bar.pressed = hitBar(pointOf(l));
+        if (bar.pressed >= 0)
+            ::SetCapture(window);
+        return 0;
+    case WM_LBUTTONUP: {
+        const int was = bar.pressed;
+        bar.pressed = -1;
+        if (::GetCapture() == window)
+            ::ReleaseCapture();
+        if (was >= 0 && was == hitBar(pointOf(l))) {
+            // Gone first: what the button does may press keys or open a card.
+            const std::function<void(int)> chosen = bar.chosen;
+            closeBar();
+            if (chosen) {
+                try {
+                    chosen(was);
+                } catch (...) {
+                    // The owner's trouble: not thrown through the message loop.
+                }
+            }
+        }
+        return 0;
+    }
+    case WM_INPUT: {
+        RAWINPUT input {};
+        UINT size = sizeof input;
+        if (::GetRawInputData(reinterpret_cast<HRAWINPUT>(l), RID_INPUT, &input, &size, sizeof input.header) != static_cast<UINT>(-1)
+            && input.header.dwType == RIM_TYPEKEYBOARD && !(input.data.keyboard.Flags & RI_KEY_BREAK))
+            closeBar();
+        break; // DefWindowProc cleans the input up
+    }
+    default:
+        break;
+    }
+    return ::DefWindowProcW(window, message, w, l);
+}
+
 // ---- the interface ----
 
 Cards::Cards() : d(std::make_unique<Impl>())
@@ -1831,6 +2157,14 @@ void Cards::flash(POINT at, NoteIcon icon, const std::wstring& lead, const std::
     }
 }
 
+void Cards::hideNote()
+{
+    try {
+        d->hideNote();
+    } catch (...) {
+    }
+}
+
 void Cards::confirm(POINT at, ConfirmIcon icon, const std::wstring& title, const std::wstring& now, int seconds, std::function<void(bool)> done)
 {
     try {
@@ -1864,6 +2198,19 @@ void Cards::bubble(POINT at, std::function<void()> clicked)
     }
 }
 
+void Cards::qr(POINT at, const QrCode& code, const std::wstring& words, std::function<void()> clicked)
+{
+    try {
+        const DpiScope dpi;
+        d->openBubble(at, std::move(clicked), &code, words);
+    } catch (...) {
+        try {
+            d->closeBubble();
+        } catch (...) {
+        }
+    }
+}
+
 void Cards::update(BubbleState state, const std::wstring& text)
 {
     try {
@@ -1886,14 +2233,45 @@ void Cards::closeBubble()
     }
 }
 
+void Cards::bar(POINT from, POINT to, std::vector<BarButton> buttons, std::function<void(int)> chosen)
+{
+    try {
+        const DpiScope dpi;
+        d->openBar(from, to, std::move(buttons), std::move(chosen));
+    } catch (...) {
+        try {
+            d->closeBar();
+        } catch (...) {
+        }
+    }
+}
+
+bool Cards::barShown() const
+{
+    return d->bar.active;
+}
+
+void Cards::closeBar()
+{
+    try {
+        d->closeBar();
+    } catch (...) {
+    }
+}
+
+void Cards::onBarClosed(std::function<void()> closed)
+{
+    d->bar.closed = std::move(closed);
+}
+
 void Cards::pressedAt(POINT at)
 {
     try {
-        if (!d->bubble.active || !d->bubble.window)
-            return;
         RECT box {};
-        if (::GetWindowRect(d->bubble.window, &box) && !::PtInRect(&box, at))
+        if (d->bubble.active && d->bubble.window && ::GetWindowRect(d->bubble.window, &box) && !::PtInRect(&box, at))
             d->closeBubble();
+        if (d->bar.active && d->bar.window && ::GetWindowRect(d->bar.window, &box) && !::PtInRect(&box, at))
+            d->closeBar();
     } catch (...) {
     }
 }

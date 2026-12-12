@@ -84,6 +84,80 @@ Column {
         }
     }
 
+    RulesFilter { // the selection bar's buttons, on the same page
+        id: barFilter
+        sourceModel: list.editor.rules
+        mode: 4
+    }
+
+    SettingsSection {
+        id: barSection
+        width: parent.width
+        visible: list.mode === 1
+        title: qsTr("划词工具条")
+        glyph: "ph:cursor-text"
+
+        SettingRow {
+            title: qsTr("选中文字后弹出工具条")
+            description: qsTr("拖选或双击一段文字，旁边弹出一排按钮，点一下就用这段字，浏览器里也能用。点别处或按任意键收起")
+
+            ToggleSwitch {
+                objectName: "barSwitch"
+                dpr: list.dpr
+                checked: list.editor.bar
+                onToggled: (on) => list.editor.bar = on
+            }
+        }
+        Repeater {
+            id: barRows
+            model: list.editor.bar ? barFilter : null
+
+            delegate: BarRow {
+                editor: list.editor
+                picker: list.picker
+                count: barRows.count
+                dpr: list.dpr
+            }
+        }
+        Item {
+            width: parent.width
+            height: Theme.snap(48, list.dpr)
+            visible: list.editor.bar && barRows.count < 8
+
+            Hook {
+                x: Theme.edge(list.dpr)
+                width: parent.width - 2 * Theme.edge(list.dpr)
+                height: Theme.edge(list.dpr)
+                part: Theme.separator
+                extra: ({ card: true })
+                orientation: Qt.Horizontal
+                dpr: list.dpr
+            }
+            FlatButton {
+                objectName: "barAdd"
+                x: 18
+                anchors.verticalCenter: parent.verticalCenter
+                dpr: list.dpr
+                implicitHeight: 32
+                glyph: "ph:plus"
+                text: qsTr("添加按钮")
+                onClicked: {
+                    const added = list.editor.addBarButton()
+                    if (added < 0)
+                        return
+                    Qt.callLater(() => {
+                        barSection.layoutNow()
+                        const item = barRows.itemAt(barFilter.proxyRow(added))
+                        if (item) {
+                            list.scrollTo(item)
+                            item.askAction()
+                        }
+                    })
+                }
+            }
+        }
+    }
+
     SettingsSection {
         width: parent.width
         title: qsTr("画一个新手势")
@@ -103,7 +177,7 @@ Column {
         width: parent.width
         title: list.mode === 1 ? qsTr("选中文字时的手势") : list.mode === 2 ? qsTr("这个程序里的手势") : qsTr("画出的手势")
         glyph: "ph:hand-pointing"
-        note: list.mode === 1 ? qsTr("先选中一段文字，再按住手势键画：只在有选中文字时生效，没选中时还是上一页的手势。浏览器、VS Code、微信等用 Chromium 做的程序和 Firefox 里读不到选中的字（读了会让它们变慢），在那里还是上一页的手势")
+        note: list.mode === 1 ? qsTr("先选中一段文字，再按住手势键画：只在有选中文字时生效，没选中时还是上一页的手势。浏览器、VS Code、微信里画的时候看不到选中的字：上一页也设了的手势按上一页的做，只在这一页设的松手后照样生效")
             : list.mode === 2 ? qsTr("这些手势只在这个程序里生效，并且优先于其它页上的同一个手势；设成“什么都不做”可以在这个程序里关掉某个手势")
             : ""
 

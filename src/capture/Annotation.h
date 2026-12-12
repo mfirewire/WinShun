@@ -41,7 +41,8 @@ class QFont;
 //   Text                   the top left of the text itself (whole numbers);
 //                          its coloured box (Style::boxed) reaches further out
 //   Number                 the centre of its disc, a pixel centre; its
-//                          label (Item::text, may be empty) stands to the right.
+//                          label (Item::text, may be empty) stands to the right
+//                          (above or below where the arrow goes that way).
 //                          A second point, when there is one, is what the
 //                          number points at: an arrow from the disc to it
 //                          (numberLeader())
@@ -93,7 +94,7 @@ struct Style {
     int cell = 18; // mosaic cell, image px
     LineMode lineMode = LineMode::Straight;
     LineStyle lineStyle = LineStyle::Solid; // Rect, Ellipse, Line, Arrow
-    int cornerRadius = 0; // Rect: corner radius, image px (0 = sharp corners)
+    int cornerRadius = 0; // Rect, Marker rectangle: corner radius, image px (0 = sharp corners)
     bool hollowArrow = false;
     bool endBars = false; // Line: a dimension line, a short bar across each end
     MarkerMode markerMode = MarkerMode::Freehand;

@@ -100,6 +100,12 @@ public:
         // on the listener thread. None: every window's keys are seen (the
         // service's UIAccess listener).
         std::function<bool(HWND window)> keysUnseenIn;
+        // With doubleCtrl: whether `window`, the one in front, must not take
+        // a lone Alt (loneAltTakesKeyboard). Asked on the listener thread as
+        // an Alt whose double tap counts goes down by itself; true: a key
+        // that means nothing is sent while it is held. None: every program
+        // gets its Alt as pressed (the service's listener).
+        std::function<bool(HWND window)> keepLoneAltFrom;
         // A double click with no other button or modifier held: the window
         // under the pointer and where (physical pixels). None: the mouse only
         // around a press of the key.
@@ -144,9 +150,15 @@ public:
         std::function<void(std::uint32_t vk, bool sent)> plainHotkey;
     };
 
-    // Whose double taps count: the key set, or all for the UIAccess
-    // listener, whose GUI keeps the one set.
-    enum class Keys : std::uint8_t { Ctrl, Alt, Shift, All };
+    // Whose double taps count: the keys set (the search's and the
+    // clipboard's own), or all for the UIAccess listener, whose GUI keeps
+    // the ones set. Other: the one without a pair (setOtherKey), which that
+    // listener does not tell of: this process's own Raw Input alone does.
+    enum class Keys : std::uint8_t { None = 0, Ctrl = 1, Alt = 2, Shift = 4, All = 7, Other = 8 };
+    friend constexpr Keys operator|(Keys a, Keys b) noexcept
+    {
+        return static_cast<Keys>(static_cast<std::uint8_t>(a) | static_cast<std::uint8_t>(b));
+    }
 
     // The callbacks run on the listener thread: post to the GUI thread from them.
     explicit KeyListener(Callbacks callbacks);
@@ -174,10 +186,18 @@ public:
     // of its window), so this only asks. From any thread.
     void holdDragPages(bool on);
 
-    // Which key's double tap counts, and which of its two (from any thread);
-    // the next press goes by them.
+    // Which keys' double taps count, and which of a key's two (from any
+    // thread); the next press goes by them. `side` is for the pairs `of`;
+    // the others keep theirs.
     void setKeys(Keys keys) noexcept { m_keys = keys; }
-    void setSide(DoubleTapDetector::Side side) noexcept { m_side = side; }
+    void setOtherKey(std::uint32_t vk) noexcept { m_other = vk; }
+    void setSide(DoubleTapDetector::Side side, Keys of = Keys::All) noexcept
+    {
+        for (std::size_t pair = 0; pair < m_sides.size(); ++pair) {
+            if (static_cast<std::uint8_t>(of) & (1u << pair))
+                m_sides[pair] = side;
+        }
+    }
 
     // The last press of a key other than a modifier at or before `time` (the
     // input's clock), as this process's Raw Input saw it: a key's first, not
@@ -200,6 +220,7 @@ private:
         DWORD thread, DWORD time);
     void onInput(HRAWINPUT input);
     void onKeyboard(const RAWKEYBOARD& key, bool device, std::uint32_t time, std::uint32_t late = 0);
+    void maskLoneAlt(std::uint32_t vk, bool up, ULONG extra); // Callbacks::keepLoneAltFrom
     void onServiceTap(std::uint32_t key, std::uint32_t time, std::uint32_t span, bool sent);
     void holdBackup(Tap tap);
     void onBackupTimer();
@@ -231,6 +252,7 @@ private:
     void frontChanged(HWND front);
     bool keyHeld() const;
     bool wanted(std::uint32_t key) const noexcept;
+    DoubleTapDetector::Side sideOf(DoubleTapDetector::Key key) const noexcept;
     std::string sentTrace(DoubleTapDetector::Key key) const;
     std::string recentTrace() const;
     void deliver(Tap tap);
@@ -246,7 +268,8 @@ private:
     };
 
     Callbacks m_callbacks;
-    std::array<DoubleTapDetector, 3> m_detectors; // Ctrl's, Alt's, Shift's; only touched on the listener thread
+    // Ctrl's, Alt's, Shift's, the other key's; only touched on the listener thread
+    std::array<DoubleTapDetector, 4> m_detectors;
     DoubleClickDetector m_clicks; // likewise
     // The primary button held, and whether the pointer has left the drag
     // rectangle round the press (a drag has begun); listener thread only.
@@ -272,7 +295,8 @@ private:
     std::size_t m_recentNext = 0;
     std::atomic<bool> m_menuOpen {false};
     std::atomic<Keys> m_keys {Keys::Ctrl};
-    std::atomic<DoubleTapDetector::Side> m_side {DoubleTapDetector::Side::Both};
+    std::array<std::atomic<DoubleTapDetector::Side>, 3> m_sides {}; // Ctrl's, Alt's, Shift's: Both to begin with
+    std::atomic<std::uint32_t> m_other {0};
     std::atomic<HWND> m_window {nullptr};
     std::atomic<bool> m_active {false};
     std::atomic<DWORD> m_servicePid {0};
@@ -282,6 +306,7 @@ private:
     bool m_usingService = false; // listener thread only
     bool m_keyLog = false; // WINSHUN_KEYLOG=1
     bool m_oldServiceLogged = false; // listener thread only
+    std::array<bool, 2> m_altDown {}; // the left and the right Alt, so a repeat is no new press; listener thread only
     TapTeller m_teller; // which taps are told; listener thread only
     // While the UIAccess listener tells of the taps, this process's own word
     // of one, until that listener's word of it comes or kBackupMs pass

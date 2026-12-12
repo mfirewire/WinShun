@@ -5,6 +5,7 @@
 #include "Geometry.h"
 #include "PictureWrite.h"
 #include "QrCode.h"
+#include "RoundedCorners.h"
 #include "platform/Foreground.h"
 #include "platform/KeyRouter.h" // kOwnInput
 #include "platform/Shell.h"
@@ -489,6 +490,11 @@ Capture::Capture(QQmlEngine* engine, Callbacks callbacks, QObject* parent)
     connect(qApp, &QGuiApplication::screenRemoved, this, &Capture::screensChanged);
 }
 
+HMONITOR Capture::Overlay::monitor() const
+{
+    return monitorOf(screen);
+}
+
 Capture::~Capture()
 {
     stopSurface();
@@ -563,7 +569,6 @@ void Capture::buildOverlays(bool warmWithGrab)
         connect(screen, &QScreen::logicalDotsPerInchChanged, this, &Capture::screensChanged, Qt::UniqueConnection);
         Overlay overlay;
         overlay.screen = screen;
-        overlay.monitor = monitorOf(screen);
         overlay.model = new CaptureScreen(i, this);
         QQmlComponent component(m_engine, u"WinShun"_s, u"CaptureOverlay"_s);
         QObject* object = component.createWithInitialProperties({
@@ -583,8 +588,11 @@ void Capture::buildOverlays(bool warmWithGrab)
         window->setScreen(screen);
         window->setGeometry(warmWithGrab ? QRect(screen->geometry().topLeft(), QSize(16, 16)) : screen->geometry());
         CaptureScreen* model = overlay.model;
-        const auto follow = [model, window, monitor = overlay.monitor] {
-            model->setGeometry(monitorRect(monitor), window->devicePixelRatio(), window->size());
+        const auto follow = [model, window, screen = QPointer<QScreen>(screen)] {
+            // No rectangle (the monitor on its way out): what it had is kept,
+            // an empty one would put the picture nowhere.
+            if (const QRect monitor = monitorRect(monitorOf(screen)); !monitor.isEmpty())
+                model->setGeometry(monitor, window->devicePixelRatio(), window->size());
         };
         connect(window, &QWindow::widthChanged, model, follow);
         connect(window, &QWindow::heightChanged, model, follow);
@@ -655,7 +663,7 @@ void Capture::shrinkOverlay(const Overlay& overlay)
     constexpr int kShrunk = 16; // pixels
     if (!overlay.window)
         return;
-    const QRect monitor = monitorRect(overlay.monitor);
+    const QRect monitor = monitorRect(overlay.monitor());
     ::SetWindowPos(reinterpret_cast<HWND>(overlay.window->winId()), nullptr, monitor.x(), monitor.y(), kShrunk, kShrunk,
         SWP_NOACTIVATE | SWP_NOZORDER | (monitor.isEmpty() ? SWP_NOMOVE : 0));
 }
@@ -777,6 +785,22 @@ void Capture::triggerCopy()
     triggerQuick(QuickPurpose::Copy);
 }
 
+void Capture::triggerRecord()
+{
+    if (m_recorder && m_recorder->active())
+        m_recorder->finish(); // asked again while it records: it stops, as by the hotkey
+    else
+        triggerQuick(QuickPurpose::Record);
+}
+
+void Capture::triggerLong()
+{
+    if (m_long && m_long->running())
+        m_long->finish();
+    else
+        triggerQuick(QuickPurpose::Long);
+}
+
 CaptureSession::QuickMode Capture::quickMode(QuickPurpose purpose)
 {
     switch (purpose) {
@@ -788,6 +812,10 @@ CaptureSession::QuickMode Capture::quickMode(QuickPurpose purpose)
         return CaptureSession::QuickMode::Pin;
     case QuickPurpose::Copy:
         return CaptureSession::QuickMode::Copy;
+    case QuickPurpose::Record:
+        return CaptureSession::QuickMode::Record;
+    case QuickPurpose::Long:
+        return CaptureSession::QuickMode::Long;
     case QuickPurpose::None:
         break;
     }
@@ -801,6 +829,10 @@ std::optional<CaptureSession::Action> Capture::pictureAction(QuickPurpose purpos
         return CaptureSession::Action::Pin;
     case QuickPurpose::Copy:
         return CaptureSession::Action::Copy;
+    case QuickPurpose::Record:
+        return CaptureSession::Action::Record;
+    case QuickPurpose::Long:
+        return CaptureSession::Action::Long;
     case QuickPurpose::None:
     case QuickPurpose::ReadText:
     case QuickPurpose::ReadTable:
@@ -883,6 +915,10 @@ QString Capture::quickNotice() const
         return tr("截图并贴图：拖选区域，或单击窗口 · Esc 取消");
     case QuickPurpose::Copy:
         return tr("截图并复制：拖选区域，或单击窗口 · Esc 取消");
+    case QuickPurpose::Record:
+        return tr("录屏：拖选要录的区域，或单击窗口 · Esc 取消");
+    case QuickPurpose::Long:
+        return tr("长截图：拖选要滚动的区域，或单击窗口 · Esc 取消");
     case QuickPurpose::None:
         break;
     }
@@ -967,13 +1003,14 @@ void Capture::start(QuickPurpose purpose)
 
     std::vector<CaptureScreen*> screens;
     for (Overlay& overlay : m_overlays) {
-        const auto shot = std::ranges::find(m_shots, overlay.monitor, &Grabber::Shot::monitor);
+        const HMONITOR monitor = overlay.monitor();
+        const auto shot = std::ranges::find(m_shots, monitor, &Grabber::Shot::monitor);
         if (shot == m_shots.end() || !overlay.window) {
             overlay.model->setImage({});
             continue;
         }
         overlay.model->setGeometry(shot->rect, overlay.window->devicePixelRatio(), overlay.window->size());
-        overlay.model->setWorkArea(workRect(overlay.monitor)); // the taskbar may have moved since the last capture
+        overlay.model->setWorkArea(workRect(monitor)); // the taskbar may have moved since the last capture
         overlay.model->setImage(shot->image);
         screens.push_back(overlay.model);
     }
@@ -1016,11 +1053,12 @@ void Capture::start(QuickPurpose purpose)
     windows.children = [this, extra](std::size_t i) {
         return i < extra ? std::vector<QRect> {} : m_snapshot.children(i - extra);
     };
-    if (m_uiaEnabled) {
+    if (m_detectElements) {
         windows.probe = [this, extra](std::size_t i, QPoint point) {
             if (i >= extra)
                 askUia(i - extra, point);
         };
+        windows.elements = [this](const QRect& area, QPoint point) { return elementsAt(area, point); };
     }
     forgetHistory();
     m_liveWindows = windows;
@@ -1099,7 +1137,7 @@ void Capture::start(QuickPurpose purpose)
                 const QRect rect = overlay.model->rect();
                 if (rect.contains(cursor.x, cursor.y))
                     cursorTarget = idx;
-                if (overlay.monitor == fsMon)
+                if (overlay.monitor() == fsMon)
                     fsTarget = idx;
                 targets.push_back({overlay.window, rect, overlay.model->dpr()});
             }
@@ -1808,6 +1846,7 @@ void Capture::finish(CaptureSession::Action action, int screen, const QRect& rec
         && needsDesktopBand(action, ocrOnly);
     if (!m_putBack && !m_exitFullScreenOnHide)
         m_fullScreen = nullptr;
+    const int cornerRadius = CaptureSession::roundsPicture(action) ? m_session.cornerRadius() : 0;
     QImage picture;
     QByteArray project;
     std::optional<QList<RedactLine>> prescanned;
@@ -1822,9 +1861,9 @@ void Capture::finish(CaptureSession::Action action, int screen, const QRect& rec
                 continue;
             const QRect region(overlay.model->rect().topLeft() + rect.topLeft(), rect.size());
             if (action == CaptureSession::Action::Record)
-                m_recordRegion = LongRegion {region, overlay.monitor, overlay.model->dpr()};
+                m_recordRegion = LongRegion {region, overlay.monitor(), overlay.model->dpr()};
             else
-                m_longRegion = LongRegion {region, overlay.monitor, overlay.model->dpr()};
+                m_longRegion = LongRegion {region, overlay.monitor(), overlay.model->dpr()};
             // The window the region shows goes in front now, while the overlay has the
             // foreground: when the overlay goes, Windows gives it to the window before it,
             // which need not be this one, and the keys and the scrolling are for this one.
@@ -1848,8 +1887,8 @@ void Capture::finish(CaptureSession::Action action, int screen, const QRect& rec
                 picture = overlay.model->image().copy(rect);
                 origin = overlay.model->rect().topLeft() + rect.topLeft();
                 dpr = overlay.model->dpr();
-                const auto shot = std::ranges::find(m_shots, overlay.monitor, &Grabber::Shot::monitor);
-                if ((action == CaptureSession::Action::Save || action == CaptureSession::Action::SavePrevious)
+                const auto shot = std::ranges::find(m_shots, overlay.monitor(), &Grabber::Shot::monitor);
+                if (!cornerRadius && (action == CaptureSession::Action::Save || action == CaptureSession::Action::SavePrevious)
                     && !isPdfExtension(savePath) && m_historyAt < 0 && shot != m_shots.end() && shot->hdrPixels) {
                     if (HdrPixels region = shot->hdrPixels->copy(rect); !region.isNull())
                         hdr = std::make_shared<HdrPixels>(std::move(region));
@@ -1872,6 +1911,8 @@ void Capture::finish(CaptureSession::Action action, int screen, const QRect& rec
         } else if (!picture.isNull() && !m_session.hasAnnotations() && m_session.annotationScreen() == screen) {
             prescanned = annotation->prescannedLines(rect);
         }
+        if (cornerRadius)
+            picture = roundedCorners(std::move(picture), cornerRadius);
     } else {
         // Ended on a capture brought back from the history: that one stays in
         // the history, and the draft is what was drawn on the live screens.
@@ -1921,6 +1962,7 @@ void Capture::finish(CaptureSession::Action action, int screen, const QRect& rec
     m_gestureFrameOpen = false;
     m_delayAfter = action == CaptureSession::Action::Delay;
     m_uia.reset(); // a walk still under way finishes by itself
+    m_elements.reset(); // so does a picture being read
     m_uiaGate = {};
     m_uiaLogged = 0;
     m_uiaChromiumSkipped.clear();
@@ -2146,7 +2188,9 @@ void Capture::showHistoryShot(const HistoryShot& shot)
     if (!shot.document.isEmpty())
         doc = annot::fromJson(QJsonDocument::fromJson(shot.document).object(), nullptr);
     m_historyShown = shot.id;
-    m_session.replaceShot({}, selectionScreen, shot.selection, doc);
+    CaptureSession::Windows seen; // the windows of then are not kept; what the picture shows still is
+    seen.elements = m_liveWindows.elements;
+    m_session.replaceShot(std::move(seen), selectionScreen, shot.selection, doc);
     const QDateTime when = QDateTime::fromMSecsSinceEpoch(shot.id.toLongLong());
     m_session.notify(tr("之前的画面 %1/%2 · %3 · , 更早  . 更近")
                          .arg(m_historyAt + 1)
@@ -2166,7 +2210,7 @@ void Capture::restoreLive()
     for (const Overlay& overlay : m_overlays) {
         if (!overlay.model->hasImage())
             continue;
-        if (const auto shot = std::ranges::find(m_shots, overlay.monitor, &Grabber::Shot::monitor); shot != m_shots.end())
+        if (const auto shot = std::ranges::find(m_shots, overlay.monitor(), &Grabber::Shot::monitor); shot != m_shots.end())
             overlay.model->setImage(shot->image);
     }
     m_historyAt = -1;
@@ -2382,6 +2426,21 @@ void Capture::drawCursorInShots()
     }
 }
 
+std::vector<QRect> Capture::elementsAt(const QRect& area, QPoint point)
+{
+    const auto overlay = std::ranges::find_if(m_overlays,
+        [point](const Overlay& o) { return o.model->hasImage() && o.model->rect().contains(point); });
+    if (overlay == m_overlays.end())
+        return {};
+    if (!m_elements)
+        m_elements = std::make_unique<ElementReader>(this, [this] { m_session.refreshHover(); });
+    const QPoint origin = overlay->model->rect().topLeft();
+    std::vector<QRect> found = m_elements->at(overlay->model->image(), area.translated(-origin), overlay->model->dpr(), point - origin);
+    for (QRect& r : found)
+        r.translate(origin);
+    return found;
+}
+
 void Capture::askUia(std::size_t window, QPoint point)
 {
     const HWND hwnd = m_snapshot.handle(window);
@@ -2389,10 +2448,11 @@ void Capture::askUia(std::size_t window, QPoint point)
         return; // its answers were slow or empty: the child windows are all it has
     // Not a Chromium window, nor one with Chromium inside (WebView2, CEF, Qt WebEngine): asking it
     // makes it turn its accessibility mode on (VS Code: "optimized for a screen reader"). Its child
-    // windows stand. Logged once per window, so a test can tell the skip from a slow answer.
+    // windows and what the picture shows stand. Logged once per window, so a test can tell the skip
+    // from a slow answer.
     if (m_snapshot.hostsChromium(window)) {
         if (m_uiaChromiumSkipped.insert(reinterpret_cast<quintptr>(hwnd)).second)
-            qInfo().noquote() << u"Screen capture: UI Automation skipped for a Chromium window (class %1): its child windows only"_s.arg(m_snapshot.windowClass(window));
+            qInfo().noquote() << u"Screen capture: UI Automation skipped for a Chromium window (class %1): its elements are read from the picture"_s.arg(m_snapshot.windowClass(window));
         return;
     }
     if (!wantsUia(m_snapshot.windowClass(window), m_snapshot.childWindows(window)))

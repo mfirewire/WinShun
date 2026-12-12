@@ -1,5 +1,6 @@
 #include "PinKeep.h"
 #include "PinManager.h"
+#include "RoundedCorners.h"
 
 #include <QDir>
 #include <QFile>
@@ -73,6 +74,59 @@ class PinKeepTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void roundedScreenshotStaysRound()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QImage image = roundedCorners(sample({64, 48}, Qt::red), 12);
+        const auto check = [&](PinWindow* pin) {
+            QVERIFY(pin && pin->screenshot());
+            QCOMPARE(qAlpha(pin->image().pixel(0, 0)), 0);
+            QCOMPARE(qAlpha(pin->image().pixel(3, 3)), qAlpha(image.pixel(3, 3)));
+            QCOMPARE(qAlpha(pin->image().pixel(32, 24)), 255);
+            QVERIFY(!pin->framed());
+        };
+        {
+            PinManager manager({});
+            manager.setKeepFolder(temp.path());
+            check(manager.pin(image, {60, 80}));
+            manager.flushKept();
+        }
+        PinManager restored({});
+        restored.setKeepFolder(temp.path());
+        bool done = false;
+        restored.restoreKept([&] { done = true; });
+        QTRY_VERIFY(done);
+        check(pinOfSize(restored, image.size()));
+    }
+
+    // A see-through picture (透明底的 PNG) comes back see-through: its clear
+    // and half-clear places as they were written.
+    void seeThroughPictureComesBack()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        QImage logo(64, 48, QImage::Format_ARGB32);
+        logo.fill(Qt::transparent);
+        for (int y = 10; y < 30; ++y) {
+            for (int x = 10; x < 50; ++x)
+                logo.setPixel(x, y, qRgba(30, 120, 220, 255));
+        }
+        logo.setPixel(5, 40, qRgba(255, 255, 255, 128));
+        pinkeep::Content content;
+        content.picture = pinPixels(logo);
+        QCOMPARE(content.picture.format(), QImage::Format_ARGB32_Premultiplied);
+        pinkeep::Store store(temp.filePath(u"pins"_s));
+        store.load();
+        const quint64 id = keep(store, pinkeep::State {}, content);
+        QVERIFY(id);
+        const pinkeep::Content back = pinkeep::read(store.find(id)->files);
+        QCOMPARE(back.picture.format(), QImage::Format_ARGB32_Premultiplied);
+        QCOMPARE(qAlpha(back.picture.pixel(0, 0)), 0);
+        QCOMPARE(back.picture.pixel(20, 20), qRgba(30, 120, 220, 255));
+        QCOMPARE(qAlpha(back.picture.pixel(5, 40)), 128);
+    }
+
     // What is written comes back: every part of the state, the pictures and the words.
     void storeRoundTrip()
     {

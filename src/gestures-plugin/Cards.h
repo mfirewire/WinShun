@@ -8,12 +8,14 @@
 #pragma once
 
 #include "Look.h"
+#include "QrEncode.h"
 
 #include <windows.h>
 
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace gestures {
 
@@ -28,6 +30,14 @@ enum class ConfirmIcon { Power, Restart, SignOut, Sleep };
 // What a bubble holds, once it is no longer waiting: the translation, or why
 // there is none (no service set up, no translate plugin, it failed).
 enum class BubbleState { Result, NoService, NoPlugin, Failed };
+
+// A button of the bar by words just selected (划词工具条): its icon (a
+// builtin's own, or its kind of action) and its name.
+enum class BarIcon { Copy, Cut, Paste, Undo, Redo, SelectAll, Search, Find, Translate, QrCode, Keys, Open, Type, Run, Other };
+struct BarButton {
+    BarIcon icon = BarIcon::Other;
+    std::wstring title;
+};
 
 class Cards {
 public:
@@ -47,6 +57,7 @@ public:
     // which is said strongly: "左上角 · " then "任务视图". A new one replaces
     // the last.
     void flash(POINT at, NoteIcon icon, const std::wstring& lead, const std::wstring& text, int ms = 900);
+    void hideNote(); // gone at once (before a screenshot)
 
     // Asks first, in the middle of the screen `at` is on: `title` ("关机"),
     // a line counting down from `seconds` ("5 秒后关机"), the buttons 取消
@@ -62,11 +73,25 @@ public:
     // on it: clicked(), then it closes; what a click does is the caller's. Esc or
     // a press anywhere else (pressedAt) closes it.
     void bubble(POINT at, std::function<void()> clicked);
+    // The bubble as a QR code: `code` black on white, the start of `words`
+    // (what it holds) under it. A click: clicked() (the engine copies the
+    // picture), then it closes; Esc or a press elsewhere closes it too.
+    void qr(POINT at, const QrCode& code, const std::wstring& words, std::function<void()> clicked);
     void update(BubbleState state, const std::wstring& text);
     bool bubbleShown() const;
     void closeBubble();
+    // A row of buttons where words were just selected, dragged from `from` to
+    // `to`: under where it ended, or over it when it was dragged upwards or
+    // there is no room below. It never takes the focus, so the selection
+    // stays. A click: it closes, then chosen(which button). A press anywhere
+    // else (pressedAt), any key, or closeBar() takes it away.
+    void bar(POINT from, POINT to, std::vector<BarButton> buttons, std::function<void(int)> chosen);
+    bool barShown() const;
+    void closeBar();
+    // Told whenever the bar goes away, however it did.
+    void onBarClosed(std::function<void()> closed);
     // A mouse button pressed at `at` (from the engine's hook): outside the
-    // bubble, it closes.
+    // bubble or the bar, it closes.
     void pressedAt(POINT at);
 
 private:

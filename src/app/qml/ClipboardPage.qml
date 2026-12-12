@@ -32,8 +32,8 @@ Item {
     property bool previewOpen: false
     property bool previewMade: false
     onPreviewOpenChanged: if (previewOpen) previewMade = true
-    readonly property ClipPreview preview: previewLoader.item as ClipPreview
-    readonly property ClipTextEditor textEditor: textEditorLoader.item as ClipTextEditor
+    readonly property ClipPreview preview: previewLoader.item // no `as`: null with a second engine (docs/pitfalls)
+    readonly property ClipTextEditor textEditor: textEditorLoader.item
     property bool above: false // over the caret or box it opens by (ClipboardWindow: Placement.above)
 
     property int previewWidth: 400 // as the window has it (ClipboardWindow.qml)
@@ -100,7 +100,12 @@ Item {
 
     // The window's, read once here and passed down (GitHub #111).
     readonly property real dpr: Screen.devicePixelRatio
-    readonly property UiScale metrics: UiScale { size: page.clipboard.uiSize } // its own 界面大小 (Settings 剪贴板大小)
+    // Its own 界面大小 (Settings 剪贴板大小). Made on its own and pointed at:
+    // written `metrics: UiScale {}`, this file did not compile once the settings
+    // window's engine had loaded UiScale, and the clipboard window never came
+    // (docs/pitfalls).
+    UiScale { id: ownScale; size: page.clipboard.uiSize }
+    readonly property UiScale metrics: ownScale
     readonly property int rowHeight: page.metrics.rowHeight // what the window's height is counted in
     // A picture's row: its thumbnail larger (ClipRow), larger still with "large";
     // with "small" a row like any other.
@@ -536,7 +541,7 @@ Item {
         }
     }
 
-    readonly property ContextMenu contextMenu: menuLoader.item as ContextMenu
+    readonly property ContextMenu contextMenu: menuLoader.item
     readonly property bool menuOpen: contextMenu !== null && contextMenu.opened
     property int menuCategory: -1 // >= 0: the menu is a category tab's
 
@@ -558,7 +563,7 @@ Item {
         }
         menuCategory = -1
         menuLoader.active = true
-        const menu = menuLoader.item as ContextMenu
+        const menu = menuLoader.item
         menu.popup(index, clipboard.items.idAt(index), clipboard.menuItems(index), globalPos, fromKeyboard,
                    fromKeyboard && flipped)
     }
@@ -569,7 +574,7 @@ Item {
             return
         menuCategory = category
         menuLoader.active = true
-        const menu = menuLoader.item as ContextMenu
+        const menu = menuLoader.item
         menu.popup(category, -1, entries, globalPos, false)
     }
     function closeContextMenu() {
@@ -858,36 +863,6 @@ Item {
         event.accepted = true
     }
 
-    // Folds US shifted symbols back to their unshifted base key, matching ClipboardKeys::normalized.
-    function unshiftedKey(key: int, modifiers: int): int {
-        if (key === Qt.Key_Enter)
-            return Qt.Key_Return
-        if ((modifiers & Qt.ShiftModifier) === 0)
-            return key
-        switch (key) {
-        case Qt.Key_Exclam: return Qt.Key_1
-        case Qt.Key_At: return Qt.Key_2
-        case Qt.Key_NumberSign: return Qt.Key_3
-        case Qt.Key_Dollar: return Qt.Key_4
-        case Qt.Key_Percent: return Qt.Key_5
-        case Qt.Key_AsciiCircum: return Qt.Key_6
-        case Qt.Key_Ampersand: return Qt.Key_7
-        case Qt.Key_Asterisk: return Qt.Key_8
-        case Qt.Key_ParenLeft: return Qt.Key_9
-        case Qt.Key_ParenRight: return Qt.Key_0
-        case Qt.Key_AsciiTilde: return Qt.Key_QuoteLeft
-        case Qt.Key_Less: return Qt.Key_Comma
-        case Qt.Key_Greater: return Qt.Key_Period
-        case Qt.Key_Question: return Qt.Key_Slash
-        case Qt.Key_Colon: return Qt.Key_Semicolon
-        case Qt.Key_QuoteDbl: return Qt.Key_Apostrophe
-        case Qt.Key_BraceLeft: return Qt.Key_BracketLeft
-        case Qt.Key_BraceRight: return Qt.Key_BracketRight
-        case Qt.Key_Bar: return Qt.Key_Backslash
-        default: return key
-        }
-    }
-
     function actionKeyText(id: string): string {
         return clipboard.actionKeys?.[id]?.text ?? ""
     }
@@ -897,7 +872,7 @@ Item {
         if (!entry || !entry.key)
             return false
         const mods = event.modifiers & (Qt.ControlModifier | Qt.ShiftModifier | Qt.AltModifier | Qt.MetaModifier)
-        return entry.modifiers === mods && entry.key === unshiftedKey(event.key, mods)
+        return entry.modifiers === mods && entry.key === SearchKeys.unshiftedKey(event.key, mods)
     }
 
     // Customizable entry shortcuts (#530, #379): PinImage (F3), Pin (Ctrl+P),
@@ -1276,6 +1251,7 @@ Item {
             y: page.placed(page.tabsFrom, height)
             width: parent.width
             parentLeft: page.x
+            edge: page.frame.resizeMargin(page.dpr)
             clipboard: page.clipboard
             onNameCommitted: (name) => page.commitName(name)
             onNameCancelled: {
@@ -1295,6 +1271,7 @@ Item {
             y: tabs.y
             width: parent.width
             height: tabs.height
+            edge: tabs.edge
             clipboard: page.clipboard
             onChosen: (word) => {
                 page.clipboard.chooseSource(word)
@@ -1479,7 +1456,7 @@ Item {
                         pasteTip: page.pasteLabel
                         previewShortcut: page.actionKeyText("TogglePreview")
                         pinShortcut: page.actionKeyText("Pin")
-                        clickToPaste: page.clipboard.clickToPaste
+                        clickAction: page.clipboard.clickAction
                         pictureSize: page.clipboard.pictureSize
                         simple: page.simple
                         searching: page.clipboard.query.length > 0
@@ -1521,12 +1498,15 @@ Item {
                                 if (page.selectedCount > 0 && !page.clipboard.items.isSelected(index))
                                     page.clipboard.clearSelection()
                                 list.currentIndex = index
-                            } else if (page.clipboard.clickToPaste) {
-                                // As Enter: a picked row pastes all the picked ones; another, just itself.
+                            } else if (page.clipboard.clickAction !== "select") {
+                                // As Enter: a picked row takes all the picked ones; another, just itself.
                                 if (page.selectedCount > 0 && !page.clipboard.items.isSelected(index))
                                     page.clipboard.clearSelection()
                                 list.currentIndex = index
-                                page.clipboard.paste(index, false)
+                                if (page.clipboard.clickAction === "copy")
+                                    page.clipboard.copyAndGo(index)
+                                else
+                                    page.clipboard.paste(index, false)
                             } else {
                                 page.requestRowPreview(index)
                             }
@@ -1788,6 +1768,7 @@ Item {
             Component.onCompleted: {
                 page.frame.addDragArea(footer)
                 page.frame.addControl(separatorChip)
+                page.frame.addControl(clearKey)
             }
 
             Hook { // on its inner edge
@@ -1805,7 +1786,7 @@ Item {
                 anchors.right: holdNote.visible ? holdNote.left
                              : pinyinNote.visible ? pinyinNote.left
                              : hints.shown ? hints.left : infoButton.left
-                anchors.rightMargin: holdNote.visible || pinyinNote.visible || hints.shown ? 12 : 8
+                anchors.rightMargin: (holdNote.visible || pinyinNote.visible || hints.shown ? 12 : 8) + clearKey.room
                 anchors.verticalCenter: parent.verticalCenter
                 // Beside the hold's note only if it fits whole: the note says what letting go does.
                 visible: page.selectedCount === 0
@@ -1815,6 +1796,57 @@ Item {
                 color: Theme.subtext
                 font.pixelSize: page.metrics.uiBody
                 elide: Text.ElideRight
+            }
+
+            // 清空, right after the count it empties (Clipboard.clearHistory; website
+            // feedback 1a9469e2: a history grown messy could only be emptied in
+            // the settings): every entry in no group goes, 固定 and the groups
+            // stay, and Ctrl+Z brings them back, so nothing is asked. Beside the
+            // count only: a message has the line to itself, picked rows and a
+            // held hotkey say their own; gone when there is nothing to clear.
+            Item {
+                id: clearKey
+                objectName: "clipClearKey"
+
+                readonly property bool able: page.clipboard.clearable > 0
+                readonly property real room: visible ? width + 2 : 0 // what the count leaves it, and the hints
+
+                visible: able && page.selectedCount === 0 && !page.clipboard.flashing && page.clipboard.recording
+                         && !holdNote.visible && !pinyinNote.visible
+                x: Theme.snap(statusLabel.x + Math.min(statusLabel.implicitWidth, statusLabel.width) + 2, page.dpr)
+                anchors.verticalCenter: parent.verticalCenter
+                width: 28
+                height: 28
+                Accessible.role: Accessible.Button
+                Accessible.name: clearTip.text
+                Accessible.onPressAction: page.clipboard.clearHistory()
+
+                Hook {
+                    id: clearSurface
+                    anchors.fill: parent
+                    part: Theme.keySurface
+                    hovered: clearArea.containsMouse
+                    pressed: clearArea.pressed
+                    flat: true
+                    corner: Theme.chipRadius
+                    role: "toolbar"
+                    dpr: page.dpr
+                }
+                Glyph {
+                    x: Theme.snap((parent.width - width) / 2, page.dpr)
+                    y: Theme.snap((parent.height - height) / 2, page.dpr)
+                    glyph: "ph:broom"
+                    size: 18 // as the info key at the other end
+                    color: clearSurface.out("foreground", clearArea.containsMouse ? Theme.text : Theme.subtext)
+                    inkScale: clearSurface.out("contentScale", 1)
+                }
+                MouseArea {
+                    id: clearArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: page.clipboard.clearHistory()
+                }
             }
 
             Row { // picked: how many (some may be out of the list), and joined by what
@@ -1886,7 +1918,7 @@ Item {
                 // what several are joined with) takes it.
                 readonly property bool roomy: page.selectedCount === 0 || page.previewOpen
                 // Beside the hints: the status's margin and gap, the info button.
-                readonly property real reserved: 18 + 12 + 8 + infoButton.width + infoButton.anchors.rightMargin
+                readonly property real reserved: 18 + 12 + 8 + infoButton.width + infoButton.anchors.rightMargin + clearKey.room
                 // Out of the way of a message too long to share the line with
                 // them ("已删除 1 条，按 Ctrl+Z 撤销"), while it shows.
                 // Pinned without the keys: no key does anything here; the
@@ -1994,6 +2026,14 @@ Item {
     HoverTip {
         target: separatorArea.containsMouse ? separatorChip : null
         text: qsTr("点一下换一种：换行、空格、逗号、Tab、不分隔")
+    }
+
+    HoverTip {
+        id: clearTip
+        target: clearArea.containsMouse ? clearKey : null
+        text: page.clipboard.clearable < page.clipboard.total
+              ? qsTr("清空 %Ln 条，固定和分组里的保留（Ctrl+Z 可撤销）", "", page.clipboard.clearable)
+              : qsTr("清空全部 %Ln 条（Ctrl+Z 可撤销）", "", page.clipboard.clearable)
     }
 
     HoverTip {

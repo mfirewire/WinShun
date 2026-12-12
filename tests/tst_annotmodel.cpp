@@ -21,6 +21,7 @@
 #include <QGuiApplication>
 #include <QImageReader>
 #include <QJsonDocument>
+#include <QPainter>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -719,7 +720,9 @@ private slots:
                 QVERIFY(selection.value(u"handles"_s).toList().isEmpty());
                 break;
             case Kind::Number:
-                QCOMPARE(item->points, (QList<QPointF> {QPointF(120.5, 100.5)})); // carried by the drag
+                // Put down where pressed, an arrow drawn out to where let go (#639).
+                QCOMPARE(item->points, (QList<QPointF> {QPointF(50.5, 60.5), QPointF(120.5, 100.5)}));
+                QCOMPARE(selection.value(u"handles"_s).toList().size(), 1); // the arrow's tip
                 QCOMPARE(item->series, m.document().currentSeries);
                 QVERIFY(!item->pinned);
                 break;
@@ -1556,22 +1559,38 @@ private slots:
         QVERIFY(!m.canUndo());
     }
 
-    // The number tool dragged with Shift held: the number stays where it was
-    // pressed and points at where the mouse is let go; a plain drag carries it.
-    void shiftDragMakesANumberPointAtSomething()
+    // The number tool dragged (GitHub #639): the number stays where it was
+    // pressed and points at where the mouse is let go.
+    void draggingANumberDrawsAnArrowFromIt()
     {
         Rig rig;
         auto& m = rig.model;
         m.setTool(toolIndex(Kind::Number));
-        drag(m, {50, 50}, {150, 90}, Qt::ShiftModifier);
+        drag(m, {50, 50}, {150, 90});
         QCOMPARE(m.itemCount(), 1);
         QCOMPARE(m.document().items[0].points, (QList<QPointF> {{50.5, 50.5}, {150.5, 90.5}}));
         m.commitPending();
-        drag(m, {50, 120}, {90, 150});
+        // A click that moved a little, and a drag that came back: no arrow.
+        drag(m, {50, 120}, {58, 124});
         m.commitPending();
         QCOMPARE(m.itemCount(), 2);
-        QCOMPARE(m.document().items[1].points, (QList<QPointF> {{90.5, 150.5}}));
+        QCOMPARE(m.document().items[1].points, (QList<QPointF> {{50.5, 120.5}}));
+        press(m, {250, 120});
+        m.move({320, 160}, {});
+        m.move({251, 121}, {});
+        m.release({251, 121});
+        m.commitPending();
+        QCOMPARE(m.itemCount(), 3);
+        QCOMPARE(m.document().items[2].points, (QList<QPointF> {{250.5, 120.5}}));
         // One step each.
+        m.undo();
+        m.undo();
+        QCOMPARE(m.itemCount(), 1);
+        // With Shift the arrow turns in steps of 15°: level here.
+        drag(m, {50, 200}, {150, 204}, Qt::ShiftModifier);
+        m.commitPending();
+        QCOMPARE(m.document().items[1].points.size(), qsizetype(2));
+        QCOMPARE(m.document().items[1].points[1].y(), 200.5);
         m.undo();
         QCOMPARE(m.itemCount(), 1);
         // Moved, the number takes what it points at along; the tip is dragged by its handle.
@@ -3356,6 +3375,55 @@ private slots:
         got = grab();
         QCOMPARE(canvas.tilesShown(), 0);
         QCOMPARE(got.pixel(10, 10) | 0xff000000u, kMagenta);
+    }
+
+    // #632: in the editing window the picture lies away from the window's
+    // corner, inside a clip. A tile drawn again after the first frame has to
+    // show there too: the software scene graph drew such a tile at the
+    // window's corner, over the rest, and left its place bare.
+    void canvasAwayFromTheCorner()
+    {
+        const QSize size(600, 400);
+        const QPoint at(150, 90);
+        Rig rig(size);
+        AnnotationModel& m = rig.model;
+
+        QQuickWindow window;
+        window.setColor(QColor::fromRgb(kMagenta));
+        window.resize(QSize(900, 600));
+        QQuickItem view(window.contentItem());
+        view.setPosition(at);
+        view.setSize(QSizeF(size));
+        view.setClip(true);
+        AnnotationCanvas canvas(&view);
+        canvas.setSize(QSizeF(size));
+        canvas.setModel(&m);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        const auto grab = [&window] { return window.grabWindow().convertToFormat(QImage::Format_RGB32); };
+        const auto expected = [&] {
+            QImage picture;
+            Compositor fresh;
+            fresh.render(m.document(), m.base(), m.sampleBounds(), QRect(QPoint(0, 0), size), &picture, m.skipped());
+            QImage whole(window.size(), QImage::Format_RGB32);
+            whole.fill(kMagenta);
+            QPainter(&whole).drawImage(at, picture);
+            return whole;
+        };
+        Diff d = compare(grab(), expected());
+        QVERIFY2(d.count == 0, describe(d).constData());
+
+        m.setTool(toolIndex(Kind::Rect));
+        drag(m, QPoint(40, 40), QPoint(270, 200));
+        d = compare(grab(), expected());
+        QVERIFY2(d.count == 0, describe(d).constData());
+        m.setTool(toolIndex(Kind::Redact));
+        drag(m, QPoint(330, 230), QPoint(560, 380));
+        d = compare(grab(), expected());
+        QVERIFY2(d.count == 0, describe(d).constData());
+        m.undo();
+        d = compare(grab(), expected());
+        QVERIFY2(d.count == 0, describe(d).constData());
     }
 
     void textLiveEditBorderDragAndUndo()

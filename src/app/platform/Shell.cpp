@@ -3,6 +3,7 @@
 #include "AutostartRun.h"
 #include "CommandLaunch.h"
 #include "RunLine.h"
+#include "PathText.h"
 #include "Unc.h"
 
 #include "FileManagers.h"
@@ -705,6 +706,16 @@ void openUrl(const QString& url)
     runOnShellThread([target = url.toStdWString()] { executeUnelevated(target, {}, {}); });
 }
 
+void openWith(const QString& program, const QString& path, std::function<void(bool)> done)
+{
+    ::AllowSetForegroundWindow(ASFW_ANY);
+    // Both are literal file names. In particular, never expand %VAR% in them.
+    runOnShellThread([program, path, done = std::move(done)] {
+        const auto argument = pathtext::commandArgument(QDir::toNativeSeparators(path));
+        done(executeUnelevated(program.toStdWString(), argument.toStdWString(), {}));
+    });
+}
+
 void openUrlWith(const QString& program, const QString& url)
 {
     ::AllowSetForegroundWindow(ASFW_ANY);
@@ -990,6 +1001,43 @@ void runLine(const QString& line, bool administrator, std::function<void(bool)> 
         }
         if (done)
             done(ok);
+    });
+}
+
+void runCommandLine(const QString& line, const QString& words, bool hidden, bool administrator,
+    std::function<void(LineResult)> done)
+{
+    ::AllowSetForegroundWindow(ASFW_ANY);
+    runOnShellThread([line, words, hidden, administrator, done = std::move(done)] {
+        const QString home = QDir::toNativeSeparators(QDir::homePath());
+        const commandlaunch::Tools tools = commandlaunch::systemTools();
+        runline::Plan plan = runline::plan(line, tools, home, !hidden);
+        if (!runline::putWords(plan, words, tools)) {
+            done(LineResult::WordsRefused);
+            return;
+        }
+        const std::wstring file = plan.file.toStdWString();
+        const std::wstring arguments = plan.arguments.toStdWString();
+        const std::wstring dir = home.toStdWString();
+        bool ok = false;
+        if (file.empty()) {
+            // nothing to run
+        } else if (hidden && plan.terminal) {
+            commandlaunch::Plan silent;
+            silent.application = plan.file;
+            silent.arguments = plan.arguments;
+            silent.commandLine = u'"' + plan.file + u"\" "_s + plan.arguments;
+            silent.ok = true;
+            ok = administrator ? startViaHelperAsAdministrator(silent, dir, true) || ::GetLastError() == ERROR_CANCELLED
+                               : startHidden(silent, dir);
+        } else if (!administrator) {
+            ok = executeUnelevated(file, arguments, dir);
+        } else if (plan.terminal) {
+            ok = startElevatedConsole(plan.file, plan.arguments, dir);
+        } else {
+            ok = executeAsAdministratorAllowCancel(file, arguments, dir);
+        }
+        done(ok ? LineResult::Started : LineResult::Failed);
     });
 }
 

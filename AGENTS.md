@@ -31,9 +31,8 @@
 | 三种界面风格 | `themes/brand`、`themes/tactile`、`themes/liquid`；`SystemTheme::setUiStyle` 留空壳、恒 `fluent` | 本分支决定 |
 | 捐赠、拾穗计划 | `Donate*`、`Gleaning*`、设置侧栏"拾穗"页 | 本分支决定 |
 | AI 助手页、MCP、`ws` 命令行 | `src/mcp`、`src/cli`、`McpServer`、`AiBridge`、`PluginCommands`、`WindowMcp*` | 本分支决定 |
-| 任务栏搜索框 | `TaskbarBox*`、`设置 › 系统整合 › 任务栏` | 本分支决定 |
+| 任务栏搜索框 | `设置 › 系统整合 › 任务栏` 的设置项与入口（`Placement::TaskbarBox` 自绘类型保留） | 本分支决定 |
 | 系统开关、网页搜索插件 | 不随包（源码可留，不构建、不文档化） | 本分支决定 |
-| 空格预览（QuickLook 式） | `SpacePreview.h`、`ExplorerSelection.*`、`QuickLook.*`、`spacePreview` 设置（`#637`，v0.82） | 用户 2026-12-11 明确不要 |
 | 工具条第二排随鼠标方向靠边 | `AnnotateToolbar.atEnd`、`CaptureOverlay.chooseEnd/rowX`（`#586`） | 用户 2026-12-11 明确不要 |
 | 资源管理器选中文档高亮框 | `platform/SelectionMark.*`（`#548`） | 本分支决定 |
 

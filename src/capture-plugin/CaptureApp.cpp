@@ -4,6 +4,7 @@
 #include "platform/OcrFiles.h"
 #include "platform/PaddleOcr.h"
 
+#include "FeatureWords.h"
 #include "FileClip.h"
 #include "LineHost.h"
 #include "OcrBubbleWatch.h"
@@ -14,6 +15,7 @@
 #include "CaptureFormula.h"
 #include "CaptureHistory.h"
 #include "CaptureOcr.h"
+#include "CfHtml.h"
 #include "DiagnosticLog.h"
 #include "FontFile.h"
 #include "Geometry.h"
@@ -98,6 +100,14 @@ enum Hotkey : int {
     LastRegisteredKey = CopyCaptureKey,
     ProbeKey = 0x0BFF,
 };
+
+// The keys 游戏和全屏程序里按截图快捷键 is about: those that start a capture
+// (CaptureApp::hotkey). The pins' and the presenter's work in a game as anywhere.
+constexpr bool heldBackInGames(int id) noexcept
+{
+    return id == CaptureKey || id == PrintScreenKey || id == OcrKey || id == OcrTableKey || id == TranslateKey
+        || id == PinCaptureKey || id == CopyCaptureKey;
+}
 
 bool isDarkMode()
 {
@@ -274,6 +284,17 @@ CaptureApp::CaptureApp(Protocol& protocol, QString appDir, QString dataDir, QObj
     connect(&m_applyLater, &QTimer::timeout, this, &CaptureApp::apply);
     connect(&m_settings, &CaptureSettings::changed, &m_applyLater, qOverload<>(&QTimer::start));
     connect(&m_settings, &CaptureSettings::recordingHotkeyChanged, this, &CaptureApp::applyHotkeys);
+    m_guardWatch.setInterval(250);
+    m_guardWatch.setTimerType(Qt::CoarseTimer);
+    connect(&m_guardWatch, &QTimer::timeout, this, [this] {
+        const ForegroundFacts facts = foreground::facts();
+        const bool letGo = shortcutGuarded(facts);
+        if (letGo == m_keysLetGo)
+            return;
+        m_keysLetGo = letGo;
+        diagnostics::record(u"capture-hotkeys-let-go"_s, {{u"let_go"_s, letGo}, {u"program"_s, facts.program}});
+        applyHotkeys();
+    });
     // A key for the capture or a pin that a global hotkey holds would never
     // reach them: asked by taking it for a moment (the plugin's own are let
     // go of while a key box records, and compared by name first).
@@ -371,11 +392,21 @@ void CaptureApp::requested(const QJsonValue& id, const QString& method, const QJ
             m_protocol.respond(id, QJsonObject {{u"items"_s, items}});
             return;
         }
+        // A function's own word typed in the search box, without "cap"
+        // (FeatureWords.h): that one row, among the search's, near the top.
+        const bool byName = params.value(u"trigger"_s).toString() == u"regex";
+        const QString named = byName ? featurewords::itemFor(text) : QString();
         // aliases: other words that find the item (the title still does), space separated, either language.
         const auto add = [&](const QString& itemId, const QString& title, const QString& subtitle, const QString& glyph, const QString& aliases = {}) {
-            if (!text.isEmpty() && !title.contains(text, Qt::CaseInsensitive) && !aliases.contains(text, Qt::CaseInsensitive))
+            if (byName ? itemId != named
+                       : !text.isEmpty() && !title.contains(text, Qt::CaseInsensitive) && !aliases.contains(text, Qt::CaseInsensitive))
                 return;
             QJsonObject item {{u"id"_s, itemId}, {u"title"_s, title}, {u"subtitle"_s, subtitle}, {u"icon"_s, u"glyph:U+"_s + glyph}};
+            if (byName)
+                item.insert(u"score"_s, 100);
+            // What Enter does, for the footer to say: a row with no action named says 复制.
+            const QString verb = itemId == u"settings" ? tr("打开") : itemId.startsWith(u"pinGroup:") ? tr("切换") : tr("开始");
+            item.insert(u"actions"_s, QJsonArray {QJsonObject {{u"id"_s, u"default"_s}, {u"title"_s, verb}}});
             // Can be kept in Win顺's favorites (a click on its icon, no hotkey to
             // remember): each a function that stays, not a pin group that may go.
             if (!itemId.startsWith(u"pinGroup:") || itemId == u"pinGroup:*")
@@ -404,6 +435,10 @@ void CaptureApp::requested(const QJsonValue& id, const QString& method, const QJ
             u"窗口截图 截窗口 当前窗口 活动窗口 window active capture"_s);
         add(u"captureScreen"_s, tr("截当前屏幕"), afterWords(m_settings.options().screenAction), u"E722"_s,
             u"全屏截图 截全屏 整个屏幕 当前屏幕 显示器 fullscreen screen monitor capture"_s);
+        add(u"long"_s, tr("长截图"), tr("框选要滚动的区域，一边滚一边拼成长图"), u"EC8F"_s,
+            u"长截图 滚动截图 长图 网页 聊天记录 scroll scrolling long screenshot"_s);
+        add(u"record"_s, tr("录屏"), tr("框选区域录成 MP4 或 GIF"), u"E714"_s,
+            u"录屏 录制 录像 屏幕录制 视频 动图 gif mp4 record recording video"_s);
         add(u"ocr"_s, tr("识别屏幕文字"),
             m_settings.options().ocrHotkey.isEmpty() ? tr("框选一块屏幕，识别出的文字直接复制") : tr("快捷键 %1").arg(m_settings.options().ocrHotkey),
             u"E8D2"_s, u"取字 识别 文字 提取文字 复制文字 ocr text recognize extract"_s);
@@ -451,7 +486,8 @@ void CaptureApp::requested(const QJsonValue& id, const QString& method, const QJ
                 if (probe.createGroup(newName, &err)) {
                     items.append(QJsonObject {{u"id"_s, u"pinGroupCreate:"_s + newName},
                         {u"title"_s, tr("新建并切换到贴图分组「%1」").arg(newName)},
-                        {u"subtitle"_s, tr("创建新分组并设为当前贴图分组")}, {u"icon"_s, u"glyph:U+E710"_s}});
+                        {u"subtitle"_s, tr("创建新分组并设为当前贴图分组")}, {u"icon"_s, u"glyph:U+E710"_s},
+                        {u"actions"_s, QJsonArray {QJsonObject {{u"id"_s, u"default"_s}, {u"title"_s, tr("新建")}}}}});
                 }
             }
         }
@@ -498,6 +534,10 @@ void CaptureApp::requested(const QJsonValue& id, const QString& method, const QJ
                 startCopyCapture();
             else if (item == u"captureWindow" || item == u"captureScreen")
                 startWholeCapture(item == u"captureWindow");
+            else if (m_capture && item == u"long")
+                m_capture->triggerLong();
+            else if (m_capture && item == u"record")
+                m_capture->triggerRecord();
             else if (m_capture)
                 m_capture->trigger();
         });
@@ -596,6 +636,7 @@ void CaptureApp::hostClipboardWrite(const QJsonObject& params)
 void CaptureApp::shutdown()
 {
     ++m_hotkeyRevision;
+    m_guardWatch.stop();
     if (m_hostHotkeys)
         m_protocol.tool(u"register_hotkeys"_s, {{u"keys"_s, QJsonArray()}});
     if (m_presenter)
@@ -845,7 +886,7 @@ void CaptureApp::apply()
     m_capture->setToolbarOrder(o.toolbarOrder);
     m_capture->setIncludeCursor(o.cursor);
     m_capture->setHdrFile(o.hdrFile);
-    m_capture->setControlDetection(o.controlsUia);
+    m_capture->setElementDetection(o.controlsUia);
     m_capture->setWindowsOnly(o.windowsOnly);
     m_capture->setDelay(o.delay);
     m_capture->setHistory(QDir(m_dataDir).filePath(u"capture-history"_s), o.historyCount);
@@ -987,17 +1028,35 @@ void CaptureApp::applyHotkeys()
             m_protocol.tool(u"register_hotkeys"_s, {{u"keys"_s, QJsonArray()}});
         return; // the keys being pressed must reach the settings window (Win顺 is told nothing: a moment)
     }
+    // 不响应, in a game: the keys it holds back are not held at all there, or
+    // the game would not get them either (GameGuard.h's guardedKeysLetGo).
+    // Looked at four times a second while that is the choice, and by nothing
+    // else: what makes a game (full screen, the pointer hidden and kept) changes
+    // without the window in front changing.
+    const bool watched = m_capture && static_cast<GuardedKeys>(m_settings.options().guardedKeys) == GuardedKeys::Ignore;
+    if (!watched) {
+        m_guardWatch.stop();
+        m_keysLetGo = false;
+    } else if (!m_guardWatch.isActive()) {
+        m_keysLetGo = shortcutGuarded(foreground::facts());
+        m_guardWatch.start();
+    }
+    QStringList declared; // ours, held now or not: Win顺 leaves them alone
     QStringList wanted;
     bool failed = false;
     CaptureSettings::Problems problems;
     if (m_capture) {
         const CaptureOptions& o = m_settings.options();
-        const auto take = [this, &wanted, &failed](int id, const QString& hotkey) -> QString {
+        const auto take = [this, &declared, &wanted, &failed](int id, const QString& hotkey) -> QString {
             UINT modifiers = 0;
             UINT vk = 0;
             if (hotkey.isEmpty())
                 return {};
             const bool valid = hotkeys::parse(hotkey, &modifiers, &vk);
+            if (valid)
+                declared.append(hotkey);
+            if (valid && m_keysLetGo && heldBackInGames(id))
+                return {};
             if (valid)
                 wanted.append(hotkey);
             if (valid && (m_hostHotkeys || ::RegisterHotKey(m_window, id, modifiers, vk)))
@@ -1040,9 +1099,9 @@ void CaptureApp::applyHotkeys()
     // taskbar search's second key, and its quick paste's digits. One it held
     // is free a moment after it is told: tried once more then, and the
     // problems said after that.
-    if (wanted != m_reportedHotkeys) {
-        m_reportedHotkeys = wanted;
-        m_protocol.notify(u"winshun/hotkeys"_s, {{u"keys"_s, QJsonArray::fromStringList(wanted)}});
+    if (declared != m_reportedHotkeys) {
+        m_reportedHotkeys = declared;
+        m_protocol.notify(u"winshun/hotkeys"_s, {{u"keys"_s, QJsonArray::fromStringList(declared)}});
         if (failed) {
             QTimer::singleShot(300, this, &CaptureApp::applyHotkeys);
             return;
@@ -1258,6 +1317,12 @@ capture::CaptureOcr& CaptureApp::captureOcr()
             if (m_resumeOcr)
                 m_ocrWindow->hide(); // the topmost OCR window must not cover the installer in Settings
             m_protocol.tool(u"show_ocr_setup"_s, {});
+        });
+        // The settings' 识别其他语言 row; a Win顺 before it opens 增强文字识别, the row above.
+        connect(m_captureOcr.get(), &capture::CaptureOcr::languageRequested, this, [this] {
+            if (m_ocrWindow && m_ocrWindow->isVisible())
+                m_ocrWindow->hide(); // topmost: it must not cover the settings
+            m_protocol.tool(u"show_ocr_setup"_s, {{u"row"_s, u"language"_s}});
         });
         connect(m_captureOcr.get(), &capture::CaptureOcr::copyRequested, this, [this](const QString& text) {
             if (!text.isEmpty())
@@ -1593,7 +1658,7 @@ constexpr qsizetype kOneByOne = 24;
 
 void CaptureApp::translatePin(capture::PinWindow* pin, bool own)
 {
-    const QImage image = pin->image();
+    const QImage image = pin->readableImage(); // a see-through picture on its page: the translation is drawn on that
     const double dpr = pin->dpr();
     const QRect where = pin->pictureRect();
     if (image.isNull())
@@ -1808,8 +1873,8 @@ void CaptureApp::copyTable(const QString& text, const QString& html)
         return;
     auto* data = new QMimeData;
     data->setText(text);
-    if (!html.isEmpty())
-        data->setHtml(html);
+    if (!html.isEmpty()) // not setHtml: WPS pasted the header Qt writes (CfHtml.h)
+        data->setData(QString::fromUtf16(cfhtml::kMimeType), cfhtml::make(html.toUtf8()));
     QGuiApplication::clipboard()->setMimeData(data);
 }
 
@@ -2507,7 +2572,7 @@ void CaptureApp::editPin(capture::PinWindow* pin)
         return;
     // The pin is lent for as long as the window is open; it may be closed meanwhile.
     capture::CaptureEditor::PinTarget target;
-    target.image = pin->image();
+    target.image = pin->readableImage(); // a see-through picture is edited on its page
     target.project = pin->project();
     target.picture = pin->pictureRect();
     target.zoom = pin->zoom();
@@ -3220,13 +3285,18 @@ void CaptureApp::onGroupPromptCancelled()
 }
 
 // The 截图 submenu of Win顺's tray menu, asked for as it opens (trayMenu);
-// what is chosen comes back as menu {id}.
+// what is chosen comes back as menu {id}. Kept short (GitHub #645): what is
+// used on its own stands here, the rest in submenus by what it is for — one
+// level of them, as Win顺 takes two in all.
 QJsonArray CaptureApp::trayMenu() const
 {
     const CaptureOptions& o = m_settings.options();
     const QString key = !o.hotkey.isEmpty() ? o.hotkey : o.printScreen ? u"PrtScn"_s : QString();
     const int pinCount = m_pins ? m_pins->count() : 0;
     const capture::PinGroupStore groups = effectivePinGroups();
+    const auto submenu = [](const QString& title, const QJsonArray& children) {
+        return QJsonObject {{u"title"_s, title}, {u"children"_s, children}};
+    };
     QJsonArray items;
     if (m_capture) {
         items.append(menuItem(u"capture"_s, withKey(tr("开始截图"), key)));
@@ -3240,34 +3310,41 @@ QJsonArray CaptureApp::trayMenu() const
         items.append(menuItem(u"restoreDraft"_s, tr("找回刚放弃的标注"), false, m_capture->hasDraft()));
         items.append(separator());
     }
-    QJsonArray groupChildren;
-    for (const capture::PinGroup& g : groups.groups()) {
-        const int n = m_pins ? m_pins->pinCountInGroup(g.id) : 0;
-        const QString title = n > 0 ? tr("%1（%2）").arg(g.name).arg(n) : g.name;
-        groupChildren.append(menuItem(u"pinGroup:"_s + g.id, title, !groups.showingAll() && groups.activeGroupId() == g.id));
+    pinChildren.append(menuItem(u"hidePins"_s,
+        withKey(m_pins && m_pins->allHidden() ? tr("显示全部贴图") : tr("隐藏全部贴图"), o.pinsHotkey), false, pinCount > 0));
+    pinChildren.append(menuItem(u"pinsTopmost"_s, tr("全部置顶"), m_pins && m_pins->allTopmost(), pinCount > 0));
+    pinChildren.append(menuItem(u"clickThrough"_s, withKey(tr("取消所有贴图的穿透（单个：按住 Ctrl 点它）"), o.pinsRestoreHotkey),
+        false, m_pins && m_pins->anyClickThrough()));
+    pinChildren.append(menuItem(u"closePins"_s, tr("关闭全部贴图"), false, pinCount > 0));
+    // The groups have a submenu of their own once there are any; until then,
+    // only the way to make the first, among the pins' entries.
+    if (!groups.hasCustomGroups()) {
+        pinChildren.append(separator());
+        pinChildren.append(menuItem(u"pinGroupNew"_s, tr("新建分组…")));
     }
+    items.append(submenu(tr("贴图", "tray submenu"), pinChildren)); // "Pins": 贴图 elsewhere is the act
     if (groups.hasCustomGroups()) {
+        QJsonArray groupChildren;
+        for (const capture::PinGroup& g : groups.groups()) {
+            const int n = m_pins ? m_pins->pinCountInGroup(g.id) : 0;
+            const QString title = n > 0 ? tr("%1（%2）").arg(g.name).arg(n) : g.name;
+            groupChildren.append(menuItem(u"pinGroup:"_s + g.id, title, !groups.showingAll() && groups.activeGroupId() == g.id));
+        }
+        const bool customActive = !groups.showingAll() && !groups.activeGroupId().isEmpty();
         groupChildren.append(separator());
         groupChildren.append(menuItem(u"pinGroup:*"_s, tr("显示全部分组（%1）").arg(pinCount), groups.showingAll()));
-    }
-    groupChildren.append(separator());
-    groupChildren.append(menuItem(u"pinGroupNew"_s, tr("新建分组…")));
-    const bool customActive = !groups.showingAll() && !groups.activeGroupId().isEmpty();
-    if (groups.hasCustomGroups()) {
+        groupChildren.append(separator());
+        groupChildren.append(menuItem(u"pinGroupNew"_s, tr("新建分组…")));
         groupChildren.append(menuItem(u"pinGroupRename"_s, tr("重命名当前分组…"), false, customActive));
         groupChildren.append(menuItem(u"pinGroupDelete"_s, tr("删除当前分组"), false, customActive));
+        const QString current = groups.showingAll() ? capture::PinGroupStore::allGroupsName() : groups.nameOf(groups.activeGroupId());
+        items.append(submenu(withKey(tr("贴图分组（%1）").arg(current), o.pinGroupHotkey), groupChildren));
     }
-    const QString groupMenuTitle = groups.hasCustomGroups()
-        ? withKey(tr("贴图分组（%1）").arg(groups.showingAll() ? capture::PinGroupStore::allGroupsName() : groups.nameOf(groups.activeGroupId())),
-              o.pinGroupHotkey)
-        : withKey(tr("贴图分组"), o.pinGroupHotkey);
-    items.append(QJsonObject {{u"title"_s, groupMenuTitle}, {u"children"_s, groupChildren}});
-    items.append(menuItem(u"clickThrough"_s, withKey(tr("取消所有贴图的穿透（单个：按住 Ctrl 点它）"), o.pinsRestoreHotkey), false,
-        m_pins && m_pins->anyClickThrough()));
-    items.append(menuItem(u"hidePins"_s,
-        withKey(m_pins && m_pins->allHidden() ? tr("显示全部贴图") : tr("隐藏全部贴图"), o.pinsHotkey), false, pinCount > 0));
-    items.append(menuItem(u"pinsTopmost"_s, tr("全部置顶"), m_pins && m_pins->allTopmost(), pinCount > 0));
-    items.append(menuItem(u"closePins"_s, tr("关闭全部贴图"), false, pinCount > 0));
+    if (m_capture) {
+        items.append(menuItem(u"present"_s, withKey(presenterOpen() ? tr("结束演示") : tr("演示 / 白板"), o.presentHotkey)));
+        if (m_capture->hasDraft()) // there only while there is one to bring back
+            items.append(menuItem(u"restoreDraft"_s, tr("找回刚放弃的标注")));
+    }
     items.append(separator());
     items.append(menuItem(u"settings"_s, tr("截图设置…")));
     return items;
@@ -3287,6 +3364,11 @@ void CaptureApp::menuChosen(const QString& id)
         QTimer::singleShot(200ms, this, [this] { startCopyCapture(); });
     } else if (id == u"captureWindow" || id == u"captureScreen") {
         QTimer::singleShot(200ms, this, [this, window = id == u"captureWindow"] { startWholeCapture(window); });
+    } else if (id == u"long" || id == u"record") {
+        QTimer::singleShot(200ms, this, [this, record = id == u"record"] {
+            if (m_capture)
+                record ? m_capture->triggerRecord() : m_capture->triggerLong();
+        });
     } else if (id == u"ocr") {
         QTimer::singleShot(200ms, this, [this] { startOcr(OcrMode::Read); }); // once the menu is gone from the screen
     } else if (id == u"ocrTable") {

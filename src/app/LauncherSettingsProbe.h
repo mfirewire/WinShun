@@ -24,6 +24,35 @@ bool checkPinnedStacking(App& app, const QStringList& args, const QDir& output);
 // the screen (F11) fills it again however it is opened next, and one F11
 // puts it back at its own size (GitHub #560).
 bool checkPanelFill(App& app, const QStringList& args, const QDir& output);
+// --probe-runtime <folder> --copy-key-check: whose Ctrl+C is in the search
+// box. Called again with its words, all selected for the user to type over,
+// it is the row's (website feedback d2e51511: it copied the old words, no
+// file); the user's own selection (Ctrl+A, Shift+Left) makes it the box's,
+// and so does having no row. Nothing is copied.
+bool checkCopyKey(App& app, const QStringList& args, const QDir& output);
+// --probe-runtime <folder> --drag-refresh-check --idle-open-index <files>
+// --renderer d3d11 (<files>: a folder of the caller's with a file named
+// dragprobe…, which is what it searches for): a result's
+// row dragged with the real mouse, and the rows replaced while the drag's
+// own loop runs. The row is deleted under the drag it started; the program
+// goes on (it ended there: "destroyed while one of its QML signal handlers
+// is in progress", three times in website feedback d2e51511's log). Let go
+// over the launcher itself: nothing is dropped anywhere.
+bool checkDragRefresh(App& app, const QStringList& args, const QDir& output);
+// --probe-runtime <folder> --paste-folder-check --idle-open-index <files>
+// (<files>: a folder of the caller's with a folder named pasteprobe-dest in
+// it): a file of the probe's own put on the real clipboard (marked so that
+// no history records it, the clipboard put back after), and 粘贴 of the
+// folder's row run (website feedback 21191b3a): Windows' own paste puts the
+// file in the folder, the launcher stays and says so.
+bool checkPasteFolder(App& app, const QStringList& args, const QDir& output);
+// --probe-runtime <folder> --select-all-check --idle-open-index <files>
+// (<files>: a folder of the caller's with 300 or more files named
+// manyprobe…): Ctrl+A's selectAllRows with more results than one page lists
+// (website feedback ff46a6f0): the rows listed are picked at once, the
+// pages still to come are listed and picked as they come, and a row taken
+// off by hand ends it.
+bool checkSelectAll(App& app, const QStringList& args, const QDir& output);
 
 } // namespace preview
 } // namespace ws

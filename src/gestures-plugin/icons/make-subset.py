@@ -28,6 +28,7 @@ ICONS = [
     "sign-out",  # 注销
     "moon",  # 睡眠
     "translate",  # the translation bubble's header
+    "qr-code",  # the QR code card's
     "check",  # a note: done (已复制, 已剪切, 已置顶)
     "info",  # a note or a bubble: nothing to do, or what went wrong
     "copy",
@@ -44,6 +45,15 @@ ICONS = [
     "arrow-down-left",
     "arrow-down-right",
     "cursor",  # any other trigger
+    "clipboard",  # the selection bar's buttons: 粘贴
+    "arrow-counter-clockwise",  # 撤销
+    "selection-all",
+    "file-magnifying-glass",  # 用 Win顺 搜
+    "keyboard",  # keys
+    "arrow-square-out",  # open
+    "text-t",  # type words
+    "terminal-window",  # run a command
+    "lightning",  # any other action
 ]
 
 ROOT = Path(__file__).resolve().parents[3]

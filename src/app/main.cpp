@@ -2,6 +2,7 @@
 #include "App.h"
 #include "ClipboardDisplay.h"
 #include "ContextMenuGuard.h"
+#include "DiagnosticLog.h"
 #include "Diagnostics.h"
 #include "FileIconProvider.h"
 #include "DisplayDiagnostics.h"
@@ -14,6 +15,7 @@
 #include "Preview.h"
 #include "QmlRuntime.h"
 #include "RepeatFilter.h"
+#include "ScoopInstall.h"
 #include "Settings.h"
 #include "StartupAccess.h"
 #include "platform/ClipboardTextMime.h"
@@ -37,6 +39,7 @@
 #include <QDebug>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QFont>
 #include <QFontDatabase>
 #include <QGuiApplication>
@@ -258,13 +261,18 @@ int main(int argc, char* argv[])
         if (!displayProfile->isValid()) return 4;
         ws::Settings::useProfile(displayProfile->path());
     }
-    // A portable copy: everything in the "data" folder beside the program.
-    bool portable = false;
-    if (ws::Settings::profile().isEmpty()) {
-        const QString folder = ws::Settings::portableFolder();
-        portable = !folder.isEmpty();
-        if (portable)
-            ws::Settings::useProfile(folder);
+    // A portable copy: everything in the "data" folder beside the program. A
+    // start again (restart, elevated start) names that folder with --profile
+    // (below): the same copy, so it is told apart by the folder, not by the
+    // lack of the argument (GitHub #655: 清理并退出 went missing after one).
+    const QString portableData = ws::Settings::portableFolder();
+    if (ws::Settings::profile().isEmpty() && !portableData.isEmpty())
+        ws::Settings::useProfile(portableData);
+    const bool portable = ws::Settings::isPortableProfile(ws::Settings::profile(), portableData);
+    if (portable) {
+        // Scoop's has a data folder too, but its uninstall cleans up.
+        ws::Settings::setRemovedByDeleting(
+            !ws::scoop::detect(QFileInfo(QDir::fromNativeSeparators(portableData)).absolutePath()));
     }
     const bool preview = ws::preview::wanted(wideArgs);
     const bool pieHelper = wideArgs.contains(u"--drop-pie-helper"_s);
@@ -381,14 +389,17 @@ int main(int argc, char* argv[])
     // a welcome guide still to come waits for Finish (App::showOnboarding).
     QCommandLineOption setupPage(u"setup-page"_s, u"With --background: started by Setup before its last page closes."_s);
     setupPage.setFlags(QCommandLineOption::HiddenFromHelp);
+    // With --uninstall-cleanup, from the settings' 清理并退出: how it went, in a box.
+    QCommandLineOption showResult(u"show-result"_s, u"With --uninstall-cleanup: say how it went in a message box."_s);
+    showResult.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOptions({background, toggle, query, quit, settings, settingsAt, takeAutostart, hadAutostart, uninstallCleanup, profile,
-        dump, unelevatedOnce, setupPage});
+        dump, unelevatedOnce, setupPage, showResult});
     parser.process(app);
 
     // Before the instance check: it ends this copy itself and must not hand
     // anything to another copy that runs (the mutex is the same for all).
     if (parser.isSet(uninstallCleanup))
-        return ws::uninstall::cleanup();
+        return ws::uninstall::cleanup(parser.isSet(showResult));
 
     // The installer, once it has installed this copy: an autostart set up by
     // a portable copy (or the version before) now starts it. Through the
@@ -530,6 +541,7 @@ int main(int argc, char* argv[])
         // (a teardown stuck inside it would keep it).
         exitWatch.arm(std::chrono::seconds(30), [&] {
             ws::ini::flush(std::chrono::seconds(5));
+            ws::diagnostics::flush();
             if (instanceMutex)
                 ::CloseHandle(instanceMutex);
             if (restart) {
@@ -548,6 +560,7 @@ int main(int argc, char* argv[])
     // someone else keeps would hold Setup up, which waits for this to end.
     if (!ws::ini::flush(std::chrono::seconds(10)))
         qWarning("Settings: not all written at the end (an INI file's lock still held)");
+    ws::diagnostics::flush(); // the journal too, before a new copy writes to it
     if (instanceMutex)
         ::CloseHandle(instanceMutex);
     // Only now, or the new copy would find the mutex taken and just hand us a

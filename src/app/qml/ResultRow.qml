@@ -76,6 +76,7 @@ Item {
     required property string source // ... the plugin's name
     required property bool pluginCopies // ... with its own text to copy, or Enter copies: its copy button
     required property bool pluginFile // ... that stands for a file: copied and dragged out as that file (GitHub #448)
+    readonly property bool startWsl: offline && /^\\\\wsl(?:\$|\.localhost)\\/i.test(path)
     readonly property bool draggable: (!isApp || pluginFile) && !offline && !missing
     required property string folderAway // ... its second line while the keyboard is on another row; "": the folder line
     required property bool favorite // one of its user's favorites: tagged 收藏 (with its group/keyword)
@@ -229,8 +230,8 @@ Item {
     }
     // Taken for another switch, the new one is there from the first frame: nothing slides between two.
     onSwitchIdChanged: {
-        const toggle = switchControl.item as ToggleSwitch
-        const level = levelControl.item as SwitchLevel
+        const toggle = switchControl.item // no `as`: null with a second engine (docs/pitfalls)
+        const level = levelControl.item
         if (toggle)
             toggle.animated = false
         if (level)
@@ -246,7 +247,7 @@ Item {
         target: row.results
         function onSwitchNudged(id: string) {
             if (id === row.switchId)
-                (switchControl.item as ToggleSwitch)?.pulse()
+                switchControl.item?.pulse()
         }
     }
     onPathChanged: { // delegate reused for another result
@@ -326,7 +327,7 @@ Item {
     Item {
         id: iconSlot
         objectName: "resultIcon"
-        opacity: row.offline || row.missing ? 0.6 : 1
+        opacity: (row.offline && !row.startWsl) || row.missing ? 0.6 : 1
         x: Theme.iconInset + (row.reserveHintSpace ? 28 : 0)
         anchors.verticalCenter: parent.verticalCenter
         width: row.compact || row.dense ? 24 : 32 // 48 device pixels at 150 %, 64 at 200 %: sizes icons are drawn for
@@ -384,7 +385,7 @@ Item {
     Column {
         id: textColumn
         objectName: "resultText"
-        opacity: row.offline || row.missing ? 0.6 : 1
+        opacity: (row.offline && !row.startWsl) || row.missing ? 0.6 : 1
         y: row.onPixel((row.height - height) / 2)
         anchors.left: iconSlot.right
         anchors.leftMargin: row.compact || row.dense ? 8 : Theme.textStart - Theme.iconInset - iconSlot.width
@@ -581,6 +582,7 @@ Item {
             : row.favorite ? row.favoriteBadgeText
             : row.recent ? qsTr("最近") : ""
         text: row.contentMode ? row.location
+            : row.startWsl ? qsTr("打开时启动 WSL")
             : row.offline ? qsTr("离线")
             : row.missing ? qsTr("已不存在")
             : tag // 空文件夹 / 空文件: after the name (emptyTag)

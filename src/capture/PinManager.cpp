@@ -163,7 +163,7 @@ PinWindow* PinManager::add(const QImage& image, QPoint origin, bool screenshot, 
     host.hang = [this](PinWindow* pin) { hang(pin); };
     host.formula = [this](PinWindow* pin) {
         if (m_callbacks.formula)
-            m_callbacks.formula(pin->image(), pin->pictureRect());
+            m_callbacks.formula(pin->readableImage(), pin->pictureRect());
     };
     host.dark = m_callbacks.dark;
     host.accent = m_callbacks.accent;
@@ -202,6 +202,8 @@ PinWindow* PinManager::add(const QImage& image, QPoint origin, bool screenshot, 
     host.toggleHints = [this](PinWindow* pin) { hintToggle(pin); };
     if (m_hidden && !kept)
         setAllHidden(false); // a new pin: they are wanted back
+    // PinWindow's pinPixels handles both RGB32 grabs and transparent corners.
+    // The screenshot flag identifies the source, not the pixel format.
     auto pin = kept
         ? std::make_unique<PinWindow>(image, origin, std::move(host), std::nullopt, kept->framed,
               PinWindow::Kept {kept->zoom, kept->fitZoom, kept->opacity, kept->topmost})
@@ -650,16 +652,16 @@ void PinManager::copyWords(PinWindow* pin)
     } else if (pin->copyAllRecognizedText()) {
         return;
     } else if (m_callbacks.ocrCopy) {
-        m_callbacks.ocrCopy(pin->image(), pin->dpr(), pin->pictureRect());
+        m_callbacks.ocrCopy(pin->readableImage(), pin->dpr(), pin->pictureRect());
     }
 }
 
 void PinManager::readWords(PinWindow* pin)
 {
     if (pin->hasOtherSide() && !pin->translatedWords().isEmpty() && m_callbacks.ocrTranslated)
-        m_callbacks.ocrTranslated(pin->originalImage(), pin->dpr(), pin->pictureRect(), pin->translatedWords());
+        m_callbacks.ocrTranslated(pin->readableOriginal(), pin->dpr(), pin->pictureRect(), pin->translatedWords());
     else if (m_callbacks.ocr)
-        m_callbacks.ocr(pin->image(), pin->dpr(), pin->pictureRect());
+        m_callbacks.ocr(pin->readableImage(), pin->dpr(), pin->pictureRect());
 }
 
 bool PinManager::canHang() const
@@ -890,11 +892,11 @@ void PinManager::showMenu(PinWindow* pin, POINT at)
         break;
     case OcrTableCommand:
         if (m_callbacks.ocrTable)
-            m_callbacks.ocrTable(pin->image(), pin->dpr(), pin->pictureRect());
+            m_callbacks.ocrTable(pin->readableImage(), pin->dpr(), pin->pictureRect());
         break;
     case FormulaCommand:
         if (m_callbacks.formula)
-            m_callbacks.formula(pin->image(), pin->pictureRect());
+            m_callbacks.formula(pin->readableImage(), pin->pictureRect());
         break;
     case OtherSideCommand:
         pin->showOtherSide();

@@ -25,8 +25,9 @@ Microsoft::WRL::ComPtr<IDataObject> dataObject(const QStringList& paths);
 // The files by name only (CF_HDROP, preferring a copy), as Explorer's paste,
 // chats and Office read them: no text and no URL, which some programs (WPS)
 // would paste instead of the file, and no shell lookup, which can hang on a
-// network path that went away. For the clipboard (shell::copyFiles).
-Microsoft::WRL::ComPtr<IDataObject> fileNamesObject(const QStringList& paths);
+// network path that went away. For the clipboard (shell::copyFiles); `cut`:
+// preferring a move, as files cut in Explorer (shell::cutFiles).
+Microsoft::WRL::ComPtr<IDataObject> fileNamesObject(const QStringList& paths, bool cut = false);
 
 enum class Outcome { Dropped, Cancelled, Failed };
 
@@ -53,5 +54,9 @@ DWORD allowedEffects(Button button, bool allowLink);
 // small icon in a dark square, which is what a drag without one still gets).
 Outcome drag(const QStringList& paths, HWND source, bool allowLink = true, const QImage& picture = {},
              QPoint hotspot = {});
+
+// Whether drag() is in its loop now (on the GUI thread, which goes on with
+// its timers and posted events meanwhile).
+bool inProgress();
 
 } // namespace ws::dragout

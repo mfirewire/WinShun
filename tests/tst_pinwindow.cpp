@@ -29,6 +29,31 @@ QStringList texts(const std::vector<PinKeyRow>& rows)
     return list;
 }
 
+// What Windows composes for the pin's window (PW_RENDERFULLCONTENT: a
+// layered window's own pixels, premultiplied, on nothing); null: no picture.
+QImage composed(const PinWindow& pin)
+{
+    const QSize size = pin.windowRect().size();
+    QImage shot(size, QImage::Format_ARGB32_Premultiplied);
+    BITMAPINFO info {};
+    info.bmiHeader.biSize = sizeof info.bmiHeader;
+    info.bmiHeader.biWidth = size.width();
+    info.bmiHeader.biHeight = -size.height();
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    void* bits = nullptr;
+    const HDC dc = ::CreateCompatibleDC(nullptr);
+    const HBITMAP bitmap = ::CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    const HGDIOBJ old = ::SelectObject(dc, bitmap);
+    const bool ok = ::PrintWindow(pin.hwnd(), dc, 2 /* PW_RENDERFULLCONTENT */) != FALSE;
+    if (ok)
+        std::memcpy(shot.bits(), bits, static_cast<std::size_t>(shot.sizeInBytes()));
+    ::SelectObject(dc, old);
+    ::DeleteObject(bitmap);
+    ::DeleteDC(dc);
+    return ok ? shot : QImage();
+}
+
 } // namespace
 
 class TestPinWindow : public QObject {
@@ -142,6 +167,159 @@ private slots:
         PinWindow bare(image, QPoint(140, 160), PinWindow::Host {}, std::nullopt, false); // so from its first frame
         QVERIFY(!bare.framed());
         QCOMPARE(onScreen(bare), bare.pictureRect());
+    }
+
+    // Which pictures a pin shows see-through (透明底的 PNG), and what the ones
+    // that read it or collapse it get instead.
+    void seeThroughPictures()
+    {
+        QImage opaque(40, 30, QImage::Format_RGB32);
+        opaque.fill(qRgb(10, 20, 30));
+        QCOMPARE(pinPixels(opaque).format(), QImage::Format_RGB32);
+        // An alpha channel with nothing clear in it: an ordinary picture.
+        QImage solid(40, 30, QImage::Format_ARGB32);
+        solid.fill(qRgba(10, 20, 30, 255));
+        QCOMPARE(pinPixels(solid).format(), QImage::Format_RGB32);
+        QCOMPARE(pinPixels(solid).pixel(5, 5), qRgb(10, 20, 30));
+        // Clear everywhere: alpha nobody filled in (a grab), its colours kept.
+        QImage unfilled(40, 30, QImage::Format_ARGB32);
+        unfilled.fill(qRgba(10, 20, 30, 0));
+        QCOMPARE(pinPixels(unfilled).format(), QImage::Format_RGB32);
+        QCOMPARE(pinPixels(unfilled).pixel(5, 5), qRgb(10, 20, 30));
+        // Something drawn on nothing: see-through, whatever alpha format it came in.
+        QImage logo(40, 30, QImage::Format_ARGB32);
+        logo.fill(Qt::transparent);
+        for (int y = 10; y < 20; ++y) {
+            for (int x = 10; x < 30; ++x)
+                logo.setPixel(x, y, qRgba(250, 250, 250, 255));
+        }
+        const QImage kept = pinPixels(logo);
+        QCOMPARE(kept.format(), QImage::Format_ARGB32_Premultiplied);
+        QCOMPARE(qAlpha(kept.pixel(0, 0)), 0);
+        QCOMPARE(kept.pixel(15, 15), qRgba(250, 250, 250, 255));
+        QCOMPARE(pinPixels(kept).format(), QImage::Format_ARGB32_Premultiplied);
+
+        // On a page for the reader: dark under light ink, white under dark.
+        const QImage lightOnDark = pinOnPage(kept);
+        QCOMPARE(lightOnDark.format(), QImage::Format_RGB32);
+        QCOMPARE(lightOnDark.pixel(0, 0), qRgb(0x20, 0x20, 0x20));
+        QCOMPARE(lightOnDark.pixel(15, 15), qRgb(250, 250, 250));
+        QImage ink = logo;
+        for (int y = 10; y < 20; ++y) {
+            for (int x = 10; x < 30; ++x)
+                ink.setPixel(x, y, qRgba(20, 20, 20, 255));
+        }
+        QCOMPARE(pinOnPage(pinPixels(ink)).pixel(0, 0), qRgb(255, 255, 255));
+        QCOMPARE(pinOnPage(opaque), opaque); // nothing to put a page under
+
+        // On a checker for the tile: opaque, both squares there, the drawing on top.
+        const QImage board = pinOnChecker(kept, 4);
+        QCOMPARE(board.format(), QImage::Format_RGB32);
+        QCOMPARE(board.pixel(0, 0), qRgb(0xD0, 0xD0, 0xD0));
+        QCOMPARE(board.pixel(4, 0), qRgb(255, 255, 255));
+        QCOMPARE(board.pixel(0, 4), qRgb(255, 255, 255));
+        QCOMPARE(board.pixel(15, 15), qRgb(250, 250, 250));
+    }
+
+    // A see-through picture pinned: what is under it shows through its clear
+    // places, the whole rectangle is still the pin's to the mouse (faint or
+    // not), it starts without an edge and a shadow, and it stays see-through
+    // turned, collapsed and opened again. Edited (an opaque picture comes
+    // back), it is an ordinary pin, framed as the others, and says so.
+    void seeThroughPin()
+    {
+        const DPI_AWARENESS_CONTEXT was = ::SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        const auto restore = qScopeGuard([was] { ::SetThreadDpiAwarenessContext(was); });
+        const QRgb fill = qRgba(0x33, 0x66, 0x99, 255);
+        QImage image(320, 200, QImage::Format_ARGB32);
+        image.fill(Qt::transparent);
+        for (int y = 60; y < 140; ++y) {
+            for (int x = 100; x < 220; ++x)
+                image.setPixel(x, y, fill);
+        }
+        for (int y = 150; y < 170; ++y) { // half there: white at half strength
+            for (int x = 100; x < 220; ++x)
+                image.setPixel(x, y, qRgba(255, 255, 255, 128));
+        }
+        QPoint cursor(-30000, -30000); // the test's own: no mouse is moved
+        PinWindow::Host host;
+        host.cursor = [&cursor] { return cursor; };
+        PinWindow pin(image, QPoint(140, 160), host);
+        QVERIFY(pin.hwnd());
+        QVERIFY(pin.seeThrough());
+        QVERIFY(!pin.framed()); // the picture alone, though framed was asked for
+        QCOMPARE(pin.windowRect(), pin.pictureRect());
+        QCOMPARE(qAlpha(pin.image().pixel(0, 0)), 0);
+        QCOMPARE(pin.image().pixel(160, 100), fill);
+        QCOMPARE(pin.readableImage().format(), QImage::Format_RGB32);
+        QCOMPARE(pin.readableImage().pixel(0, 0), qRgb(255, 255, 255));
+
+        // What Windows composes (on black): its colour where it is drawn,
+        // half of it where it is half there (an opaque pin drew that white),
+        // nothing of the pin's in a clear place.
+        const QImage shot = composed(pin);
+        if (shot.isNull())
+            QSKIP("PrintWindow gives no picture of a layered window here");
+        QCOMPARE(shot.pixel(160, 100) | 0xFF000000u, fill);
+        QVERIFY2(std::abs(qRed(shot.pixel(160, 160)) - 128) <= 2, qPrintable(QString::number(shot.pixel(160, 160), 16)));
+        QVERIFY2(qRed(shot.pixel(10, 10)) <= 1, qPrintable(QString::number(shot.pixel(10, 10), 16)));
+
+        // The mouse: a clear place is the pin's, at full opacity and at the faintest.
+        const auto owner = [&pin](QPoint inPicture) {
+            const QPoint at = pin.pictureRect().topLeft() + inPicture;
+            return ::WindowFromPoint(POINT {at.x(), at.y()});
+        };
+        QCOMPARE(owner(QPoint(160, 100)), pin.hwnd());
+        QCOMPARE(owner(QPoint(10, 10)), pin.hwnd());
+        const QPoint middle = pin.pictureRect().center();
+        for (int i = 0; i < 20; ++i) // Ctrl + wheel down: to 10%
+            ::SendMessageW(pin.hwnd(), WM_MOUSEWHEEL, MAKEWPARAM(MK_CONTROL, -WHEEL_DELTA), MAKELPARAM(middle.x(), middle.y()));
+        QCOMPARE(pin.opacity(), 0.1);
+        QCOMPARE(owner(QPoint(10, 10)), pin.hwnd());
+        for (int i = 0; i < 20; ++i)
+            ::SendMessageW(pin.hwnd(), WM_MOUSEWHEEL, MAKEWPARAM(MK_CONTROL, WHEEL_DELTA), MAKELPARAM(middle.x(), middle.y()));
+        QCOMPARE(pin.opacity(), 1.0);
+
+        // Zoomed, turned: see-through still.
+        ::SendMessageW(pin.hwnd(), WM_KEYDOWN, VK_ADD, 0);
+        QVERIFY(pin.zoom() > 1.0);
+        const QImage zoomed = composed(pin);
+        QVERIFY(qRed(zoomed.pixel(5, 5)) <= 1);
+        QCOMPARE(zoomed.pixel(zoomed.width() / 2, zoomed.height() / 2) | 0xFF000000u, fill);
+        pin.rotate(true);
+        QVERIFY(pin.seeThrough());
+        QCOMPARE(pin.imageSize(), QSize(200, 320));
+        QCOMPARE(qAlpha(pin.image().pixel(0, 0)), 0);
+        pin.rotate(false);
+
+        // Collapsed: an opaque tile with its frame; the picture kept see-through in its bytes.
+        pin.collapse(PinForm::Tile);
+        QTRY_VERIFY(!pin.packed().isEmpty());
+        QVERIFY(pin.windowRect() != pin.pictureRect());
+        const int m = pinFrame(pin.dpr()).margin();
+        QVERIFY(qRed(composed(pin).pixel(m + 1, m + 1)) >= 0xD0); // the checker under its clear corner, not nothing
+        QCOMPARE(qAlpha(pin.image().pixel(0, 0)), 0);
+        pin.expand();
+        QVERIFY(pin.seeThrough());
+        QVERIFY(!pin.framed());
+        QCOMPARE(pin.image().pixel(160, 100), fill);
+
+        // Edited on its page: opaque from here on, framed as it was asked to be, and told.
+        pin.setPicture(pin.readableImage(), {});
+        QVERIFY(!pin.seeThrough());
+        QVERIFY(pin.framed());
+        QVERIFY(pin.hintAlpha() > 0);
+        QCOMPARE(composed(pin).pixel(m + 5, m + 5) | 0xFF000000u, qRgb(255, 255, 255)); // its page, where it was clear
+
+        // Its menu's 边框和阴影 asked for on a see-through pin: it has them, and keeps them.
+        PinWindow other(image, QPoint(140, 160), PinWindow::Host {});
+        QVERIFY(!other.framed());
+        other.setFramed(true);
+        QVERIFY(other.framed() && other.seeThrough());
+        QVERIFY(other.windowRect() != other.pictureRect());
+        // One that comes back (pinkeep) is as it was left, framed or not.
+        PinWindow back(image, QPoint(140, 160), PinWindow::Host {}, std::nullopt, true, PinWindow::Kept {});
+        QVERIFY(back.framed() && back.seeThrough());
     }
 
     // 复制全部文字 goes through Host::copyAllText when the owner has one (it may
@@ -417,6 +595,96 @@ private slots:
             QVERIFY(closed);
             QVERIFY(!pin.hwnd());
         }
+    }
+
+    // The ⋯ button beside the close button: there with it, on its side
+    // towards the middle, drawn on the picture; a click opens the owner's
+    // menu under it (the right button's menu, for whoever does not think of
+    // the right button) and leaves the pin as it is; pressed and let go of
+    // elsewhere, nothing; none on a picture too narrow for the two, in the
+    // text pick, or for an owner with no menu.
+    void menuButtonBesideTheCloseButton()
+    {
+        const DPI_AWARENESS_CONTEXT was = ::SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        const auto restore = qScopeGuard([was] { ::SetThreadDpiAwarenessContext(was); });
+        QCOMPARE(menuButtonRect(QRect(0, 0, 400, 300), Corner::TopLeft, 1.0), QRect(36, 8, 24, 24));
+        QCOMPARE(menuButtonRect(QRect(0, 0, 400, 300), Corner::BottomRight, 1.0), QRect(340, 268, 24, 24));
+        QCOMPARE(menuButtonRect(QRect(0, 0, 400, 300), Corner::TopRight, 1.5), QRect(310, 12, 36, 36));
+        QVERIFY(!closeButtonRect(QRect(0, 0, 100, 100), Corner::TopLeft, 1.0).isEmpty());
+        QVERIFY(menuButtonRect(QRect(0, 0, 100, 100), Corner::TopLeft, 1.0).isEmpty()); // room for the close button alone
+        QVERIFY(menuButtonRect(QRect(0, 0, 400, 300), Corner::None, 1.0).isEmpty());
+
+        QImage image(400, 300, QImage::Format_RGB32);
+        image.fill(Qt::white);
+        QPoint cursor(-30000, -30000); // the test's own: no mouse is moved
+        int menus = 0;
+        POINT menuAt {};
+        bool closed = false;
+        PinWindow::Host host;
+        host.cursor = [&cursor] { return cursor; };
+        host.menu = [&](PinWindow*, POINT at) {
+            ++menus;
+            menuAt = at;
+        };
+        host.closed = [&](PinWindow*) { closed = true; };
+        PinWindow pin(image, QPoint(200, 200), host, std::nullopt, false);
+        QVERIFY(pin.hwnd());
+        const QRect picture = pin.pictureRect();
+        QVERIFY(pin.menuButton().isEmpty()); // none before the cursor comes
+        cursor = picture.topLeft() + QPoint(100, 60); // in by the upper left
+        ::SendMessageW(pin.hwnd(), WM_MOUSEMOVE, 0, 0);
+        const QRect close = pin.closeButton();
+        const QRect menu = pin.menuButton();
+        QVERIFY(!close.isEmpty() && !menu.isEmpty());
+        QCOMPARE(menu, menuButtonRect(picture, Corner::TopLeft, pin.dpr()));
+        QVERIFY(menu.left() > close.right() && menu.top() == close.top() && picture.contains(menu));
+        // Drawn: its dark disc on the white picture, a white dot in its middle; darker under the cursor.
+        const QImage shot = composed(pin);
+        if (shot.isNull())
+            QSKIP("PrintWindow gives no picture of a layered window here");
+        const QPoint middle = menu.center() - pin.windowRect().topLeft();
+        const QPoint disc = middle + QPoint(0, menu.height() / 3);
+        const int resting = qRed(shot.pixel(disc));
+        QVERIFY2(resting > 60 && resting < 140, qPrintable(QString::number(resting))); // black at 150 of 255 over white
+        QVERIFY(qRed(shot.pixel(middle)) > 200);
+        cursor = menu.center();
+        ::SendMessageW(pin.hwnd(), WM_MOUSEMOVE, 0, 0);
+        QVERIFY(qRed(composed(pin).pixel(disc)) < resting - 30);
+
+        // Pressed on it and let go of elsewhere: nothing, and the pin did not move.
+        ::SendMessageW(pin.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, 0);
+        cursor = picture.center();
+        ::SendMessageW(pin.hwnd(), WM_MOUSEMOVE, MK_LBUTTON, 0);
+        ::SendMessageW(pin.hwnd(), WM_LBUTTONUP, 0, 0);
+        QCOMPARE(menus, 0);
+        QCOMPARE(pin.pictureRect(), picture);
+        // A click: the menu, under the button; the pin stays.
+        cursor = menu.center();
+        ::SendMessageW(pin.hwnd(), WM_MOUSEMOVE, 0, 0);
+        ::SendMessageW(pin.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, 0);
+        QCOMPARE(menus, 0); // on the button up
+        ::SendMessageW(pin.hwnd(), WM_LBUTTONUP, 0, 0);
+        QCOMPARE(menus, 1);
+        QCOMPARE(menuAt.x, LONG(menu.left()));
+        QVERIFY(menuAt.y > menu.bottom());
+        QVERIFY(!closed && pin.hwnd());
+        QCOMPARE(pin.pictureRect(), picture);
+        // A second click at once (a double click's): the button again, not the picture's double click.
+        ::SendMessageW(pin.hwnd(), WM_MOUSEMOVE, 0, 0);
+        ::SendMessageW(pin.hwnd(), WM_LBUTTONDBLCLK, MK_LBUTTON, 0);
+        ::SendMessageW(pin.hwnd(), WM_LBUTTONUP, 0, 0);
+        QCOMPARE(menus, 2);
+        QCOMPARE(pin.pictureRect(), picture);
+        // Gone with the cursor, and with the close button in the text pick.
+        ::SendMessageW(pin.hwnd(), WM_MOUSELEAVE, 0, 0);
+        QVERIFY(pin.menuButton().isEmpty());
+
+        PinWindow::Host bare; // an owner with no menu: the close button alone
+        bare.cursor = [&cursor] { return cursor; };
+        PinWindow plain(image, QPoint(200, 200), bare, std::nullopt, false);
+        cursor = plain.pictureRect().topLeft() + QPoint(100, 60);
+        ::SendMessageW(plain.hwnd(), WM_MOUSEMOVE, 0, 0);
+        QVERIFY(!plain.closeButton().isEmpty() && plain.menuButton().isEmpty());
     }
 
     // 截图翻译 (GitHub #191): the translation over the original, the original its other side.

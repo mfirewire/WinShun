@@ -34,7 +34,7 @@ Window {
         panelLoader.asynchronous = false
         panelLoader.active = true
     }
-    readonly property Panel panelPage: panelLoader.item as Panel
+    readonly property Panel panelPage: panelLoader.item
     readonly property bool columnMenuOpen: panelPage !== null && panelPage.columnMenuOpen
     readonly property var view: panel && panelPage ? panelPage.view : appsMode ? appsGrid : boxList
     readonly property int gridColumns: panel && panelPage ? panelPage.gridColumns : appsMode ? appsGrid.columns : 1
@@ -301,7 +301,7 @@ Window {
         nameTip.dismiss()
         menuLoader.active = true
         homeMenuIndex = index
-        const menu = menuLoader.item as ContextMenu
+        const menu = menuLoader.item
         menu.popup(-1, homeMenuKey, launcher.homeMenuItems(index), globalPos, fromKeyboard)
     }
     Connections { // other apps in the row: the keyboard stays on one, a menu for one of them goes
@@ -832,7 +832,7 @@ Window {
             window.launcher.trigger(view.currentIndex, action)
     }
 
-    readonly property ContextMenu contextMenu: menuLoader.item as ContextMenu
+    readonly property ContextMenu contextMenu: menuLoader.item
     readonly property bool menuOpen: contextMenu !== null && contextMenu.opened
 
     // `globalPos` is where the mouse was; without it (Menu key, Shift+F10)
@@ -854,7 +854,7 @@ Window {
         nameTip.dismiss()
         menuLoader.active = true
         // Not a line starting with "(": it would continue the line above, "true(...)".
-        const menu = menuLoader.item as ContextMenu
+        const menu = menuLoader.item
         menu.popup(index, launcher.results.pathAt(index), launcher.menuItems(index), globalPos, fromKeyboard)
     }
 
@@ -1050,6 +1050,18 @@ Window {
                 togglePreview()
             event.accepted = true
             return
+        }
+        if (!searchBar.composition.length && homeIndex < 0 && hintIndex < 0 && view.count > 0) {
+            const action = window.launcher.fileActionKey(event.key, event.modifiers)
+            if (action >= 0) {
+                if (!event.isAutoRepeat) {
+                    takePointerRow(false)
+                    if (view.currentIndex >= 0)
+                        window.launcher.trigger(view.currentIndex, action)
+                }
+                event.accepted = true
+                return
+            }
         }
         // The second key for Enter (GitHub #293): what Enter alone does,
         // once a press.
@@ -1300,10 +1312,31 @@ Window {
             if (!ctrl || shift || !window.launcher.screenshotMode || !window.launcher.undoScreenshotRemoval())
                 return
             break
+        case Qt.Key_A:
+            // Ctrl+A: the words in the box first, as in any box; once they
+            // are all selected (or there are none, or rows are picked
+            // already), every row (website feedback ff46a6f0), as the
+            // clipboard's list has it.
+            if (!ctrl || shift || !rowsTakeSelectAll())
+                return
+            pointerKeys.keysMoved()
+            window.launcher.selectAllRows()
+            break
+        case Qt.Key_X:
+            // Ctrl+X cuts the text selected in the box; otherwise the file
+            // or the rows picked, to be moved where they are pasted. A row
+            // with nothing to cut (an app, a setting) leaves the key to the box.
+            if (!ctrl || shift || boxTakesCopy())
+                return
+            takePointerRow(false)
+            if (selectedCount === 0 && !window.launcher.canCutRow(view.currentIndex))
+                return
+            act(Launcher.CutItem)
+            break
         case Qt.Key_C:
-            // Ctrl+C copies selected text in the box; otherwise the file itself
-            // (always the files, once rows have been picked).
-            if (!ctrl || (!shift && searchBar.hasSelection && selectedCount === 0))
+            // Ctrl+C copies the text selected in the box; otherwise the file
+            // itself (always the files, once rows have been picked).
+            if (!ctrl || (!shift && boxTakesCopy()))
                 return
             if (!shift && detailEdit.selectedText.length > 0) { // picked in the long text under the rows
                 detailEdit.copy()
@@ -1317,6 +1350,27 @@ Window {
             return
         }
         event.accepted = true
+    }
+
+    // Whether Ctrl+C is for the words selected in the box, and not for the
+    // row's file. The words the user selected are (no rows picked); the
+    // words the box came up with, all selected for them to type over
+    // (SearchBar.selectionGiven), only when there is no row to copy: with
+    // one, Ctrl+C copied the old words and no file (website feedback d2e51511).
+    function boxTakesCopy(): bool {
+        if (selectedCount > 0 || !searchBar.hasSelection)
+            return false
+        return searchBar.hasOwnSelection || view.count === 0 || view.currentIndex < 0
+    }
+
+    // Whether Ctrl+A is for the rows: not while the box has words that are
+    // not all selected yet (the first Ctrl+A selects those), nor on the row
+    // of apps or a hint, nor while an input method composes.
+    function rowsTakeSelectAll(): bool {
+        if (view.count === 0 || homeIndex >= 0 || hintIndex >= 0 || searchBar.composition.length > 0)
+            return false
+        const field = searchBar.field
+        return selectedCount > 0 || field.length === 0 || field.selectedText.length === field.length
     }
 
     // The keys for a row (Enter and its kin, Ctrl+C, F2, the menu keys,
@@ -1542,7 +1596,7 @@ Window {
             else if (window.preloadPanel)
                 active = true
         }
-        onLoaded: (item as Panel).searchBar.syncQuery()
+        onLoaded: item.searchBar.syncQuery()
         sourceComponent: Panel {
             showTypeKeywords: typeStrip.showKeywords
             fileChips: typeStrip.fileChips

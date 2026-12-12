@@ -248,6 +248,11 @@ add_test(NAME tst_settingsclipboardscreenshots COMMAND $<TARGET_FILE:WinShun>
     --preview-settings "${CMAKE_CURRENT_BINARY_DIR}/settings-clipboard-screenshots" --clipboard-screenshots --scale 1.5)
 set_tests_properties(tst_settingsclipboardscreenshots PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+# 功能一览: its rows with the screenshot plugin there and not, and what each 试一下 asks App to try.
+add_test(NAME tst_settingsguide COMMAND $<TARGET_FILE:WinShun>
+    --preview-settings "${CMAKE_CURRENT_BINARY_DIR}/settings-guide" --guide-page --scale 1.5)
+set_tests_properties(tst_settingsguide PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # The settings window is kept briefly once made: closed, it hides and comes back
 # as new (first page, no search, no dialogs, no recording, nothing running while
@@ -324,6 +329,12 @@ set_tests_properties(tst_clipboardholdpick PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
 add_test(NAME tst_clipboardpinnedesc COMMAND $<TARGET_FILE:WinShun>
     --preview-results "${CMAKE_CURRENT_BINARY_DIR}/clipboard-pinned-esc" --clipboard-pinned-esc --renderer d3d11)
 set_tests_properties(tst_clipboardpinnedesc PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+# The clipboard's 清空 key: what is in no group goes, 固定 and the groups stay,
+# Ctrl+Z brings it back.
+add_test(NAME tst_clipboardclear COMMAND $<TARGET_FILE:WinShun>
+    --preview-results "${CMAKE_CURRENT_BINARY_DIR}/clipboard-clear" --clipboard-clear --renderer d3d11)
+set_tests_properties(tst_clipboardclear PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 # Screen readers: clipboard and launcher rows carry a name, a folder or source,
 # and a press action; the row the keyboard comes to is said aloud.
@@ -402,6 +413,38 @@ add_test(NAME tst_previewplacement COMMAND tst_previewplacement -o -,txt)
 set_tests_properties(tst_previewplacement PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
+# The preview's name for a kind of file, a type left behind by a removed
+# program among them (types of the test's own under HKCU, taken out again).
+qt_add_executable(tst_filetypename tst_filetypename.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/platform/FileTypeName.cpp)
+target_include_directories(tst_filetypename PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(tst_filetypename PRIVATE winshun_options Qt6::Core Qt6::Test advapi32 ole32 shell32)
+set_target_properties(tst_filetypename PROPERTIES WIN32_EXECUTABLE FALSE)
+add_test(NAME tst_filetypename COMMAND tst_filetypename -o -,txt)
+set_tests_properties(tst_filetypename PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
+# A preview handler whose program has gone (Word closed behind Win顺's back) is
+# started again: a handler of the test's own, served by a second process.
+qt_add_executable(tst_previewhost tst_previewhost.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/platform/PreviewHost.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/PreviewHost.h
+    ${PROJECT_SOURCE_DIR}/src/app/platform/WindowEffects.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/platform/Foreground.cpp)
+target_include_directories(tst_previewhost PRIVATE ${PROJECT_SOURCE_DIR}/src/app ${PROJECT_SOURCE_DIR}/src/core)
+target_link_libraries(tst_previewhost PRIVATE winshun_options Qt6::Gui Qt6::Test comctl32 gdi32 dwmapi ole32 shell32 shlwapi user32)
+set_target_properties(tst_previewhost PROPERTIES WIN32_EXECUTABLE FALSE)
+add_test(NAME tst_previewhost COMMAND tst_previewhost -o -,txt)
+set_tests_properties(tst_previewhost PROPERTIES TIMEOUT 90
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
+qt_add_executable(tst_spacepreview tst_spacepreview.cpp) # 空格预览's keys (GitHub #637)
+target_include_directories(tst_spacepreview PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
+target_link_libraries(tst_spacepreview PRIVATE Qt6::Core Qt6::Test)
+set_target_properties(tst_spacepreview PROPERTIES WIN32_EXECUTABLE FALSE)
+add_test(NAME tst_spacepreview COMMAND tst_spacepreview -o -,txt)
+set_tests_properties(tst_spacepreview PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
 qt_add_executable(tst_pinnedstacking tst_pinnedstacking.cpp)
 target_include_directories(tst_pinnedstacking PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
 target_link_libraries(tst_pinnedstacking PRIVATE Qt6::Core Qt6::Test)
@@ -436,6 +479,12 @@ set_tests_properties(tst_appalias PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # 文件's type chips with how many of what is typed each lists: the tag, its room, switched off.
+# More kinds than the strip has room for: cut-off chips take no click; a click
+# on a chip is that kind alone, Ctrl+click one more or one less.
+add_test(NAME tst_typestripscroll COMMAND $<TARGET_FILE:WinShun>
+    --preview-results "${CMAKE_CURRENT_BINARY_DIR}/type-strip-scroll" --type-strip-scroll --renderer d3d11)
+set_tests_properties(tst_typestripscroll PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 add_test(NAME tst_typestripcounts COMMAND $<TARGET_FILE:WinShun>
     --preview-results "${CMAKE_CURRENT_BINARY_DIR}/type-strip-counts" --type-strip-counts --renderer d3d11)
 set_tests_properties(tst_typestripcounts PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
@@ -637,7 +686,7 @@ add_custom_command(TARGET tst_pathbox POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:tst_pathbox>" "${pathbox_fixture_dir}/7zG.exe"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:tst_pathbox>" "${pathbox_fixture_dir}/WinRAR.exe")
 add_test(NAME tst_pathbox COMMAND tst_pathbox)
-add_test(NAME tst_pathbox_7zip COMMAND "${pathbox_fixture_dir}/7zG.exe" sevenZip)
+add_test(NAME tst_pathbox_7zip COMMAND "${pathbox_fixture_dir}/7zG.exe" sevenZip sevenZipAddToArchive)
 add_test(NAME tst_pathbox_winrar COMMAND "${pathbox_fixture_dir}/WinRAR.exe" winRar)
 set_tests_properties(tst_pathbox tst_pathbox_7zip tst_pathbox_winrar PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
@@ -810,6 +859,18 @@ set_tests_properties(tst_contextmenuguard PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software"
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>;QT_PLUGIN_PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>/../plugins")
 
+# Qt's record of a screen's scale, stale after a sleep (platform/ScreenScale):
+# the comparison, and that Qt still has the window that is told to look again
+# (its name is Qt's own: a new Qt that renames it fails here, not at a user's).
+# On the real platform, with no scale set by hand.
+qt_add_executable(tst_screenscale tst_screenscale.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/ScreenScale.cpp)
+target_include_directories(tst_screenscale PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(tst_screenscale PRIVATE winshun_options Qt6::Gui Qt6::Test shcore user32 gdi32)
+set_target_properties(tst_screenscale PROPERTIES WIN32_EXECUTABLE FALSE)
+add_test(NAME tst_screenscale COMMAND tst_screenscale -o -,txt)
+set_tests_properties(tst_screenscale PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>;QT_PLUGIN_PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>/../plugins")
+
 qt_add_executable(tst_scrollalignment tst_scrollalignment.cpp)
 target_compile_definitions(tst_scrollalignment PRIVATE WINSHUN_QML_DIR="${PROJECT_SOURCE_DIR}/src/app/qml")
 target_link_libraries(tst_scrollalignment PRIVATE Qt6::Quick Qt6::Test Qt6::QuickTest)
@@ -918,6 +979,14 @@ target_link_libraries(tst_capturesettings PRIVATE winshun_options Qt6::Gui Qt6::
 set_target_properties(tst_capturesettings PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
 add_test(NAME tst_capturesettings COMMAND tst_capturesettings)
 set_tests_properties(tst_capturesettings PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
+# What the frozen picture shows as elements to pick (src/capture/PictureElements).
+qt_add_executable(tst_pictureelements tst_pictureelements.cpp)
+target_link_libraries(tst_pictureelements PRIVATE wscapture Qt6::Gui Qt6::Test)
+set_target_properties(tst_pictureelements PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+add_test(NAME tst_pictureelements COMMAND tst_pictureelements)
+set_tests_properties(tst_pictureelements PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # The screen capture's geometry, HDR mapping and state machine (src/capture),
@@ -1248,7 +1317,7 @@ add_dependencies(tst_keylistener WinShunService)
 
 qt_add_executable(tst_keyrouter tst_keyrouter.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/KeyRouter.cpp
     ${PROJECT_SOURCE_DIR}/src/app/platform/HoldWatch.cpp ${PROJECT_SOURCE_DIR}/src/app/Diagnostics.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/platform/FolderViewHit.cpp)
+    ${PROJECT_SOURCE_DIR}/src/app/platform/FolderViewHit.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/Foreground.cpp)
 target_include_directories(tst_keyrouter PRIVATE ${PROJECT_SOURCE_DIR}/src/app ${PROJECT_SOURCE_DIR}/src/core)
 target_link_libraries(tst_keyrouter PRIVATE wscore miniz Qt6::Test user32 imm32 oleacc oleaut32 ole32)
 set_target_properties(tst_keyrouter PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
@@ -1568,6 +1637,7 @@ qt_add_executable(tst_ocr tst_ocr.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/Pad
     ${PROJECT_SOURCE_DIR}/src/capture/CaptureOcr.cpp)
 target_include_directories(tst_ocr PRIVATE ${PROJECT_SOURCE_DIR}/src/app/platform)
 target_include_directories(tst_ocr PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_include_directories(tst_ocr PRIVATE ${PROJECT_SOURCE_DIR}/src/core) # CfHtml.h
 target_link_libraries(tst_ocr PRIVATE winshun_options wscapture Qt6::Qml Qt6::Test wsonnx)
 set_target_properties(tst_ocr PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
 target_compile_definitions(tst_ocr PRIVATE WINSHUN_TABLE_MODEL="${WS_TABLE_MODEL}") # tableReadWithModel
@@ -1804,25 +1874,40 @@ set_tests_properties(tst_explorertabs PROPERTIES
 # the directions and circles a drag draws, the actions as written, the
 # rules kept as JSON and which holds where, 1.0's settings read in, the
 # corners and edges of the screen, the programs left alone.
-qt_add_executable(tst_gestures tst_gestures.cpp ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Gesture.cpp)
+qt_add_executable(tst_gestures tst_gestures.cpp ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Gesture.cpp
+    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/BlackScreen.cpp)
 target_include_directories(tst_gestures PRIVATE ${PROJECT_SOURCE_DIR}/src/gestures-plugin ${PROJECT_SOURCE_DIR}/src/plugins-sdk)
-target_link_libraries(tst_gestures PRIVATE winshun_options Qt6::Test)
+target_link_libraries(tst_gestures PRIVATE winshun_options Qt6::Gui Qt6::Test user32 gdi32 powrprof)
 set_target_properties(tst_gestures PROPERTIES WIN32_EXECUTABLE FALSE)
 add_test(NAME tst_gestures COMMAND tst_gestures)
 set_tests_properties(tst_gestures PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
+# The gestures' 生成二维码: every version of code it makes, read back by zxing.
+qt_add_executable(tst_qrencode tst_qrencode.cpp ${PROJECT_SOURCE_DIR}/src/gestures-plugin/QrEncode.cpp
+    ${PROJECT_SOURCE_DIR}/src/capture/QrCode.cpp)
+target_include_directories(tst_qrencode PRIVATE ${PROJECT_SOURCE_DIR}/src/gestures-plugin ${PROJECT_SOURCE_DIR}/src/capture)
+target_link_libraries(tst_qrencode PRIVATE winshun_options Qt6::Gui Qt6::Test ZXing)
+set_target_properties(tst_qrencode PROPERTIES WIN32_EXECUTABLE FALSE)
+add_test(NAME tst_qrencode COMMAND tst_qrencode)
+set_tests_properties(tst_qrencode PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # The gestures' engine with the real mouse hook: a click held back is sent
 # again as a hand clicks (GitHub #588). It moves the pointer onto a window of
 # its own and skips itself while someone is using the PC.
 qt_add_executable(tst_gestureclick tst_gestureclick.cpp)
-target_sources(tst_gestureclick PRIVATE
+target_sources(tst_gestureclick PRIVATE ${PROJECT_SOURCE_DIR}/src/gestures-plugin/BlackScreen.cpp
     ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Brightness.cpp ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Cards.cpp
     ${PROJECT_SOURCE_DIR}/src/gestures-plugin/EdgeMark.cpp ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Engine.cpp
-    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Gesture.cpp ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Selection.cpp)
-target_include_directories(tst_gestureclick PRIVATE ${PROJECT_SOURCE_DIR}/src/gestures-plugin ${PROJECT_SOURCE_DIR}/src/plugins-sdk)
-target_link_libraries(tst_gestureclick PRIVATE winshun_options Qt6::Test
-    user32 gdi32 gdiplus shcore shell32 advapi32 ole32 oleaut32 dwmapi dxva2 wbemuuid)
+    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Gesture.cpp ${PROJECT_SOURCE_DIR}/src/gestures-plugin/QrEncode.cpp
+    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Selection.cpp ${PROJECT_SOURCE_DIR}/src/capture/QrCode.cpp)
+target_include_directories(tst_gestureclick PRIVATE ${PROJECT_SOURCE_DIR}/src/gestures-plugin ${PROJECT_SOURCE_DIR}/src/plugins-sdk
+    ${PROJECT_SOURCE_DIR}/src/capture)
+target_link_libraries(tst_gestureclick PRIVATE winshun_options Qt6::Gui Qt6::Test ZXing
+    user32 gdi32 gdiplus shcore shell32 advapi32 ole32 oleaut32 dwmapi dxva2 wbemuuid powrprof)
+# The icons the engine's cards draw, as the plugin's exe has them.
+target_sources(tst_gestureclick PRIVATE ${PROJECT_SOURCE_DIR}/resources/WinShunGestures.rc)
 set_target_properties(tst_gestureclick PROPERTIES WIN32_EXECUTABLE FALSE)
 add_test(NAME tst_gestureclick COMMAND tst_gestureclick)
 set_tests_properties(tst_gestureclick PROPERTIES
@@ -1960,6 +2045,18 @@ add_test(NAME tst_backupservice COMMAND tst_backupservice)
 set_tests_properties(tst_backupservice PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
+# 多台电脑同步 (src/app/SettingsSync): two profiles in temporary folders, with
+# real settings and favorites, through a shared folder and the plugin's tools.
+qt_add_executable(tst_settingssync tst_settingssync.cpp ${PROJECT_SOURCE_DIR}/src/app/SettingsSync.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/SettingsSyncFiles.cpp ${PROJECT_SOURCE_DIR}/src/app/BackupFiles.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/Settings.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/IniStore.cpp)
+target_include_directories(tst_settingssync PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(tst_settingssync PRIVATE wscore miniz Qt6::Gui Qt6::Test)
+set_target_properties(tst_settingssync PROPERTIES WIN32_EXECUTABLE FALSE)
+add_test(NAME tst_settingssync COMMAND tst_settingssync)
+set_tests_properties(tst_settingssync PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
 # winshun.cloudbackup (src/cloudbackup-plugin, GitHub #276), built in again:
 # the backups' names, WebDAV and GitHub against a local server that keeps the
 # files in memory, and WinShunCloudBackup.exe over its protocol with the test
@@ -2058,7 +2155,7 @@ if(Python3_Interpreter_FOUND)
 endif()
 # Importing clipboard history (Ditto, text, CSV): the reader with a real store.
 qt_add_executable(tst_clipimport tst_clipimport.cpp ${PROJECT_SOURCE_DIR}/src/app/ClipImport.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/ClipImage.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/CopyQFiles.cpp ${PROJECT_SOURCE_DIR}/src/app/ClipImage.cpp
     ${PROJECT_SOURCE_DIR}/src/app/ClipImportJob.cpp)
 target_include_directories(tst_clipimport PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
 target_link_libraries(tst_clipimport PRIVATE wscore Qt6::Gui Qt6::Test)
@@ -2284,16 +2381,6 @@ target_link_libraries(tst_dialogbarsuggestions PRIVATE wscore Qt6::Test)
 set_target_properties(tst_dialogbarsuggestions PROPERTIES WIN32_EXECUTABLE FALSE)
 add_test(NAME tst_dialogbarsuggestions COMMAND tst_dialogbarsuggestions -o -,txt)
 set_tests_properties(tst_dialogbarsuggestions PROPERTIES
-    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
-
-# The frame over the file selected in File Explorer: its line alone, at
-# every scale, nothing drawn over the file's name (#556).
-qt_add_executable(tst_selectionmark tst_selectionmark.cpp)
-target_include_directories(tst_selectionmark PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
-target_link_libraries(tst_selectionmark PRIVATE Qt6::Gui Qt6::Test)
-set_target_properties(tst_selectionmark PROPERTIES WIN32_EXECUTABLE FALSE)
-add_test(NAME tst_selectionmark COMMAND tst_selectionmark -o -,txt)
-set_tests_properties(tst_selectionmark PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # Which file manager folder a file dialog goes to (Ctrl+G, by itself): the

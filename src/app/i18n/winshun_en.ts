@@ -53,7 +53,391 @@
     </message>
 </context>
 <context>
+    <name>AiAccessSection</name>
+    <message>
+        <source>允许 AI 打开文件和文件夹</source>
+        <translation>Allow AI to open files and folders</translation>
+    </message>
+    <message>
+        <source>打开;文件夹;显示;open;AI</source>
+        <translation>open;folder;show;reveal;AI</translation>
+    </message>
+    <message>
+        <source>让 Claude、Cursor 这类 AI 助手帮你搜文件。默认只读，不改动任何文件。</source>
+        <translation>Lets AI assistants such as Claude and Cursor search your files. Read-only by default: nothing is changed.</translation>
+    </message>
+    <message>
+        <source>允许 AI 助手和命令行连接</source>
+        <translation>Allow AI assistants and the command line to connect</translation>
+    </message>
+    <message>
+        <source>MCP;AI;Claude;Cursor;智能;助手;大模型;人工智能;命令行;终端;ws;command line;cli;terminal;shell;powershell;cmd</source>
+        <translation>MCP;AI;Claude;Cursor;assistant;model;LLM;command line;terminal;ws;cli;shell;powershell;cmd;命令行;终端</translation>
+    </message>
+    <message>
+        <source>关着时 AI 客户端和命令行 ws 都连不上 Win顺</source>
+        <translation>Off: AI clients and the command line (ws) cannot reach WinShun</translation>
+    </message>
+    <message>
+        <source>AI 客户端启动 WinShunMcp.exe 就能连上；在终端里输入 ws 也行</source>
+        <translation>An AI client connects by starting WinShunMcp.exe; in a terminal, type ws</translation>
+    </message>
+    <message>
+        <source>只管通过 MCP 连接的 AI 客户端：用默认程序打开文件、在文件管理器里显示；以普通权限打开，客户端每次会先问你。命令行的 ws open 按你自己的权限打开，不受这个开关管</source>
+        <translation>Only for AI clients connected through MCP: opens files with their default program and shows them in the file manager, with your normal rights; the client asks you first each time. ws open on the command line opens with your own rights and is not governed by this switch</translation>
+    </message>
+    <message>
+        <source>允许 AI 读取剪贴板历史</source>
+        <translation>Allow AI to read the clipboard history</translation>
+    </message>
+    <message>
+        <source>剪贴板;剪切板;隐私;clipboard;AI</source>
+        <translation>clipboard;privacy;AI</translation>
+    </message>
+    <message>
+        <source>AI 能看到复制过的文字、链接和文件名，图片只告诉它大小；Win顺 的截图还能拿到识别出的文字和图片（截图开着时）。密码管理器复制的本来就不记录</source>
+        <translation>AI sees the text, links and file names you copied; of pictures only their size, except WinShun screenshots, whose recognized text and picture it can get (while the screen capture is on). What password managers copy is never recorded</translation>
+    </message>
+    <message>
+        <source>允许 AI 请求截屏</source>
+        <translation>Let AI ask for a screenshot</translation>
+    </message>
+    <message>
+        <source>截图;截屏;屏幕;screenshot;AI</source>
+        <translation>screenshot;screen;capture;AI</translation>
+    </message>
+    <message>
+        <source>AI 每次要截屏，屏幕上都会弹出确认，写明是谁、截哪块屏幕；你点“允许”才截，拒绝或 30 秒不理就不截。截下的图不进剪贴板历史</source>
+        <translation>Every time AI wants a screenshot, a confirmation appears on the screen saying who asks and for which monitor; it is taken only when you click Allow, never when you refuse or leave it for 30 seconds. The picture does not go into the clipboard history</translation>
+    </message>
+    <message>
+        <source>允许 AI 修改设置</source>
+        <translation>Allow AI to change settings</translation>
+    </message>
+    <message>
+        <source>设置;配置;修改;改设置;帮我设置;setting;config;change;AI</source>
+        <translation>settings;configure;change;set up for me;AI</translation>
+    </message>
+    <message>
+        <source>AI 改完会在屏幕右下角告诉你，几秒内能撤销。涉及安全的几项（开机自启、索引方式、网站搜索）仍会先问你</source>
+        <translation>After each change AI tells you at the bottom right of the screen, and you can undo it for a few seconds. The security-related ones (start with Windows, index access, web shortcuts) still ask you first</translation>
+    </message>
+    <message>
+        <source>AI 看不到也改不了 Win顺 的设置，只能带你打开设置页</source>
+        <translation>AI can neither see nor change WinShun&apos;s settings; it can only open the settings page for you</translation>
+    </message>
+    <message>
+        <source>AI 可以帮你开关功能、调整参数。每次修改前都会弹出确认，写明改什么、为什么；涉及安全的几项总会先问你</source>
+        <translation>AI can switch features on and off and adjust values for you. Every change asks you first, saying what changes and why; the security-related ones always ask</translation>
+    </message>
+    <message>
+        <source>每次先问我</source>
+        <translation>Ask me each time</translation>
+    </message>
+    <message>
+        <source>直接修改</source>
+        <translation>Change directly</translation>
+    </message>
+    <message>
+        <source>不允许</source>
+        <translation>Don&apos;t allow</translation>
+    </message>
+    <message>
+        <source>AI 可以使用插件</source>
+        <translation>Allow AI to use plugins</translation>
+    </message>
+    <message>
+        <source>插件;工具;plugin;tool;AI</source>
+        <translation>plugin;tool;AI</translation>
+    </message>
+    <message>
+        <source>标明可给 AI 用的插件，每个命令成为一个工具（plugin_插件_命令）：AI 只能查询，像你在搜索框里输入那样拿到结果；每个插件的卡片上还有一个开关</source>
+        <translation>Plugins that offer themselves to AI: each command becomes a tool (plugin_&lt;plugin&gt;_&lt;command&gt;). AI can only query, getting what you would see in the search box; each plugin&apos;s card has a switch of its own</translation>
+    </message>
+    <message>
+        <source>允许 AI 执行插件动作</source>
+        <translation>Allow AI to run plugin actions</translation>
+    </message>
+    <message>
+        <source>插件;动作;执行;结束;plugin;action;AI</source>
+        <translation>plugin;action;run;AI</translation>
+    </message>
+    <message>
+        <source>再多一个工具（plugin_插件_命令_run）做 Enter 做的事：结束进程、打开、复制这类会改动东西的操作；AI 客户端每次会先问你</source>
+        <translation>One more tool (plugin_&lt;plugin&gt;_&lt;command&gt;_run) does what Enter does: ending a process, opening, copying and other things that change something; the AI client asks you first each time</translation>
+    </message>
+    <message>
+        <source>MCP 与命令行访问权限</source>
+        <translation>MCP and command-line permissions</translation>
+    </message>
+    <message>
+        <source>允许 AI 用默认程序打开文件、在文件管理器中定位显示</source>
+        <translation>Allow AI to open files with default apps and reveal them in the file manager</translation>
+    </message>
+    <message>
+        <source>允许 AI 读取复制过的文本、链接与文件路径历史</source>
+        <translation>Allow AI to read the history of copied text, links, and file paths</translation>
+    </message>
+    <message>
+        <source>允许 AI 请求截取指定屏幕区域并返回图像</source>
+        <translation>Allow AI to request captures of specific screen areas and return images</translation>
+    </message>
+    <message>
+        <source>将支持 AI 的插件命令作为只读工具开放给 AI 查询</source>
+        <translation>Expose AI-enabled plugin commands as read-only tools for AI queries</translation>
+    </message>
+    <message>
+        <source>允许 AI 执行结束进程、复制等具有实际副作用的插件动作</source>
+        <translation>Allow AI to run plugin actions with side effects, such as ending processes or copying</translation>
+    </message>
+    <message>
+        <source>Claude、Cursor、VS Code 等 AI 助手通过 MCP（Model Context Protocol）连接 Win顺，能搜文件名、文件里的文字和最近改过的文件：和你在搜索框里一样快，拼音也行。能运行命令的 AI 助手和你自己也可以在终端里用命令行 ws。</source>
+        <translation>AI assistants such as Claude, Cursor and VS Code connect to WinShun through MCP (Model Context Protocol) and can then search file names, the text inside files and the files changed lately, as fast as you do from the search box, pinyin included. Assistants that can run commands, and you, can also use the command line ws in a terminal.</translation>
+    </message>
+</context>
+<context>
+    <name>AiClientsSection</name>
+    <message>
+        <source>去启用命令行</source>
+        <translation>Enable command line</translation>
+    </message>
+    <message>
+        <source>没找到 WinShunMcp.exe，重新安装 Win顺 就有了。</source>
+        <translation>WinShunMcp.exe is missing; reinstalling WinShun brings it back.</translation>
+    </message>
+    <message>
+        <source>点“连接”就写进那个客户端的配置（原文件先备份成 .bak）。装了的客户端才列出来。Claude Code 还可以“装 Skill”：让它在终端里用命令行 ws，比 MCP 更省上下文。</source>
+        <translation>“Connect” writes WinShun into that client&apos;s configuration (the file is backed up as .bak first). Only installed clients are listed. For Claude Code you can also “Install Skill”: it then uses the command line ws, which costs less context than MCP.</translation>
+    </message>
+    <message>
+        <source>连接;配置;MCP;AI;Skill;%1</source>
+        <translation>connect;configure;MCP;AI;Skill;%1</translation>
+    </message>
+    <message>
+        <source>已连接 · %1</source>
+        <translation>Connected · %1</translation>
+    </message>
+    <message>
+        <source>已装 Skill · %1</source>
+        <translation>Skill installed · %1</translation>
+    </message>
+    <message>
+        <source>没找到 ws.exe，装不了 Skill；重新安装 Win顺 就有了</source>
+        <translation>ws.exe was not found, so the Skill cannot be installed; reinstalling WinShun brings it back</translation>
+    </message>
+    <message>
+        <source>ws 还没加进 PATH：Skill 里写着 ws.exe 的完整路径，照样能用；建议先在“权限”页的“命令行”里启用</source>
+        <translation>ws is not on the PATH yet: the Skill carries ws.exe&apos;s full path and works anyway, but it is better to turn on the command line first (Permissions tab, “Command line”)</translation>
+    </message>
+    <message>
+        <source>重新连接</source>
+        <translation>Connect again</translation>
+    </message>
+    <message>
+        <source>连接</source>
+        <translation>Connect</translation>
+    </message>
+    <message>
+        <source>重装 Skill</source>
+        <translation>Reinstall Skill</translation>
+    </message>
+    <message>
+        <source>装 Skill</source>
+        <translation>Install Skill</translation>
+    </message>
+    <message>
+        <source>复制命令</source>
+        <translation>Copy command</translation>
+    </message>
+    <message>
+        <source>复制配置</source>
+        <translation>Copy config</translation>
+    </message>
+    <message>
+        <source>其他支持 MCP 的客户端</source>
+        <translation>Other MCP clients</translation>
+    </message>
+    <message>
+        <source>其他;配置;stdio;MCP;AI;JSON</source>
+        <translation>other;configure;stdio;MCP;AI;JSON</translation>
+    </message>
+    <message>
+        <source>把 WinShunMcp.exe 加为 stdio 类型的 MCP 服务器，不需要参数：</source>
+        <translation>Add WinShunMcp.exe as a stdio MCP server, no arguments needed:</translation>
+    </message>
+    <message>
+        <source>复制路径</source>
+        <translation>Copy path</translation>
+    </message>
+    <message>
+        <source>复制 JSON</source>
+        <translation>Copy JSON</translation>
+    </message>
+    <message>
+        <source>刚才的结果</source>
+        <translation>Last result</translation>
+    </message>
+    <message>
+        <source>知道了</source>
+        <translation>Got it</translation>
+    </message>
+</context>
+<context>
+    <name>AiCommandLineSection</name>
+    <message>
+        <source>正在检查…</source>
+        <translation>Checking…</translation>
+    </message>
+    <message>
+        <source>没找到 ws.exe（应在 %1），重新安装 Win顺 就有了</source>
+        <translation>ws.exe was not found (it should be in %1); reinstalling WinShun brings it back</translation>
+    </message>
+    <message>
+        <source>已在系统的 PATH 里（安装程序添加，由它管理）：%1</source>
+        <translation>On the system PATH (added by the installer, which manages it): %1</translation>
+    </message>
+    <message>
+        <source>已在你的 PATH 里（Win顺 加的）：%1</source>
+        <translation>On your PATH (added by WinShun): %1</translation>
+    </message>
+    <message>
+        <source>已在你的 PATH 里：%1</source>
+        <translation>On your PATH: %1</translation>
+    </message>
+    <message>
+        <source>ws.exe 在 %1，这个文件夹还不在 PATH 里：终端里输入 ws 会找不到</source>
+        <translation>ws.exe is in %1, but this folder is not on the PATH yet: typing ws in a terminal finds nothing</translation>
+    </message>
+    <message>
+        <source>你的 PATH 在注册表里不是文本类型，Win顺 读不了它，也不会去改它</source>
+        <translation>Your PATH is not a text value in the registry: WinShun cannot read it and will not change it</translation>
+    </message>
+    <message>
+        <source>没能读出 PATH（错误 %1），上面说的可能不全</source>
+        <translation>Could not read the PATH (error %1), so what is said above may be incomplete</translation>
+    </message>
+    <message>
+        <source>注意：PATH 里已有另一个叫 ws 的程序，终端里会先运行它：</source>
+        <translation>Note: another program called ws is already on the PATH, and a terminal runs it first:</translation>
+    </message>
+    <message>
+        <source>上面的开关关着：ws 连不上 Win顺</source>
+        <translation>The switch above is off: ws cannot reach WinShun</translation>
+    </message>
+    <message>
+        <source>命令行</source>
+        <translation>Command line</translation>
+    </message>
+    <message>
+        <source>在终端里输入 ws 就能搜文件。和 MCP 共用上面的开关。</source>
+        <translation>Type ws in a terminal to search files. It shares the switch above with MCP.</translation>
+    </message>
+    <message>
+        <source>ws 命令</source>
+        <translation>ws command</translation>
+    </message>
+    <message>
+        <source>命令行;终端;ws;command line;cli;terminal;shell;PowerShell;cmd;PATH;环境变量;启用</source>
+        <translation>command line;terminal;ws;cli;shell;PowerShell;cmd;PATH;environment variable;enable;命令行;终端</translation>
+    </message>
+    <message>
+        <source>启用命令行</source>
+        <translation>Turn on the command line</translation>
+    </message>
+    <message>
+        <source>从 PATH 移除</source>
+        <translation>Remove from PATH</translation>
+    </message>
+    <message>
+        <source>试一试</source>
+        <translation>Try it</translation>
+    </message>
+    <message>
+        <source>示例;例子;试试;命令行;ws;example;try;terminal;终端</source>
+        <translation>example;try;command line;terminal;ws;命令行;终端</translation>
+    </message>
+    <message>
+        <source>新打开的终端才认得新的 PATH，已经开着的不行（VS Code 的终端要重开 VS Code）。在终端里输入：</source>
+        <translation>Only newly opened terminals know a new PATH; ones already open do not (restart VS Code for its terminal). Type in a terminal:</translation>
+    </message>
+    <message>
+        <source>复制命令</source>
+        <translation>Copy command</translation>
+    </message>
+    <message>
+        <source>刚才的结果</source>
+        <translation>Last result</translation>
+    </message>
+    <message>
+        <source>知道了</source>
+        <translation>Got it</translation>
+    </message>
+    <message>
+        <source>调用记录</source>
+        <translation>Calls so far</translation>
+    </message>
+    <message>
+        <source>调用;次数;最近;命令行;ws;calls;last;recent;history</source>
+        <translation>calls;count;last;recent;history;command line;ws;调用;次数;命令行</translation>
+    </message>
+    <message>
+        <source>还没有调用；在终端里用一次 ws，这里就会显示</source>
+        <translation>No calls yet; run ws once in a terminal and it shows here</translation>
+    </message>
+    <message>
+        <source>ws 能搜文件名、搜文件里的文字、读出 Word 和 PDF 的文字。能运行命令的 AI 助手（Claude Code 这类）用它比 MCP 更省上下文。</source>
+        <translation>ws searches file names and the text inside files, and reads out the text of Word and PDF files. AI assistants that can run commands (Claude Code and the like) use it with less context than MCP.</translation>
+    </message>
+</context>
+<context>
+    <name>AiPrivacySection</name>
+    <message>
+        <source>不让 AI 看到的文件夹</source>
+        <translation>Folders AI never sees</translation>
+    </message>
+    <message>
+        <source>排除;隐私;隐藏;黑名单;exclude;AI</source>
+        <translation>exclude;privacy;hide;blacklist;AI</translation>
+    </message>
+    <message>
+        <source>这些文件夹里的东西不出现在 AI 的搜索结果里，也不能打开；“搜索范围”里不搜索的文件夹 AI 本来就看不到</source>
+        <translation>Nothing in these folders shows in AI&apos;s results, nor can it be opened; folders left out under Search scope are invisible to AI anyway</translation>
+    </message>
+    <message>
+        <source>添加文件夹</source>
+        <translation>Add folder</translation>
+    </message>
+    <message>
+        <source>AI 能看到索引里的所有文件夹</source>
+        <translation>AI sees every indexed folder</translation>
+    </message>
+    <message>
+        <source>移除</source>
+        <translation>Remove</translation>
+    </message>
+    <message>
+        <source>调用记录</source>
+        <translation>Call log</translation>
+    </message>
+    <message>
+        <source>日志;记录;log;AI</source>
+        <translation>log;history;AI</translation>
+    </message>
+    <message>
+        <source>AI 每次调用都记在 mcp.log 里：时间、客户端、工具和参数、结果数量；不记录剪贴板里的文字</source>
+        <translation>Every call AI makes goes into mcp.log: time, client, tool and arguments, how many results; never the clipboard&apos;s text</translation>
+    </message>
+    <message>
+        <source>打开</source>
+        <translation>Open</translation>
+    </message>
+</context>
+<context>
     <name>AiSettings</name>
+    <message>
+        <source>按空格预览文件</source>
+        <translation>Preview a file with Space</translation>
+    </message>
     <message>
         <source>自动遮住密钥和令牌</source>
         <translation>Hide keys and tokens automatically</translation>
@@ -435,8 +819,8 @@
         <translation>When you come back</translation>
     </message>
     <message>
-        <source>不在这些程序的对话框下显示搜索框</source>
-        <translation>No search bar under these programs’ dialogs</translation>
+        <source>在这些程序的对话框里停用</source>
+        <translation>Off in these programs’ dialogs</translation>
     </message>
     <message>
         <source>开机时自动启动</source>
@@ -963,8 +1347,20 @@
         <translation>Off</translation>
     </message>
     <message>
-        <source>单击粘贴</source>
-        <translation>Click to paste</translation>
+        <source>单击一条时</source>
+        <translation>When an entry is clicked</translation>
+    </message>
+    <message>
+        <source>预览</source>
+        <translation>Preview</translation>
+    </message>
+    <message>
+        <source>复制</source>
+        <translation>Copy</translation>
+    </message>
+    <message>
+        <source>粘贴</source>
+        <translation>Paste</translation>
     </message>
     <message>
         <source>默认粘贴为纯文本</source>
@@ -1049,6 +1445,10 @@
     <message>
         <source>另设快捷键</source>
         <translation>Another shortcut</translation>
+    </message>
+    <message>
+        <source>双击按键打开</source>
+        <translation>Open with a double tap</translation>
     </message>
     <message>
         <source>按住连按快捷键，松开粘贴</source>
@@ -1413,6 +1813,34 @@
         <source>运行状况</source>
         <translation>Health</translation>
     </message>
+    <message>
+        <source>功能一览</source>
+        <translation>Features</translation>
+    </message>
+    <message>
+        <source>左 Ctrl</source>
+        <translation>Left Ctrl</translation>
+    </message>
+    <message>
+        <source>左 Alt</source>
+        <translation>Left Alt</translation>
+    </message>
+    <message>
+        <source>左 Shift</source>
+        <translation>Left Shift</translation>
+    </message>
+    <message>
+        <source>右 Ctrl</source>
+        <translation>Right Ctrl</translation>
+    </message>
+    <message>
+        <source>右 Alt</source>
+        <translation>Right Alt</translation>
+    </message>
+    <message>
+        <source>右 Shift</source>
+        <translation>Right Shift</translation>
+    </message>
 </context>
 <context>
     <name>AppearancePreview</name>
@@ -1502,6 +1930,14 @@
     <message>
         <source>Ditto 导入</source>
         <translation>Ditto import</translation>
+    </message>
+    <message>
+        <source>CopyQ 导入</source>
+        <translation>CopyQ import</translation>
+    </message>
+    <message>
+        <source>CopyQ 剪贴板</source>
+        <translation>CopyQ clipboard</translation>
     </message>
     <message>
         <source>%1 导入</source>
@@ -1788,6 +2224,20 @@
     <message>
         <source>备注，搜它也能找到这一条</source>
         <translation>A note; searching for it finds this entry too</translation>
+    </message>
+    <message numerus="yes">
+        <source>清空 %Ln 条，固定和分组里的保留（Ctrl+Z 可撤销）</source>
+        <translation>
+            <numerusform>Clear %Ln entry; pinned entries and groups are kept (Ctrl+Z undoes)</numerusform>
+            <numerusform>Clear %Ln entries; pinned entries and groups are kept (Ctrl+Z undoes)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>清空全部 %Ln 条（Ctrl+Z 可撤销）</source>
+        <translation>
+            <numerusform>Clear the %Ln entry (Ctrl+Z undoes)</numerusform>
+            <numerusform>Clear all %Ln entries (Ctrl+Z undoes)</numerusform>
+        </translation>
     </message>
     <message>
         <source>分组名称</source>
@@ -2317,6 +2767,91 @@
     </message>
 </context>
 <context>
+    <name>DonateButton</name>
+    <message>
+        <source>捐赠</source>
+        <translation>Donate</translation>
+    </message>
+    <message>
+        <source>微信赞赏或爱发电，支持 Win顺</source>
+        <translation>Support WinShun: WeChat or Afdian</translation>
+    </message>
+    <message>
+        <source>wow~</source>
+        <translation>wow~</translation>
+    </message>
+</context>
+<context>
+    <name>DonateDialog</name>
+    <message>
+        <source>高山流水遇</source>
+        <translation>To a </translation>
+    </message>
+    <message>
+        <source>知</source>
+        <translation>kindred </translation>
+    </message>
+    <message>
+        <source>音</source>
+        <translation>spirit</translation>
+    </message>
+    <message>
+        <source>随意支持，谢君相助</source>
+        <translation>Support as you wish. Thank you!</translation>
+    </message>
+    <message>
+        <source>微信扫一扫</source>
+        <translation>Scan with WeChat</translation>
+    </message>
+    <message>
+        <source>微信赞赏码</source>
+        <translation>WeChat reward code</translation>
+    </message>
+    <message>
+        <source>没有微信？去爱发电</source>
+        <translation>No WeChat? Use Afdian</translation>
+    </message>
+    <message>
+        <source>关闭</source>
+        <translation>Close</translation>
+    </message>
+</context>
+<context>
+    <name>DonateMoveDialog</name>
+    <message>
+        <source>把捐赠按钮挪到%1页？</source>
+        <translation>Move the Donate button to the %1 page?</translation>
+    </message>
+    <message>
+        <source>谢谢你的心意！</source>
+        <translation>Thank you!</translation>
+    </message>
+    <message>
+        <source>Win顺 会继续用心做下去。</source>
+        <translation>I&apos;ll keep putting my heart into WinShun.</translation>
+    </message>
+    <message>
+        <source>用最&lt;font color=&quot;%1&quot;&gt;&lt;b&gt;用心&lt;/b&gt;&lt;/font&gt;的态度，做最&lt;font color=&quot;%1&quot;&gt;&lt;b&gt;好用&lt;/b&gt;&lt;/font&gt;的产品。</source>
+        <translation>The utmost &lt;font color=&quot;%1&quot;&gt;&lt;b&gt;care&lt;/b&gt;&lt;/font&gt;, for the most &lt;font color=&quot;%1&quot;&gt;&lt;b&gt;useful&lt;/b&gt;&lt;/font&gt; software.</translation>
+    </message>
+    <message>
+        <source>如果 Win顺 帮到了你，欢迎请我喝瓶快乐水～</source>
+        <translation>If WinShun has helped you, how about buying me a soda?</translation>
+    </message>
+    <message>
+        <source>点“确认”，它就挪到%1页，标题栏清爽一些。</source>
+        <translation>Click Confirm and it moves to the %1 page, leaving the title bar tidier.</translation>
+    </message>
+    <message>
+        <source>来官网坐坐，那里很有趣</source>
+        <translation>Drop by our website, it&apos;s fun</translation>
+    </message>
+    <message>
+        <source>确认</source>
+        <translation>Confirm</translation>
+    </message>
+</context>
+<context>
     <name>DropPieHelper</name>
     <message>
         <source>收藏圆盘未启动</source>
@@ -2370,6 +2905,225 @@
     </message>
 </context>
 <context>
+    <name>FavoriteForm</name>
+    <message>
+        <source>全局快捷键</source>
+        <translation>Global hotkey</translation>
+    </message>
+    <message>
+        <source>在任何地方按下，搜索框就打开在这个文件夹里，最新的文件排在最前；再按一次收起</source>
+        <translation>Pressed anywhere, the search box opens in this folder, newest files first; press again to close it</translation>
+    </message>
+    <message>
+        <source>在任何地方按下，就像在搜索框里对它按回车一样打开</source>
+        <translation>Pressed anywhere, it opens as Enter on it in the search box would</translation>
+    </message>
+    <message>
+        <source>。录好就生效；点一下框再按退格键清除</source>
+        <translation>. In effect once recorded; click the box and press Backspace to remove it</translation>
+    </message>
+    <message>
+        <source>图标</source>
+        <translation>Icon</translation>
+    </message>
+    <message>
+        <source>正在读取图标…</source>
+        <translation>Reading icon…</translation>
+    </message>
+    <message>
+        <source>选择图标…</source>
+        <translation>Choose icon…</translation>
+    </message>
+    <message>
+        <source>恢复自动</source>
+        <translation>Use automatic</translation>
+    </message>
+    <message>
+        <source>自定义图标已随收藏保存，移动或删除原文件也不受影响</source>
+        <translation>The custom icon is saved with this favorite, even if the original file is moved or deleted.</translation>
+    </message>
+    <message>
+        <source>自动使用程序图标；也可选择 PNG、ICO、SVG，或从其他程序、快捷方式提取</source>
+        <translation>Uses the program&apos;s icon automatically. Choose a PNG, ICO or SVG, or extract an icon from another program or shortcut.</translation>
+    </message>
+    <message>
+        <source>名称</source>
+        <translation>Name</translation>
+    </message>
+    <message>
+        <source>不填就用它自己的名字</source>
+        <translation>Leave empty to use its own name</translation>
+    </message>
+    <message>
+        <source>关键词</source>
+        <translation>Keyword</translation>
+    </message>
+    <message>
+        <source>可选，例如 gz</source>
+        <translation>Optional, e.g. gz</translation>
+    </message>
+    <message>
+        <source>只输入它，按 Enter 就打开</source>
+        <translation>Type just this and press Enter to open it</translation>
+    </message>
+    <message>
+        <source>圆盘里显示为：%1。名字太长时可以起个短名</source>
+        <translation>In the pie: %1. Give it a short name if it is too long</translation>
+    </message>
+    <message>
+        <source>保存</source>
+        <translation>Save</translation>
+    </message>
+    <message>
+        <source>取消</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>上移</source>
+        <translation>Move up</translation>
+    </message>
+    <message>
+        <source>下移</source>
+        <translation>Move down</translation>
+    </message>
+    <message>
+        <source>例如：用 VS Code 打开</source>
+        <translation>For example: Open in VS Code</translation>
+    </message>
+    <message>
+        <source>例如 code</source>
+        <translation>For example: code</translation>
+    </message>
+    <message>
+        <source>输入它，再按 Enter 运行</source>
+        <translation>Type it and press Enter to run</translation>
+    </message>
+    <message>
+        <source>命令</source>
+        <translation>Command</translation>
+    </message>
+    <message>
+        <source>{query} 接收关键词后面的文字，自动作为一个参数；支持 %环境变量%。不会自动通过命令提示符执行。</source>
+        <translation>{query} passes the text after the keyword as one argument. Supports %environment variables%. No command shell is added automatically.</translation>
+    </message>
+    <message>
+        <source>选择程序…</source>
+        <translation>Choose program…</translation>
+    </message>
+    <message>
+        <source>工作文件夹</source>
+        <translation>Working folder</translation>
+    </message>
+    <message>
+        <source>可选，例如 %1</source>
+        <translation>Optional, e.g. %1</translation>
+    </message>
+    <message>
+        <source>不填则由 Windows 决定；路径不用加引号</source>
+        <translation>Leave blank to let Windows choose. Do not quote the path.</translation>
+    </message>
+    <message>
+        <source>显示在文件和文件夹的右键菜单里</source>
+        <translation>Show in the right-click menu of files and folders</translation>
+    </message>
+    <message>
+        <source>在资源管理器里右键文件或文件夹，“Win顺 命令”里选它，就把完整路径交给 {query}；Windows 11 在“显示更多选项”里</source>
+        <translation>Right-click a file or a folder in Explorer and pick it under &quot;WinShun commands&quot;: its full path goes to {query}. On Windows 11 it is under &quot;Show more options&quot;</translation>
+    </message>
+    <message>
+        <source>命令里要有 {query}，用来接收右键的文件或文件夹</source>
+        <translation>The command needs {query}, which receives the file or folder right-clicked</translation>
+    </message>
+    <message>
+        <source>关键词后面的字用来搜索文件</source>
+        <translation>The words after the keyword find files</translation>
+    </message>
+    <message>
+        <source>输入关键词和要找的名字，在搜到的文件或文件夹上按 Enter，就把它的完整路径交给 {query}；列表最后一行仍可原样传入输入的字</source>
+        <translation>Type the keyword and a name, then press Enter on a file or folder found: its full path goes to {query}. The last row still passes the words as typed</translation>
+    </message>
+    <message>
+        <source>命令里要有 {query}，用来接收选中的文件或文件夹</source>
+        <translation>The command needs {query} to take the file or folder chosen</translation>
+    </message>
+    <message>
+        <source>静默执行</source>
+        <translation>Run silently</translation>
+    </message>
+    <message>
+        <source>控制台程序、.bat、.cmd 和 .ps1 不弹出黑色窗口，输出不显示。自带窗口的程序照常显示</source>
+        <translation>Console programs, .bat, .cmd and .ps1 files run without a black window, and their output is not shown. Programs with windows of their own are shown as usual</translation>
+    </message>
+    <message>
+        <source>以管理员身份运行</source>
+        <translation>Run as administrator</translation>
+    </message>
+    <message>
+        <source>每次运行都会先弹出系统的权限确认，确认框里显示的是 Win顺</source>
+        <translation>Windows asks for permission each time it runs; the prompt names WinShun, not the program</translation>
+    </message>
+    <message>
+        <source>每次运行都会先弹出系统的权限确认</source>
+        <translation>Windows asks for permission each time it runs</translation>
+    </message>
+    <message>
+        <source>例如 xj</source>
+        <translation>For example: nf</translation>
+    </message>
+    <message>
+        <source>例如：新建文件夹</source>
+        <translation>For example: New folder</translation>
+    </message>
+    <message>
+        <source>只输入它，按 Enter 执行</source>
+        <translation>Type just this and press Enter</translation>
+    </message>
+    <message>
+        <source>快捷键</source>
+        <translation>Shortcut</translation>
+    </message>
+    <message>
+        <source>正在录制快捷键</source>
+        <translation>Recording a shortcut</translation>
+    </message>
+    <message>
+        <source>点击录制快捷键</source>
+        <translation>Click to record a shortcut</translation>
+    </message>
+    <message>
+        <source>点一下框，再按下组合键，Esc 取消。快捷键会按在打开搜索框前正在用的窗口里；以管理员身份运行的窗口收不到</source>
+        <translation>Click the box, then press the key combination; Esc cancels. The keys go to the window you were using before the search box opened; windows running as administrator don’t receive them</translation>
+    </message>
+    <message>
+        <source>自动使用键盘图标；也可选择 PNG、ICO、SVG，或从其他程序、快捷方式提取</source>
+        <translation>Uses a keyboard icon automatically. Choose a PNG, ICO or SVG, or extract an icon from another program or shortcut.</translation>
+    </message>
+    <message>
+        <source>这个键不能用，换一个试试</source>
+        <translation>This key can’t be used, try another</translation>
+    </message>
+    <message>
+        <source>未分组</source>
+        <translation>Ungrouped</translation>
+    </message>
+    <message>
+        <source>分组</source>
+        <translation>Group</translation>
+    </message>
+    <message>
+        <source>新建分组</source>
+        <translation>New group</translation>
+    </message>
+    <message>
+        <source>分组名称，如：工作</source>
+        <translation>Group name, e.g. Work</translation>
+    </message>
+    <message>
+        <source>创建</source>
+        <translation>Create</translation>
+    </message>
+</context>
+<context>
     <name>FavoriteGroupStrip</name>
     <message>
         <source>%1，%2 项</source>
@@ -2404,6 +3158,332 @@
     </message>
 </context>
 <context>
+    <name>FavoritesSection</name>
+    <message>
+        <source>什么都不输入时，收藏排在最前（可切换为图标平铺）；只输入关键词再按 Enter 就打开。支持应用、文件、文件夹、命令、系统位置和单层分组，也可以把文件或文件夹拖到这里。</source>
+        <translation>Favorites come first when nothing is typed (can switch to icon tiles). Type a keyword and press Enter to open it. Supports apps, files, folders, commands, system locations and lightweight single-level groups, or drop files and folders here.</translation>
+    </message>
+    <message>
+        <source>在文件上按住左键（不用拖动），再按数字 1 左边那个键（一般是 `，中文输入法下是 ·）。朝文件夹的方向拖，松开就放进去：同一个盘里移动，到别的盘复制，按住 Ctrl 复制、按住 Shift 移动。拖到“收藏”上，就把它们加进收藏（都已收藏时是取消收藏）</source>
+        <translation>Hold the left button on files (no need to drag), then press the key left of 1 (usually `). Drag toward a folder and let go to drop the files there: within a drive they move, to another drive they are copied; hold Ctrl to copy, Shift to move. Drop them on Favorite to add them to your favorites (Unfavorite when they all are already)</translation>
+    </message>
+    <message>
+        <source>拖放;拖动;拖拽;圆盘;按键;移动;复制;收藏;drag;drop;pie;key;favorite</source>
+        <translation>drag;drop;drag and drop;pie;key;move;copy;favorite;favorites</translation>
+    </message>
+    <message>
+        <source>文件夹快捷菜单中的收藏</source>
+        <translation>Favorites in the folder menu</translation>
+    </message>
+    <message>
+        <source>文件夹快捷菜单未开启；开启后在资源管理器或桌面空白处弹出</source>
+        <translation>Folder menu is off; turn it on to open it from blank space in Explorer or on the desktop</translation>
+    </message>
+    <message>
+        <source>菜单里未勾选“收藏夹”；可在此设置显示类型、展开方式与菜单操作</source>
+        <translation>“Favorites” is not included in the menu; choose types, layout and actions there</translation>
+    </message>
+    <message>
+        <source>二级菜单</source>
+        <translation>Submenu</translation>
+    </message>
+    <message>
+        <source>顶层显示全部</source>
+        <translation>All at top level</translation>
+    </message>
+    <message>
+        <source>顶层显示前 %1 个</source>
+        <translation>First %1 at top level</translation>
+    </message>
+    <message>
+        <source>文件夹</source>
+        <translation>Folders</translation>
+    </message>
+    <message>
+        <source>文件</source>
+        <translation>Files</translation>
+    </message>
+    <message>
+        <source>应用</source>
+        <translation>Apps</translation>
+    </message>
+    <message>
+        <source>系统位置</source>
+        <translation>System locations</translation>
+    </message>
+    <message>
+        <source>全部类型</source>
+        <translation>All types</translation>
+    </message>
+    <message>
+        <source>添加系统位置</source>
+        <translation>Add system location</translation>
+    </message>
+    <message>
+        <source>%1（已收藏）</source>
+        <translation>%1 (already added)</translation>
+    </message>
+    <message>
+        <source>、</source>
+        <translation>, </translation>
+    </message>
+    <message>
+        <source>%1 · 显示：%2</source>
+        <translation>%1 · Shown: %2</translation>
+    </message>
+    <message>
+        <source>系统整合 › 文件夹菜单</source>
+        <translation>Integration › Folder menu</translation>
+    </message>
+    <message>
+        <source>搜索框中的收藏显示</source>
+        <translation>Favorites in the search bar</translation>
+    </message>
+    <message>
+        <source>不输入时以图标平铺显示（最多 %1 行）· 选中收藏文件夹按 Tab %2</source>
+        <translation>Shown as icon tiles when empty (up to %1 lines) · Tab on a favorite folder: %2</translation>
+    </message>
+    <message>
+        <source>不输入时以列表显示（可切换为图标平铺）· 选中收藏文件夹按 Tab %1</source>
+        <translation>Shown as a list when empty (can switch to icon tiles) · Tab on a favorite folder: %1</translation>
+    </message>
+    <message>
+        <source>进入文件夹</source>
+        <translation>open folder</translation>
+    </message>
+    <message>
+        <source>切换范围</source>
+        <translation>switch scope</translation>
+    </message>
+    <message>
+        <source>不输入时不显示收藏（开启后可切换为列表或图标平铺）；仍可用名称或关键词搜到</source>
+        <translation>Hidden when empty (can show as a list or icon tiles once enabled); still searchable by name or keyword</translation>
+    </message>
+    <message>
+        <source>结果列表 › 显示与预览</source>
+        <translation>Result list › Display &amp; preview</translation>
+    </message>
+    <message>
+        <source>收藏</source>
+        <translation>Favorites</translation>
+    </message>
+    <message>
+        <source>还没有收藏</source>
+        <translation>No favorites yet</translation>
+    </message>
+    <message>
+        <source>导入</source>
+        <translation>Import</translation>
+    </message>
+    <message>
+        <source>导出</source>
+        <translation>Export</translation>
+    </message>
+    <message>
+        <source>添加文件夹</source>
+        <translation>Add folder</translation>
+    </message>
+    <message>
+        <source>添加文件</source>
+        <translation>Add file</translation>
+    </message>
+    <message>
+        <source>添加应用</source>
+        <translation>Add app</translation>
+    </message>
+    <message>
+        <source>按名称、拼音或缩写筛选应用</source>
+        <translation>Filter apps by name, pinyin or abbreviation</translation>
+    </message>
+    <message>
+        <source>选择程序…</source>
+        <translation>Choose program…</translation>
+    </message>
+    <message>
+        <source>找到 %1 个应用，收藏夹已有 %2 个应用；点击加入或移出</source>
+        <translation>%1 matching apps · %2 apps in favorites; click to add or remove</translation>
+    </message>
+    <message>
+        <source>共 %1 个应用，收藏夹已有 %2 个应用；点击加入或移出</source>
+        <translation>%1 apps · %2 apps in favorites; click to add or remove</translation>
+    </message>
+    <message>
+        <source>没有匹配的应用；绿色软件可点右上角“选择程序…”添加</source>
+        <translation>No matching apps; click “Choose program…” above for portable programs</translation>
+    </message>
+    <message>
+        <source>正在读取应用列表…</source>
+        <translation>Loading apps…</translation>
+    </message>
+    <message>
+        <source>已收藏</source>
+        <translation>Favorited</translation>
+    </message>
+    <message>
+        <source>添加</source>
+        <translation>Add</translation>
+    </message>
+    <message>
+        <source>从收藏夹移除 %1</source>
+        <translation>Remove %1 from favorites</translation>
+    </message>
+    <message>
+        <source>将 %1 加入收藏夹</source>
+        <translation>Add %1 to favorites</translation>
+    </message>
+    <message>
+        <source>重新选择</source>
+        <translation>Choose again</translation>
+    </message>
+    <message>
+        <source>在搜索结果上右键“加入收藏夹”，或点“添加应用”“添加文件夹”，或把文件、文件夹拖到这里</source>
+        <translation>Right-click a search result → Add to favorites, click “Add app” or “Add folder”, or drop files and folders here</translation>
+    </message>
+    <message>
+        <source>拖文件时按 ` 键，弹出收藏圆盘</source>
+        <translation>Press ` while dragging files to bring up the favorites pie</translation>
+    </message>
+    <message>
+        <source>%1。文件夹收藏每 8 个一页（现有 %2 个）：按 Tab 翻到下一页，Shift+Tab 翻回上一页</source>
+        <translation>%1. Folder favorites go 8 to a page (you have %2): Tab turns to the next page, Shift+Tab back to the one before</translation>
+    </message>
+    <message>
+        <source>命令和插件功能</source>
+        <translation>Commands and plugin functions</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n 项，拖动把手或点列头排序</source>
+        <translation>
+            <numerusform>%n item; drag the handle or click a column header to reorder</numerusform>
+            <numerusform>%n items; drag the handles or click a column header to reorder</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>名称</source>
+        <translation>Name</translation>
+    </message>
+    <message>
+        <source>修改日期</source>
+        <translation>Date modified</translation>
+    </message>
+    <message>
+        <source>类型</source>
+        <translation>Type</translation>
+    </message>
+    <message>
+        <source>大小</source>
+        <translation>Size</translation>
+    </message>
+    <message>
+        <source>恢复默认</source>
+        <translation>Restore order</translation>
+    </message>
+    <message>
+        <source>回到第一次点列头排序之前的顺序，之后新加的收藏排在后面</source>
+        <translation>Back to the order from before the first sort by a column; favorites added since come after them</translation>
+    </message>
+    <message>
+        <source>已不存在 · %1</source>
+        <translation>Gone · %1</translation>
+    </message>
+    <message>
+        <source>打开</source>
+        <translation>Open</translation>
+    </message>
+    <message>
+        <source>编辑</source>
+        <translation>Edit</translation>
+    </message>
+    <message>
+        <source>移除</source>
+        <translation>Remove</translation>
+    </message>
+    <message>
+        <source>添加命令</source>
+        <translation>Add command</translation>
+    </message>
+    <message>
+        <source>收藏;常用;书签;固定;分组;分类;关键词;自定义命令;命令;参数;命令图标;自定义图标;快捷键;组合键;按键;command;favorites;bookmark;pin;group;category;icon;shortcut;keys</source>
+        <translation>favorites;bookmark;pin;group;category;keyword;custom command;command;arguments;command icon;custom icon;icon;shortcut;key combination;keys</translation>
+    </message>
+    <message>
+        <source>添加快捷键</source>
+        <translation>Add shortcut</translation>
+    </message>
+    <message>
+        <source>%1，%2 项</source>
+        <translation>%1, %2 items</translation>
+    </message>
+    <message>
+        <source>%1 项，%2 个分组，拖动把手或点列头排序</source>
+        <translation>%1 items in %2 groups; drag handles or click a column header to reorder</translation>
+    </message>
+    <message>
+        <source>新建分组</source>
+        <translation>New group</translation>
+    </message>
+    <message>
+        <source>分组名称，如：工作、常用工具</source>
+        <translation>Group name, e.g. Work, Tools</translation>
+    </message>
+    <message>
+        <source>创建</source>
+        <translation>Create</translation>
+    </message>
+    <message>
+        <source>取消</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>单层轻分组：删除分组时里面的收藏会回到未分组，不会丢失；在搜索框打字始终搜全部收藏</source>
+        <translation>Lightweight single-level groups: deleting a group moves its items back to Ungrouped without losing anything; typing in the search box always searches all favorites</translation>
+    </message>
+    <message>
+        <source>全部</source>
+        <translation>All</translation>
+    </message>
+    <message>
+        <source>未分组</source>
+        <translation>Ungrouped</translation>
+    </message>
+    <message>
+        <source>添加或拖入的收藏将自动归入“%1”</source>
+        <translation>Favorites added or dropped here join “%1”</translation>
+    </message>
+    <message>
+        <source>分组名称</source>
+        <translation>Group name</translation>
+    </message>
+    <message>
+        <source>保存</source>
+        <translation>Save</translation>
+    </message>
+    <message>
+        <source>前移分组</source>
+        <translation>Move group left</translation>
+    </message>
+    <message>
+        <source>后移分组</source>
+        <translation>Move group right</translation>
+    </message>
+    <message>
+        <source>重命名</source>
+        <translation>Rename</translation>
+    </message>
+    <message>
+        <source>删除分组</source>
+        <translation>Delete group</translation>
+    </message>
+    <message>
+        <source>仅删除这个分组，里面的收藏会保留在未分组中</source>
+        <translation>Deletes only this group; its favorites stay under Ungrouped</translation>
+    </message>
+    <message>
+        <source>“%1”分组里还没有收藏。点上方按钮添加或拖入文件会自动归入此分组，也可在“全部”中编辑已有收藏并选择分组</source>
+        <translation>No favorites in “%1” yet. Items added or dropped here join this group automatically, or edit existing favorites under All to assign them.</translation>
+    </message>
+</context>
+<context>
     <name>FileTypesSection</name>
     <message>
         <source>类型标签显示数量</source>
@@ -2426,8 +3506,12 @@
         <translation>type;extension;suffix;filter;prefix;shortcut;search scope;directory;order;sort;drag;all files;files only;folder</translation>
     </message>
     <message>
-        <source>扩展名填 * 表示所有文件（不含文件夹），只想分文件和文件夹时用。前缀不区分大小写，留空停用。点文件夹图标可绑定一个文件夹（含子文件夹）；例如 cw + csv，输入“cw:”直接列出该范围的 CSV。拖动左边的把手调整顺序（文件夹也能移动），搜索框下的类型条上按住类型左右拖动也可以。Ctrl+Tab 按这个顺序切换。</source>
-        <translation>An extension of * means every file (not folders), for telling files and folders apart and nothing more. Prefixes are case-insensitive; leave blank to disable. Click the folder icon to bind a folder and its subfolders. For example, cw + csv lets “cw:” list CSV files in that scope. Drag a row by its handle on the left to change the order (Folders moves too), or hold a type in the strip under the search box and drag it sideways. Ctrl+Tab follows this order.</translation>
+        <source>搜索框下面类型条上的分类。拖左边的把手调整顺序</source>
+        <translation>The kinds in the strip under the search box. Drag a row by the handle on its left to reorder them</translation>
+    </message>
+    <message>
+        <source>扩展名填 * 表示所有文件（不含文件夹），只想分文件和文件夹时用。前缀不区分大小写，留空停用。点文件夹图标可绑定一个文件夹（含子文件夹）；例如 cw + csv，输入“cw:”直接列出该范围的 CSV。文件夹也能移动；在搜索框下的类型条上按住类型左右拖动也能调整顺序。Ctrl+Tab 按这个顺序切换。</source>
+        <translation>An extension of * means every file (not folders), for telling files and folders apart and nothing more. Prefixes are case-insensitive; leave blank to disable. Click the folder icon to bind a folder and its subfolders. For example, cw + csv lets “cw:” list CSV files in that scope. Folders moves too; holding a type in the strip under the search box and dragging it sideways reorders them as well. Ctrl+Tab follows this order.</translation>
     </message>
     <message>
         <source>恢复默认</source>
@@ -2753,6 +3837,308 @@
     </message>
 </context>
 <context>
+    <name>Gleaning</name>
+    <message>
+        <source>麦田</source>
+        <translation>Wheat Field</translation>
+    </message>
+    <message>
+        <source>拾穗计划</source>
+        <translation>Gleaning</translation>
+    </message>
+    <message>
+        <source>努力，奋斗</source>
+        <translation>Work hard, keep striving</translation>
+    </message>
+    <message>
+        <source>果核剥壳</source>
+        <translation>Guohe</translation>
+    </message>
+    <message>
+        <source>互联网的净土</source>
+        <translation>A clean corner of the internet</translation>
+    </message>
+    <message>
+        <source>Win顺</source>
+        <translation>WinShun</translation>
+    </message>
+    <message>
+        <source>让 Windows 用起来更顺手</source>
+        <translation>Makes Windows smoother to use</translation>
+    </message>
+    <message>
+        <source>Mac顺</source>
+        <translation>MacShun</translation>
+    </message>
+    <message>
+        <source>把 Windows 的顺手带到 Mac</source>
+        <translation>Windows ease, now on the Mac</translation>
+    </message>
+</context>
+<context>
+    <name>GleaningPage</name>
+    <message>
+        <source>加入 QQ 群</source>
+        <translation>Join our QQ group</translation>
+    </message>
+    <message>
+        <source>开源</source>
+        <translation>Open source</translation>
+    </message>
+    <message>
+        <source>付费</source>
+        <translation>Paid</translation>
+    </message>
+    <message>
+        <source>正在使用</source>
+        <translation>In use</translation>
+    </message>
+    <message>
+        <source>%1 位用户</source>
+        <translation>%1 users</translation>
+    </message>
+    <message>
+        <source>更多作品正在路上</source>
+        <translation>More works on the way</translation>
+    </message>
+    <message>
+        <source>新作品做好就放在这里</source>
+        <translation>New ones appear here once they’re ready</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n 个作品</source>
+        <translation>
+            <numerusform>%n work</numerusform>
+            <numerusform>%n works</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n 个开源</source>
+        <translation>
+            <numerusform>%n open source</numerusform>
+            <numerusform>%n open source</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n 个付费</source>
+        <translation>
+            <numerusform>%n paid</numerusform>
+            <numerusform>%n paid</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>每一个作品，都是认真生活留下的痕迹</source>
+        <translation>Every work is a trace of a life lived with care</translation>
+    </message>
+    <message>
+        <source>作者</source>
+        <translation>Author</translation>
+    </message>
+    <message>
+        <source>放回标题栏</source>
+        <translation>Put back in the title bar</translation>
+    </message>
+    <message>
+        <source>作者主页</source>
+        <translation>Homepage</translation>
+    </message>
+    <message>
+        <source>您的建议非常重要</source>
+        <translation>Your feedback matters</translation>
+    </message>
+    <message>
+        <source>有任何建议，或想对开发者说的话，欢迎到官网反馈</source>
+        <translation>Share your suggestions or a message for the developer on our website</translation>
+    </message>
+    <message>
+        <source>进官网反馈</source>
+        <translation>Send feedback on our website</translation>
+    </message>
+    <message>
+        <source>感谢%1收录推荐</source>
+        <translation>Thanks to %1 for featuring us</translation>
+    </message>
+    <message>
+        <source>“拾穗计划”的名字取自米勒的名画《拾穗者》</source>
+        <translation>The name comes from Millet’s painting The Gleaners</translation>
+    </message>
+</context>
+<context>
+    <name>GuidePage</name>
+    <message>
+        <source>选中文件按空格，看一眼里面是什么</source>
+        <translation>Select a file and press Space to see what is in it</translation>
+    </message>
+    <message>
+        <source>资源管理器和桌面里都行：图片、文档、代码、视频直接看，再按一次空格关掉</source>
+        <translation>In File Explorer and on the desktop: pictures, documents, code and videos; Space again closes it</translation>
+    </message>
+    <message>
+        <source>试一下</source>
+        <translation>Try it</translation>
+    </message>
+    <message>
+        <source>已开启</source>
+        <translation>On</translation>
+    </message>
+    <message>
+        <source>去开启</source>
+        <translation>Turn on</translation>
+    </message>
+    <message>
+        <source>去安装</source>
+        <translation>Install</translation>
+    </message>
+    <message>
+        <source>找东西、打开东西</source>
+        <translation>Find and open</translation>
+    </message>
+    <message>
+        <source>打开搜索框：%1。打开后直接打字。点下面任意一行就能试。</source>
+        <translation>To open the search box: %1. Then just type. Click any row below to try it.</translation>
+    </message>
+    <message>
+        <source>点托盘图标打开搜索框，直接打字。点下面任意一行就能试。</source>
+        <translation>Click the tray icon to open the search box and just type. Click any row below to try it.</translation>
+    </message>
+    <message>
+        <source>找文件和应用</source>
+        <translation>Find files and apps</translation>
+    </message>
+    <message>
+        <source>打名字里的几个字或拼音首字母就行，比如 ndbg 能找到“年度报告”</source>
+        <translation>A few letters of the name are enough, in any order of words</translation>
+    </message>
+    <message>
+        <source>找文件里写过的话</source>
+        <translation>Find words inside files</translation>
+    </message>
+    <message>
+        <source>在搜索框里按 Tab 切到“内容”，打记得的那句话</source>
+        <translation>Press Tab in the search box to switch to Content, then type the words you remember</translation>
+    </message>
+    <message>
+        <source>打开某个系统设置</source>
+        <translation>Open a Windows setting</translation>
+    </message>
+    <message>
+        <source>打“蓝牙”“网络”“卸载程序”，回车直接到那一页</source>
+        <translation>Type “bluetooth”, “network” or “uninstall” and press Enter to go straight there</translation>
+    </message>
+    <message>
+        <source>复制和粘贴</source>
+        <translation>Copy and paste</translation>
+    </message>
+    <message>
+        <source>找回复制过的东西</source>
+        <translation>Get back something you copied</translation>
+    </message>
+    <message>
+        <source>剪贴板历史没开。开了以后，复制过的文字、图片和文件都能再贴一次</source>
+        <translation>Clipboard history is off. Turn it on to paste again any text, picture or file you copied</translation>
+    </message>
+    <message>
+        <source>打开：%1。复制过的文字、图片和文件都在，选一个就贴上</source>
+        <translation>To open it: %1. The text, pictures and files you copied are all there; pick one to paste it</translation>
+    </message>
+    <message>
+        <source>在搜索框打“剪贴板”，复制过的文字、图片和文件都在，选一个就贴上</source>
+        <translation>Type “clipboard” in the search box: the text, pictures and files you copied are all there</translation>
+    </message>
+    <message>
+        <source>截图和录屏</source>
+        <translation>Screenshots and recording</translation>
+    </message>
+    <message>
+        <source>在搜索框打引号里的词，也能直接开始。</source>
+        <translation>Typing the quoted word in the search box starts it too.</translation>
+    </message>
+    <message>
+        <source>截图，画框、打码、写字</source>
+        <translation>Take a screenshot and mark it up</translation>
+    </message>
+    <message>
+        <source>快捷键 %1，或者打“截图”。拖一块区域，旁边就是标注工具</source>
+        <translation>Press %1, or type “screenshot”. Drag over an area and the drawing tools are right there</translation>
+    </message>
+    <message>
+        <source>打“截图”，拖一块区域，旁边就是标注工具</source>
+        <translation>Type “screenshot”, drag over an area, and the drawing tools are right there</translation>
+    </message>
+    <message>
+        <source>截比屏幕长的网页、聊天记录</source>
+        <translation>Capture a page or chat longer than the screen</translation>
+    </message>
+    <message>
+        <source>打“长截图”，框住要滚动的部分，边滚边拼成一张</source>
+        <translation>Type “long screenshot”, pick the part that scrolls, and it becomes one tall picture as you go</translation>
+    </message>
+    <message>
+        <source>把屏幕录下来</source>
+        <translation>Record the screen</translation>
+    </message>
+    <message>
+        <source>打“录屏”，框一块区域，录成视频或动图</source>
+        <translation>Type “record screen”, pick an area, and record it as a video or GIF</translation>
+    </message>
+    <message>
+        <source>把画面里的字复制出来</source>
+        <translation>Copy text off the screen</translation>
+    </message>
+    <message>
+        <source>打“识别文字”，框一下，图片、视频里的字就复制好了</source>
+        <translation>Type “ocr” and drag over words in a picture or video: they are copied</translation>
+    </message>
+    <message>
+        <source>把图钉在屏幕上对照着看</source>
+        <translation>Keep a picture on top while you work</translation>
+    </message>
+    <message>
+        <source>打“贴图”，剪贴板里的图或刚截的图就浮在最上面</source>
+        <translation>Type “pin image”: the picture on the clipboard, or your last screenshot, floats on top</translation>
+    </message>
+    <message>
+        <source>截图、长截图、录屏、识别文字</source>
+        <translation>Screenshots, recording and text recognition</translation>
+    </message>
+    <message>
+        <source>装上“截图与录屏”插件就能用</source>
+        <translation>These come with the Screenshot and recording plugin</translation>
+    </message>
+    <message>
+        <source>在别的软件里</source>
+        <translation>Inside other programs</translation>
+    </message>
+    <message>
+        <source>这几样不用打开搜索框。点一行去看它的开关。</source>
+        <translation>These work without opening the search box. Click a row to see its switch.</translation>
+    </message>
+    <message>
+        <source>保存文件时一下跳到要去的文件夹</source>
+        <translation>Jump to a folder while saving a file</translation>
+    </message>
+    <message>
+        <source>“打开”“另存为”窗口下面多一个搜索框，打文件夹名字，回车就过去</source>
+        <translation>A search box appears under Open and Save As windows: type a folder name and press Enter</translation>
+    </message>
+    <message>
+        <source>双击空白处，去常用的文件夹</source>
+        <translation>Double-click empty space for your usual folders</translation>
+    </message>
+    <message>
+        <source>在资源管理器或桌面的空白处双击，弹出文件夹菜单</source>
+        <translation>Double-click empty space in File Explorer or on the desktop to get a folder menu</translation>
+    </message>
+    <message>
+        <source>拖文件时按 ` 键，扔进收藏的文件夹</source>
+        <translation>Press ` while dragging a file to drop it into a favorite folder</translation>
+    </message>
+    <message>
+        <source>就是 Esc 下面那个键。弹出一圈文件夹，往哪个方向松手就放进哪个</source>
+        <translation>The key under Esc. Your folders appear in a ring; let go toward the one you want</translation>
+    </message>
+</context>
+<context>
     <name>HealthPage</name>
     <message>
         <source>%1 MB</source>
@@ -3037,6 +4423,105 @@
     </message>
 </context>
 <context>
+    <name>McpClients</name>
+    <message>
+        <source>无法确定用户配置目录</source>
+        <translation>Cannot determine the user configuration folder</translation>
+    </message>
+    <message>
+        <source>读不了 %1</source>
+        <translation>Cannot read %1</translation>
+    </message>
+    <message>
+        <source>%1 不是标准的 JSON（可能带注释），没有改动它。请“复制配置”后自己加进去。</source>
+        <translation>%1 is not plain JSON (it may have comments), so it was left alone. Use “Copy config” and add it yourself.</translation>
+    </message>
+    <message>
+        <source>写不了 %1</source>
+        <translation>Cannot write %1</translation>
+    </message>
+    <message>
+        <source>已写入 %1。%2</source>
+        <translation>Written to %1. %2</translation>
+    </message>
+    <message>
+        <source>完全退出并重新打开 Claude Desktop 后生效</source>
+        <translation>Takes effect after Claude Desktop is fully quit and opened again</translation>
+    </message>
+    <message>
+        <source>加在用户范围（所有项目）；新开的会话里生效</source>
+        <translation>Added in the user scope (all projects); new sessions have it</translation>
+    </message>
+    <message>
+        <source>Cursor 的设置 → MCP 里能看到它，马上可用</source>
+        <translation>Shows under Cursor&apos;s Settings → MCP, usable at once</translation>
+    </message>
+    <message>
+        <source>VS Code 的 Copilot 聊天（代理模式）里能用；“MCP: 列出服务器”可以查看</source>
+        <translation>Usable in VS Code&apos;s Copilot chat (agent mode); “MCP: List Servers” shows it</translation>
+    </message>
+    <message>
+        <source>没找到 WinShunMcp.exe，重新安装 Win顺 就有了</source>
+        <translation>WinShunMcp.exe is missing; reinstalling WinShun brings it back</translation>
+    </message>
+    <message>
+        <source>完全退出并重新打开 Claude Desktop 后生效。</source>
+        <translation>Fully quit and reopen Claude Desktop for it to take effect.</translation>
+    </message>
+    <message>
+        <source>Cursor 会马上认出它（设置 → MCP）。</source>
+        <translation>Cursor picks it up at once (Settings → MCP).</translation>
+    </message>
+    <message>
+        <source>在 VS Code 的聊天里（代理模式）就能用了。</source>
+        <translation>It is ready in VS Code&apos;s chat (agent mode).</translation>
+    </message>
+    <message>
+        <source>没找到 claude 命令。请“复制命令”，在终端里运行它。</source>
+        <translation>The claude command was not found. Use “Copy command” and run it in a terminal.</translation>
+    </message>
+    <message>
+        <source>已加到 Claude Code（用户范围）。新开的会话里就能用；claude mcp list 可以查看。</source>
+        <translation>Added to Claude Code (user scope). New sessions have it; claude mcp list shows it.</translation>
+    </message>
+    <message>
+        <source>claude mcp add 没有成功：%1</source>
+        <translation>claude mcp add did not succeed: %1</translation>
+    </message>
+    <message>
+        <source>运行不了 claude 命令：%1</source>
+        <translation>The claude command could not be run: %1</translation>
+    </message>
+    <message>
+        <source>不认识的客户端</source>
+        <translation>Unknown client</translation>
+    </message>
+    <message>
+        <source>没找到 ws.exe，重新安装 Win顺 就有了</source>
+        <translation>ws.exe was not found; reinstalling WinShun brings it back</translation>
+    </message>
+    <message>
+        <source>没能运行 ws.exe</source>
+        <translation>Could not run ws.exe</translation>
+    </message>
+    <message>
+        <source>ws.exe 在 %1 秒内没有回答，已结束它</source>
+        <translation>ws.exe did not answer within %1 seconds and was ended</translation>
+    </message>
+    <message>
+        <source>已装 Skill：%1。Claude Code 新开的会话里就能用。</source>
+        <translation>Skill installed: %1. It works in new Claude Code sessions.</translation>
+    </message>
+    <message>
+        <source>装 Skill 没有成功（退出码 %1）：%2</source>
+        <translation>Installing the Skill failed (exit code %1): %2</translation>
+    </message>
+    <message>
+        <source>ws.exe 没有说明原因</source>
+        <translation>ws.exe gave no reason</translation>
+    </message>
+</context>
+<context>
     <name>MovedPlugins</name>
     <message>
         <source>网页搜索</source>
@@ -3107,7 +4592,50 @@
     </message>
 </context>
 <context>
+    <name>OcrLanguageRow</name>
+    <message>
+        <source>识别其他语言</source>
+        <translation>Read other languages</translation>
+    </message>
+    <message>
+        <source>语言;小语种;外语;识字;OCR;韩文;韩语;俄文;俄语;乌克兰;法文;法语;德文;德语;西班牙;泰文;泰语;希腊;印地;language;Korean;Russian;French;German;Spanish;Thai;Greek;Hindi</source>
+        <translation>language;languages;foreign;OCR;recognition;Korean;Russian;Ukrainian;Belarusian;French;German;Spanish;Latin;Thai;Greek;Hindi;Devanagari</translation>
+    </message>
+    <message>
+        <source>先安装上面的“增强文字识别”，再在这里选语言。</source>
+        <translation>Install “Enhanced text recognition” above first, then pick a language here.</translation>
+    </message>
+    <message>
+        <source>现在按“%1”来认：截图识别、剪贴板图片和图片搜索都用它，英文和数字照常；中文、日文认不出，选“不用”就换回来。</source>
+        <translation>Reading as “%1” now, for screenshot recognition, clipboard pictures and picture search. English and digits are read as before; Chinese and Japanese are not. Pick “None” to go back.</translation>
+    </message>
+    <message>
+        <source>正在使用你自己的模型（见上一行）；在这里选一种语言会换掉它。</source>
+        <translation>Using your own model (see the row above); picking a language here replaces it.</translation>
+    </message>
+    <message>
+        <source>要认韩文、俄文、泰文等，在这里选一种，下载约 8–14 MB。选了以后中文、日文认不出，随时可以换回来；日文和繁体字用上一行的高精度识别模型。</source>
+        <translation>To read Korean, Russian, Thai and others, pick one here (a download of about 8–14 MB). While one is picked, Chinese and Japanese are not read; you can go back at any time. For Japanese and traditional Chinese use the high-accuracy model in the row above.</translation>
+    </message>
+    <message>
+        <source>取消</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>这台电脑连不上网时：在能上网的电脑上打开这个地址下载，把文件拷过来，再点上一行的“用自己下载的模型…”选它。</source>
+        <translation>For a computer that cannot go online: open this address on a computer that is online, bring the downloaded file over, then choose it with “Use a model I downloaded…” in the row above.</translation>
+    </message>
+</context>
+<context>
     <name>OcrModelRow</name>
+    <message>
+        <source>先安装上面的“增强文字识别”。装好后可以在这里加装能认日文、繁体字的较大模型。</source>
+        <translation>Install “Enhanced text recognition” above first. After that you can add the larger model here, which reads Japanese and traditional Chinese.</translation>
+    </message>
+    <message>
+        <source>已安装。现在按下一行选的语言来认；那里选“不用”后就用它。</source>
+        <translation>Installed. Reading now follows the language picked in the next row; pick “None” there to use this model.</translation>
+    </message>
     <message>
         <source>这台电脑连不上网时：在能上网的电脑上打开这个地址下载，把文件拷过来，再点“从本地安装模型文件”选它。</source>
         <translation>For a computer that cannot go online: open this address on a computer that is online, bring the downloaded file over, then choose it with “Install a local model file…”.</translation>
@@ -3338,8 +4866,8 @@
         <translation>Almost there</translation>
     </message>
     <message>
-        <source>设置已保存，之后可随时调整。</source>
-        <translation>Settings saved. You can change them anytime.</translation>
+        <source>设置已保存。还能做什么？在搜索框打“帮助”。</source>
+        <translation>Saved. What else can it do? Type “help” in the search box.</translation>
     </message>
     <message>
         <source>搜索已准备好，截图也可稍后安装。</source>
@@ -3678,6 +5206,10 @@
         <translation>Not set</translation>
     </message>
     <message>
+        <source>关键字（多个用空格分开）；快捷键在任何地方按下就直接开始，不经过搜索框（录制时按 Backspace 清除）</source>
+        <translation>Keywords (several: put spaces between). A shortcut, pressed anywhere, starts it at once, without the search box (Backspace while recording clears it)</translation>
+    </message>
+    <message>
         <source>关键字（多个用空格分开）；快捷键在任何地方按下，直接打开搜索框并填好关键字（录制时按 Backspace 清除）</source>
         <translation>Keywords (several: put spaces between). A shortcut, pressed anywhere, opens the search box with the keyword typed (Backspace while recording clears it)</translation>
     </message>
@@ -3949,6 +5481,280 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
     <message>
         <source>改名并安装</source>
         <translation>Rename and install</translation>
+    </message>
+</context>
+<context>
+    <name>PluginGalleryEntry</name>
+    <message>
+        <source>约 %1（按插件包的下载次数估算）</source>
+        <translation>About %1 (estimated from package downloads)</translation>
+    </message>
+    <message>
+        <source>说明</source>
+        <translation>Readme</translation>
+    </message>
+    <message>
+        <source>正在取说明…</source>
+        <translation>Fetching the readme…</translation>
+    </message>
+    <message>
+        <source>作者：%1</source>
+        <translation>Author: %1</translation>
+    </message>
+    <message>
+        <source>关键字：%1</source>
+        <translation>Keywords: %1</translation>
+    </message>
+    <message>
+        <source>权限：</source>
+        <translation>Permissions:</translation>
+    </message>
+    <message>
+        <source>官方</source>
+        <translation>Official</translation>
+    </message>
+    <message>
+        <source>更新内容</source>
+        <translation>What&apos;s new</translation>
+    </message>
+    <message>
+        <source>%1 更新内容</source>
+        <translation>What&apos;s new in %1</translation>
+    </message>
+    <message>
+        <source>自带</source>
+        <translation>Built in</translation>
+    </message>
+    <message>
+        <source>安装</source>
+        <translation>Install</translation>
+    </message>
+    <message>
+        <source>已安装</source>
+        <translation>Installed</translation>
+    </message>
+    <message>
+        <source>%1 已经下载好。现在更新会先停一下这个插件；不点的话，等你离开电脑、它闲着时自动换上</source>
+        <translation>%1 is downloaded. Updating now stops this plugin for a moment; otherwise it is put in place while you are away and it is idle</translation>
+    </message>
+    <message>
+        <source>现在装的是 %1</source>
+        <translation>Installed now: %1</translation>
+    </message>
+    <message>
+        <source>立即更新</source>
+        <translation>Update now</translation>
+    </message>
+    <message>
+        <source>要 Win顺 %1 或更新的版本，可以在“常规”里检查更新</source>
+        <translation>Needs WinShun %1 or newer; you can check for updates under “General”</translation>
+    </message>
+    <message>
+        <source>新版本要更多权限：%1，更新时会问你</source>
+        <translation>The new version needs more permissions: %1. You will be asked when updating</translation>
+    </message>
+    <message>
+        <source>%1（这台电脑还没装）</source>
+        <translation>%1 (not installed on this PC)</translation>
+    </message>
+    <message>
+        <source>不需要额外的权限</source>
+        <translation>No extra permissions</translation>
+    </message>
+    <message>
+        <source>已安装 %1</source>
+        <translation>Installed %1</translation>
+    </message>
+    <message>
+        <source>取消</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>更新到 %1</source>
+        <translation>Update to %1</translation>
+    </message>
+    <message>
+        <source>需要更新 Win顺</source>
+        <translation>Update WinShun first</translation>
+    </message>
+    <message>
+        <source>正在下载… %1%</source>
+        <translation>Downloading… %1%</translation>
+    </message>
+    <message>
+        <source>主页</source>
+        <translation>Homepage</translation>
+    </message>
+    <message>
+        <source>主页：%1</source>
+        <translation>Homepage: %1</translation>
+    </message>
+    <message>
+        <source>已停用</source>
+        <translation>Disabled</translation>
+    </message>
+    <message>
+        <source>设置</source>
+        <translation>Settings</translation>
+    </message>
+    <message>
+        <source>%1设置</source>
+        <translation>%1 settings</translation>
+    </message>
+    <message>
+        <source>打开设置窗口；点卡片可管理插件</source>
+        <translation>Open settings window; click the card to manage the plugin</translation>
+    </message>
+    <message>
+        <source>设置与管理</source>
+        <translation>Settings and management</translation>
+    </message>
+    <message>
+        <source>不感兴趣</source>
+        <translation>Not interested</translation>
+    </message>
+    <message>
+        <source>恢复显示</source>
+        <translation>Show again</translation>
+    </message>
+    <message>
+        <source>恢复显示在插件库里</source>
+        <translation>Show it in the library again</translation>
+    </message>
+    <message>
+        <source>不感兴趣：不再显示在插件库里，以后可以找回</source>
+        <translation>Not interested: leaves the library list; you can bring it back later</translation>
+    </message>
+</context>
+<context>
+    <name>PluginGallerySection</name>
+    <message>
+        <source>安装最多</source>
+        <translation>Most installed</translation>
+    </message>
+    <message>
+        <source>最新上架</source>
+        <translation>Newest</translation>
+    </message>
+    <message>
+        <source>最近更新</source>
+        <translation>Recently updated</translation>
+    </message>
+    <message>
+        <source>排序</source>
+        <translation>Sort</translation>
+    </message>
+    <message>
+        <source>分类</source>
+        <translation>Categories</translation>
+    </message>
+    <message>
+        <source>全部</source>
+        <translation>All</translation>
+    </message>
+    <message>
+        <source>这一类的插件都标了不感兴趣</source>
+        <translation>Every plugin of this kind is marked Not interested</translation>
+    </message>
+    <message>
+        <source>%1，筛选后显示 %2 个</source>
+        <translation>%1, %2 shown by the filter</translation>
+    </message>
+    <message>
+        <source>返回插件库</source>
+        <translation>Back to plugin library</translation>
+    </message>
+    <message>
+        <source>自己做插件</source>
+        <translation>Make your own plugin</translation>
+    </message>
+    <message>
+        <source>从能运行的模板开始，也可以把开发提示和模板一起交给 AI。创建后仍由你决定是否启用插件。做了好用的插件，可以投稿到插件库，给大家用。</source>
+        <translation>Start from a template that runs, or hand the development prompt and the template to an AI. Whether the plugin is switched on stays up to you. A plugin that turned out well can be submitted to the library for everyone.</translation>
+    </message>
+    <message>
+        <source>投稿;发布;提交;开发;share;publish;submit;AI;模板;创建;贡献;Python;PowerShell</source>
+        <translation>share;publish;submit;develop;AI;template;create;contribute;Python;PowerShell</translation>
+    </message>
+    <message>
+        <source>从模板开始，做好可以投稿</source>
+        <translation>Start from a template; submit it to the library when it is ready</translation>
+    </message>
+    <message>
+        <source>怎么投稿</source>
+        <translation>How to submit</translation>
+    </message>
+    <message>
+        <source>全部更新</source>
+        <translation>Update all</translation>
+    </message>
+    <message>
+        <source>只看可更新</source>
+        <translation>Updates only</translation>
+    </message>
+    <message>
+        <source>插件都是最新的</source>
+        <translation>All plugins are up to date</translation>
+    </message>
+    <message>
+        <source>刚才的结果</source>
+        <translation>Last result</translation>
+    </message>
+    <message>
+        <source>知道了</source>
+        <translation>OK</translation>
+    </message>
+    <message>
+        <source>插件库</source>
+        <translation>Plugin library</translation>
+    </message>
+    <message>
+        <source>下载插件;安装插件;更新插件;商店;市场;store;gallery;download</source>
+        <translation>download plugins;install plugins;update plugins;store;marketplace;gallery</translation>
+    </message>
+    <message>
+        <source>刷新</source>
+        <translation>Refresh</translation>
+    </message>
+    <message>
+        <source>筛选：名称、关键字、说明</source>
+        <translation>Filter: name, keyword, description</translation>
+    </message>
+    <message>
+        <source>没有找到“%1”</source>
+        <translation>Nothing matches “%1”</translation>
+    </message>
+    <message>
+        <source>复制 AI 开发提示</source>
+        <translation>Copy AI instructions</translation>
+    </message>
+    <message>
+        <source>创建插件</source>
+        <translation>Create plugin</translation>
+    </message>
+    <message>
+        <source>设置网络代理…</source>
+        <translation>Set a network proxy…</translation>
+    </message>
+    <message>
+        <source>只安装你需要的功能。下载后先核对文件，安装并启用时会先列出它要的权限，同意后即可使用。</source>
+        <translation>Install the features you need. Downloads are checked before installation. Review the permissions to install and enable a plugin.</translation>
+    </message>
+    <message>
+        <source>只看不感兴趣的</source>
+        <translation>Not interested only</translation>
+    </message>
+    <message>
+        <source>不感兴趣的 %1 个</source>
+        <translation>Not interested: %1</translation>
+    </message>
+    <message>
+        <source>这里没有可更新的</source>
+        <translation>Nothing to update here</translation>
+    </message>
+    <message>
+        <source>剩下的插件都标了不感兴趣</source>
+        <translation>The remaining plugins are all marked not interested</translation>
     </message>
 </context>
 <context>
@@ -4498,6 +6304,34 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
 <context>
     <name>PreviewBody</name>
     <message>
+        <source>网上下载的文件，解除锁定后才能按原样显示</source>
+        <translation>Downloaded from the internet: unblock it to see it with its formatting</translation>
+    </message>
+    <message>
+        <source>没能解除锁定：文件是只读的，或者没有权限修改它</source>
+        <translation>Could not unblock it: the file is read-only, or you may not change it</translation>
+    </message>
+    <message>
+        <source>预览程序没能打开它</source>
+        <translation>The preview handler could not open it</translation>
+    </message>
+    <message>
+        <source>电脑上没有它的预览程序，不能按原样显示（Word、Excel、PowerPoint 文件要装 Microsoft Office）</source>
+        <translation>No preview handler for it on this PC, so no formatting (Word, Excel and PowerPoint files need Microsoft Office)</translation>
+    </message>
+    <message>
+        <source>解除锁定</source>
+        <translation>Unblock</translation>
+    </message>
+    <message>
+        <source>重试</source>
+        <translation>Try again</translation>
+    </message>
+    <message>
+        <source>正在打开预览…</source>
+        <translation>Opening the preview…</translation>
+    </message>
+    <message>
         <source>正在读取…</source>
         <translation>Reading…</translation>
     </message>
@@ -4508,6 +6342,18 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
 </context>
 <context>
     <name>PreviewWindow</name>
+    <message>
+        <source>再按空格或 Esc 关闭，方向键看别的文件</source>
+        <translation>Space or Esc closes it; the arrows show other files</translation>
+    </message>
+    <message>
+        <source>关掉空格预览</source>
+        <translation>Turn this off</translation>
+    </message>
+    <message>
+        <source>知道了</source>
+        <translation>Got it</translation>
+    </message>
     <message>
         <source>预览</source>
         <translation>Preview</translation>
@@ -4530,6 +6376,27 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
     <message>
         <source>网络连接失败</source>
         <translation>Could not connect to the network</translation>
+    </message>
+</context>
+<context>
+    <name>QqGroupCard</name>
+    <message>
+        <source>QQ 群 · %1</source>
+        <translation>QQ group · %1</translation>
+    </message>
+    <message>
+        <source>群号 %1</source>
+        <translation>Group %1</translation>
+    </message>
+    <message>
+        <source>用手机 QQ 扫码，进群一起交流
+建议和问题请到官网反馈</source>
+        <translation>Scan with QQ on your phone to chat with others
+Send suggestions and problems on our website</translation>
+    </message>
+    <message>
+        <source>在电脑 QQ 中打开</source>
+        <translation>Open in QQ on this computer</translation>
     </message>
 </context>
 <context>
@@ -4598,8 +6465,12 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
         <translation>Most opened</translation>
     </message>
     <message>
-        <source>把常用的搜索条件存起来，在搜索面板的侧栏点一下就套用，再点一下取消；同时开几个就要全部满足。条件和搜索框里的写法一样：%1 排除回收站里的东西，%2 排除这类文件夹，%3 只看大 PDF。填了搜索前缀（例如 nobin），在搜索框里输入“:nobin 报告”也能套用，不用展开面板。还能给它定个排序，比如“大文件”按大的在前，开着它时列表就这样排。</source>
-        <translation>Save searches you use often: a click in the search panel&apos;s side bar applies one, another click removes it, and with several on a file must fit them all. Written as in the search box: %1 leaves out what is in the Recycle Bin, %2 such folders, %3 shows large PDFs only. Give one a search prefix (say nobin) and &quot;:nobin report&quot; in the search box applies it too, without the panel. It can have a sort of its own too, say largest first for &quot;Big files&quot;: the list is in that order while it is on.</translation>
+        <source>把常用的搜索条件存起来，在搜索面板的侧栏点一下就套用</source>
+        <translation>Save searches you use often, and apply one with a click in the search panel&apos;s side bar</translation>
+    </message>
+    <message>
+        <source>再点一下取消；同时开几个就要全部满足。条件和搜索框里的写法一样：%1 排除回收站里的东西，%2 排除这类文件夹，%3 只看大 PDF。填了搜索前缀（例如 nobin），在搜索框里输入“:nobin 报告”也能套用，不用展开面板。还能给它定个排序，比如“大文件”按大的在前，开着它时列表就这样排。</source>
+        <translation>Another click removes it, and with several on a file must fit them all. Written as in the search box: %1 leaves out what is in the Recycle Bin, %2 such folders, %3 shows large PDFs only. Give one a search prefix (say nobin) and &quot;:nobin report&quot; in the search box applies it too, without the panel. It can have a sort of its own too, say largest first for &quot;Big files&quot;: the list is in that order while it is on.</translation>
     </message>
     <message>
         <source>条件</source>
@@ -4668,6 +6539,10 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
 </context>
 <context>
     <name>ResultRow</name>
+    <message>
+        <source>打开时启动 WSL</source>
+        <translation>Starts WSL on open</translation>
+    </message>
     <message>
         <source>打开设置</source>
         <translation>Open settings</translation>
@@ -4808,12 +6683,27 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
 <context>
     <name>ResultTile</name>
     <message>
+        <source>打开时启动 WSL</source>
+        <translation>Starts WSL on open</translation>
+    </message>
+    <message>
         <source>离线</source>
         <translation>Offline</translation>
     </message>
     <message>
         <source>已不存在</source>
         <translation>Missing</translation>
+    </message>
+</context>
+<context>
+    <name>RowEnd</name>
+    <message>
+        <source>向右查看更多</source>
+        <translation>More to the right</translation>
+    </message>
+    <message>
+        <source>向左查看更多</source>
+        <translation>More to the left</translation>
     </message>
 </context>
 <context>
@@ -5382,6 +7272,42 @@ Double-click grip: expand/collapse search panel</translation>
 <context>
     <name>SettingsWindow</name>
     <message>
+        <source>空格</source>
+        <translation>Space</translation>
+    </message>
+    <message>
+        <source>按空格预览文件</source>
+        <translation>Preview a file with Space</translation>
+    </message>
+    <message>
+        <source>空格;预览;快速预览;看一眼;资源管理器;桌面;Directory Opus;DOpus;QuickLook;Seer;Quick Look;preview;space;peek</source>
+        <translation>space;preview;quick look;peek;QuickLook;Seer;explorer;desktop;Directory Opus;DOpus</translation>
+    </message>
+    <message>
+        <source>在资源管理器、Directory Opus 或桌面选中文件按空格，不打开就能看内容</source>
+        <translation>Select a file in File Explorer, Directory Opus or on the desktop and press Space to see it without opening it</translation>
+    </message>
+    <message>
+        <source>再按空格或 Esc 关闭，方向键换下一个；按住空格看，松开就关。重命名、地址栏、打字定位文件时空格照常；开着 QuickLook 或 Seer 时由它们来预览</source>
+        <translation>Space or Esc closes it, the arrows go to the next file; hold Space to peek and let go to close. Space types as usual while renaming, in the address bar and while typing a name to jump to it. With QuickLook or Seer running, they preview instead</translation>
+    </message>
+    <message>
+        <source>在资源管理器里按空格预览</source>
+        <translation>Preview with Space in File Explorer</translation>
+    </message>
+    <message>
+        <source>不用打开搜索框：在资源管理器、Directory Opus 或桌面选中文件按空格</source>
+        <translation>Without the search box: select a file in File Explorer, Directory Opus or on the desktop and press Space</translation>
+    </message>
+    <message>
+        <source>已开启</source>
+        <translation>On</translation>
+    </message>
+    <message>
+        <source>去开启</source>
+        <translation>Turn on</translation>
+    </message>
+    <message>
         <source>列出已打开的窗口</source>
         <translation>List open windows</translation>
     </message>
@@ -5618,8 +7544,12 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>clipboard;copy;automatic;fill;paste;address;url</translation>
     </message>
     <message>
-        <source>刚在别的程序里复制了一行文字，在这么多秒内打开搜索框，就直接搜它（全选着，打字即替换）；超过时间、复制的是多行或文件时不填。装了“网页搜索”插件，复制的是网址时第一行就是打开它</source>
-        <translation>One line of text copied in another program at most this many seconds before the search box opens is searched at once (all selected: typing replaces it); not after that time, nor for several lines or files. With the Web search plugin, a copied address has the row that opens it first</translation>
+        <source>刚复制了一行文字就打开搜索框时，直接搜它</source>
+        <translation>Open the search box right after copying a line of text and it is searched at once</translation>
+    </message>
+    <message>
+        <source>在这么多秒内打开才填（全选着，打字即替换）；超过时间、复制的是多行或文件时不填。装了“网页搜索”插件，复制的是网址时第一行就是打开它</source>
+        <translation>Only within this many seconds of copying (all selected: typing replaces it); not for several lines or files. With the Web search plugin, a copied address has the row that opens it first</translation>
     </message>
     <message>
         <source>3 秒</source>
@@ -5642,8 +7572,12 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>open;enter;Enter;second;left hand;shortcut;hotkey;space</translation>
     </message>
     <message>
-        <source>和 Enter 一样打开选中的结果，Enter 照常可用。录一个左手顺手的键，比如 Alt+Q 或 F1；空格不行，它要用来分开几个词。Backspace 清除，Esc 取消。</source>
-        <translation>Opens the selected result as Enter does; Enter keeps working. Record a key your left hand reaches, such as Alt+Q or F1; not Space, which separates the words of a search. Backspace clears, Esc cancels.</translation>
+        <source>除了 Enter，再设一个打开结果的键，比如左手够得着的 Alt+Q</source>
+        <translation>A second key that opens the result besides Enter, such as Alt+Q under the left hand</translation>
+    </message>
+    <message>
+        <source>和 Enter 一样打开选中的结果，Enter 照常可用。比如 Alt+Q 或 F1；空格不行，它要用来分开几个词。Backspace 清除，Esc 取消。</source>
+        <translation>Opens the selected result as Enter does; Enter keeps working. Alt+Q or F1, say; not Space, which separates the words of a search. Backspace clears, Esc cancels.</translation>
     </message>
     <message>
         <source>未设置</source>
@@ -5788,8 +7722,12 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Tab;Shift+Tab;favorite;folder;scope;keyboard</translation>
     </message>
     <message>
-        <source>在“全部”范围中，列表自动选中的收藏文件夹（如第一行）默认切换搜索范围，也可改为进入它继续搜索。用 ↑ ↓ 或单击选中的文件夹，按 Tab 都会进入。Shift+Tab 仍反向切换范围。</source>
-        <translation>In All, Tab on a favorite folder the list selected by itself (such as the first row) switches search scopes by default; you can have it browse that folder instead. A folder you chose with ↑ ↓ or a click is always browsed. Shift+Tab still switches scopes backward.</translation>
+        <source>收藏的文件夹排在第一行时按 Tab：切换搜索范围，还是进到文件夹里搜</source>
+        <translation>Tab on a favorite folder in the first row: switch search scopes, or search inside the folder</translation>
+    </message>
+    <message>
+        <source>只管“全部”范围里列表自动选中的收藏文件夹（如第一行）。用 ↑ ↓ 或单击选中的文件夹，按 Tab 都会进入。Shift+Tab 仍反向切换范围。</source>
+        <translation>Only for a favorite folder the list selected by itself (such as the first row), in All. A folder you chose with ↑ ↓ or a click is always browsed. Shift+Tab still switches scopes backward.</translation>
     </message>
     <message>
         <source>切换范围</source>
@@ -6124,8 +8062,12 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Runs in that folder; write {query} where the folder path goes as an argument. With no command, Command Prompt opens</translation>
     </message>
     <message>
-        <source>轻按一下下面选的键再松开，每一行前面出现一个字母，按字母直接打开这一行（剪贴板里是粘贴），第九行以后也有。搜索框里按 Shift+字母是选中这一行，它的按钮（打开所在位置、在终端中打开、复制、复制路径、删除）上再出现字母，按字母就是点那个按钮，删除要按两次；剪贴板和对话框旁的搜索栏里 Shift+字母是选中那一条，剪贴板里可以选几条一起粘贴。再按一下那个键或按 Esc 退出。启动器和剪贴板共用</source>
-        <translation>Tap the key chosen below and let go: a letter appears in front of every row, and pressing it opens that row (pastes it, in the clipboard), also past the ninth row. In the search box, Shift+letter selects the row and puts letters on its buttons (open file location, open in Terminal, copy, copy path, delete); pressing a letter clicks that button, and delete takes two presses. In the clipboard and the search bar beside a dialog, Shift+letter selects that entry; in the clipboard several can be selected and pasted together. Tap the key again or press Esc to leave. Shared by the launcher and clipboard</translation>
+        <source>轻按一下下面选的键，每行前面出现一个字母，按字母直接打开那一行</source>
+        <translation>Tap the key chosen below: a letter appears in front of every row, and pressing it opens that row</translation>
+    </message>
+    <message>
+        <source>剪贴板里按字母是粘贴，第九行以后也有字母。搜索框里按 Shift+字母是选中这一行，它的按钮（打开所在位置、在终端中打开、复制、复制路径、删除）上再出现字母，按字母就是点那个按钮，删除要按两次；剪贴板和对话框旁的搜索栏里 Shift+字母是选中那一条，剪贴板里可以选几条一起粘贴。再按一下那个键或按 Esc 退出。启动器和剪贴板共用</source>
+        <translation>In the clipboard the letter pastes; rows past the ninth have one too. In the search box, Shift+letter selects the row and puts letters on its buttons (open file location, open in Terminal, copy, copy path, delete); pressing a letter clicks that button, and delete takes two presses. In the clipboard and the search bar beside a dialog, Shift+letter selects that entry; in the clipboard several can be selected and pasted together. Tap the key again or press Esc to leave. Shared by the launcher and clipboard</translation>
     </message>
     <message>
         <source>图标和标签</source>
@@ -6280,8 +8222,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Right</translation>
     </message>
     <message>
-        <source>排除;程序;对话框;exe</source>
-        <translation>exclude;programs;dialog;exe</translation>
+        <source>排除;黑名单;程序;对话框;exe</source>
+        <translation>exclude;blacklist;programs;dialog;exe</translation>
     </message>
     <message>
         <source>开机时自动启动</source>
@@ -6456,8 +8398,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Clipboard</translation>
     </message>
     <message>
-        <source>不在这些程序的对话框下显示搜索框</source>
-        <translation>No search bar under these programs’ dialogs</translation>
+        <source>在这些程序的对话框里停用</source>
+        <translation>Off in these programs’ dialogs</translation>
     </message>
     <message>
         <source>浅色</source>
@@ -6862,6 +8804,14 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>另设快捷键</source>
         <translation>Another shortcut</translation>
+    </message>
+    <message>
+        <source>双击按键打开</source>
+        <translation>Open with a double tap</translation>
+    </message>
+    <message>
+        <source>双击 %1 已经能打开（在“快捷键”里设的），这里可以再加一个键</source>
+        <translation>Double %1 already opens it (set under Shortcuts); you can add another key here</translation>
     </message>
     <message>
         <source>快捷键;热键;组合键;hotkey</source>
@@ -7431,8 +9381,12 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>executable;program;script;prefer;priority;first;extension;exe;bat;cmd;ps1;msi;Listary</translation>
     </message>
     <message>
-        <source>按“最匹配”排序时，名字差不多的结果里这些类型排在前面，例如搜 curl 时 curl.exe 排在文件夹 curl 和 curl.h 前面。用分号或逗号隔开，留空就不优先</source>
-        <translation>Sorted by best match, files of these types go before others that match about as well: searching for curl lists curl.exe before the folder curl and curl.h. Separate them with semicolons or commas; leave it empty to prefer none</translation>
+        <source>名字差不多时，这些类型排在前面，比如 curl.exe 排在同名文件夹前</source>
+        <translation>Among names that match as well, these types come first: curl.exe before the folder curl</translation>
+    </message>
+    <message>
+        <source>按“最匹配”排序时生效，例如搜 curl 时 curl.exe 排在文件夹 curl 和 curl.h 前面。用分号或逗号隔开，留空就不优先</source>
+        <translation>Applies when sorted by best match: searching for curl lists curl.exe before the folder curl and curl.h. Separate them with semicolons or commas; leave it empty to prefer none</translation>
     </message>
     <message>
         <source>例如 exe; bat; cmd</source>
@@ -7651,8 +9605,16 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Type “%1” and a space in the search box to list existing screenshots (“Keep screenshots” is off, so new ones are not added); Enter copies and pastes, Ctrl+Enter pins to the screen, Delete removes</translation>
     </message>
     <message>
-        <source>单击粘贴</source>
-        <translation>Click to paste</translation>
+        <source>单击一条时</source>
+        <translation>When an entry is clicked</translation>
+    </message>
+    <message>
+        <source>预览</source>
+        <translation>Preview</translation>
+    </message>
+    <message>
+        <source>粘贴</source>
+        <translation>Paste</translation>
     </message>
     <message>
         <source>默认粘贴为纯文本</source>
@@ -7687,12 +9649,20 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Pressing Esc or switching windows stops typing at once and leaves the system clipboard untouched; cannot type into programs run as administrator</translation>
     </message>
     <message>
-        <source>单击;点击;点一下;直接粘贴;双击;远程;手机;触屏</source>
-        <translation>click;single click;one click;paste directly;double click;remote;phone;touch</translation>
+        <source>单击;点击;点一下;单击复制;单击粘贴;只复制;直接粘贴;双击;远程;手机;触屏</source>
+        <translation>click;single click;one click;click to copy;click to paste;copy only;paste directly;double click;remote;phone;touch</translation>
     </message>
     <message>
-        <source>点一下就粘贴，和 Windows 自带的剪贴板一样，手机远程操作时也方便。按住 Ctrl 或 Shift 点击仍是多选；关掉时单击选中、双击粘贴</source>
-        <translation>One click pastes, as in Windows&apos; own clipboard history, which also helps when you control the PC from a phone. Ctrl+click and Shift+click still pick several; off, a click selects and a double click pastes</translation>
+        <source>点一下就复制并收起剪贴板，到要用的地方按 Ctrl+V。按住 Ctrl 或 Shift 点击是多选</source>
+        <translation>One click copies and closes the clipboard; press Ctrl+V where you need it. Ctrl+click and Shift+click pick several</translation>
+    </message>
+    <message>
+        <source>点一下就粘贴，和 Windows 自带的剪贴板一样，手机远程操作时也方便。按住 Ctrl 或 Shift 点击是多选</source>
+        <translation>One click pastes, as in Windows&apos; own clipboard history, which also helps when you control the PC from a phone. Ctrl+click and Shift+click pick several</translation>
+    </message>
+    <message>
+        <source>点一下预览，双击或按 Enter 粘贴。按住 Ctrl 或 Shift 点击是多选</source>
+        <translation>A click previews; a double click or Enter pastes. Ctrl+click and Shift+click pick several</translation>
     </message>
     <message>
         <source>粘贴后保持位置</source>
@@ -7815,12 +9785,16 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Import clipboard history</translation>
     </message>
     <message>
-        <source>Ditto;导入;迁移;文本;表格;txt;csv;import</source>
-        <translation>Ditto;import;migrate;text;table;spreadsheet;txt;csv</translation>
+        <source>CopyQ;Ditto;导入;迁移;分组;文本;表格;txt;csv;import</source>
+        <translation>CopyQ;Ditto;import;migrate;groups;tabs;text;table;spreadsheet;txt;csv</translation>
     </message>
     <message>
-        <source>从 Ditto、文本文件（.txt）或表格文件（.csv）导入，放进一个新分组里，不会被自动删除</source>
-        <translation>Import from Ditto, a text file (.txt) or a table (.csv) into a new group; they are never deleted automatically</translation>
+        <source>从 CopyQ、Ditto、文本文件（.txt）或表格文件（.csv）导入，放进分组里，不会被自动删除</source>
+        <translation>Import from CopyQ, Ditto, a text file (.txt) or a table (.csv) into groups; they are never deleted automatically</translation>
+    </message>
+    <message>
+        <source>从 CopyQ 导入</source>
+        <translation>Import from CopyQ</translation>
     </message>
     <message>
         <source>从 Ditto 导入</source>
@@ -7867,8 +9841,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Updates</translation>
     </message>
     <message>
-        <source>检查 Win顺 更新访问 lcstp.com，只发送 Windows 版本和安装方式；检查插件更新从 GitHub 或镜像下载插件库列表。匿名统计每天最多一次，只发送电脑标识的单向哈希（不能还原）、版本号和 Windows 版本，用来统计用户数。不发送文件、剪贴板或任何个人信息。</source>
-        <translation>Checking for WinShun updates contacts lcstp.com and sends only the Windows version and the kind of install; checking for plugin updates downloads the plugin library list from GitHub or a mirror. Anonymous statistics go at most once a day and send only a one-way hash of the computer ID (it cannot be reversed), the version and the Windows version, to count the users. No files, clipboard or personal information are sent.</translation>
+        <source>检查更新和匿名统计都不发送文件、剪贴板或任何个人信息。</source>
+        <translation>Neither update checks nor the anonymous statistics send files, the clipboard or any personal information.</translation>
     </message>
     <message>
         <source>版本 %1</source>
@@ -7915,12 +9889,52 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Backup</translation>
     </message>
     <message>
-        <source>备份设置、收藏夹和添加的插件，不含索引和历史记录。选同步盘里的文件夹（OneDrive、坚果云，或用 alist、RaiDrive 挂载的 WebDAV 盘），备份就跟着同步到云上。</source>
-        <translation>Backs up the settings, favorites and added plugins, not the indexes or histories. Pick a folder that syncs (OneDrive, Nutstore, or a WebDAV drive mounted with alist or RaiDrive) and the backups go to the cloud too.</translation>
+        <source>备份设置、收藏夹和添加的插件，不含索引和历史记录。</source>
+        <translation>Backs up the settings, favorites and added plugins, not the indexes or histories.</translation>
     </message>
     <message>
         <source>自动备份设置</source>
         <translation>Back up settings automatically</translation>
+    </message>
+    <message>
+        <source>多台电脑同步</source>
+        <translation>Sync between computers</translation>
+    </message>
+    <message>
+        <source>同步收藏、快捷键、外观等设置和插件里的选项。不同步：搜哪些盘和文件夹、代理、界面大小、剪贴板历史、装了哪些插件和开没开、截图插件自己的设置。别的电脑的改动合进来之前，这台电脑原来的设置先存一份到数据文件夹的 backups 里。</source>
+        <translation>Syncs favorites, settings such as shortcuts and appearance, and the plugins' options. Not synced: the drives and folders searched, the proxy, the interface size, clipboard history, which plugins are installed and on, and the screenshot plugin's own settings. Before another computer's changes are merged in, this computer's settings are saved to backups in the data folder.</translation>
+    </message>
+    <message>
+        <source>同步;多台电脑;公司电脑;家里;换电脑;云;sync</source>
+        <translation>sync;computers;office;home;new PC;cloud</translation>
+    </message>
+    <message>
+        <source>几台电脑的收藏和设置保持一致，改一台，另一台几分钟内跟着变</source>
+        <translation>Keeps favorites and settings the same on your computers: change one, and the others follow within minutes</translation>
+    </message>
+    <message>
+        <source>没有同步成功：%1</source>
+        <translation>Not synced: %1</translation>
+    </message>
+    <message>
+        <source>还没有能同步的地方：打开“自动备份设置”选一个同步盘里的文件夹，或在“云备份”插件里填 GitHub / WebDAV</source>
+        <translation>Nowhere to sync through yet: turn on automatic backup with a folder in a synced drive, or enter GitHub or WebDAV in the Cloud Backup plugin</translation>
+    </message>
+    <message>
+        <source>已开启。在另一台电脑上连到同一个文件夹或云端，打开这个开关</source>
+        <translation>On. Connect your other computer to the same folder or cloud and turn this on there</translation>
+    </message>
+    <message>
+        <source>、</source>
+        <translation>, </translation>
+    </message>
+    <message>
+        <source>和 %1 同步中 · 上次收到改动：%2</source>
+        <translation>Syncing with %1 · last change received %2</translation>
+    </message>
+    <message>
+        <source>和 %1 同步中</source>
+        <translation>Syncing with %1</translation>
     </message>
     <message>
         <source>备份;同步;云;WebDAV;坚果云;OneDrive;网盘;导出;backup;sync</source>
@@ -8033,6 +10047,26 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>打开</source>
         <translation>Open</translation>
+    </message>
+    <message>
+        <source>删除便携版</source>
+        <translation>Remove this portable copy</translation>
+    </message>
+    <message>
+        <source>卸载;删除;清理;残留;注册表;右键菜单;绿色版;uninstall;remove;clean;registry;context menu;portable</source>
+        <translation>uninstall;remove;delete;clean;leftovers;registry;context menu;right-click;portable</translation>
+    </message>
+    <message>
+        <source>删掉文件夹之前点一下，把右键菜单、开机启动等从系统里清掉</source>
+        <translation>Click before deleting the folder: takes the right-click entries, autostart and the like out of Windows</translation>
+    </message>
+    <message>
+        <source>会退出 Win顺，再点一次</source>
+        <translation>WinShun will quit: click again</translation>
+    </message>
+    <message>
+        <source>清理并退出</source>
+        <translation>Clean up and quit</translation>
     </message>
     <message>
         <source>恢复默认设置</source>
@@ -8245,8 +10279,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Press Tab or Shift+Tab in the search box to switch between All, Files and Content; Ctrl+Tab switches the type of file in Files, the folder in Content.</translation>
     </message>
     <message>
-        <source>在搜索框的“更多”菜单里添加</source>
-        <translation>Added from the search bar’s “More” menu</translation>
+        <source>不显示搜索框，也不自动转过去；Ctrl+G 照常可用。在搜索框的“更多”菜单里添加</source>
+        <translation>No search bar, and no switching folders by itself; Ctrl+G still works. Added from the search bar’s “More” menu</translation>
     </message>
     <message>
         <source>密码;隐私;排除;程序;截图;exe;KeePass</source>
@@ -8529,6 +10563,10 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>诊断;日志;索引慢;排查;反馈;显示;字体;错字;乱码;截图;光标;指针;卡顿;diagnostics;log;capture;cursor</source>
         <translation>diagnostics;log;slow indexing;troubleshooting;feedback;display;font;wrong characters;garbled text;screenshot;cursor;pointer;stutter;capture;lag</translation>
+    </message>
+    <message>
+        <source>导出一个压缩包发给开发者，用来查问题</source>
+        <translation>Export an archive to send to the developer when something is wrong</translation>
     </message>
     <message>
         <source>导出后会打开文件夹，把 WinShun-diagnostics.zip 发给开发者即可。包含索引耗时和错误、截图的耗时和卡顿、鼠标指针设置、界面显示和字体的状态，可能含文件路径；不含设置、剪贴板或文档正文。界面显示不对时先导出再重启，重启后就查不到了。诊断记录最多 3 MB，过期自动清理；诊断包只保留一份</source>
@@ -9066,8 +11104,12 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Click to preview</translation>
     </message>
     <message>
-        <source>仅在搜索结果中生效，再按一次关闭，鼠标中键点一行也行。可直接录制空格：刚输入完时空格照常输入，选过结果或打开预览后才开关预览；Shift+空格始终输入空格。Backspace 清除，Esc 取消。</source>
-        <translation>Works only in search results; press again to turn it off, or middle-click a row. You can record Space itself: right after typing, Space types a space as usual, and it toggles the preview only after you have selected a result or opened the preview; Shift+Space always types a space. Backspace clears, Esc cancels.</translation>
+        <source>在搜索结果里按它预览选中的文件，再按一次关闭</source>
+        <translation>In the search results, press it to preview the selected file, and again to close</translation>
+    </message>
+    <message>
+        <source>鼠标中键点一行也行。可直接录制空格：刚输入完时空格照常输入，选过结果或打开预览后才开关预览；Shift+空格始终输入空格。Backspace 清除，Esc 取消。</source>
+        <translation>Middle-clicking a row does it too. You can record Space itself: right after typing, Space types a space as usual, and it toggles the preview only after you have selected a result or opened the preview; Shift+Space always types a space. Backspace clears, Esc cancels.</translation>
     </message>
     <message>
         <source>回到上次的位置</source>
@@ -9453,8 +11495,12 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>proxy;vpn;clash;v2ray;github;cannot connect;timeout;plugin library;update;network</translation>
     </message>
     <message>
-        <source>插件库、检查更新等联网都走这里。“跟随系统”用 Windows 设置里的代理（包括自动检测和 PAC 脚本）；用代理软件时，打开它的“系统代理”就行，或者手动填地址</source>
-        <translation>The plugin library, update checks and the rest of WinShun&apos;s network use go through this. &quot;Follow system&quot; uses the proxy in Windows settings (automatic detection and PAC scripts included); with a proxy program, turn on its &quot;system proxy&quot;, or enter the address by hand</translation>
+        <source>插件库、检查更新等联网都走这里，一般选“跟随系统”就行</source>
+        <translation>Used by the plugin library, update checks and the like; &quot;Follow system&quot; is usually right</translation>
+    </message>
+    <message>
+        <source>“跟随系统”用 Windows 设置里的代理（包括自动检测和 PAC 脚本）；用代理软件时，打开它的“系统代理”就行，或者手动填地址</source>
+        <translation>&quot;Follow system&quot; uses the proxy in Windows settings (automatic detection and PAC scripts included); with a proxy program, turn on its &quot;system proxy&quot;, or enter the address by hand</translation>
     </message>
     <message>
         <source>不使用代理</source>
@@ -10484,6 +12530,66 @@ Double-click grip: expand/collapse search panel</translation>
         <source>全部恢复默认</source>
         <translation>Reset all</translation>
     </message>
+    <message>
+        <source>功能一览</source>
+        <translation>Features</translation>
+    </message>
+    <message>
+        <source>帮助;怎么用;使用说明;教程;上手;help;guide;tutorial</source>
+        <translation>help;guide;tutorial;how to;getting started</translation>
+    </message>
+    <message>
+        <source>检查 Win顺 更新访问 lcstp.com，只发送 Windows 版本和安装方式；检查插件更新从 GitHub 或镜像下载插件库列表。</source>
+        <translation>Checking for WinShun updates contacts lcstp.com and sends only the Windows version and the kind of install; checking for plugin updates downloads the plugin library list from GitHub or a mirror.</translation>
+    </message>
+    <message>
+        <source>每天最多一次，只发送电脑标识的单向哈希（不能还原）、版本号和 Windows 版本。</source>
+        <translation>At most once a day, it sends only a one-way hash of the computer ID (it cannot be reversed), the version and the Windows version.</translation>
+    </message>
+    <message>
+        <source>选同步盘里的文件夹（OneDrive、坚果云，或用 alist、RaiDrive 挂载的 WebDAV 盘），备份就跟着同步到云上。</source>
+        <translation>Pick a folder that syncs (OneDrive, Nutstore, or a WebDAV drive mounted with alist or RaiDrive) and the backups go to the cloud too.</translation>
+    </message>
+    <message>
+        <source>双击;连按;呼出;剪切板;自定义;double tap;double ctrl;double alt;double shift;caps lock</source>
+        <translation>double tap;double press;clipboard;custom;double ctrl;double alt;double shift;caps lock</translation>
+    </message>
+    <message>
+        <source>连按两下打开，再连按两下收起。可以用左右 Ctrl、Alt、Shift，Caps Lock 或 F 键</source>
+        <translation>Tap it twice to open, twice again to close. Left or right Ctrl, Alt or Shift, Caps Lock or an F key</translation>
+    </message>
+    <message>
+        <source>按一下想双击的键…</source>
+        <translation>Press the key to double tap…</translation>
+    </message>
+    <message>
+        <source>点击设置按键</source>
+        <translation>Click to set a key</translation>
+    </message>
+    <message>
+        <source>打开终端的快捷键</source>
+        <translation>Open in terminal shortcut</translation>
+    </message>
+    <message>
+        <source>选中文件时在它所在的文件夹打开，选中文件夹时直接在里面打开</source>
+        <translation>Open a terminal in the selected folder or in the folder containing the selected file</translation>
+    </message>
+    <message>
+        <source>用指定程序打开</source>
+        <translation>Open with a program</translation>
+    </message>
+    <message>
+        <source>在搜索结果上按快捷键或点右键，把文件或文件夹交给指定程序。系统默认打开方式不变</source>
+        <translation>Use a shortcut or the right-click menu to open a file or folder in a chosen program. Your default app stays the same.</translation>
+    </message>
+    <message>
+        <source>自定义操作;快捷键;编辑器;打开方式;action;open with</source>
+        <translation>custom action;shortcut;editor;open with</translation>
+    </message>
+    <message>
+        <source>添加程序…</source>
+        <translation>Add program…</translation>
+    </message>
 </context>
 <context>
     <name>ShareCard</name>
@@ -10656,6 +12762,10 @@ Double-click grip: expand/collapse search panel</translation>
 <context>
     <name>Shortcuts</name>
     <message>
+        <source>在资源管理器、桌面里预览选中的文件</source>
+        <translation>Preview the selected file in File Explorer or on the desktop</translation>
+    </message>
+    <message>
         <source>放大、缩小或恢复界面大小</source>
         <translation>Enlarge, shrink, or reset interface size</translation>
     </message>
@@ -10766,6 +12876,14 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>复制文件</source>
         <translation>Copy the file</translation>
+    </message>
+    <message>
+        <source>剪切文件，到目标文件夹粘贴就移过去</source>
+        <translation>Cut the file: paste in a folder to move it there</translation>
+    </message>
+    <message>
+        <source>全选结果（搜索框里的字没全选时，先全选文字）</source>
+        <translation>Select every result (first the words in the box, when not all of them are selected)</translation>
     </message>
     <message>
         <source>复制路径</source>
@@ -10944,6 +13062,10 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>%1, %2</translation>
     </message>
     <message>
+        <source>Ctrl+点击可多选</source>
+        <translation>Ctrl+click for several</translation>
+    </message>
+    <message>
         <source>常用</source>
         <translation>Most used</translation>
     </message>
@@ -11081,6 +13203,125 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>剪贴板大小：%1（已是最小）</source>
         <translation>Clipboard size: %1 (minimum)</translation>
+    </message>
+</context>
+<context>
+    <name>UpdateDialog</name>
+    <message>
+        <source>正在检查更新…</source>
+        <translation>Checking for updates…</translation>
+    </message>
+    <message>
+        <source>Win顺 %1 可以更新了</source>
+        <translation>WinShun %1 is available</translation>
+    </message>
+    <message>
+        <source>Win顺 %1 是重要更新</source>
+        <translation>WinShun %1 is an important update</translation>
+    </message>
+    <message>
+        <source>检查更新失败</source>
+        <translation>Couldn’t check for updates</translation>
+    </message>
+    <message>
+        <source>已经是最新版本</source>
+        <translation>You’re up to date</translation>
+    </message>
+    <message>
+        <source>Win顺 %1 是目前最新的版本。</source>
+        <translation>WinShun %1 is the latest version.</translation>
+    </message>
+    <message>
+        <source>跳过这个版本</source>
+        <translation>Skip this version</translation>
+    </message>
+    <message>
+        <source>以后再说</source>
+        <translation>Later</translation>
+    </message>
+    <message>
+        <source>关闭</source>
+        <translation>Close</translation>
+    </message>
+    <message>
+        <source>重试</source>
+        <translation>Try again</translation>
+    </message>
+    <message>
+        <source>好</source>
+        <translation>OK</translation>
+    </message>
+    <message>
+        <source>正在下载… %1 / %2 MB</source>
+        <translation>Downloading… %1 / %2 MB</translation>
+    </message>
+    <message>
+        <source>正在校验安装包…</source>
+        <translation>Checking the package…</translation>
+    </message>
+    <message>
+        <source>正在下载插件的新版本，好了就安装，插件和 Win顺 一起换上…</source>
+        <translation>Downloading the plugins&apos; new versions; then installing, so plugins and WinShun switch together…</translation>
+    </message>
+    <message>
+        <source>Win顺 马上关闭，Scoop 在新打开的窗口里更新，完成后自动重新打开。</source>
+        <translation>WinShun closes now; Scoop updates it in the window that just opened, and it starts again when done.</translation>
+    </message>
+    <message>
+        <source>Win顺 马上关闭并替换程序文件，完成后自动重新打开。</source>
+        <translation>WinShun will close now, replace its program files and open again when done.</translation>
+    </message>
+    <message>
+        <source>正在安装：Win顺 会先关闭，装好后自动重新打开。为所有用户安装的，系统会先确认管理员权限。</source>
+        <translation>Installing: WinShun closes first and opens again when done. Installed for all users, Windows asks for administrator permission first.</translation>
+    </message>
+    <message>
+        <source>你现在用的是 %1，是用 Scoop 装的。会打开一个窗口运行 scoop update，完成后自动重新打开，设置和索引原样保留。</source>
+        <translation>You are on %1, installed with Scoop. A window opens to run scoop update, then WinShun starts again; your settings and index are kept as they are.</translation>
+    </message>
+    <message>
+        <source>你现在用的是 %1，是用 Scoop 装的。请在 PowerShell 里运行下面的命令（全局安装要用管理员身份）：</source>
+        <translation>You are on %1, installed with Scoop. Run this command in PowerShell (a global install needs an administrator one):</translation>
+    </message>
+    <message>
+        <source>你现在用的是 %1。下载并校验后自动替换程序文件并重新打开，data 文件夹里的设置和索引原样保留。</source>
+        <translation>You have %1. It is downloaded, checked, put in place of the program files and opened again; the settings and index in the data folder stay as they are.</translation>
+    </message>
+    <message>
+        <source>你现在用的是 %1。下载并校验后自动安装并重新打开，设置和索引都会保留。</source>
+        <translation>You have %1. It is downloaded, checked, installed and opened again; your settings and index are kept.</translation>
+    </message>
+    <message>
+        <source>查看完整说明</source>
+        <translation>Full release notes</translation>
+    </message>
+    <message>
+        <source>取消</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>打开下载页</source>
+        <translation>Open the download page</translation>
+    </message>
+    <message>
+        <source>用 Scoop 更新</source>
+        <translation>Update with Scoop</translation>
+    </message>
+    <message>
+        <source>已复制</source>
+        <translation>Copied</translation>
+    </message>
+    <message>
+        <source>复制命令</source>
+        <translation>Copy command</translation>
+    </message>
+    <message>
+        <source>下载并更新</source>
+        <translation>Download and update</translation>
+    </message>
+    <message>
+        <source>下载并安装</source>
+        <translation>Download and install</translation>
     </message>
 </context>
 <context>
@@ -11334,6 +13575,30 @@ Double-click grip: expand/collapse search panel</translation>
 </context>
 <context>
     <name>ws::App</name>
+    <message>
+        <source>空格预览已关掉</source>
+        <translation>Preview with Space is off</translation>
+    </message>
+    <message>
+        <source>想要时在 设置 › 系统整合 › 文件管理器 里重新打开。</source>
+        <translation>Turn it on again in Settings › Integration › File managers.</translation>
+    </message>
+    <message>
+        <source>%1 已用于收藏夹里的一项，请换一个。</source>
+        <translation>%1 is a favorite&apos;s hotkey. Choose another.</translation>
+    </message>
+    <message>
+        <source>%1 已用于一个插件命令，请换一个。</source>
+        <translation>%1 is a plugin command&apos;s shortcut. Choose another.</translation>
+    </message>
+    <message>
+        <source>最多 %1 个收藏可以设快捷键，这一个没有生效。</source>
+        <translation>At most %1 favorites can have a hotkey; this one is not in effect.</translation>
+    </message>
+    <message>
+        <source>收藏的快捷键不可用</source>
+        <translation>A favorite&apos;s hotkey does not work</translation>
+    </message>
     <message>
         <source>写不进 %1</source>
         <translation>Cannot write to %1</translation>
@@ -12470,6 +14735,15 @@ Double-click grip: expand/collapse search panel</translation>
         <source>这个快捷键读不了，请在“设置 › 收藏夹”里重新录制。</source>
         <translation>This shortcut can’t be read. Record it again in Settings › Favorites.</translation>
     </message>
+    <message>
+        <source>功能一览…</source>
+        <translation>Features…</translation>
+    </message>
+    <message>
+        <source>蓝牙</source>
+        <comment>an example typed in the search box</comment>
+        <translation>bluetooth</translation>
+    </message>
 </context>
 <context>
     <name>ws::BackgroundStatus</name>
@@ -12864,6 +15138,10 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>%1 · click to paste</translation>
     </message>
     <message>
+        <source>%1 · 单击复制</source>
+        <translation>%1 · click to copy</translation>
+    </message>
+    <message>
         <source>%1 · 单击粘贴纯文本</source>
         <translation>%1 · click to paste plain text</translation>
     </message>
@@ -13001,6 +15279,13 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>
             <numerusform>Deleted %Ln entry; Ctrl+Z undoes</numerusform>
             <numerusform>Deleted %Ln entries; Ctrl+Z undoes</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>已清空 %Ln 条，按 Ctrl+Z 撤销</source>
+        <translation>
+            <numerusform>Cleared %Ln entry; Ctrl+Z undoes</numerusform>
+            <numerusform>Cleared %Ln entries; Ctrl+Z undoes</numerusform>
         </translation>
     </message>
     <message>
@@ -14072,6 +16357,10 @@ Content index: %5</translation>
 <context>
     <name>ws::FavoritesSettings</name>
     <message>
+        <source>%1 已用于收藏“%2”，请换一个，或先去掉那一项的快捷键。</source>
+        <translation>%1 is the hotkey of the favorite “%2”. Choose another, or remove that one first.</translation>
+    </message>
+    <message>
         <source>此电脑</source>
         <translation>This PC</translation>
     </message>
@@ -14401,6 +16690,10 @@ Content index: %5</translation>
 <context>
     <name>ws::FilePreview</name>
     <message>
+        <source>%1 文件</source>
+        <translation>%1 File</translation>
+    </message>
+    <message>
         <source>这一行没有可预览的文件</source>
         <translation>Nothing to preview on this row</translation>
     </message>
@@ -14505,18 +16798,6 @@ Content index: %5</translation>
     <message>
         <source>仅在云端，未下载到这台电脑</source>
         <translation>Online only, not downloaded to this PC</translation>
-    </message>
-    <message>
-        <source>说明</source>
-        <translation>Note</translation>
-    </message>
-    <message>
-        <source>预览程序没能显示这个文件</source>
-        <translation>The preview handler could not show this file</translation>
-    </message>
-    <message>
-        <source>从网上下载的文件，为安全起见不预览内容（资源管理器也是这样）</source>
-        <translation>Downloaded from the internet: its content is not previewed, for safety (as in File Explorer)</translation>
     </message>
 </context>
 <context>
@@ -15564,6 +17845,52 @@ Content index: %5</translation>
         <translation>Copied, ready to paste in File Explorer</translation>
     </message>
     <message>
+        <source>剪切</source>
+        <translation>Cut</translation>
+    </message>
+    <message>
+        <source>粘贴到此文件夹</source>
+        <translation>Paste into this folder</translation>
+    </message>
+    <message>
+        <source>“%1”不能剪切</source>
+        <translation>“%1” cannot be cut</translation>
+    </message>
+    <message>
+        <source>已剪切，在目标文件夹里粘贴就移过去</source>
+        <translation>Cut: paste in a folder to move it there</translation>
+    </message>
+    <message numerus="yes">
+        <source>已剪切 %Ln 项，在目标文件夹里粘贴就移过去</source>
+        <translation>
+            <numerusform>Cut %Ln item: paste in a folder to move it there</numerusform>
+            <numerusform>Cut %Ln items: paste in a folder to move them there</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>选中的项目没有可以剪切的文件</source>
+        <translation>None of the selected items is a file that can be cut</translation>
+    </message>
+    <message>
+        <source>剪贴板里没有文件：先在别处复制或剪切文件</source>
+        <translation>No files on the clipboard: copy or cut some first</translation>
+    </message>
+    <message>
+        <source>已粘贴到“%1”</source>
+        <translation>Pasted into “%1”</translation>
+    </message>
+    <message>
+        <source>没能粘贴到“%1”</source>
+        <translation>Could not paste into “%1”</translation>
+    </message>
+    <message numerus="yes">
+        <source>已选中前 %Ln 项；结果太多，缩小范围后再全选</source>
+        <translation>
+            <numerusform>The first %Ln item is selected; there are more results than can be listed, narrow the search to take them all</numerusform>
+            <numerusform>The first %Ln items are selected; there are more results than can be listed, narrow the search to take them all</numerusform>
+        </translation>
+    </message>
+    <message>
         <source>“%1”不能以管理员身份运行</source>
         <translation>“%1” can’t run as administrator</translation>
     </message>
@@ -16280,9 +18607,61 @@ Content index: %5</translation>
         <source>运行</source>
         <translation>Run</translation>
     </message>
+    <message>
+        <source>用 %1 打开</source>
+        <translation>Open with %1</translation>
+    </message>
 </context>
 <context>
     <name>ws::OcrModel</name>
+    <message>
+        <source>韩文</source>
+        <translation>Korean</translation>
+    </message>
+    <message>
+        <source>俄文、乌克兰文、白俄罗斯文</source>
+        <translation>Russian, Ukrainian, Belarusian</translation>
+    </message>
+    <message>
+        <source>法文、德文、西班牙文等（拉丁字母）</source>
+        <translation>French, German, Spanish… (Latin script)</translation>
+    </message>
+    <message>
+        <source>泰文</source>
+        <translation>Thai</translation>
+    </message>
+    <message>
+        <source>希腊文</source>
+        <translation>Greek</translation>
+    </message>
+    <message>
+        <source>印地文等（天城文）</source>
+        <translation>Hindi… (Devanagari)</translation>
+    </message>
+    <message>
+        <source>阿拉伯文、波斯文等</source>
+        <translation>Arabic, Persian…</translation>
+    </message>
+    <message>
+        <source>不用</source>
+        <translation>None</translation>
+    </message>
+    <message>
+        <source>正在下载这种语言的识别模型…</source>
+        <translation>Downloading this language&apos;s model…</translation>
+    </message>
+    <message>
+        <source>下载没有完成，请检查网络后重试。这台电脑连不上网时，点下面的“复制下载地址”。</source>
+        <translation>The download did not finish. Check the network and try again. If this computer cannot go online, click “Copy download address” below.</translation>
+    </message>
+    <message>
+        <source>无法保存这个模型，请检查磁盘空间。</source>
+        <translation>Could not save this model. Check the free disk space.</translation>
+    </message>
+    <message>
+        <source>已取消。</source>
+        <translation>Cancelled.</translation>
+    </message>
     <message>
         <source>正在检查这个模型…</source>
         <translation>Checking this model…</translation>
@@ -17045,6 +19424,10 @@ Content index: %5</translation>
         <translation>Open ports on the local network for other devices to connect to</translation>
     </message>
     <message>
+        <source>弹出系统通知</source>
+        <translation>Show system notifications</translation>
+    </message>
+    <message>
         <source>无法使用：%1</source>
         <translation>Unusable: %1</translation>
     </message>
@@ -17658,6 +20041,37 @@ Content index: %5</translation>
         <source>快捷键 · %1</source>
         <translation>Shortcut · %1</translation>
     </message>
+    <message>
+        <source>复制过的文字、图片和文件</source>
+        <translation>Text, pictures and files you copied</translation>
+    </message>
+    <message>
+        <source>能做什么、怎么做，点一下就试</source>
+        <translation>What it can do and how, with a click to try</translation>
+    </message>
+</context>
+<context>
+    <name>ws::SettingsSync</name>
+    <message>
+        <source>打不开 %1</source>
+        <translation>Cannot open %1</translation>
+    </message>
+    <message>
+        <source>写不进 %1</source>
+        <translation>Cannot write %1</translation>
+    </message>
+    <message>
+        <source>收藏是更新版本的 Win顺 存的，这台电脑更新后才能同步</source>
+        <translation>The favorites were saved by a newer Win顺; update this computer to sync</translation>
+    </message>
+    <message>
+        <source>设置文件读不出来</source>
+        <translation>The settings file cannot be read</translation>
+    </message>
+    <message>
+        <source>云备份插件还不支持同步，请到插件库把它更新到 1.3.0 或更新版</source>
+        <translation>The Cloud Backup plugin cannot sync yet; update it to 1.3.0 or later in the plugin library</translation>
+    </message>
 </context>
 <context>
     <name>ws::Settings</name>
@@ -18001,6 +20415,30 @@ Content index: %5</translation>
     <message>
         <source>复制不了 Ditto 的数据库（磁盘空间不够，或被占用）</source>
         <translation>Cannot copy Ditto&apos;s database (not enough disk space, or it is locked)</translation>
+    </message>
+    <message>
+        <source>CopyQ 导出的文件</source>
+        <translation>CopyQ export</translation>
+    </message>
+    <message>
+        <source>读不出 CopyQ 的内容，文件可能已损坏</source>
+        <translation>CopyQ&apos;s data cannot be read; the file may be damaged</translation>
+    </message>
+    <message>
+        <source>这个导出文件设了密码；在 CopyQ 里不勾选加密，重新导出一份</source>
+        <translation>This export has a password; export it again from CopyQ without encryption</translation>
+    </message>
+    <message>
+        <source>。加密的内容没导入：%1</source>
+        <translation>. Not imported, encrypted: %1</translation>
+    </message>
+    <message>
+        <source>。这些分组没读全：%1</source>
+        <translation>. These groups could not be read to the end: %1</translation>
+    </message>
+    <message>
+        <source>。CopyQ 开着，最近几分钟的内容可能没带过来：退出 CopyQ 后再导一次，不会重复</source>
+        <translation>. CopyQ is running, so what it copied in the last few minutes may be missing: quit CopyQ and import again (nothing is doubled)</translation>
     </message>
     <message>
         <source>剪贴板历史没有打开</source>
@@ -18756,6 +21194,58 @@ Content index: %5</translation>
         <source>其他程序或 Win顺 已把它设为全局快捷键，按下时这里收不到</source>
         <translation>Another program or WinShun already registered this as a global hotkey, so the clipboard will not receive it</translation>
     </message>
+    <message>
+        <source>左 %1</source>
+        <translation>Left %1</translation>
+    </message>
+    <message>
+        <source>右 %1</source>
+        <translation>Right %1</translation>
+    </message>
+    <message>
+        <source>现在不起作用：这个键已经在“快捷键”里用掉了，换一个</source>
+        <translation>Not working: this key is already used under Shortcuts. Pick another.</translation>
+    </message>
+    <message>
+        <source>PowerToys 的“查找鼠标”也是双击这个键，两边会一起出来</source>
+        <translation>PowerToys' Find My Mouse uses this double tap too: both will come up.</translation>
+    </message>
+    <message>
+        <source>单按 Win 键会打开开始菜单，换一个</source>
+        <translation>Win on its own opens the Start menu. Pick another.</translation>
+    </message>
+    <message>
+        <source>这个键按下去会打字或移动光标，换一个</source>
+        <translation>This key types or moves the cursor. Pick another.</translation>
+    </message>
+    <message>
+        <source>双击 %1 已经在“快捷键”里用掉了（左右都算，那里可以改成只认一边）</source>
+        <translation>Double %1 is already used under Shortcuts (either side; it can be limited to one there).</translation>
+    </message>
+    <message>
+        <source>双击 %1 已经在“快捷键”里用掉了，换一个</source>
+        <translation>Double %1 is already used under Shortcuts. Pick another.</translation>
+    </message>
+    <message>
+        <source>%1 已经是别处的快捷键，双击会没反应，换一个</source>
+        <translation>%1 is already a shortcut, so a double tap of it would do nothing. Pick another.</translation>
+    </message>
+    <message>
+        <source>选择程序</source>
+        <translation>Choose a program</translation>
+    </message>
+    <message>
+        <source>请选择 .exe 程序</source>
+        <translation>Choose an .exe file</translation>
+    </message>
+    <message>
+        <source>这个程序已添加</source>
+        <translation>This program is already in the list</translation>
+    </message>
+    <message>
+        <source>这个快捷键已用于其他文件操作，请换一个</source>
+        <translation>This shortcut is already used for another file action. Choose another one.</translation>
+    </message>
 </context>
 <context>
     <name>ws::SwitchAudio</name>
@@ -18963,6 +21453,140 @@ Content index: %5</translation>
     <message>
         <source>没能切到浅色：%1</source>
         <translation>Couldn&apos;t switch to light: %1</translation>
+    </message>
+</context>
+<context>
+    <name>ws::Updater</name>
+    <message>
+        <source>更新服务器暂时不让查（访问太频繁），过一会儿再试。</source>
+        <translation>The update server is limiting requests right now. Try again in a while.</translation>
+    </message>
+    <message>
+        <source>更新服务器返回了错误（%1）。</source>
+        <translation>The update server returned an error (%1).</translation>
+    </message>
+    <message>
+        <source>没看懂更新服务器的回答，过一会儿再试。</source>
+        <translation>The update server’s answer didn’t make sense. Try again in a while.</translation>
+    </message>
+    <message>
+        <source>连接更新服务器超时，请检查网络（或代理）后重试。</source>
+        <translation>The update server took too long to answer. Check your network (or proxy) and try again.</translation>
+    </message>
+    <message>
+        <source>连不上更新服务器，请检查网络（或代理）后重试。</source>
+        <translation>Couldn’t reach the update server. Check your network (or proxy) and try again.</translation>
+    </message>
+    <message>
+        <source>这份 Win顺 既不是安装版，也不是便携版，没法在这里更新。已打开下载页。</source>
+        <translation>This copy of WinShun is neither installed nor portable, so it can’t update itself. The download page is open.</translation>
+    </message>
+    <message>
+        <source>便携版所在的文件夹（%1）不能写入，没法在这里更新。已打开下载页：请把新的便携包解压到自己能写入的文件夹。</source>
+        <translation>The portable copy’s folder (%1) can’t be written to, so it can’t update itself. The download page is open: unzip the new portable package into a folder you can write to.</translation>
+    </message>
+    <message>
+        <source>更新服务器给出的安装包信息不完整（没有校验值），为了安全没有下载。请稍后再试。</source>
+        <translation>The update server didn’t give a checksum for the package, so it wasn’t downloaded. Try again later.</translation>
+    </message>
+    <message>
+        <source>更新服务器没有给出可用的下载地址，请稍后再试。</source>
+        <translation>The update server gave no usable download address. Try again later.</translation>
+    </message>
+    <message>
+        <source>没法创建下载文件夹 %1。</source>
+        <translation>Couldn’t create the download folder %1.</translation>
+    </message>
+    <message>
+        <source>下载没有成功：几个下载地址都连不上，或下载到的文件没有通过校验（已删除）。请检查网络后重试。</source>
+        <translation>The download failed: no download address worked, or what came didn’t pass the check (it was deleted). Check your network and try again.</translation>
+    </message>
+    <message>
+        <source>下载的安装包没有通过检查（已删除），没有安装。请重试。</source>
+        <translation>The downloaded package didn’t pass the check (it was deleted) and wasn’t installed. Try again.</translation>
+    </message>
+    <message>
+        <source>更新已经下载好，但被这台电脑上的程序拦下了（多半是安全软件删除、隔离或一直占着它），这次没有更新，旧版本照常可用。可以在安全软件里放行后重试，或打开下载页手动下载。</source>
+        <translation>The update was downloaded, but a program on this PC stopped it (most likely security software that deleted, quarantined or kept hold of it), so nothing was updated and this version still works. Allow it in your security software and try again, or download it from the download page.</translation>
+    </message>
+    <message>
+        <source>安装程序没能启动，旧版本照常可用。请重试。</source>
+        <translation>The installer didn’t start. This version still works; try again.</translation>
+    </message>
+    <message>
+        <source>没有安装（安装程序退出代码 %1，可能是在系统提示里选了“否”）。旧版本照常可用，可以重试。</source>
+        <translation>Nothing was installed (installer exit code %1; maybe “No” was chosen when Windows asked). This version still works; you can try again.</translation>
+    </message>
+    <message>
+        <source>便携版里缺少 WinShunUpdate.exe，没法在这里更新。请从下载页下载新的便携包。</source>
+        <translation>WinShunUpdate.exe is missing from the portable copy, so it can’t update itself. Download the new portable package from the download page.</translation>
+    </message>
+    <message>
+        <source>更新助手没能启动，旧版本照常可用。请重试。</source>
+        <translation>The update helper didn’t start. This version still works; try again.</translation>
+    </message>
+    <message>
+        <source>更新助手没有响应，旧版本照常可用。请重试。</source>
+        <translation>The update helper didn’t respond. This version still works; try again.</translation>
+    </message>
+    <message>
+        <source>这份 Win顺 要用 Scoop 更新，请在 PowerShell 里运行下面的命令。</source>
+        <translation>This WinShun is updated with Scoop; run the command below in PowerShell.</translation>
+    </message>
+    <message>
+        <source>正在等 Win顺 退出…</source>
+        <translation>Waiting for WinShun to exit...</translation>
+    </message>
+    <message>
+        <source>还有这些程序在 Win顺 的文件夹里运行，Scoop 没法更新（比如 AI 工具启动的 WinShunMcp.exe），请先关掉它们：</source>
+        <translation>These programs still run from WinShun&apos;s folder, so Scoop cannot update (WinShunMcp.exe started by an AI tool, for example). Close them first:</translation>
+    </message>
+    <message>
+        <source>正在用 Scoop 更新 Win顺…</source>
+        <translation>Updating WinShun with Scoop...</translation>
+    </message>
+    <message>
+        <source>更新完成，正在重新打开 Win顺。</source>
+        <translation>Updated; starting WinShun again.</translation>
+    </message>
+    <message>
+        <source>没有更新成功：看上面 Scoop 的提示，或者软件源里还没有新版本。稍后可以在 PowerShell 里运行：%1。原来的 Win顺 会重新打开。</source>
+        <translation>The update did not go through: see Scoop&apos;s messages above, or the bucket does not have the new version yet. You can run this in PowerShell later: %1. The previous WinShun starts again.</translation>
+    </message>
+    <message>
+        <source>按 Enter 关闭这个窗口</source>
+        <translation>Press Enter to close this window</translation>
+    </message>
+    <message>
+        <source>没能打开 PowerShell。请自己运行：%1</source>
+        <translation>Could not open PowerShell. Run this yourself: %1</translation>
+    </message>
+    <message>
+        <source>Win顺 已更新到 %1</source>
+        <translation>WinShun is updated to %1</translation>
+    </message>
+    <message>
+        <source>设置、索引和剪贴板记录都还在。</source>
+        <translation>Your settings, index and clipboard history are all still there.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n 个插件也一起更新了。设置、索引和剪贴板记录都还在。</source>
+        <translation>
+            <numerusform>%n plugin was updated along with it. Your settings, index and clipboard history are all still there.</numerusform>
+            <numerusform>%n plugins were updated along with it. Your settings, index and clipboard history are all still there.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Win顺 没有更新到 %1</source>
+        <translation>WinShun wasn’t updated to %1</translation>
+    </message>
+    <message>
+        <source>现在仍是 %1，照常可用。可以稍后再试一次。</source>
+        <translation>It is still %1 and works as before. You can try again later.</translation>
+    </message>
+    <message>
+        <source>%1 还占着 Win顺 的文件。关掉它（关不掉就重启电脑）再试；现在仍是 %2，照常可用。</source>
+        <translation>%1 still holds WinShun’s files. Close it (or restart the PC if it won’t close) and try again; it is still %2 and works as before.</translation>
     </message>
 </context>
 <context>
@@ -19279,6 +21903,13 @@ Content index: %5</translation>
     <message>
         <source>执行电源操作时出错</source>
         <translation>Could not carry out the power action</translation>
+    </message>
+</context>
+<context>
+    <name>ws::QuickLook</name>
+    <message>
+        <source>“%1”不是电脑上的文件，没法预览</source>
+        <translation>“%1” is not a file on this PC, so it cannot be previewed</translation>
     </message>
 </context>
 </TS>

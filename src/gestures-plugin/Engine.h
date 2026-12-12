@@ -25,6 +25,7 @@
 
 #include "Brightness.h"
 #include "Cards.h"
+#include "BlackScreen.h"
 #include "EdgeMark.h"
 #include "Gesture.h"
 #include "Look.h"
@@ -57,6 +58,12 @@ struct EngineOptions {
     std::function<void(const std::string&)> log;
     std::function<void()> showSearch; // Win顺's search box, shown or hidden
     std::function<void(const std::wstring& target)> open;
+    // A command line run by Win顺 as the Run box runs it, with the user's
+    // normal rights; `words` go where the line has {query}.
+    std::function<void(const std::wstring& line, const std::wstring& words, bool hidden, bool admin)> run;
+    // 截图, 贴图, 识别文字: a function of the screenshot plugin (screenshotItem),
+    // started by Win顺.
+    std::function<void(const std::string& item)> screenshot;
     std::function<void(const std::wstring& words)> findInWinShun; // the search box with these words
     std::function<void(const std::wstring& words)> webSearch; // Win顺's web search
     // On a thread of its own; `done` may be called on any thread.
@@ -65,8 +72,8 @@ struct EngineOptions {
     std::function<void(const std::wstring& words)> copy;
     // The words selected in `root` when it is the window in front, asked of
     // Win顺 (SelectionReader); on the reader's thread, waiting for the answer.
-    // `copy`: Win顺 may press Ctrl+C there and put the clipboard back (a
-    // shortcut pressed, never a gesture).
+    // `copy`: Win顺 may press Ctrl+C there and put the clipboard back (an
+    // action on the words about to be done, never while a gesture is drawn).
     std::function<Selected(HWND root, bool copy)> selectedText;
     // The shortcuts of the rules were registered (on the window thread):
     // those another program holds, as the rules write them ("key:Ctrl+Alt+T").
@@ -74,6 +81,10 @@ struct EngineOptions {
     // "shutdown", "restart", "sleep": done by Win顺 (this plugin has no right
     // to). On a thread of its own; the error's words, empty when done.
     std::function<std::wstring(const std::string& what)> power;
+    // 这个程序里不用手势: the new list of programs left alone, as the setting
+    // keeps it ("a.exe;b.exe"), to be kept by Win顺 (it comes back through
+    // Engine::configure); on any thread.
+    std::function<void(const std::wstring& text)> saveExcluded;
     // A test's: input sent with this in dwExtraInfo is read as a hand's
     // (tests/tst_gestureclick.cpp). 0, as the plugin leaves it: none is.
     ULONG_PTR handInput = 0;
@@ -111,6 +122,7 @@ private:
         bool corners = false; // any rule for a corner, an edge: watched then
         bool edges = false;
         bool wheel = false;
+        bool bar = false; // the selection bar is on and has a button
         // The wheel at an edge: which of kEdgeWheels do something.
         bool edgeWheel = false;
         std::array<bool, 8> edgeWheelOn {};
@@ -124,6 +136,8 @@ private:
         POINT at {}; // where it ended
         Context context;
         std::wstring words; // the words selected there, for an action on them
+        bool wordsRead = false; // asked for with a copy allowed already: none means none
+        bool onlyWithWords = false; // its rule is for words selected, not seen yet (ruleFor)
     };
 
     // The hook thread.
@@ -132,6 +146,7 @@ private:
     void applySessionResult(const SessionResult& res, POINT at);
     void onHoldTimer();
     void onDwellTimer();
+    void watchSelect(bool down, const MSLLHOOKSTRUCT& info);
     void watchScreen(POINT pt);
     std::optional<Screen> screenAt(POINT pt);
     bool edgeWheeled(const Shared& s, POINT pt, int delta);
@@ -158,11 +173,22 @@ private:
         bool known = false; // an action that does something
     };
     Hint hintFor(const std::string& gesture) const;
+    // The rule of `s` (which the caller holds: it points into it) that
+    // `gesture` means here. `forWords`: one for words selected, in a window
+    // that does not tell them while the gesture is drawn (a browser): it holds
+    // once they turn out to be there (readWords).
+    const Rule* ruleFor(const Shared& s, const std::string& gesture, bool* forWords = nullptr) const;
     void finish(const std::string& gesture, POINT end);
     void heldKeysLetGo();
     void perform(const Rule& rule, const Target& target);
+    void readWords(const Rule& rule, const Target& target);
+    void noWords(POINT at, bool readable);
     void performBuiltin(Builtin builtin, const Target& target);
+    void excludeProgram(const Target& target); // 这个程序里不用手势
     void textAction(Builtin builtin, const Target& target);
+    void showQrCode(const Target& target);
+    void offerBar(); // the bar of buttons by words just selected (m_span)
+    void screenOff(); // 关闭屏幕: the display off, or black where that would sleep the PC
     void askFirst(Builtin builtin, const Target& target);
     void triggered(std::string_view on, POINT at);
     void markEdge(int edge, POINT at);
@@ -170,7 +196,6 @@ private:
     void registerShortcuts();
     void shortcutLetGo();
     void shortcutPressed(const std::string& on);
-    void performWithWords(const Rule& rule, const Target& target);
     void post(std::function<void()> work);
     bool bringToFront(HWND root);
     void keysTo(HWND root, const std::vector<std::uint16_t>& keys);
@@ -188,6 +213,7 @@ private:
     std::atomic_int m_performed {0};
     std::atomic<DWORD> m_ownProcess {0};
     std::atomic_bool m_bubbleShown {false}; // the hook tells the window thread of presses then
+    std::atomic_bool m_barShown {false}; // ... and so it does while the bar is up, and of the wheel
 
     std::thread m_hookThread;
     std::thread m_windowThread;
@@ -218,8 +244,11 @@ private:
     int m_touched = -1;
     POINT m_touchedAt {};
     WheelNotches m_edgeNotches;
+    SelectWatch m_select; // the left button's presses, while the bar is on
 
     // Window thread only.
+    SelectWatch::Span m_span; // what was last selected over, for offerBar
+    HWND m_barRoot = nullptr; // the window the bar is up for
     std::vector<std::string> m_shortcuts; // registered: hotkey id - 1 -> its trigger ("key:Ctrl+Alt+T")
     std::vector<std::string> m_shortcutsTaken; // told last (shortcutsRegistered)
     std::string m_shortcutHeld; // pressed, its Ctrl, Alt, Shift or Win not let go yet (shortcutLetGo)
@@ -241,6 +270,7 @@ private:
     int m_ask = 0; // which gesture the answer is for
     bool m_selectionAsked = false;
     bool m_selectionKnown = false;
+    bool m_selectionUnread = false; // the window does not tell them (a browser): not known whether there are any
     std::wstring m_selection;
     std::string m_pendingGesture; // let go before the answer came: done once it does
     std::string m_pendingLoose;
@@ -260,6 +290,7 @@ private:
     ULONG_PTR m_gdiplus = 0;
     Cards m_cards;
     EdgeMark m_edgeMark;
+    BlackScreen m_black;
     Brightness m_brightness; // after the windows it tells: gone before them
 };
 

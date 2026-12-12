@@ -599,15 +599,15 @@ void Clipboard::setActionKeys(const ClipboardKeys& keys)
     emit actionKeysChanged();
 }
 
-void Clipboard::setRowOptions(bool clickToPaste, const QString& pictureSize, const QString& uiSize)
+void Clipboard::setRowOptions(const QString& clickAction, const QString& pictureSize, const QString& uiSize)
 {
-    if (clickToPaste == m_clickToPaste && pictureSize == m_pictureSize && uiSize == m_uiSize)
+    if (clickAction == m_clickAction && pictureSize == m_pictureSize && uiSize == m_uiSize)
         return;
-    m_clickToPaste = clickToPaste;
+    m_clickAction = clickAction;
     m_pictureSize = pictureSize;
     m_uiSize = uiSize;
     emit rowOptionsChanged();
-    refreshStatus(); // pinned, it says how to paste
+    refreshStatus(); // pinned, it says what a click does
 }
 
 void Clipboard::setPastePlain(bool plain)
@@ -1283,10 +1283,13 @@ void Clipboard::refreshStatus()
         status = tr("没有在记录剪贴板");
     else {
         status = !m_query.trimmed().isEmpty() || m_category != 0 ? tr("%Ln 条", nullptr, m_model.count()) : tr("共 %Ln 条", nullptr, total());
-        // Pinned and the keys not coming here: a click is how an entry gets pasted.
-        if (m_pinned && !m_keysRouted)
-            status = (m_pastePlain ? (m_clickToPaste ? tr("%1 · 单击粘贴纯文本") : tr("%1 · 双击粘贴纯文本"))
-                                   : (m_clickToPaste ? tr("%1 · 单击粘贴") : tr("%1 · 双击粘贴"))).arg(status);
+        // Pinned and the keys not coming here: the mouse is how an entry gets used.
+        if (m_pinned && !m_keysRouted) {
+            const QString how = m_clickAction == u"copy" ? tr("%1 · 单击复制")
+                : m_clickAction == u"paste"              ? (m_pastePlain ? tr("%1 · 单击粘贴纯文本") : tr("%1 · 单击粘贴"))
+                                                         : (m_pastePlain ? tr("%1 · 双击粘贴纯文本") : tr("%1 · 双击粘贴"));
+            status = how.arg(status);
+        }
     }
     if (status != m_status) {
         m_status = status;
@@ -1695,7 +1698,7 @@ void Clipboard::onWritten(std::optional<DWORD> sequence)
             m_store->touch(*it, time + (it - m_touched.rbegin()) + 1);
         historyChanged();
     }
-    if (m_into == Into::Clipboard) {
+    if (m_into == Into::Clipboard || m_into == Into::ClipboardThenGo) {
         m_pasting = false;
         // Copied only (Ctrl+C on an entry, 复制 in its menu) while Photoshop
         // is in front, the clipboard over it without the focus: it has not
@@ -1707,6 +1710,8 @@ void Clipboard::onWritten(std::optional<DWORD> sequence)
             diagnostics::record(u"clipboard-copy-reactivated"_s, {{u"front_taken"_s, reread}});
         }
         flash(m_doneMessage);
+        if (m_into == Into::ClipboardThenGo)
+            dismiss(); // only now it is on the clipboard: a failed write leaves the window up, saying so
         return;
     }
     if (m_into == Into::Field) {
@@ -2016,6 +2021,16 @@ void Clipboard::quickPaste(int row, bool other)
 
 void Clipboard::copy(int row)
 {
+    copyRows(row, Into::Clipboard);
+}
+
+void Clipboard::copyAndGo(int row)
+{
+    copyRows(row, Into::ClipboardThenGo);
+}
+
+void Clipboard::copyRows(int row, Into into)
+{
     if (m_pasting)
         return;
     const std::vector<const Clip*> clips = targets(row);
@@ -2034,7 +2049,7 @@ void Clipboard::copy(int row)
     }
     const QString done = clips.size() > 1 ? tr("已把 %Ln 条合在一起复制", nullptr, static_cast<int>(clips.size()))
                                           : tr("已复制");
-    startPaste(std::move(write), Into::Clipboard, std::move(touched), done);
+    startPaste(std::move(write), into, std::move(touched), done);
 }
 
 Clipboard::~Clipboard()
@@ -2093,16 +2108,24 @@ void Clipboard::dragOut(int row)
             return;
         }
     }
-    const auto hwnd = reinterpret_cast<HWND>(m_window->winId());
-    m_dragging = true;
+    m_dragging = true; // from here: nothing hides the window before the drag below has it
     emit focusNeeded(); // stop key routing so OLE receives Escape and Ctrl
-    const DragPicture picture = dragPicture(paths, m_window->devicePixelRatio());
-    const auto outcome = dragout::drag(paths, hwnd, !exported, picture.image, picture.hotspot); // a shortcut to an export would break
-    m_dragging = false;
-    if (outcome == dragout::Outcome::Failed)
-        flash(onlyImages ? tr("无法拖出图片") : tr("无法拖出这些内容"));
-    else if (outcome == dragout::Outcome::Dropped)
-        emit dismissRequested();
+    // From the event loop, not from here, the entry's own signal handler: the
+    // drag runs Windows' message loop, and an entry deleted meanwhile (a new
+    // copy moves the rows) under its handler ends the program (Launcher::dragOut).
+    QMetaObject::invokeMethod(this, [this, paths, exported, onlyImages] {
+        auto outcome = dragout::Outcome::Cancelled;
+        if (m_window) {
+            const auto hwnd = reinterpret_cast<HWND>(m_window->winId());
+            const DragPicture picture = dragPicture(paths, m_window->devicePixelRatio());
+            outcome = dragout::drag(paths, hwnd, !exported, picture.image, picture.hotspot); // a shortcut to an export would break
+        }
+        m_dragging = false; // first: a drop dismisses the window, which a drag holds off
+        if (outcome == dragout::Outcome::Failed)
+            flash(onlyImages ? tr("无法拖出图片") : tr("无法拖出这些内容"));
+        else if (outcome == dragout::Outcome::Dropped)
+            emit dismissRequested();
+    }, Qt::QueuedConnection);
 }
 
 void Clipboard::saveAsFiles(int row, bool merged)
@@ -2590,6 +2613,24 @@ void Clipboard::removeListed()
         return;
     removeEntries(ids);
     flash(tr("已删除 %Ln 条，按 Ctrl+Z 撤销", nullptr, static_cast<int>(ids.size())));
+}
+
+int Clipboard::clearable() const
+{
+    return static_cast<int>(std::ranges::count_if(m_store->clips(), [](const Clip& c) { return c.group == 0; }));
+}
+
+void Clipboard::clearHistory()
+{
+    std::vector<qint64> ids;
+    for (const Clip& c : m_store->clips()) {
+        if (c.group == 0)
+            ids.push_back(c.id);
+    }
+    if (ids.empty())
+        return;
+    removeEntries(ids);
+    flash(tr("已清空 %Ln 条，按 Ctrl+Z 撤销", nullptr, static_cast<int>(ids.size())));
 }
 
 void Clipboard::close()

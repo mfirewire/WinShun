@@ -35,7 +35,8 @@ Window {
         { id: "integration", title: qsTr("系统整合"), glyph: "ph:app-window", group: true }, // file managers, the folder menu, file dialogs
         { id: "clipboard", title: qsTr("剪贴板"), glyph: "\uE77F" }, // Paste
         { id: "plugins", title: qsTr("插件"), glyph: "" }, // Puzzle
-        { id: "health", title: qsTr("运行状况"), glyph: "\uE9D9", group: true } // Diagnostic: pulse
+        { id: "guide", title: qsTr("功能一览"), glyph: "ph:lightbulb", group: true }, // what Win顺 does and how (GuidePage)
+        { id: "health", title: qsTr("运行状况"), glyph: "\uE9D9" } // Diagnostic: pulse
     ]
     // Other names of each page, for the search; ";" between them. A word
     // here brings up the whole page, so never one of its options' words.
@@ -48,6 +49,7 @@ Window {
         qsTr("集成;系统;integration"),
         qsTr("剪切板;粘贴板;复制;粘贴;clipboard"),
         qsTr("扩展;脚本;PowerShell;Python;内置功能;模块;网页搜索;搜索引擎;网址;web;plugin;extension;module"),
+        qsTr("帮助;怎么用;使用说明;教程;上手;help;guide;tutorial"),
         qsTr("资源;性能;走势;图表;进程;health;performance")
     ]
     // The tabs of the pages too long for one screen, each a few sections
@@ -61,17 +63,21 @@ Window {
         [qsTr("文件管理器"), qsTr("文件夹菜单"), qsTr("对话框")],
         [qsTr("记录"), qsTr("快捷键", "settings tab"), qsTr("保留")],
         window.editor.plugins.developerMode ? [qsTr("已安装"), qsTr("开发者")] : [qsTr("已安装")], // 开发者: in developer mode only
+        [],
         []
     ]
     readonly property int keysListTab: 1 // 快捷键 › 按键一览
     readonly property int keysSyntaxTab: 2 // 快捷键 › 搜索语法 (GitHub #516): made as 按键一览's sections, after them
+    // What opens the search box and the clipboard now, "" for nothing set (按键一览, 功能一览).
+    readonly property string openKeys: [editor.doubleCtrl && editor.doubleTapAction === "launcher" ? qsTr("双击 %1").arg(tapKey) : "", editor.hotkey, editor.taskbarWinS ? "Win+S" : ""].filter(keys => keys.length > 0).join(" / ")
+    readonly property string clipboardOpenKeys: [editor.doubleCtrl && editor.doubleTapAction === "clipboard" ? qsTr("双击 %1").arg(tapKey) : "", editor.clipboardTapInForce ? qsTr("双击 %1").arg(editor.clipboardTapInForce) : "", editor.clipboardWinV ? "Win+V" : "", editor.clipboardHotkey].filter(keys => keys.length > 0).join(" / ")
     // 按键一览: every shortcut of the search box and the clipboard (Shortcuts),
     // in sections [{title, note, rows: [{keys, text, setting}]}].
     readonly property var shortcutSections: {
         const context = {
             all: true,
-            openKeys: [window.editor.doubleCtrl && window.editor.doubleTapAction === "launcher" ? qsTr("双击 %1").arg(window.tapKey) : "", window.editor.hotkey, window.editor.taskbarWinS ? "Win+S" : ""].filter(keys => keys.length > 0).join(" / "),
-            clipboardHotkey: [window.editor.doubleCtrl && window.editor.doubleTapAction === "clipboard" ? qsTr("双击 %1").arg(window.tapKey) : "", window.editor.clipboardWinV ? "Win+V" : "", window.editor.clipboardHotkey].filter(keys => keys.length > 0).join(" / "),
+            openKeys: window.openKeys,
+            clipboardHotkey: window.clipboardOpenKeys,
             folderMenuHotkey: window.editor.folderMenuHotkey,
             panelHotkey: window.editor.panelHotkey,
             settingsHotkey: window.editor.settingsHotkey,
@@ -82,6 +88,7 @@ Window {
             numberModifier: window.editor.numberKeys === "alt" ? "Alt" : window.editor.numberKeys === "ctrl" ? "Ctrl" : "",
             holdKey: window.editor.clipboardHotkey,
             captureKeys: window.editor.screenshotHotkeys.join(" / "),
+            spacePreviewKey: window.editor.spacePreview ? qsTr("空格") : "",
             folderTyping: true,
             intoField: false,
             plainByDefault: window.editor.clipboardPlainByDefault,
@@ -137,10 +144,15 @@ Window {
     readonly property int integrationPage: pageIndex("integration") // 系统整合: file managers, folder menu, file dialogs
     readonly property int clipboardPage: pageIndex("clipboard")
     readonly property int pluginsPage: pageIndex("plugins") // 插件: 已安装 (PluginsSection), 开发者 (PluginDevSection)
+    readonly property int guidePage: pageIndex("guide") // 功能一览 (GuidePage)
     readonly property int healthPage: pageIndex("health") // 运行状况 (HealthPage)
     readonly property int advancedPage: generalPage // compatibility for preview clients: where the updates are
     readonly property int webPage: pluginsPage // compatibility for preview clients
-    readonly property string tapKey: editor.doubleTapKey === "alt" ? "Alt" : editor.doubleTapKey === "shift" ? "Shift" : "Ctrl" // the key tapped twice to open Win顺
+    function keyName(key) { return key === "alt" ? "Alt" : key === "shift" ? "Shift" : "Ctrl" }
+    readonly property string tapKey: keyName(editor.doubleTapKey) // the key tapped twice to open Win顺
+    // Every key double tapped, the clipboard's own too: what the pauses are for.
+    readonly property bool anyDoubleTap: editor.doubleCtrl || editor.clipboardTapInForce.length > 0
+    readonly property string tapKeys: [editor.doubleCtrl ? tapKey : "", editor.clipboardTapInForce].filter(key => key.length > 0).join(" / ")
     property int webEditing: -2
     property Item webReturnFocus: null
     function editWebShortcut(index, button) {
@@ -323,7 +335,7 @@ Window {
     // (fillFast); something typed makes the rest one per turn (fillNow).
     property bool allPagesLoaded: false
     readonly property list<PageSlot> pageSlots: [generalSlot, keysSlot, appearanceSlot, scopeSlot, resultsSlot, integrationSlot,
-        clipboardSlot, pluginsSlot, healthSlot] // in the order of `pages`
+        clipboardSlot, pluginsSlot, guideSlot, healthSlot] // in the order of `pages`
     // 按键一览's sections made so far (its Repeater's model, one element each).
     ListModel { id: shortcutModel }
     function makeShortcuts(count: int): void {
@@ -2219,7 +2231,7 @@ Window {
                 width: parent.width
                 title: qsTr("备份")
                 glyph: "\uE8F1"
-                note: qsTr("备份设置、收藏夹和添加的插件，不含索引和历史记录。选同步盘里的文件夹（OneDrive、坚果云，或用 alist、RaiDrive 挂载的 WebDAV 盘），备份就跟着同步到云上。")
+                note: qsTr("备份设置、收藏夹和添加的插件，不含索引和历史记录。")
 
                 SettingRow {
                     objectName: "backupExportRow"
@@ -2254,6 +2266,7 @@ Window {
                     readonly property bool on: window.editor.backupFolder.length > 0
 
                     title: qsTr("自动备份设置")
+                    tip: qsTr("选同步盘里的文件夹（OneDrive、坚果云，或用 alist、RaiDrive 挂载的 WebDAV 盘），备份就跟着同步到云上。")
                     keywords: qsTr("备份;同步;云;WebDAV;坚果云;OneDrive;网盘;导出;backup;sync").split(";")
                     description: !on ? qsTr("设置有变化时自动备份到你选的文件夹，保留最近 10 份")
                                : (window.backup.busy ? qsTr("正在备份…")
@@ -2283,6 +2296,44 @@ Window {
                                 window.editor.chooseBackupFolder()
                             else
                                 window.editor.stopBackups()
+                        }
+                    }
+                }
+
+                SettingRow {
+                    id: syncRow
+                    objectName: "settingsSyncRow"
+
+                    readonly property var sync: window.backup.sync
+                    readonly property var others: sync.others ?? []
+
+                    title: qsTr("多台电脑同步")
+                    tip: qsTr("同步收藏、快捷键、外观等设置和插件里的选项。不同步：搜哪些盘和文件夹、代理、界面大小、剪贴板历史、装了哪些插件和开没开、截图插件自己的设置。别的电脑的改动合进来之前，这台电脑原来的设置先存一份到数据文件夹的 backups 里。")
+                    keywords: qsTr("同步;多台电脑;公司电脑;家里;换电脑;云;sync").split(";")
+                    description: {
+                        if (!window.editor.settingsSync)
+                            return qsTr("几台电脑的收藏和设置保持一致，改一台，另一台几分钟内跟着变")
+                        if ((sync.problem ?? "").length > 0)
+                            return qsTr("没有同步成功：%1").arg(sync.problem)
+                        if (!sync.place)
+                            return qsTr("还没有能同步的地方：打开“自动备份设置”选一个同步盘里的文件夹，或在“云备份”插件里填 GitHub / WebDAV")
+                        if (others.length === 0)
+                            return qsTr("已开启。在另一台电脑上连到同一个文件夹或云端，打开这个开关")
+                        const names = others.join(qsTr("、"))
+                        const received = sync.received
+                        return received && !isNaN(received.getTime())
+                               ? qsTr("和 %1 同步中 · 上次收到改动：%2").arg(names).arg(window.sinceText(received))
+                               : qsTr("和 %1 同步中").arg(names)
+                    }
+
+                    ToggleSwitch {
+                        objectName: "settingsSyncSwitch"
+                        dpr: window.dpr
+                        checked: window.editor.settingsSync
+                        // With nowhere to sync through yet, a folder is asked for first.
+                        onToggled: (on) => {
+                            if (!on || syncRow.sync.place || window.editor.chooseBackupFolder())
+                                window.editor.settingsSync = on
                         }
                     }
                 }
@@ -2567,7 +2618,8 @@ Window {
 
                     title: qsTr("网络代理")
                     keywords: qsTr("代理;翻墙;梯子;科学上网;Clash;v2ray;GitHub;连不上;超时;插件库;更新;网络;proxy;vpn;timeout").split(";")
-                    description: qsTr("插件库、检查更新等联网都走这里。“跟随系统”用 Windows 设置里的代理（包括自动检测和 PAC 脚本）；用代理软件时，打开它的“系统代理”就行，或者手动填地址")
+                    tip: qsTr("“跟随系统”用 Windows 设置里的代理（包括自动检测和 PAC 脚本）；用代理软件时，打开它的“系统代理”就行，或者手动填地址")
+                    description: qsTr("插件库、检查更新等联网都走这里，一般选“跟随系统”就行")
                     bodyShown: manual
 
                     ScopeTabs {
@@ -2729,7 +2781,8 @@ Window {
                 SettingRow {
                     title: qsTr("诊断日志")
                     keywords: qsTr("诊断;日志;索引慢;排查;反馈;显示;字体;错字;乱码;截图;光标;指针;卡顿;diagnostics;log;capture;cursor").split(";")
-                    description: qsTr("导出后会打开文件夹，把 WinShun-diagnostics.zip 发给开发者即可。包含索引耗时和错误、截图的耗时和卡顿、鼠标指针设置、界面显示和字体的状态，可能含文件路径；不含设置、剪贴板或文档正文。界面显示不对时先导出再重启，重启后就查不到了。诊断记录最多 3 MB，过期自动清理；诊断包只保留一份")
+                    tip: qsTr("导出后会打开文件夹，把 WinShun-diagnostics.zip 发给开发者即可。包含索引耗时和错误、截图的耗时和卡顿、鼠标指针设置、界面显示和字体的状态，可能含文件路径；不含设置、剪贴板或文档正文。界面显示不对时先导出再重启，重启后就查不到了。诊断记录最多 3 MB，过期自动清理；诊断包只保留一份")
+                    description: qsTr("导出一个压缩包发给开发者，用来查问题")
                                  + (window.editor.diagnosticsStatus.length > 0 ? "\n" + window.editor.diagnosticsStatus : "")
 
                     FlatButton {
@@ -2738,6 +2791,39 @@ Window {
                         enabled: !window.editor.diagnosticsBusy
                         glyph: ""
                         onClicked: window.editor.exportDiagnostics()
+                    }
+                }
+
+                SettingRow { // GitHub #643
+                    objectName: "removePortableRow"
+                    shown: window.editor.removedByDeleting
+                    title: qsTr("删除便携版")
+                    keywords: qsTr("卸载;删除;清理;残留;注册表;右键菜单;绿色版;uninstall;remove;clean;registry;context menu;portable").split(";")
+                    description: qsTr("删掉文件夹之前点一下，把右键菜单、开机启动等从系统里清掉")
+
+                    FlatButton {
+                        dpr: window.dpr
+                        id: removePortableButton
+
+                        property bool confirming: false
+
+                        objectName: "removePortableButton"
+                        text: confirming ? qsTr("会退出 Win顺，再点一次") : qsTr("清理并退出")
+                        onClicked: {
+                            if (confirming) {
+                                confirming = false
+                                window.editor.cleanUpAndQuit()
+                            } else {
+                                confirming = true
+                                removePortableTimer.restart()
+                            }
+                        }
+
+                        Timer {
+                            id: removePortableTimer
+                            interval: 4000
+                            onTriggered: removePortableButton.confirming = false
+                        }
                     }
                 }
 
@@ -2897,11 +2983,11 @@ Window {
                 SettingRow {
                     id: gamesRow
                     sub: true
-                    shown: window.editor.doubleCtrl
-                    title: qsTr("玩游戏时不响应双击 %1").arg(window.tapKey)
+                    shown: window.anyDoubleTap
+                    title: qsTr("玩游戏时不响应双击 %1").arg(window.tapKeys)
                     keywords: qsTr("游戏;蹲下;误触;game").split(";")
-                    description: window.tapKey !== "Ctrl" ? qsTr("游戏全屏或藏起鼠标时不打开，免得误触")
-                                                         : qsTr("游戏全屏或藏起鼠标时不打开，免得蹲下时误触")
+                    description: window.tapKeys.indexOf("Ctrl") < 0 ? qsTr("游戏全屏或藏起鼠标时不打开，免得误触")
+                                                                    : qsTr("游戏全屏或藏起鼠标时不打开，免得蹲下时误触")
 
                     ToggleSwitch {
                         dpr: window.dpr
@@ -2913,8 +2999,8 @@ Window {
                 SettingRow {
                     id: fullScreenRow
                     sub: true
-                    shown: window.editor.doubleCtrl
-                    title: qsTr("任何程序全屏时都不响应双击 %1").arg(window.tapKey)
+                    shown: window.anyDoubleTap
+                    title: qsTr("任何程序全屏时都不响应双击 %1").arg(window.tapKeys)
                     keywords: qsTr("全屏;视频;幻灯片;误触;fullscreen").split(";")
                     description: qsTr("看视频、放幻灯片时也不打开")
 
@@ -2928,8 +3014,8 @@ Window {
                 SettingRow {
                     id: doubleCtrlAppsRow
                     sub: true
-                    shown: window.editor.doubleCtrl
-                    title: qsTr("在这些程序里不响应双击 %1").arg(window.tapKey)
+                    shown: window.anyDoubleTap
+                    title: qsTr("在这些程序里不响应双击 %1").arg(window.tapKeys)
                     keywords: qsTr("排除;程序;游戏;exe").split(";")
                     values: window.editor.doubleCtrlExcludedApps
                     description: qsTr("没被认出来的游戏，可以加在这里")
@@ -3114,8 +3200,7 @@ Window {
                     iconName: "clipboard-text"
                     title: qsTr("剪贴板快捷键")
                     description: {
-                        const openKeys = [window.editor.clipboardWinV ? "Win+V" : "", window.editor.clipboardHotkey]
-                            .filter(keys => keys.length > 0).join(" / ")
+                        const openKeys = window.clipboardOpenKeys
                         const plain = window.editor.pastePlainHotkey
                         if (openKeys.length > 0 && plain.length > 0)
                             return qsTr("打开剪贴板：%1 · 粘贴为纯文本：%2").arg(openKeys).arg(plain)
@@ -4605,7 +4690,6 @@ Window {
                                 dpr: window.dpr
                                 id: globalScanStart
                                 objectName: "globalScanFrom"
-                                tabFocus: true
                                 width: 82
                                 text: window.editor.networkScanFrom
                                 maximumLength: 5
@@ -4628,7 +4712,6 @@ Window {
                                 dpr: window.dpr
                                 id: globalScanEnd
                                 objectName: "globalScanUntil"
-                                tabFocus: true
                                 width: 82
                                 text: window.editor.networkScanUntil
                                 maximumLength: 5
@@ -5287,9 +5370,12 @@ Window {
                         queryHistoryKeysRow: queryHistoryKeysRow
                     })
                     recordingHotkey: previewHotkeyRecorder.recording || openHotkeyRecorder.recording
+                                     || terminalRecorder.recording || programsRow.activeRecorder !== null
                     onResetForReopen: {
                         previewHotkeyRecorder.stop()
                         openHotkeyRecorder.stop()
+                        terminalRecorder.stop()
+                        programsRow.activeRecorder?.stop()
                         fileTypesSection.resetForReopen()
                         quickFiltersSection.resetForReopen()
                         clearHistoryButton.confirming = false
@@ -5343,7 +5429,8 @@ Window {
                     title: qsTr("优先显示的文件类型")
                     keywords: qsTr("可执行;程序;脚本;优先;排在前面;扩展名;exe;bat;cmd;ps1;msi;Listary").split(";")
                     values: [window.editor.preferredTypes]
-                    description: qsTr("按“最匹配”排序时，名字差不多的结果里这些类型排在前面，例如搜 curl 时 curl.exe 排在文件夹 curl 和 curl.h 前面。用分号或逗号隔开，留空就不优先")
+                    tip: qsTr("按“最匹配”排序时生效，例如搜 curl 时 curl.exe 排在文件夹 curl 和 curl.h 前面。用分号或逗号隔开，留空就不优先")
+                    description: qsTr("名字差不多时，这些类型排在前面，比如 curl.exe 排在同名文件夹前")
 
                     FlatButton {
                         dpr: window.dpr
@@ -5766,7 +5853,8 @@ Window {
                     objectName: "favoriteFolderTab"
                     title: qsTr("选中收藏文件夹时按 Tab")
                     keywords: qsTr("Tab;Shift+Tab;收藏;文件夹;范围;键盘;favorite;keyboard").split(";")
-                    description: qsTr("在“全部”范围中，列表自动选中的收藏文件夹（如第一行）默认切换搜索范围，也可改为进入它继续搜索。用 ↑ ↓ 或单击选中的文件夹，按 Tab 都会进入。Shift+Tab 仍反向切换范围。")
+                    tip: qsTr("只管“全部”范围里列表自动选中的收藏文件夹（如第一行）。用 ↑ ↓ 或单击选中的文件夹，按 Tab 都会进入。Shift+Tab 仍反向切换范围。")
+                    description: qsTr("收藏的文件夹排在第一行时按 Tab：切换搜索范围，还是进到文件夹里搜")
 
                     ScopeTabs {
                         objectName: "favoriteFolderTabChoice"
@@ -5834,7 +5922,8 @@ Window {
                     title: qsTr("预览快捷键")
                     keywords: qsTr("预览;快捷键;空格;Space;Alt+P;QuickLook;preview;shortcut").split(";")
                     values: [window.editor.previewHotkey]
-                    description: qsTr("仅在搜索结果中生效，再按一次关闭，鼠标中键点一行也行。可直接录制空格：刚输入完时空格照常输入，选过结果或打开预览后才开关预览；Shift+空格始终输入空格。Backspace 清除，Esc 取消。")
+                    tip: qsTr("鼠标中键点一行也行。可直接录制空格：刚输入完时空格照常输入，选过结果或打开预览后才开关预览；Shift+空格始终输入空格。Backspace 清除，Esc 取消。")
+                    description: qsTr("在搜索结果里按它预览选中的文件，再按一次关闭")
 
                     FlatButton {
                         dpr: window.dpr
@@ -5858,6 +5947,14 @@ Window {
                         font.pixelSize: Theme.fontCaption
                         wrapMode: Text.Wrap
                     }
+                }
+
+                SettingsLinkRow { // GitHub #637
+                    title: qsTr("在资源管理器里按空格预览")
+                    description: qsTr("不用打开搜索框：在资源管理器、Directory Opus 或桌面选中文件按空格")
+                    destination: window.editor.spacePreview ? qsTr("已开启") : qsTr("去开启")
+                    targetPage: "integration"
+                    targetPart: "spacePreviewRow"
                 }
             }
 
@@ -5965,7 +6062,8 @@ Window {
                 SettingRow {
                     title: qsTr("打开时填入刚复制的文字")
                     keywords: qsTr("剪贴板;复制;自动;填入;粘贴;网址;clipboard;paste").split(";")
-                    description: qsTr("刚在别的程序里复制了一行文字，在这么多秒内打开搜索框，就直接搜它（全选着，打字即替换）；超过时间、复制的是多行或文件时不填。装了“网页搜索”插件，复制的是网址时第一行就是打开它")
+                    tip: qsTr("在这么多秒内打开才填（全选着，打字即替换）；超过时间、复制的是多行或文件时不填。装了“网页搜索”插件，复制的是网址时第一行就是打开它")
+                    description: qsTr("刚复制了一行文字就打开搜索框时，直接搜它")
 
                     ScopeTabs {
                         labels: [qsTr("关闭"), qsTr("3 秒"), qsTr("5 秒"), qsTr("10 秒")]
@@ -5979,7 +6077,8 @@ Window {
                     title: qsTr("打开结果的备用键")
                     keywords: qsTr("打开;回车;Enter;备用;左手;快捷键;空格;open;shortcut").split(";")
                     values: [window.editor.openHotkey]
-                    description: qsTr("和 Enter 一样打开选中的结果，Enter 照常可用。录一个左手顺手的键，比如 Alt+Q 或 F1；空格不行，它要用来分开几个词。Backspace 清除，Esc 取消。")
+                    tip: qsTr("和 Enter 一样打开选中的结果，Enter 照常可用。比如 Alt+Q 或 F1；空格不行，它要用来分开几个词。Backspace 清除，Esc 取消。")
+                    description: qsTr("除了 Enter，再设一个打开结果的键，比如左手够得着的 Alt+Q")
 
                     HotkeyRecorder {
                         id: openHotkeyRecorder
@@ -6004,6 +6103,7 @@ Window {
                     // What a folder's or file's 在终端中打开 starts (GitHub #386):
                     // only what is found here, then a command of the user's own.
                     id: terminalRow
+                    objectName: "terminalRow"
                     readonly property bool custom: window.editor.terminal === "custom"
                     title: qsTr("在终端中打开")
                     keywords: qsTr("终端;命令行;命令提示符;PowerShell;pwsh;Windows Terminal;Git Bash;WSL;MSYS2;bash;shell;terminal").split(";")
@@ -6056,6 +6156,101 @@ Window {
                 }
 
                 SettingRow {
+                    title: qsTr("打开终端的快捷键")
+                    keywords: ["terminal", "hotkey"]
+                    values: [window.editor.terminalHotkey]
+                    description: qsTr("选中文件时在它所在的文件夹打开，选中文件夹时直接在里面打开")
+                    HotkeyRecorder {
+                        id: terminalRecorder
+                        objectName: "terminalRecorder"
+                        hotkey: window.editor.terminalHotkey
+                        previewShortcut: true
+                        placeholder: qsTr("未设置")
+                        onRecorded: key => window.editor.setFileActionKey(-1, key)
+                    }
+                }
+
+                SettingRow {
+                    id: programsRow
+                    property HotkeyRecorder activeRecorder: null
+                    readonly property var programs: window.editor.resultPrograms
+                    title: qsTr("用指定程序打开")
+                    description: qsTr("在搜索结果上按快捷键或点右键，把文件或文件夹交给指定程序。系统默认打开方式不变")
+                    keywords: qsTr("自定义操作;快捷键;编辑器;打开方式;action;open with").split(";")
+                    values: programs.map(p => p.name + " " + p.hotkey)
+                    FlatButton {
+                        dpr: window.dpr
+                        text: qsTr("添加程序…")
+                        glyph: "ph:plus"
+                        onClicked: window.editor.addResultProgram()
+                    }
+                    bodyShown: programs.length > 0 || window.editor.fileActionError.length > 0
+                    body: [
+                        Repeater {
+                            model: programsRow.programs.length
+                            delegate: Row {
+                                id: programRow
+                                required property int index
+                                readonly property var program: programsRow.programs[index]
+                                width: parent.width
+                                spacing: 8
+                                Column {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: Math.max(0, parent.width - programRecorder.width - removeButton.width - 16)
+                                    Text {
+                                        width: parent.width
+                                        text: programRow.program?.name ?? ""
+                                        elide: Text.ElideRight
+                                        color: Theme.text
+                                        font.pixelSize: Theme.fontBody
+                                    }
+                                    Text {
+                                        width: parent.width
+                                        text: programRow.program?.path ?? ""
+                                        elide: Text.ElideMiddle
+                                        color: Theme.subtext
+                                        font.pixelSize: Theme.fontCaption
+                                    }
+                                }
+                                HotkeyRecorder {
+                                    id: programRecorder
+                                    objectName: "programRecorder"
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    hotkey: programRow.program?.hotkey ?? ""
+                                    previewShortcut: true
+                                    placeholder: qsTr("未设置")
+                                    onRecorded: key => window.editor.setFileActionKey(programRow.index, key)
+                                    onRecordingChanged: {
+                                        if (recording)
+                                            programsRow.activeRecorder = programRecorder
+                                        else if (programsRow.activeRecorder === programRecorder)
+                                            programsRow.activeRecorder = null
+                                    }
+                                }
+                                FlatButton {
+                                    id: removeButton
+                                    dpr: window.dpr
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    flat: true
+                                    glyph: "ph:trash"
+                                    Accessible.name: qsTr("移除 %1").arg(programRow.program?.name ?? "")
+                                    onClicked: window.editor.removeResultProgram(programRow.index)
+                                }
+                            }
+                        },
+                        Text {
+                            id: errorText
+                            width: parent.width
+                            visible: text.length > 0
+                            text: window.editor.fileActionError
+                            color: Theme.danger
+                            font.pixelSize: Theme.fontCaption
+                            wrapMode: Text.Wrap
+                        }
+                    ]
+                }
+
+                SettingRow {
                     id: resultNumberKeysRow
                     title: qsTr("用数字键直接打开")
                     unlocks: [resultNumberHintsRow]
@@ -6084,7 +6279,8 @@ Window {
                     title: qsTr("字母直达")
                     unlocks: [letterJumpKeyRow, letterJumpKeysRow, letterJumpLauncherOnOpenRow, letterJumpClipboardOnOpenRow,
                         letterJumpDialogBarOnOpenRow, letterJumpOnOpenDelayRow, resultNumberHintsRow]
-                    description: qsTr("轻按一下下面选的键再松开，每一行前面出现一个字母，按字母直接打开这一行（剪贴板里是粘贴），第九行以后也有。搜索框里按 Shift+字母是选中这一行，它的按钮（打开所在位置、在终端中打开、复制、复制路径、删除）上再出现字母，按字母就是点那个按钮，删除要按两次；剪贴板和对话框旁的搜索栏里 Shift+字母是选中那一条，剪贴板里可以选几条一起粘贴。再按一下那个键或按 Esc 退出。启动器和剪贴板共用")
+                    tip: qsTr("剪贴板里按字母是粘贴，第九行以后也有字母。搜索框里按 Shift+字母是选中这一行，它的按钮（打开所在位置、在终端中打开、复制、复制路径、删除）上再出现字母，按字母就是点那个按钮，删除要按两次；剪贴板和对话框旁的搜索栏里 Shift+字母是选中那一条，剪贴板里可以选几条一起粘贴。再按一下那个键或按 Esc 退出。启动器和剪贴板共用")
+                    description: qsTr("轻按一下下面选的键，每行前面出现一个字母，按字母直接打开那一行")
                     keywords: qsTr("快捷键;字母;单手;vim;vi;提示;跳转;直达;hint").split(";")
 
                     ToggleSwitch {
@@ -6368,6 +6564,7 @@ Window {
                 content: Component { SettingsPage {
                     host: settingsContext
                     parts: ({
+                        spacePreviewRow: spacePreviewRow,
                         explorerTypingRow: explorerTypingRow,
                         opusTypingRow: opusTypingRow,
                         oneCommanderTypingRow: oneCommanderTypingRow,
@@ -6551,6 +6748,22 @@ Window {
                         dpr: window.dpr
                         checked: window.editor.uriProtocol
                         onToggled: (on) => window.editor.uriProtocol = on
+                    }
+                }
+
+                SettingRow { // GitHub #637
+                    id: spacePreviewRow
+                    title: qsTr("按空格预览文件")
+                    keywords: qsTr("空格;预览;快速预览;看一眼;资源管理器;桌面;Directory Opus;DOpus;QuickLook;Seer;Quick Look;preview;space;peek").split(";")
+                    description: qsTr("在资源管理器、Directory Opus 或桌面选中文件按空格，不打开就能看内容")
+                    tip: qsTr("再按空格或 Esc 关闭，方向键换下一个；按住空格看，松开就关。重命名、地址栏、打字定位文件时空格照常；开着 QuickLook 或 Seer 时由它们来预览")
+
+                    ToggleSwitch {
+                        dpr: window.dpr
+                        objectName: "spacePreviewToggle"
+                        checked: window.editor.spacePreview
+                        Accessible.name: qsTr("按空格预览文件")
+                        onToggled: (on) => window.editor.spacePreview = on
                     }
                 }
 
@@ -7232,10 +7445,10 @@ Window {
                 SettingRow {
                     id: dialogBarAppsRow
                     shown: window.editor.dialogBarExcludedApps.length > 0
-                    title: qsTr("不在这些程序的对话框下显示搜索框")
-                    keywords: qsTr("排除;程序;对话框;exe").split(";")
+                    title: qsTr("在这些程序的对话框里停用")
+                    keywords: qsTr("排除;黑名单;程序;对话框;exe").split(";")
                     values: window.editor.dialogBarExcludedApps
-                    description: qsTr("在搜索框的“更多”菜单里添加")
+                    description: qsTr("不显示搜索框，也不自动转过去；Ctrl+G 照常可用。在搜索框的“更多”菜单里添加")
 
                     body: Flow {
                         width: parent.width
@@ -7301,11 +7514,13 @@ Window {
                         clipEntryHotkeysSection: clipEntryHotkeysSection
                     })
                     recordingHotkey: clipHotkeyRecorder.recording || pastePlainHotkeyRecorder.recording
-                                     || clipboardKeysSection.recording
+                                     || clipTapRecorder.recording || clipboardKeysSection.recording
                                      || clipEntryHotkeysSection.recordingId !== 0
                     onResetForReopen: {
                         clipHotkeyRecorder.stop()
                         pastePlainHotkeyRecorder.stop()
+                        clipTapRecorder.stop()
+                        clipboardDoubleTapRow.refused = ""
                         clipboardKeysSection.stopRecording()
                         clipEntryHotkeysSection.stopRecording()
                         appInput.clear()
@@ -7315,7 +7530,10 @@ Window {
                         clipImport.split = 1
                         clearClipboardButton.confirming = false
                     }
-                    onOpened: clipImport.ditto = window.editor.dittoDatabase()
+                    onOpened: {
+                        clipImport.ditto = window.editor.dittoDatabase()
+                        clipImport.copyq = window.editor.copyqData()
+                    }
             // <page clipboard>
             SettingsSection {
                 page: window.clipboardPage
@@ -7380,7 +7598,13 @@ Window {
                 }
 
                 OcrModelRow {
-                    shown: window.editor.ocrPackage.available
+                    ready: window.editor.ocrPackage.available
+                    ocrModel: window.editor.ocrPackage.preciseModel
+                    onCopyRequested: (text) => window.editor.copyText(text)
+                }
+
+                OcrLanguageRow {
+                    ready: window.editor.ocrPackage.available
                     ocrModel: window.editor.ocrPackage.preciseModel
                     onCopyRequested: (text) => window.editor.copyText(text)
                 }
@@ -7497,14 +7721,20 @@ Window {
                 glyph: "\uE8C8"
 
                 SettingRow {
-                    title: qsTr("单击粘贴")
-                    keywords: qsTr("单击;点击;点一下;直接粘贴;双击;远程;手机;触屏").split(";")
-                    description: qsTr("点一下就粘贴，和 Windows 自带的剪贴板一样，手机远程操作时也方便。按住 Ctrl 或 Shift 点击仍是多选；关掉时单击选中、双击粘贴")
+                    title: qsTr("单击一条时")
+                    keywords: qsTr("单击;点击;点一下;单击复制;单击粘贴;只复制;直接粘贴;双击;远程;手机;触屏").split(";")
+                    description: window.editor.clipboardClickAction === "copy"
+                                 ? qsTr("点一下就复制并收起剪贴板，到要用的地方按 Ctrl+V。按住 Ctrl 或 Shift 点击是多选")
+                                 : window.editor.clipboardClickAction === "paste"
+                                   ? qsTr("点一下就粘贴，和 Windows 自带的剪贴板一样，手机远程操作时也方便。按住 Ctrl 或 Shift 点击是多选")
+                                   : qsTr("点一下预览，双击或按 Enter 粘贴。按住 Ctrl 或 Shift 点击是多选")
 
-                    ToggleSwitch {
-                        dpr: window.dpr
-                        checked: window.editor.clipboardClickToPaste
-                        onToggled: (on) => window.editor.clipboardClickToPaste = on
+                    ScopeTabs {
+                        objectName: "clipboardClickChoice"
+                        readonly property var actions: ["select", "copy", "paste"]
+                        labels: [qsTr("预览"), qsTr("复制"), qsTr("粘贴")]
+                        current: Math.max(0, actions.indexOf(window.editor.clipboardClickAction))
+                        onActivated: (index) => window.editor.clipboardClickAction = actions[index]
                     }
                 }
 
@@ -7882,6 +8112,51 @@ Window {
                         visible: window.editor.clipboardHotkeyError.length > 0
                         width: parent.width
                         text: window.editor.clipboardHotkeyError
+                        color: Theme.danger
+                        font.pixelSize: Theme.fontCaption
+                        wrapMode: Text.Wrap
+                    }
+                }
+
+                SettingRow {
+                    id: clipboardDoubleTapRow
+                    property string refused // why the key just pressed cannot be it
+                    objectName: "clipboardDoubleTapRow"
+                    title: qsTr("双击按键打开")
+                    keywords: qsTr("双击;连按;呼出;剪切板;自定义;double tap;double ctrl;double alt;double shift;caps lock").split(";")
+                    values: [window.editor.clipboardDoubleTapName]
+                    description: window.editor.doubleCtrl && window.editor.doubleTapAction === "clipboard"
+                                 ? qsTr("双击 %1 已经能打开（在“快捷键”里设的），这里可以再加一个键").arg(window.tapKey)
+                                 : qsTr("连按两下打开，再连按两下收起。可以用左右 Ctrl、Alt、Shift，Caps Lock 或 F 键")
+
+                    FlatButton {
+                        dpr: window.dpr
+                        visible: window.editor.clipboardDoubleTap.length > 0 && !clipTapRecorder.recording
+                        flat: true
+                        text: qsTr("清除")
+                        onClicked: window.editor.clipboardDoubleTap = ""
+                    }
+                    HotkeyRecorder {
+                        id: clipTapRecorder
+                        objectName: "clipboardDoubleTapRecorder"
+                        tapMode: true
+                        hotkey: window.editor.clipboardDoubleTapName
+                        prompt: qsTr("按一下想双击的键…")
+                        placeholder: qsTr("点击设置按键")
+                        onRecordingChanged: if (recording) clipboardDoubleTapRow.refused = ""
+                        onRecorded: window.editor.clipboardDoubleTap = "" // Backspace
+                        onKeyPressed: (key, modifiers, scanCode) => {
+                            clipboardDoubleTapRow.refused = window.editor.recordClipboardDoubleTap(key, scanCode)
+                            if (clipboardDoubleTapRow.refused.length === 0)
+                                stop()
+                        }
+                    }
+
+                    body: Text {
+                        objectName: "clipboardDoubleTapProblem"
+                        visible: text.length > 0
+                        width: parent.width
+                        text: clipboardDoubleTapRow.refused.length > 0 ? clipboardDoubleTapRow.refused : window.editor.clipboardDoubleTapProblem
                         color: Theme.danger
                         font.pixelSize: Theme.fontCaption
                         wrapMode: Text.Wrap
@@ -8368,6 +8643,7 @@ Window {
                     property string path
                     property int split: 1 // 0 a line each, 1 paragraphs, 2 the whole file
                     property string ditto: ""
+                    property string copyq: "" // the folder of CopyQ's tabs
 
                     function pick() {
                         const picked = window.editor.pickClipboardImportFile()
@@ -8386,16 +8662,32 @@ Window {
                         window.editor.importClipboard(picked, split)
                     }
 
-                    Component.onCompleted: ditto = window.editor.dittoDatabase()
+                    Component.onCompleted: {
+                        ditto = window.editor.dittoDatabase()
+                        copyq = window.editor.copyqData()
+                    }
                 }
 
                 SettingRow {
+                    objectName: "clipboardImportRow"
                     title: qsTr("导入剪贴板历史")
-                    keywords: qsTr("Ditto;导入;迁移;文本;表格;txt;csv;import").split(";")
+                    keywords: qsTr("CopyQ;Ditto;导入;迁移;分组;文本;表格;txt;csv;import").split(";")
                     description: window.editor.clipboardImportMessage.length > 0
                                  ? window.editor.clipboardImportMessage
-                                 : qsTr("从 Ditto、文本文件（.txt）或表格文件（.csv）导入，放进一个新分组里，不会被自动删除")
+                                 : qsTr("从 CopyQ、Ditto、文本文件（.txt）或表格文件（.csv）导入，放进分组里，不会被自动删除")
 
+                    FlatButton {
+                        objectName: "clipboardImportCopyQButton"
+                        dpr: window.dpr
+                        visible: clipImport.copyq.length > 0
+                        enabled: !window.editor.clipboardImporting && !window.editor.clipboardBackupBusy
+                        text: qsTr("从 CopyQ 导入")
+                        glyph: "\uE8B5" // Import
+                        onClicked: {
+                            clipImport.path = ""
+                            window.editor.importClipboard(clipImport.copyq, 1)
+                        }
+                    }
                     FlatButton {
                         dpr: window.dpr
                         visible: clipImport.ditto.length > 0
@@ -8578,6 +8870,19 @@ Window {
                 plugins: window.editor.plugins
             }
             // </page plugins>
+                } }
+            }
+
+            PageSlot {
+                id: guideSlot
+                index: window.guidePage
+                content: Component { GuidePage {
+                    host: settingsContext
+                    editor: window.editor
+                    pageIndex: window.guidePage
+                    searchKeys: window.openKeys
+                    clipboardKeys: window.clipboardOpenKeys
+                    onCaptureCardRequested: window.showCaptureCard()
                 } }
             }
 

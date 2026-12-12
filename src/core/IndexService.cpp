@@ -281,6 +281,15 @@ int crawlThreads()
     return std::clamp(static_cast<int>(std::thread::hardware_concurrency()), 2, 8);
 }
 
+// A walk again, behind an index that is already there to search: nobody is
+// waiting for it, so a few folders at a time. With crawlThreads() (8 on a
+// 12-thread PC) a walk of 4.9 million files kept 6 cores busy for 3 minutes
+// after every start, and the PC felt it (a user's diagnostics).
+int rewalkThreads()
+{
+    return std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 4, 2, 4);
+}
+
 bool contains(const std::vector<std::wstring>& list, std::wstring_view s)
 {
     return std::any_of(list.begin(), list.end(), [&](const std::wstring& x) { return win32::equalsIgnoreCase(x, s); });
@@ -2505,7 +2514,7 @@ bool IndexService::walkFolders(std::stop_token stop, FileIndex& index, const Cra
             if (r == root)
                 return n;
         }
-        const int n = placementOf(root).seeks ? 2 : crawlThreads();
+        const int n = placementOf(root).seeks ? 2 : rewalkThreads();
         threadsOn.emplace_back(std::wstring(root), n);
         return n;
     };
@@ -2778,7 +2787,8 @@ bool IndexService::syncWithDisk(std::stop_token stop, const std::vector<std::siz
         // The directory links the walk passes by, as the MFT's (GitHub #364).
         Crawler::SyncStats walkStats;
         walkStats.trackContent = m_watchWrites.load() && !firstBuild;
-        completed = crawler->sync(*index, std::move(walks), crawlThreads(), !firstBuild, stop, {}, nullptr, &walkStats);
+        completed = crawler->sync(*index, std::move(walks), firstBuild ? crawlThreads() : rewalkThreads(), !firstBuild, stop,
+            {}, nullptr, &walkStats);
         for (const std::wstring& root : walked)
             setReading(root, false);
         if (!walkStats.changedFiles.empty() || !walkStats.addedFiles.empty()) {
@@ -3913,6 +3923,7 @@ IndexService::Save IndexService::writeSnapshot(const QString& path, std::vector<
     m_content->takeAdded();
     m_unsavedDocuments = 0;
     bool saved = false;
+    QString whyNot;
     {
         // Streams through a 1 MB buffer into the OS file cache; searches keep
         // running meanwhile (they only need the read lock too, and changes
@@ -3922,7 +3933,7 @@ IndexService::Save IndexService::writeSnapshot(const QString& path, std::vector<
         // refer to the entries saved with them.
         const auto lock = index->longReadLock();
         saved = snapshot::save(*index, volumes, journals, rules, path,
-            [&](const std::vector<EntryId>& newIds) { return m_content->serialize(newIds, segments); });
+            [&](const std::vector<EntryId>& newIds) { return m_content->serialize(newIds, segments); }, &whyNot);
     }
     if (saved) {
         // GitHub #52: beside it, and so with it. A volume that came to hold
@@ -3946,7 +3957,7 @@ IndexService::Save IndexService::writeSnapshot(const QString& path, std::vector<
         return Save::Written;
     }
     m_dirty = true;
-    qWarning("WinShun: cannot save the index to %ls", qUtf16Printable(QDir::toNativeSeparators(path)));
+    qWarning("WinShun: cannot save the index to %ls: %ls", qUtf16Printable(QDir::toNativeSeparators(path)), qUtf16Printable(whyNot));
     return Save::Failed;
 }
 

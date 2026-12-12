@@ -133,11 +133,11 @@ enum class Builtin {
     // 标签页
     NewTab, CloseTab, ReopenTab, PrevTab, NextTab,
     // 窗口
-    Close, Minimize, Maximize, Topmost, Desktop, TaskView, LastWindow,
+    Close, Minimize, Maximize, Topmost, Desktop, TaskView, LastWindow, ExcludeProgram,
     // 文字
-    Copy, Cut, Paste, Undo, Redo, SelectAll, WebSearch, FindInWinShun, Translate,
+    Copy, Cut, Paste, Undo, Redo, SelectAll, WebSearch, FindInWinShun, Translate, QrCode,
     // Win顺
-    Search,
+    Search, Screenshot, PinPicture, ReadText,
     // 系统
     Mute, VolumeUp, VolumeDown, BrightnessUp, BrightnessDown, PlayPause, NextTrack, PrevTrack, Lock, ScreenOff, Sleep, Shutdown, Restart,
     SignOut,
@@ -162,6 +162,10 @@ const wchar_t* categoryTitle(Category category, bool chinese);
 bool takesSelection(Builtin builtin);
 // Asked first, with a few seconds to change one's mind: 关机 重启 注销 睡眠.
 bool asksFirst(Builtin builtin);
+// Done by the screenshot plugin: the id its `cap` list has for it ("start",
+// 开始截图; "last", 贴图; "ocr", 识别屏幕文字), which Win顺's screenshot tool
+// takes. Null for the others.
+const char* screenshotItem(Builtin builtin);
 
 struct Action {
     enum class Kind {
@@ -170,13 +174,16 @@ struct Action {
         Keys, // pressed in order, let go in reverse
         Open, // a program, shortcut, file, folder or web address
         Type, // these words typed where the caret is
+        Run, // a command line, as the Run box or a command prompt takes it
         Invalid, // none of these: shown as such in the hint
     };
     Kind kind = Kind::Nothing;
     Builtin builtin = Builtin::Back;
     std::vector<std::uint16_t> keys; // virtual keys, modifiers first
-    std::wstring target; // Open: the path or address, quotes taken off; Type: the words
-    std::wstring text; // Keys and Open as written, trimmed; Invalid: what was not understood
+    std::wstring target; // Open: the path or address, quotes taken off; Type: the words; Run: the line
+    std::wstring text; // Keys, Open and Run as written, trimmed; Invalid: what was not understood
+    bool hidden = false; // Run: no window
+    bool admin = false; // Run: as administrator (Windows asks first)
     bool operator==(const Action&) const = default;
 };
 
@@ -190,11 +197,42 @@ Action parseAction(std::wstring_view text);
 Action keysAction(std::wstring_view keys); // Invalid when they do not read
 Action openAction(std::wstring_view target);
 Action typeAction(std::wstring_view words);
+Action runAction(std::wstring_view line, bool hidden = false, bool admin = false);
 Action builtinAction(Builtin builtin);
 
 // Its title in the hint and the settings: the builtin's name in the
 // language, the keys or the target as written. Empty for Nothing.
 std::wstring actionTitle(const Action& action, bool chinese);
+
+// ---- the words selected, in an address or a command ----
+
+// In an address or a command line: where the words selected go.
+inline constexpr std::wstring_view kQueryMark = L"{query}";
+// An http or https address.
+bool isWebAddress(std::wstring_view target);
+// Whether doing it takes the words selected: a built-in that works on them, or
+// an address or command with {query} in it.
+bool needsWords(const Action& action);
+// `address` with every {query} replaced by `words` as an address carries them:
+// on one line, UTF-8, percent-encoded.
+std::wstring addressWithWords(std::wstring_view address, std::wstring_view words);
+// The same, as they are (on one line): a path with {query} in it.
+std::wstring pathWithWords(std::wstring_view path, std::wstring_view words);
+
+// ---- places in Windows ----
+
+// A folder of Windows' own that 打开 offers by name, kept in the rule as the
+// shell writes it (Win顺 opens it as the Run box does).
+struct Place {
+    const wchar_t* target; // "shell:Downloads"
+    const wchar_t* zh; // the button: 下载
+    const wchar_t* en;
+    const wchar_t* zhTitle; // the hint: 打开下载文件夹
+    const wchar_t* enTitle;
+};
+const std::vector<Place>& places();
+// The place a target means (in any case), or null.
+const Place* placeFor(std::wstring_view target);
 
 // A shortcut's keys as they are pressed (the engine's sendKeys): `first`,
 // then, when `held`, a pause, then `then`. With Ctrl, Alt, Shift or Win the
@@ -305,8 +343,9 @@ std::string formatWheelTrigger(MouseButton trigger, bool up);
 // along an edge ("edge:top" …), the wheel turned with the pointer pushed
 // against an edge ("edgewheel:left:up" …, GitHub #570), the wheel turned with
 // a trigger button held ("wheel:up" / "wheel:down" or "<btn>:wheel:up|down"),
-// or a shortcut pressed ("key:Ctrl+Alt+T").
-enum class TriggerKind { Gesture, Corner, Edge, EdgeWheel, Wheel, Key, Unknown };
+// a shortcut pressed ("key:Ctrl+Alt+T"), or a button of the bar that comes up
+// by words just selected ("bar:1" …, in the order of their numbers).
+enum class TriggerKind { Gesture, Corner, Edge, EdgeWheel, Wheel, Key, Bar, Unknown };
 TriggerKind triggerKind(std::string_view on);
 inline constexpr std::string_view kCorners[] = {"corner:tl", "corner:tr", "corner:bl", "corner:br"};
 inline constexpr std::string_view kEdges[] = {"edge:top", "edge:bottom", "edge:left", "edge:right"};
@@ -327,6 +366,10 @@ std::optional<ParsedEdgeWheel> parseEdgeWheelTrigger(std::string_view on);
 inline constexpr std::string_view kWheelUp = "wheel:up";
 inline constexpr std::string_view kWheelDown = "wheel:down";
 inline constexpr std::string_view kKeyPrefix = "key:";
+inline constexpr std::string_view kBarPrefix = "bar:";
+inline constexpr int kMaxBarButtons = 8;
+std::string barTrigger(int number); // 3 -> "bar:3"
+int barNumber(std::string_view on); // "bar:3" -> 3; 0 when it is no button of the bar
 // "↓→", "↓+左", "左上角", "上边", "贴着左边向上滚", "按住手势键向上滚", "Ctrl+Alt+T" …: the trigger as the hint and the settings name it.
 std::wstring triggerTitle(std::string_view on, bool chinese);
 // A shortcut as a trigger: "ctrl + alt+t" -> "key:Ctrl+Alt+T" (the modifiers
@@ -428,22 +471,45 @@ bool anyFor(const std::vector<Rule>& rules, TriggerKind kind);
 // The rules kept in the setting "rules":
 // {"version": 2, "rules": [{"on": "DR", "do": "close"}, {"on": "cw", "where": "br", "do": "shutdown"},
 //  {"on": "D", "selection": true, "do": "copy"}, {"on": "L", "apps": ["photoshop.exe"], "keys": "Ctrl+Z"},
-//  {"on": "corner:tl", "open": "C:\\…"}, {"on": "edge:top", "type": "…"}, {"on": "R", "apps": [...]}]}
+//  {"on": "corner:tl", "open": "C:\\…"}, {"on": "edge:top", "type": "…"}, {"on": "R", "apps": [...]},
+//  {"on": "9", "run": "ipconfig /all"}, {"on": "3", "run": "backup.bat", "hidden": true, "admin": true}]}
 // A rule may have a "name" ({"on": "ctrl:U", "keys": "Ctrl+Up", "name": "上移段落"}), shown by the hints.
-// A rule with no "do", "keys", "open" or "type" does nothing. Rules that do
-// not read are left out.
+// A rule with no "do", "keys", "open", "type" or "run" does nothing. Rules that
+// do not read are left out.
 std::string rulesJson(const std::vector<Rule>& rules);
 // Null when the text is not this JSON at all (then the defaults hold).
 std::optional<std::vector<Rule>> parseRules(std::string_view json);
 std::vector<Rule> defaultRules();
 
+// The bar's buttons that do something, in their order.
+std::vector<Rule> barButtons(const std::vector<Rule>& rules);
+// What the bar holds when it is first turned on: 复制, 网页搜索, 翻译, 二维码.
+std::vector<Rule> defaultBarRules();
+
+// How long the pointer stays in a corner before its rule is done, ms: the
+// default (GitHub #651: too soon for some hands, who meant 还原 and got 关闭
+// at the same corner) and what the settings allow.
+inline constexpr int kDefaultCornerDwellMs = 150;
+inline constexpr int kMinCornerDwellMs = 100;
+inline constexpr int kMaxCornerDwellMs = 2000;
+constexpr int clampCornerDwell(int ms) noexcept
+{
+    return ms < kMinCornerDwellMs ? kMinCornerDwellMs : ms > kMaxCornerDwellMs ? kMaxCornerDwellMs : ms;
+}
+
 struct Settings {
     std::vector<Rule> rules;
     std::vector<std::wstring> excluded; // programs whose windows keep trigger buttons
+    // The corners and edges work in those programs too (they take nothing of
+    // the program's: Photoshop's right button is its own, the volume at the
+    // screen's edge is not). Off: left alone there as the gestures are.
+    bool cornersInExcluded = false;
+    int cornerDwellMs = kDefaultCornerDwellMs; // clampCornerDwell()
     std::vector<MouseButton> buttons = defaultTriggerButtons(); // enabled trigger buttons
     bool trail = true; // draw the trail and the hint
     bool fullScreen = false; // gestures, corners and edges over a full-screen window too
     int brightnessStep = 5; // percent per BrightnessUp / BrightnessDown action (1..25)
+    bool bar = false; // the bar of buttons by words just selected (划词工具条)
 };
 
 // ---- mouse button & chord state machine (hook thread) ----
@@ -513,6 +579,11 @@ private:
 std::vector<std::wstring> programList(std::wstring_view text);
 // Whether `exe` (a file name or a path) is in the list.
 bool listed(const std::vector<std::wstring>& list, std::wstring_view exe);
+// The list as the setting keeps it: "a.exe;b.exe".
+std::wstring programText(const std::vector<std::wstring>& list);
+// The text of `list` with `exe` (a file name or a path) added; empty when it
+// is in the list already or is no program name (nothing to keep).
+std::wstring programTextWith(const std::vector<std::wstring>& list, std::wstring_view exe);
 
 // ---- 1.0's settings ----
 
@@ -540,6 +611,17 @@ struct Rect {
     int bottom = 0;
 };
 
+// Whether a window covers its screen as a full-screen program does (a game, a
+// slide show, a video), where gestures are off. A maximized window that keeps
+// its title bar or sizing border is not one, though it covers the screen too
+// where the taskbar hides itself or on a screen without one: gestures did
+// nothing in any program maximized there (GitHub #635).
+constexpr bool coversAsFullScreen(const Rect& window, const Rect& screen, bool maximizedWithFrame)
+{
+    return !maximizedWithFrame && window.left <= screen.left && window.top <= screen.top && window.right >= screen.right
+        && window.bottom >= screen.bottom;
+}
+
 // The screen the pointer is on and which of its sides end the desktop
 // there (no other screen beyond them, where the pointer is): only those
 // stop the pointer, so only those have corners and edges.
@@ -556,16 +638,18 @@ struct Screen {
 // a fifth of its width and height.
 Zone zoneAt(int x, int y, const Rect& screen);
 
-// The pointer pushed into a corner: in it (2 pixels) for kDwellMs. Once
-// done, it waits for the pointer to go kRearm logical pixels away.
+// The pointer pushed into a corner: in it (2 pixels) for the dwell time (the
+// setting, 150 ms to begin with). Once done, it waits for the pointer to go
+// kRearm logical pixels away.
 class CornerWatch {
 public:
-    static constexpr int kDwellMs = 150;
+    static constexpr int kDwellMs = kDefaultCornerDwellMs;
     static constexpr int kRearm = 50;
-    // A move. True when it just came into a corner: ask due() after kDwellMs.
+    // A move. True when it just came into a corner: ask due() after the dwell time.
     bool move(int x, int y, const Screen& screen, std::int64_t ms);
-    // The corner ("corner:tl" …) whose time has come, empty for none.
-    std::string_view due(std::int64_t ms);
+    // The corner ("corner:tl" …) whose time has come (it has been in it for
+    // `dwellMs`), empty for none.
+    std::string_view due(std::int64_t ms, int dwellMs = kDwellMs);
     void reset();
 
 private:
@@ -613,6 +697,40 @@ int edgeTouched(int x, int y, const Screen& screen);
 // screen's last pixels there, centred on the pointer along the edge and kept
 // within the screen. Screen pixels; `edge` an index into kEdges.
 Rect edgeMarkRect(int edge, int x, int y, const Screen& screen);
+
+// Whether the left button just selected words, as far as can be told without
+// asking the program: dragged some way, double-clicked, or Shift+clicked,
+// with the pointer for text (the I-beam) at one end of it. The bar of buttons
+// comes up then. Nothing is read to find this out: asked for their selection,
+// browsers would turn their accessibility on (docs/pitfalls.md).
+class SelectWatch {
+public:
+    struct Limits {
+        int drag = 6; // pixels moved for a drag
+        int doubleX = 4; // how far apart the two presses of a double click may be
+        int doubleY = 4;
+        std::int64_t doubleMs = 500;
+    };
+    struct Span {
+        int fromX = 0; // where the button went down
+        int fromY = 0;
+        int toX = 0; // and came up
+        int toY = 0;
+    };
+    void down(int x, int y, std::int64_t ms, bool textPointer, bool shift, const Limits& limits);
+    // The button let go: the span selected over, when it looks like one was.
+    std::optional<Span> up(int x, int y, bool textPointer, const Limits& limits);
+    void reset();
+
+private:
+    bool m_pressed = false;
+    bool m_text = false; // the I-beam when it went down
+    bool m_again = false; // a second press of a double click, or one with Shift
+    bool m_before = false; // there was a press before, for a double click
+    int m_x = 0;
+    int m_y = 0;
+    std::int64_t m_ms = 0;
+};
 
 // Whole notches of a wheel that may turn in parts (a touchpad, a wheel
 // without steps): add() gives those reached with this turn, positive up.

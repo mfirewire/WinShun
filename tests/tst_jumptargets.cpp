@@ -23,6 +23,24 @@ class JumpTargetsTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void mappedDriveAcrossSessions()
+    {
+        const std::wstring folder = LR"(Z:\项目 1\资料)";
+        const std::wstring remote = LR"(\\server\share\项目 1\资料)";
+        unsigned int type = DRIVE_REMOTE;
+        unc::DiskProbe disk;
+        disk.driveType = [&](std::wstring_view) { return type; };
+        disk.mappedDrive = [&](std::wstring_view path) { return path == folder ? remote : std::wstring(); };
+        QCOMPARE(jumptargets::destination(folder, false, disk), folder);
+        QCOMPARE(jumptargets::destination(folder, true, disk), remote);
+        type = DRIVE_NO_ROOT_DIR;
+        QCOMPARE(jumptargets::destination(folder, false, disk), remote);
+        QCOMPARE(jumptargets::destination(remote, true, disk), remote);
+        QCOMPARE(jumptargets::destination(kTab, true, disk), kTab);
+        type = DRIVE_FIXED; // a remembered mapping must not shadow a local disk
+        QCOMPARE(jumptargets::destination(folder, true, disk), folder);
+    }
+
     // GitHub #561: Total Commander minimized (behind every window) or in the
     // notification area (not among them), an Explorer window open as well:
     // the folder of the window used last comes first all the same.
@@ -118,6 +136,35 @@ private slots:
     {
         // The window that showed it (behind the one in front) was closed since.
         QCOMPARE(jumptargets::next({kTc, kTab}, kExplorer, {kExplorer, kTc}), kTc);
+    }
+
+    void goesByItself_data()
+    {
+        QTest::addColumn<bool>("first");
+        QTest::addColumn<bool>("fromManager");
+        QTest::addColumn<bool>("atOpen");
+        QTest::addColumn<bool>("ownBox");
+        QTest::addColumn<bool>("goes");
+        QTest::newRow("a dialog comes up") << true << false << true << false << true;
+        QTest::newRow("comes up, only on the way back") << true << false << false << false << false;
+        QTest::newRow("comes up from the file manager") << true << true << false << false << true;
+        QTest::newRow("back from the file manager") << false << true << true << false << true;
+        QTest::newRow("back, only on the way back") << false << true << false << false << true;
+        QTest::newRow("back from another program") << false << false << true << false << false;
+        // GitHub #644: "extract to" and an installer's folder come up filled in.
+        QTest::newRow("own box comes up") << true << false << true << true << false;
+        QTest::newRow("own box comes up from the file manager") << true << true << true << true << false;
+        QTest::newRow("own box, back from the file manager") << false << true << true << true << true;
+    }
+
+    void goesByItself()
+    {
+        QFETCH(bool, first);
+        QFETCH(bool, fromManager);
+        QFETCH(bool, atOpen);
+        QFETCH(bool, ownBox);
+        QFETCH(bool, goes);
+        QCOMPARE(jumptargets::goesByItself(first, fromManager, atOpen, ownBox), goes);
     }
 };
 

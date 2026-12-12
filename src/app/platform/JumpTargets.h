@@ -1,8 +1,10 @@
 #pragma once
 
 #include "PathText.h"
+#include "Unc.h"
 
 #include <QString>
+#include <qt_windows.h>
 
 #include <cstddef>
 #include <functional>
@@ -13,6 +15,21 @@
 // (DialogJump): which of the file managers' folders, and which one next.
 // No windows asked here, so it can be tested as it is.
 namespace ws::jumptargets {
+
+// Drive mappings belong to a logon session. Keep a visible letter in the
+// same session, but resolve it before crossing into the elevated helper.
+inline std::wstring destination(const std::wstring& path, bool elevated,
+    const unc::DiskProbe& disk = unc::DiskProbe::windows())
+{
+    if (path.size() < 3 || path[1] != L':' || path[2] != L'\\')
+        return path;
+    const auto type = disk.driveType(std::wstring_view(path).substr(0, 3));
+    if (type == DRIVE_NO_ROOT_DIR || (elevated && type == DRIVE_REMOTE)) {
+        if (auto remote = disk.mappedDrive(path); !remote.empty())
+            return remote;
+    }
+    return path;
+}
 
 inline bool same(const std::wstring& a, const std::wstring& b)
 {
@@ -47,6 +64,21 @@ std::vector<Folder> ordered(const Folder& usedLast, const std::vector<Folder>& o
     for (const Folder& folder : open)
         add(folder);
     return folders;
+}
+
+// Whether a dialog that is in front now goes to the file manager's folder by
+// itself. `first`: it has just come up. `fromManager`: its user has come to
+// it from a file manager. `atOpen`: the setting is 打开时, not only on the way
+// back. `ownBox`: it takes its folder in a box of its own (pathbox), which
+// the program filled in itself — where an archive is about to be extracted,
+// an installer's destination. That proposal is left alone as the window comes
+// up, also when it came up from a file manager (its right-click menu): a
+// folder written over it went unnoticed and was what OK took (GitHub #644).
+constexpr bool goesByItself(bool first, bool fromManager, bool atOpen, bool ownBox)
+{
+    if (first && ownBox)
+        return false;
+    return fromManager || (first && atOpen);
 }
 
 // Where a dialog was last sent, by Ctrl+G or by itself: the folder, and the

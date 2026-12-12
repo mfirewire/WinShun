@@ -6,6 +6,7 @@
 #include "RowActions.h"
 #include "SearchTypes.h"
 #include "ShareIndexer.h"
+#include "TapKey.h"
 #include "UserApps.h"
 #include "WebShortcut.h"
 
@@ -99,6 +100,13 @@ struct Settings {
     bool doubleCtrl = true; // enable the Ctrl/Alt/Shift gesture (doubleTapKey), routed by doubleTapAction
     QString doubleTapKey = QStringLiteral("ctrl"); // ctrl | alt | shift
     QString doubleTapAction = QStringLiteral("launcher"); // launcher | clipboard | plugin:<id>/<registered key>
+    // The clipboard's own double tap in force (clipboardDoubleTap): empty
+    // without one, or when the one above has that key (and side).
+    QString clipboardTapKey() const
+    {
+        return doubleCtrl && tapkey::overlaps(clipboardDoubleTap, doubleTapKey, doubleCtrlKey) ? QString() : clipboardDoubleTap;
+    }
+    bool anyDoubleTap() const { return doubleCtrl || !clipboardTapKey().isEmpty(); }
     QString doubleCtrlKey = QStringLiteral("both"); // both | left | right: which of the two is tapped (twice the same one)
     bool doubleCtrlPauseInGames = true; // not while a game has the mouse or exclusive full screen (GameGuard)
     bool doubleCtrlPauseInFullScreen = false; // not over any full-screen window
@@ -162,7 +170,7 @@ struct Settings {
     QString dialogAutoJumpWhen = QStringLiteral("open");
     // The user was asked under the dialog bar whether to go by itself (or set it in Settings): asked once.
     bool dialogAutoJumpAsked = false;
-    QStringList dialogBarExcludedApps; // program files ("notepad.exe") whose file dialogs go without the bar
+    QStringList dialogBarExcludedApps; // program files ("notepad.exe") whose file dialogs are left alone: no bar, no going by themselves
     // explorer | totalcmd | dopus | xyplorer | pulse | onecommander | custom: where folders
     // open and items are shown (shell::setFileManager); Explorer while the one
     // chosen is not installed. custom: by the command lines below (GitHub #23).
@@ -454,9 +462,17 @@ struct Settings {
     // Win顺's own preview window; builtin: always that.
     QString previewWith = QStringLiteral("auto");
     QString previewHotkey = QStringLiteral("Alt+P"); // local; empty disables keyboard preview
+    // 空格预览 (GitHub #637): Space on a file selected in File Explorer or on
+    // the desktop shows it (QuickLook). On: Space does nothing worth keeping
+    // there, it is left to a name being typed or renamed, and to QuickLook or
+    // Seer while one runs.
+    bool spacePreview = true;
     // A second key that opens the result as Enter does (GitHub #293); local,
     // empty: none. Never Space, nor the preview's (previewkeys::normalizedOpen).
     QString openHotkey;
+    QString terminalHotkey;
+    QList<rowactions::Program> resultPrograms;
+    bool fileHotkeyTaken(const QString& key, int except = -2) const;
     // What 在终端中打开 starts (GitHub #386; shell::installedTerminals): cmd,
     // powershell, pwsh, wt, gitbash, wsl, or custom: terminalCommand, run in
     // the folder with {query} for it.
@@ -541,6 +557,10 @@ struct Settings {
 
     // [Backup]
     QString backupFolder; // where the settings are backed up (see Backup); empty: not
+
+    // [Sync] Enabled=: 多台电脑同步, the settings and favorites kept the same
+    // with other computers' (see SettingsSync).
+    bool settingsSync = false;
 
     // [Apps] (#505): PortableFolders=: folders whose programs are listed as
     // apps (green software, unpacked and run where it lies); Hidden=: apps
@@ -648,6 +668,7 @@ struct Settings {
     bool clipboard = true; // keep a history of what is copied (Win+V page); at first as Windows' own clipboard history is
     bool clipboardWinV = false; // Win+V opens it, instead of Windows' clipboard history (see winv::)
     QString clipboardHotkey; // another shortcut for it; empty = none
+    QString clipboardDoubleTap; // a double tap of its own, a key as tapkey names it; empty = none (clipboardTapKey)
     // Anywhere: what the clipboard holds pasted as plain text into the window
     // in front, as PureText (GitHub #408); the clipboard keeps the plain text.
     // Works with the history off too. Empty = none (the default).
@@ -665,7 +686,9 @@ struct Settings {
     QStringList clipboardExcludedApps; // program files whose copies are not kept, "KeePass.exe"
     QString clipboardNumberKeys = QStringLiteral("alt"); // alt | ctrl | off: Alt+1…9 pastes the nth row
     QString clipboardQuickPaste = QStringLiteral("off"); // off | ctrl | alt: the first nine of All, without opening the window
-    bool clipboardClickToPaste = false; // a click pastes the row (Windows' way); off: picks it, a double click pastes
+    // What a click on a row does: select (picks and previews it, a double click
+    // pastes) | copy (onto the clipboard, and the window goes) | paste (Windows' way).
+    QString clipboardClickAction = QStringLiteral("select");
     // The usual paste of words (a click, Enter, Alt+1…9, the quick paste keys) drops their formatting;
     // Shift+Enter and 保留格式粘贴 keep it. Off: the other way round. Files and pictures go as they are.
     bool clipboardPlainByDefault = false;
@@ -938,7 +961,18 @@ struct Settings {
     // folder exists, else empty. Used as the profile; works before
     // QCoreApplication exists.
     static QString portableFolder();
-    static bool windowsClipboardHistory(); // Windows' own clipboard history is on (Settings > System > Clipboard)
+    // `profile` is this portable copy's own "data" folder (what portableFolder()
+    // gave). So too when a restart or an elevated start names it with --profile
+    // (main.cpp adds that for every profile): still the same portable copy, not
+    // a test run of another one (GitHub #655).
+    static bool isPortableProfile(const QString& profile, const QString& portableFolder);
+    // A portable copy that is removed by deleting its folder (not Scoop's,
+    // whose uninstall cleans up). A new one adds nothing to Windows unless
+    // asked: no right-click entries, no winshun:// (GitHub #643); and the
+    // settings offer 清理并退出. Told once at start, before anything loads.
+    static void setRemovedByDeleting(bool on);
+    static bool removedByDeleting();
+    static bool windowsClipboardHistory();// Windows' own clipboard history is on (Settings > System > Clipboard)
     static bool hasClipboardSettings(); // the file has a [Clipboard] section: written by a version with the clipboard history
     static QString resolveLanguage(const QString& language); // "system" -> zh with a Chinese Windows, else en
     // What is typed or written for a share, as it is kept: "\\host" (all SMB

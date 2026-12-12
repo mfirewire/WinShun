@@ -198,7 +198,7 @@ bool applyPanel(const QVariantMap& change, Kind kind, annot::Style& style, qreal
                 style.lineStyle = *ls;
                 any = true;
             }
-        } else if (key == u"cornerRadius" && kind == Kind::Rect) {
+        } else if (key == u"cornerRadius" && (kind == Kind::Rect || kind == Kind::Marker)) {
             const double v = value.toDouble();
             if (std::isfinite(v)) {
                 const int logical = std::clamp(int(std::lround(v)), 0, 64);
@@ -869,7 +869,7 @@ QVariantMap AnnotationModel::panel() const
         m[u"lineMode"_s] = annot::lineModeName(t.lineMode);
     if (usesLineStyle(kind))
         m[u"lineStyle"_s] = annot::lineStyleName(t.lineStyle);
-    if (kind == Kind::Rect) {
+    if (kind == Kind::Rect || (kind == Kind::Marker && markerMode == annot::MarkerMode::Rectangle)) {
         m[u"cornerRadius"_s] = t.cornerRadius;
         m[u"cornerRadii"_s] = variantList(annot::cornerRadiusPresets());
     }
@@ -1836,12 +1836,14 @@ annot::Item AnnotationModel::shapeTo(QPoint p, bool constrain) const
         return constrain ? fitLine(start, made, room) : made;
     }
     annot::Item made = start;
-    // A Number goes where the mouse is; with Shift it stays where it was put
-    // down and points at where the mouse is (annot::numberLeader()).
+    // A Number stays where it was put down and, dragged, points at where the
+    // mouse is with an arrow drawn out of it (annot::numberLeader(); GitHub
+    // #639); Shift turns that in steps of 15°, as an arrow's.
+    const QPointF from = start.points.value(0);
+    QPointF tip = annot::pixelCentre(QPointF(to));
     if (constrain)
-        made.points = {start.points.value(0), annot::pixelCentre(QPointF(to))};
-    else
-        made.points = {annot::pixelCentre(QPointF(to))};
+        tip = annot::pixelCentre(clampToSelection(annot::pixelAt(annot::snapAngle(from, tip))));
+    made.points = {from, tip};
     return made;
 }
 
@@ -2102,8 +2104,11 @@ void AnnotationModel::finishGesture()
             touched(add->revert(m_document));
             return;
         }
-        if (annot::isBrush(item) || annot::isLasso(item)) {
-            const QList<QPointF> simple = annot::simplifyStroke(item.points);
+        // A drag that ended on the number, or barely off it, drew no arrow:
+        // a number alone, which has no end to drag.
+        const bool noArrow = item.kind == Kind::Number && item.points.size() > 1 && !annot::numberLeader(item, geometryOf(item));
+        if (annot::isBrush(item) || annot::isLasso(item) || noArrow) {
+            const QList<QPointF> simple = noArrow ? item.points.first(1) : annot::simplifyStroke(item.points);
             if (simple != item.points) {
                 annot::Change change = add->revert(m_document);
                 item.points = simple;

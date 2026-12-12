@@ -4,6 +4,7 @@
 #include "KeyListener.h" // KeyboardRawInputAside
 #include "KeyRouter.h" // KeyRouter::Key
 #include "SearchTyping.h"
+#include "SpacePreview.h"
 
 #include <windows.h>
 
@@ -66,12 +67,14 @@ namespace ws {
 //
 // A low-level keyboard hook, which every key press in the system waits on
 // (see KeyListener for why that matters): installed only while the Start
-// menu, Windows' search or an opted-in file manager window is in front, as an
-// out-of-context event on the foreground tells (or an Explorer window raised
-// that event from behind: opened in the background, it comes to the front
-// later with no event, so the key checks what is in front), and while keys are held
-// back; on a thread of its own, deciding at once from the key and the
-// window with the focus alone (core/TypeToSearch.h; no messages sent). Win,
+// menu, Windows' search, the desktop or an opted-in file manager window is in
+// front, as an out-of-context event on the foreground tells, and while keys are
+// held back. Also while one of those waits behind another window and can come
+// to the front with no event (a folder window opened in the background; the
+// desktop after it was asked to select a file there, GitHub #648): each key
+// then looks at what really is in front (searchtyping::waitingBehind). On a
+// thread of its own, deciding at once from the key and the window with the
+// focus alone (core/TypeToSearch.h; no messages sent). Win,
 // Ctrl and Alt combinations stay Windows'. Left Alt pressed in the Start
 // menu leaves its search alone until it closes: a way to Windows' own search
 // when it is wanted. An elevated Explorer is left alone: Windows would show
@@ -96,6 +99,12 @@ namespace ws {
 // started to make the file there (pastedInto). The clipboard panel's own
 // Ctrl+V counts as well. With files on the clipboard, or anything else having
 // the focus, Ctrl+V stays Explorer's.
+//
+// 空格预览 (a setting, on by default, GitHub #637) takes Space from the files
+// of an Explorer folder window, a Directory Opus file display (its own switch
+// for typing aside) or the desktop's icons to show the selected one
+// (QuickLook, App), and while that preview is up, the keys that close it or act
+// on it; which ones, and when, is spacepreview::Keys' (core/SpacePreview.h).
 class TypeToSearch {
 public:
     using RequestId = std::uint64_t;
@@ -106,6 +115,7 @@ public:
         bool oneCommander = false; // ... and for OneCommander
         bool desktop = false; // typing with the desktop's icons focused opens the launcher
         bool pasteFile = false; // Ctrl+V pastes the clipboard as a file
+        bool preview = false; // Space on a file shows it
         bool operator==(const Surfaces&) const = default;
     };
     struct Callbacks {
@@ -127,6 +137,10 @@ public:
         // Ctrl+V was taken in `view`: the Explorer tab, or the desktop's
         // window (Progman or WorkerW). On the hook's thread.
         std::function<void(HWND view)> pastedInto;
+        // A key of 空格预览's: `root` the Explorer window or the desktop it
+        // was typed in, `tab` the Explorer tab (null on the desktop); both
+        // null for a key let go. On the hook's thread.
+        std::function<void(spacepreview::Act act, HWND root, HWND tab, unsigned vk)> preview;
         // The keys held for the launcher, handed over (handOver): as
         // KeyRouter routes keys, in order. On the hook's thread.
         std::function<void(std::vector<KeyRouter::Key> keys)> handedOver;
@@ -167,6 +181,14 @@ public:
         else
             m_routed.fetch_and(~bit);
     }
+    // How 空格预览 stands, as App tells: up or not, text picked in it, the
+    // file still open in it. The hook takes Space as showing it from the
+    // press on, until told otherwise. Any thread.
+    void setPreview(bool showing, bool textPicked, bool holdsFile) noexcept
+    {
+        m_previewState = (showing ? kPreviewShowing : 0u) | (textPicked ? kPreviewTextPicked : 0u)
+            | (holdsFile ? kPreviewHoldsFile : 0u);
+    }
     // A delayed folder query belongs only to the hold that asked for it,
     // even after a timeout or a settings change made a new hook instance.
     bool pending(RequestId request) const noexcept { return request && m_pendingRequest.load() == request; }
@@ -189,7 +211,8 @@ private:
     bool startsHold(UINT vk, bool press);
     void passedOn(WPARAM message, const KBDLLHOOKSTRUCT& event, bool delivered); // delivered: no hook after took it
     bool handlePaste(bool press); // V with Ctrl alone held, or let go; true: taken
-    bool explorerInFront(); // m_explorer or m_explorerBehind is in front, m_explorer then
+    bool handlePreviewKey(UINT vk, bool press); // 空格预览's; true: taken
+    void lookAtFront(); // at a key: another window in front than the one last seen, with no event to say so
     bool explorerFocused(HWND& tab) const; // the view of m_explorer's folder has the focus: its tab
     bool opusFocused(HWND& tab) const;
     bool oneCommanderFocused(); // its main window in front, no menu, not known to be typed in elsewhere
@@ -197,10 +220,13 @@ private:
     bool sourceFocused() const; // keys returned only to their original file display
     folderview::DesktopFocus desktopFocus(HWND& focusWindow); // m_desktop is in front and ready for desktop typing/paste
     void foregroundChanged(HWND window, HWND named); // window: in front now; named: the event's
-    bool watchedExplorer(HWND window) const; // an Explorer folder window, typing or pasting there on, not elevated
+    // What a window is for the keys typed over it: None when they do not
+    // count (what for is not switched on, or Windows would not show them to us).
+    enum class Place { None, Explorer, Opus, OneCommander, Desktop, AttachedDesktop };
+    Place placeOf(HWND window) const;
     static bool activeBehind(HWND window); // the active window of its thread (not in front: it comes silently)
-    HWND openedBehind(HWND front) const; // a folder window that opened behind another before the start, or none
-    bool wantsHook() const; // something is in front whose keys count, or keys are held
+    HWND openedBehind(HWND front) const; // one that came to wait behind another before the start, or none
+    bool wantsHook() const; // something in front or waiting behind whose keys count, or keys are held
     void setHooked(bool hooked);
     searchtyping::Hold::Front front() const;
     void apply(searchtyping::Hold::Step step);
@@ -213,6 +239,8 @@ private:
     std::atomic<DWORD> m_threadId = 0;
     std::atomic<RequestId> m_pendingRequest = 0;
     std::atomic<unsigned> m_routed = 0; // Router bits
+    static constexpr unsigned kPreviewShowing = 1, kPreviewTextPicked = 2, kPreviewHoldsFile = 4;
+    std::atomic<unsigned> m_previewState = 0; // setPreview
     // timing(): steady_clock ticks, written on the hook's thread.
     std::atomic<std::chrono::steady_clock::rep> m_firstKeyAt = 0;
     std::atomic<std::chrono::steady_clock::rep> m_sentAt = 0;
@@ -220,13 +248,13 @@ private:
 
     // The hook's thread only.
     HHOOK m_hook = nullptr;
+    HWND m_front = nullptr; // the window in front as last seen (foregroundChanged), whose the state below is
+    // One whose keys count that may come to the front with no event
+    // (searchtyping::waitingBehind): the hook stays, the key looks (lookAtFront).
+    HWND m_behind = nullptr;
     bool m_startInFront = false;
     HWND m_explorer = nullptr; // the Explorer folder window in front, when typing there counts
-    // ... one that said it came forward while another stayed in front: it
-    // gets there later with no event (a click), the key checks; kept through
-    // later events while it is still its thread's active window (activeBehind)
-    HWND m_explorerBehind = nullptr;
-    HWND m_opus = nullptr; // the Opus lister in front, if opted in
+    HWND m_opus = nullptr; // the Opus lister in front, while typing or Space there is wanted
     HWND m_oneCommander = nullptr; // OneCommander's main window in front, if opted in
     DWORD m_focusProcess = 0; // process whose focus events m_focusHook watches (OneCommander or attached desktop)
     HWINEVENTHOOK m_focusHook = nullptr;
@@ -242,6 +270,7 @@ private:
     HWND m_desktop = nullptr; // the desktop host in front, when typing or pasting there counts
     bool m_desktopAttached = false; // m_desktop itself is a third-party window anchored to Progman/WorkerW
     bool m_pasteTaken = false; // Ctrl+V taken, V not let go yet: its repeats and release are taken too
+    spacepreview::Keys m_previewKeys;
     bool m_windowsSearch = false; // Left Alt in the Start menu: its own search this time
     bool m_capsLockHeld = false; // Caps Lock down, seen going by here: a chord, as CapsLock+ has it
     // The keys held back for the launcher (or the file display they were
