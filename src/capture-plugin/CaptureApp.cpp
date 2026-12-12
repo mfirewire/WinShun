@@ -3298,6 +3298,7 @@ QJsonArray CaptureApp::trayMenu() const
         return QJsonObject {{u"title"_s, title}, {u"children"_s, children}};
     };
     QJsonArray items;
+    QJsonArray pinChildren;
     if (m_capture) {
         items.append(menuItem(u"capture"_s, withKey(tr("开始截图"), key)));
         items.append(menuItem(u"ocr"_s, withKey(tr("识别屏幕文字"), o.ocrHotkey)));
