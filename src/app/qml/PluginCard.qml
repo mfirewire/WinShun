@@ -204,7 +204,6 @@ Rectangle {
                         width: Math.min(implicitWidth, parent.width - (versionText.visible ? versionText.width + 8 : 0)
                                                         - (officialTag.visible ? officialTag.width + 8 : 0)
                                                         - (bundledTag.visible ? bundledTag.width + 8 : 0)
-                                                        - (aiTag.visible ? aiTag.width + 8 : 0)
                                                         - (shield.visible ? shield.width + 8 : 0)
                                                         - (infoDot.visible ? infoDot.width + 8 : 0))
                     }

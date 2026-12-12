@@ -289,10 +289,8 @@ SettingsSection {
         title: qsTr("内置功能")
         tip: qsTr("随 Win顺 一起提供；关闭后停止对应功能，暂不支持单独卸载")
         inner: [qsTr("粘贴为文件")]
-        keywords: pasteTerms.concat([folderMenuTitle, dialogBarTitle, explorerTypingTitle, opusTypingTitle, oneCommanderTypingTitle,
-                                       dropPieTitle],
-                                      folderMenuTerms, dialogBarTerms, explorerTypingTerms, opusTypingTerms, oneCommanderTypingTerms,
-                                      dropPieTerms)
+        keywords: pasteTerms.concat([folderMenuTitle, dialogBarTitle, explorerTypingTitle, opusTypingTitle, oneCommanderTypingTitle],
+                                      folderMenuTerms, dialogBarTerms, explorerTypingTerms, opusTypingTerms, oneCommanderTypingTerms)
         description: qsTr("用到哪个开哪个")
         shown: pluginsSection.editor !== null && !pluginsSection.detailOpen
         onRevealRequested: {

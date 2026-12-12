@@ -3307,8 +3307,6 @@ QJsonArray CaptureApp::trayMenu() const
                                  menuItem(u"delay10"_s, tr("10 秒"), o.delay == 10)}}};
         items.append(delay);
         items.append(menuItem(u"pinLast"_s, withKey(tr("贴图"), o.lastPinHotkey)));
-        items.append(menuItem(u"present"_s, withKey(presenterOpen() ? tr("结束演示") : tr("演示 / 白板"), o.presentHotkey)));
-        items.append(menuItem(u"restoreDraft"_s, tr("找回刚放弃的标注"), false, m_capture->hasDraft()));
         items.append(separator());
     }
     pinChildren.append(menuItem(u"hidePins"_s,

@@ -144,15 +144,14 @@ Rectangle {
                 }
                 Row { // the version; Win顺's own; it came with Win顺; the AI uses it; it runs as administrator
                     width: parent.width
-                    height: Theme.snapUp(Math.max(versionText.implicitHeight, officialTag.visible || bundledTag.visible || aiTag.visible ? bundledTag.height : 0), tile.dpr)
+                    height: Theme.snapUp(Math.max(versionText.implicitHeight, officialTag.visible || bundledTag.visible ? bundledTag.height : 0), tile.dpr)
                     spacing: 6
 
                     Text {
                         id: versionText
                         anchors.verticalCenter: parent.verticalCenter
                         width: Math.min(implicitWidth, parent.width - (officialTag.visible ? officialTag.width + 6 : 0)
-                                                        - (bundledTag.visible ? bundledTag.width + 6 : 0)
-                                                        - (aiTag.visible ? aiTag.width + 6 : 0) - (shield.visible ? shield.width + 6 : 0))
+                                                        - (bundledTag.visible ? bundledTag.width + 6 : 0) - (shield.visible ? shield.width + 6 : 0))
                         text: tile.version
                         textFormat: Text.PlainText
                         color: Theme.faint
