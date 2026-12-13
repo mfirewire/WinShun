@@ -91,50 +91,6 @@ add_test(NAME tst_pluginhotkeys COMMAND tst_pluginhotkeys -o -,txt)
 set_tests_properties(tst_pluginhotkeys PROPERTIES RUN_SERIAL TRUE
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
-# The OCR worker stub loads Qt, its plugins and QML imports, ONNX Runtime and
-# the models from Win顺's folder alone (no PATH: ocr-search-plugin/stub), so
-# the tests that start it get a deployed Win顺 folder, not the build folder
-# (which has no Qt: the process could not start).
-set(ocr_app_dir "${CMAKE_CURRENT_BINARY_DIR}/ocr-app")
-set(ocr_app_stamp "${ocr_app_dir}/deployed.stamp")
-add_custom_command(OUTPUT "${ocr_app_stamp}"
-    COMMAND Qt6::windeployqt --dir "${ocr_app_dir}" --qmldir "${PROJECT_SOURCE_DIR}/src" --no-translations
-        --no-compiler-runtime --no-system-d3d-compiler --no-system-dxc-compiler --no-opengl-sw
-        --skip-plugin-types qmltooling,generic,networkinformation,tls,iconengines
-        --exclude-plugins qsqlibase,qsqlmimer,qsqloci,qsqlodbc,qsqlpsql
-        $<IF:$<CONFIG:Debug>,--debug,--release> "$<TARGET_FILE:WinShunOcrSearchApp>"
-    # WinShun.exe: the plugin window takes its icon from it.
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinShun>" "${ORT_DIR}/lib/onnxruntime.dll"
-        "$<TARGET_FILE:pdfium>" "${ocr_app_dir}"
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${ocr_app_dir}/ocr"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${OCR_MODEL_FILES} "${ocr_app_dir}/ocr"
-    COMMAND ${CMAKE_COMMAND} -E touch "${ocr_app_stamp}"
-    DEPENDS WinShunOcrSearchApp WinShun ${OCR_MODEL_FILES}
-    COMMENT "Deploying a Win顺 folder for the OCR worker tests into ${ocr_app_dir}"
-    VERBATIM)
-add_custom_target(tst_ocrsearch_app DEPENDS "${ocr_app_stamp}")
-
-# winshun.devtools: the JSON reader and writer, the window's tree and tool
-# (compiled in: in the plugin they are its QML module's types), the search
-# box's rows, and that Win顺 takes its manifest.
-qt_add_executable(tst_devtools tst_devtools.cpp
-    ${PROJECT_SOURCE_DIR}/src/devtools-plugin/JsonTree.cpp ${PROJECT_SOURCE_DIR}/src/devtools-plugin/JsonTool.cpp)
-target_link_libraries(tst_devtools PRIVATE wsdevtools wsplugin Qt6::Gui Qt6::QmlIntegration Qt6::Test)
-target_compile_definitions(tst_devtools PRIVATE WINSHUN_DEVTOOLS_MANIFEST="${DEVTOOLS_PLUGIN_MANIFEST}")
-set_target_properties(tst_devtools PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
-add_test(NAME tst_devtools COMMAND tst_devtools -o -,txt)
-set_tests_properties(tst_devtools PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
-
-qt_add_executable(tst_ocrsearch tst_ocrsearch.cpp)
-target_link_libraries(tst_ocrsearch PRIVATE wsocrsearch wsplugin miniz Qt6::Test)
-target_compile_definitions(tst_ocrsearch PRIVATE WINSHUN_OCR_MANIFEST="${OCR_PLUGIN_MANIFEST}"
-    WINSHUN_OCR_APP_DIR="${ocr_app_dir}" WINSHUN_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data")
-add_dependencies(tst_ocrsearch WinShunOcrSearch WinShunOcrSearchApp WinShunPluginHost tst_ocrsearch_app)
-set_target_properties(tst_ocrsearch PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
-add_test(NAME tst_ocrsearch COMMAND tst_ocrsearch -o -,txt)
-set_tests_properties(tst_ocrsearch PROPERTIES TIMEOUT 180
-    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
-
 qt_add_executable(tst_contentdetails tst_contentdetails.cpp
     ${PROJECT_SOURCE_DIR}/src/app/platform/ContentReportPrint.cpp)
 target_include_directories(tst_contentdetails PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
@@ -1706,24 +1662,6 @@ add_test(NAME tst_switches COMMAND tst_switches)
 set_tests_properties(tst_switches PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
-# Host -> runner -> production service, with isolated fake hardware writes;
-# the actual bundled plugin is also read and its own power request released.
-qt_add_executable(tst_switchplugin tst_switchplugin.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/SwitchPlugin.cpp ${PROJECT_SOURCE_DIR}/src/app/SwitchPlugin.h
-    ${PROJECT_SOURCE_DIR}/src/app/Switches.cpp ${PROJECT_SOURCE_DIR}/src/app/Switches.h
-    ${PROJECT_SOURCE_DIR}/src/app/platform/SettingBroadcast.cpp)
-target_link_libraries(tst_switchplugin PRIVATE wsplugin wsswitch_service Qt6::Test psapi)
-target_compile_definitions(tst_switchplugin PRIVATE
-    WINSHUN_PLUGIN_HOST="$<TARGET_FILE:WinShunPluginHost>"
-    WINSHUN_QT_BIN="$<TARGET_FILE_DIR:Qt6::Core>"
-    WINSHUN_SWITCH_EXE="$<TARGET_FILE:WinShunSwitches>"
-    WINSHUN_SWITCH_DLL="$<TARGET_FILE:WinShunSwitchesApp>"
-    WINSHUN_SWITCH_MANIFEST="${PROJECT_SOURCE_DIR}/src/switches-plugin/package/plugin.json")
-add_dependencies(tst_switchplugin WinShunPluginHost WinShunSwitches WinShunSwitchesApp)
-set_target_properties(tst_switchplugin PROPERTIES WIN32_EXECUTABLE FALSE)
-add_test(NAME tst_switchplugin COMMAND tst_switchplugin -o -,txt)
-set_tests_properties(tst_switchplugin PROPERTIES TIMEOUT 180
-    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 add_test(NAME tst_switchprovider_ui COMMAND WinShun --preview-results
     "${CMAKE_CURRENT_BINARY_DIR}/switch-provider-ui" --switch-provider-probe)
 set_tests_properties(tst_switchprovider_ui PROPERTIES TIMEOUT 40 RUN_SERIAL TRUE
@@ -1800,15 +1738,6 @@ target_include_directories(tst_tools PRIVATE ${PROJECT_SOURCE_DIR}/src/tools-plu
 target_compile_definitions(tst_tools PRIVATE WINSHUN_TOOLS_MANIFEST="${PROJECT_SOURCE_DIR}/plugins/winshun.tools/plugin.json")
 target_link_libraries(tst_tools PRIVATE winshun_options Qt6::Test bcrypt)
 
-# winshun.semantic's pieces (src/semantic-plugin), built in again: passages,
-# the vector store, the model services' settings; and WinShunSemantic.exe.
-qt_add_executable(tst_semantic tst_semantic.cpp
-    ${PROJECT_SOURCE_DIR}/src/semantic-plugin/Chunker.cpp ${PROJECT_SOURCE_DIR}/src/semantic-plugin/Store.cpp
-    ${PROJECT_SOURCE_DIR}/src/semantic-plugin/Embedder.cpp)
-target_include_directories(tst_semantic PRIVATE ${PROJECT_SOURCE_DIR}/src/semantic-plugin ${PROJECT_SOURCE_DIR}/src/plugins-sdk)
-target_link_libraries(tst_semantic PRIVATE winshun_options Qt6::Test Qt6::Network winhttp)
-add_dependencies(tst_semantic WinShunSemantic) # its process is spoken to too
-
 # winshun.localsend's pieces (src/localsend-plugin, the wslocalsend library):
 # names from other devices made safe, files written whole or not at all,
 # LocalSend's HTTP and JSON, a receiver and a sender talking TLS on 127.0.0.1.
@@ -1832,118 +1761,6 @@ add_test(NAME tst_shunsync COMMAND tst_shunsync)
 set_tests_properties(tst_shunsync PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
-# winshun.break's clock (src/break-plugin/Schedule), built in again: the
-# notice, the wait for a pause in typing, long breaks, time away, quiet
-# times, postpone, skip and strict, with made-up times.
-qt_add_executable(tst_break tst_break.cpp ${PROJECT_SOURCE_DIR}/src/break-plugin/Schedule.cpp)
-target_include_directories(tst_break PRIVATE ${PROJECT_SOURCE_DIR}/src/break-plugin)
-target_link_libraries(tst_break PRIVATE winshun_options Qt6::Test)
-set_target_properties(tst_break PROPERTIES WIN32_EXECUTABLE FALSE)
-add_test(NAME tst_break COMMAND tst_break)
-set_tests_properties(tst_break PROPERTIES
-    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
-
-# winshun.explorer-tabs's rules (src/explorer-tabs-plugin/Rules), built in
-# again: which new folder windows become tabs, where they go, the same
-# folder already open, Ctrl+Shift, a tab dragged out, Control Panel, the
-# integrity level and the test-root restriction, with made-up windows.
-qt_add_executable(tst_explorertabs tst_explorertabs.cpp ${PROJECT_SOURCE_DIR}/src/explorer-tabs-plugin/Rules.cpp
-    ${PROJECT_SOURCE_DIR}/src/explorer-tabs-plugin/Hider.cpp ${PROJECT_SOURCE_DIR}/src/explorer-tabs-plugin/Closer.cpp
-    ${PROJECT_SOURCE_DIR}/src/explorer-tabs-plugin/Session.cpp ${PROJECT_SOURCE_DIR}/src/explorer-tabs-plugin/Modules.cpp)
-target_include_directories(tst_explorertabs PRIVATE ${PROJECT_SOURCE_DIR}/src/explorer-tabs-plugin)
-target_link_libraries(tst_explorertabs PRIVATE winshun_options Qt6::Test psapi)
-set_target_properties(tst_explorertabs PROPERTIES WIN32_EXECUTABLE FALSE)
-add_test(NAME tst_explorertabs COMMAND tst_explorertabs)
-set_tests_properties(tst_explorertabs PROPERTIES
-    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
-
-# winshun.gestures's rules (src/gestures-plugin/Gesture), built in again:
-# the directions and circles a drag draws, the actions as written, the
-# rules kept as JSON and which holds where, 1.0's settings read in, the
-# corners and edges of the screen, the programs left alone.
-qt_add_executable(tst_gestures tst_gestures.cpp ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Gesture.cpp
-    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/BlackScreen.cpp)
-target_include_directories(tst_gestures PRIVATE ${PROJECT_SOURCE_DIR}/src/gestures-plugin ${PROJECT_SOURCE_DIR}/src/plugins-sdk)
-target_link_libraries(tst_gestures PRIVATE winshun_options Qt6::Gui Qt6::Test user32 gdi32 powrprof)
-set_target_properties(tst_gestures PROPERTIES WIN32_EXECUTABLE FALSE)
-add_test(NAME tst_gestures COMMAND tst_gestures)
-set_tests_properties(tst_gestures PROPERTIES
-    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
-
-# The gestures' 生成二维码: every version of code it makes, read back by zxing.
-qt_add_executable(tst_qrencode tst_qrencode.cpp ${PROJECT_SOURCE_DIR}/src/gestures-plugin/QrEncode.cpp
-    ${PROJECT_SOURCE_DIR}/src/capture/QrCode.cpp)
-target_include_directories(tst_qrencode PRIVATE ${PROJECT_SOURCE_DIR}/src/gestures-plugin ${PROJECT_SOURCE_DIR}/src/capture)
-target_link_libraries(tst_qrencode PRIVATE winshun_options Qt6::Gui Qt6::Test ZXing)
-set_target_properties(tst_qrencode PROPERTIES WIN32_EXECUTABLE FALSE)
-add_test(NAME tst_qrencode COMMAND tst_qrencode)
-set_tests_properties(tst_qrencode PROPERTIES
-    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
-
-# The gestures' engine with the real mouse hook: a click held back is sent
-# again as a hand clicks (GitHub #588). It moves the pointer onto a window of
-# its own and skips itself while someone is using the PC.
-qt_add_executable(tst_gestureclick tst_gestureclick.cpp)
-target_sources(tst_gestureclick PRIVATE ${PROJECT_SOURCE_DIR}/src/gestures-plugin/BlackScreen.cpp
-    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Brightness.cpp ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Cards.cpp
-    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/EdgeMark.cpp ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Engine.cpp
-    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Gesture.cpp ${PROJECT_SOURCE_DIR}/src/gestures-plugin/QrEncode.cpp
-    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Selection.cpp ${PROJECT_SOURCE_DIR}/src/capture/QrCode.cpp)
-target_include_directories(tst_gestureclick PRIVATE ${PROJECT_SOURCE_DIR}/src/gestures-plugin ${PROJECT_SOURCE_DIR}/src/plugins-sdk
-    ${PROJECT_SOURCE_DIR}/src/capture)
-target_link_libraries(tst_gestureclick PRIVATE winshun_options Qt6::Gui Qt6::Test ZXing
-    user32 gdi32 gdiplus shcore shell32 advapi32 ole32 oleaut32 dwmapi dxva2 wbemuuid powrprof)
-# The icons the engine's cards draw, as the plugin's exe has them.
-target_sources(tst_gestureclick PRIVATE ${PROJECT_SOURCE_DIR}/resources/WinShunGestures.rc)
-set_target_properties(tst_gestureclick PROPERTIES WIN32_EXECUTABLE FALSE)
-add_test(NAME tst_gestureclick COMMAND tst_gestureclick)
-set_tests_properties(tst_gestureclick PROPERTIES
-    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
-
-# The gestures' settings window: its drawing pad takes a press only where the
-# pad is what is pressed (not under the page's tabs, nor under an open panel);
-# and every setting it saves is one the plugin passes on to Win顺.
-qt_add_executable(tst_gesturepad tst_gesturepad.cpp
-    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/editor/GestureEditor.cpp
-    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/editor/RuleModels.cpp
-    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/editor/PadReader.cpp ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Gesture.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/platform/ShellDialogs.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/DragOut.cpp) # GestureEditor's file picker
-target_include_directories(tst_gesturepad PRIVATE ${PROJECT_SOURCE_DIR}/src/gestures-plugin
-    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/editor ${PROJECT_SOURCE_DIR}/src/plugins-sdk ${PROJECT_SOURCE_DIR}/src/app)
-target_link_libraries(tst_gesturepad PRIVATE winshun_options wscore Qt6::Quick Qt6::Test dwmapi)
-set_target_properties(tst_gesturepad PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
-add_test(NAME tst_gesturepad COMMAND tst_gesturepad -o -,txt)
-set_tests_properties(tst_gesturepad PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software"
-    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>;QT_PLUGIN_PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>/../plugins")
-
-# winshun.expander's rules (src/expander-plugin/Expander), built in again:
-# the abbreviations its setting lists, the one typed text ends with (its
-# case, the longest, after a word or not) and the programs left alone.
-qt_add_executable(tst_expander tst_expander.cpp ${PROJECT_SOURCE_DIR}/src/expander-plugin/Expander.cpp)
-target_include_directories(tst_expander PRIVATE ${PROJECT_SOURCE_DIR}/src/expander-plugin)
-target_link_libraries(tst_expander PRIVATE winshun_options Qt6::Test user32)
-set_target_properties(tst_expander PROPERTIES WIN32_EXECUTABLE FALSE)
-add_test(NAME tst_expander COMMAND tst_expander)
-set_tests_properties(tst_expander PROPERTIES
-    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
-
-# winshun.topmost's windows (src/topmost-plugin/Pins) and the line round one
-# on top (Border), built in again: which windows are the user's, the switch
-# itself and the line's pieces, on windows of the test's own.
-qt_add_executable(tst_topmost tst_topmost.cpp
-    ${PROJECT_SOURCE_DIR}/src/topmost-plugin/Pins.cpp
-    ${PROJECT_SOURCE_DIR}/src/topmost-plugin/Border.cpp
-    ${PROJECT_SOURCE_DIR}/src/topmost-plugin/Note.cpp)
-target_include_directories(tst_topmost PRIVATE ${PROJECT_SOURCE_DIR}/src/topmost-plugin)
-target_link_libraries(tst_topmost PRIVATE winshun_options Qt6::Test user32 gdi32 dwmapi d2d1 dwrite shcore advapi32)
-target_compile_definitions(tst_topmost PRIVATE WINSHUN_TOPMOST_EXE="$<TARGET_FILE:WinShunTopmost>")
-add_dependencies(tst_topmost WinShunTopmost)
-set_target_properties(tst_topmost PROPERTIES WIN32_EXECUTABLE FALSE)
-add_test(NAME tst_topmost COMMAND tst_topmost)
-set_tests_properties(tst_topmost PROPERTIES
-    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
-
 # winshun.archive (src/archive-plugin): its index of the names inside archives
 # (Index), built in again; the reading of archives (libarchive, linked into
 # the plugin's program with the C runtime) is asked of WinShunArchive.exe
@@ -1957,62 +1774,6 @@ add_dependencies(tst_archive WinShunArchive)
 set_target_properties(tst_archive PROPERTIES WIN32_EXECUTABLE FALSE)
 add_test(NAME tst_archive COMMAND tst_archive)
 set_tests_properties(tst_archive PROPERTIES
-    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
-
-# winshun.bookmarks (src/bookmarks-plugin/Bookmarks), built in again: reading
-# Bookmarks files, the folder text, percent-decoding, matching, scoring,
-# the 50-row cap and the "nothing found" rows.
-qt_add_executable(tst_bookmarks tst_bookmarks.cpp ${PROJECT_SOURCE_DIR}/src/bookmarks-plugin/Bookmarks.cpp
-    ${PROJECT_SOURCE_DIR}/src/bookmarks-plugin/History.cpp ${PROJECT_SOURCE_DIR}/src/bookmarks-plugin/Firefox.cpp
-    ${PROJECT_SOURCE_DIR}/src/core/Pinyin.cpp ${PROJECT_SOURCE_DIR}/src/core/PinyinTable.cpp)
-target_include_directories(tst_bookmarks PRIVATE ${PROJECT_SOURCE_DIR}/src/bookmarks-plugin ${PROJECT_SOURCE_DIR}/src/plugins-sdk
-    ${PROJECT_SOURCE_DIR}/src/core)
-target_link_libraries(tst_bookmarks PRIVATE winshun_options Qt6::Test winsqlite3)
-set_target_properties(tst_bookmarks PROPERTIES WIN32_EXECUTABLE FALSE)
-add_test(NAME tst_bookmarks COMMAND tst_bookmarks)
-set_tests_properties(tst_bookmarks PROPERTIES
-    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
-
-# winshun.kill's processes (src/kill-plugin/Processes, GitHub #517), built in
-# again: which are listed for the words typed, what a row says, and ending one
-# or a tree of processes the test starts itself (in a job ended with it).
-qt_add_executable(tst_kill tst_kill.cpp ${PROJECT_SOURCE_DIR}/src/kill-plugin/Processes.cpp)
-target_include_directories(tst_kill PRIVATE ${PROJECT_SOURCE_DIR}/src/kill-plugin)
-target_link_libraries(tst_kill PRIVATE winshun_options Qt6::Test ntdll dwmapi version)
-set_target_properties(tst_kill PROPERTIES WIN32_EXECUTABLE FALSE)
-add_test(NAME tst_kill COMMAND tst_kill)
-set_tests_properties(tst_kill PROPERTIES
-    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
-
-# winshun.translate's logic (src/translate-plugin/Translate), built in again:
-# the target language, the DeepL and chat requests, reading the answers and
-# the services' errors, and the rows in both languages; the production HTTP
-# path against local servers that stall before headers or in the body.
-qt_add_executable(tst_translate tst_translate.cpp ${PROJECT_SOURCE_DIR}/src/translate-plugin/Translate.cpp
-    ${PROJECT_SOURCE_DIR}/src/translate-plugin/Http.cpp)
-add_dependencies(tst_translate WinShunTranslate)
-target_include_directories(tst_translate PRIVATE ${PROJECT_SOURCE_DIR}/src/translate-plugin ${PROJECT_SOURCE_DIR}/src/plugins-sdk ${PROJECT_SOURCE_DIR}/src/plugins-common)
-target_link_libraries(tst_translate PRIVATE winshun_options Qt6::Test Qt6::Network winhttp iphlpapi)
-target_compile_definitions(tst_translate PRIVATE WINSHUN_TRANSLATE_MANIFEST="${PROJECT_SOURCE_DIR}/src/translate-plugin/package/plugin.json")
-set_target_properties(tst_translate PROPERTIES WIN32_EXECUTABLE FALSE)
-add_test(NAME tst_translate COMMAND tst_translate)
-set_tests_properties(tst_translate PROPERTIES
-    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
-
-# winshun.localmodel's pieces (src/localmodel-plugin, the wslocalmodel
-# library), with no model: GGUF files of the test's own, the recommended
-# models against the manifest, llama-server's arguments and log, the relay
-# on 127.0.0.1 (passed on, refused, answered itself), the engine without a
-# model, and a download that breaks off and goes on, against local servers.
-qt_add_executable(tst_localmodel tst_localmodel.cpp)
-target_include_directories(tst_localmodel PRIVATE ${PROJECT_SOURCE_DIR}/src/plugins-sdk)
-target_link_libraries(tst_localmodel PRIVATE wslocalmodel Qt6::Test)
-add_dependencies(tst_localmodel WinShunLocalModel)
-target_compile_definitions(tst_localmodel PRIVATE WINSHUN_LOCALMODEL_MANIFEST="${PROJECT_SOURCE_DIR}/src/localmodel-plugin/package/plugin.json"
-    WINSHUN_LOCALMODEL_EXE="$<TARGET_FILE:WinShunLocalModel>")
-set_target_properties(tst_localmodel PROPERTIES WIN32_EXECUTABLE FALSE)
-add_test(NAME tst_localmodel COMMAND tst_localmodel)
-set_tests_properties(tst_localmodel PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # The backup service (src/app/Backup) as Win顺's tools backup_export and
@@ -2042,20 +1803,6 @@ target_link_libraries(tst_settingssync PRIVATE wscore miniz Qt6::Gui Qt6::Test)
 set_target_properties(tst_settingssync PROPERTIES WIN32_EXECUTABLE FALSE)
 add_test(NAME tst_settingssync COMMAND tst_settingssync)
 set_tests_properties(tst_settingssync PROPERTIES
-    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
-
-# winshun.cloudbackup (src/cloudbackup-plugin, GitHub #276), built in again:
-# the backups' names, WebDAV and GitHub against a local server that keeps the
-# files in memory, and WinShunCloudBackup.exe over its protocol with the test
-# as Win顺 (backup_export, backup_restore from the plugin's worker thread).
-qt_add_executable(tst_cloudbackup tst_cloudbackup.cpp ${PROJECT_SOURCE_DIR}/src/cloudbackup-plugin/Cloud.cpp
-    ${PROJECT_SOURCE_DIR}/src/cloudbackup-plugin/Http.cpp)
-add_dependencies(tst_cloudbackup WinShunCloudBackup)
-target_include_directories(tst_cloudbackup PRIVATE ${PROJECT_SOURCE_DIR}/src/cloudbackup-plugin ${PROJECT_SOURCE_DIR}/src/plugins-sdk)
-target_link_libraries(tst_cloudbackup PRIVATE winshun_options Qt6::Test Qt6::Network winhttp)
-set_target_properties(tst_cloudbackup PROPERTIES WIN32_EXECUTABLE FALSE)
-add_test(NAME tst_cloudbackup COMMAND tst_cloudbackup)
-set_tests_properties(tst_cloudbackup PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # The plugin system (src/plugin): manifests, items, zero-code, the catalog,
@@ -2128,7 +1875,6 @@ add_test(NAME tst_siteicon COMMAND tst_siteicon)
 add_test(NAME tst_backup COMMAND tst_backup)
 add_test(NAME tst_ocr COMMAND tst_ocr)
 add_test(NAME tst_tools COMMAND tst_tools)
-add_test(NAME tst_semantic COMMAND tst_semantic)
 add_test(NAME tst_plugin COMMAND tst_plugin -o -,txt)
 add_test(NAME tst_pluginsdk COMMAND tst_pluginsdk -o -,txt)
 set_tests_properties(tst_pluginsdk PROPERTIES
@@ -2199,7 +1945,7 @@ add_test(NAME tst_clipselect COMMAND tst_clipselect)
 set_tests_properties(tst_clipselect PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 # Let ctest find the Qt DLLs without a deploy step.
-set_tests_properties(tst_core tst_service tst_keylistener tst_clipboard tst_favorites tst_backup tst_color tst_elide tst_savedfile tst_savedue tst_placement tst_dragout tst_siteicon tst_ocr tst_tools tst_semantic tst_plugin PROPERTIES
+set_tests_properties(tst_core tst_service tst_keylistener tst_clipboard tst_favorites tst_backup tst_color tst_elide tst_savedfile tst_savedue tst_placement tst_dragout tst_siteicon tst_ocr tst_tools tst_plugin PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # A Scoop install (core/ScoopInstall): detection, the stable "current" path

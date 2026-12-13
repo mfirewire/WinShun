@@ -32,7 +32,8 @@
 | 捐赠、拾穗计划 | `Donate*`、`Gleaning*`、设置侧栏"拾穗"页 | 本分支决定 |
 | AI 助手页、MCP、`ws` 命令行 | `src/mcp`、`src/cli`、`McpServer`、`AiBridge`、`PluginCommands`、`WindowMcp*` | 本分支决定 |
 | 任务栏搜索框 | 已连实现删除（2026-12-13）：`TaskbarSearchBox.*`、`TaskbarRoom.h`、设置项、`Launcher::inTaskbarBox`、`tst_taskbarroom`；`taskbar::Spot`（Win+S 贴任务栏）保留 | 本分支决定 |
-| 系统开关、网页搜索插件 | 不随包（源码可留，不构建、不文档化） | 本分支决定 |
+| 未构建的插件（bookmarks/break/cloudbackup/devtools/expander/explorer-tabs/gestures/kill/localmodel/modelview/ocr-search/semantic/topmost/translate/web） | 已连源码删除（2026-12-13）：15 个 `src/*-plugin` 目录、`plugins/winshun.kill`、14 个 `resources/WinShun*.rc`、顶层 `option`+`add_subdirectory` 块、17 个测试目标与源码、7 个专属校验脚本 | 本分支决定 |
+| 系统开关插件 | 已连插件侧删除（2026-12-13）：`switches-plugin` 只留 `platform/`（app 与 wsbench 编入其 5+1 个文件）和 `package/`，`PluginMain/SwitchProtocol/SwitchService/stub/CMakeLists` 删除；随包规则与 `tst_switchplugin` 一并删除 | 本分支决定 |
 | 工具条第二排随鼠标方向靠边 | `AnnotateToolbar.atEnd`、`CaptureOverlay.chooseEnd/rowX`（`#586`） | 用户 2026-12-11 明确不要 |
 | 资源管理器选中文档高亮框 | `platform/SelectionMark.*`（`#548`） | 本分支决定 |
 
