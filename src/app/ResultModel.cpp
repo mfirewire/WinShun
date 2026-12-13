@@ -234,8 +234,6 @@ QString appOrigin(const SearchResult& r)
             return ResultModel::tr("Windows 会请你确认一次");
         if (r.target == ws::kClipboardCommand)
             return ResultModel::tr("复制过的文字、图片和文件");
-        if (r.target == ws::kGuideCommand)
-            return ResultModel::tr("能做什么、怎么做，点一下就试");
         if (ws::isPowerCommand(r.target)) { // Win顺's own power/session actions (GitHub #428)
             const QStringView action = ws::powerCommandAction(r.target);
             if (action == u"shutdown")

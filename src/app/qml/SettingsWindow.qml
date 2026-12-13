@@ -35,7 +35,6 @@ Window {
         { id: "integration", title: qsTr("系统整合"), glyph: "ph:app-window", group: true }, // file managers, the folder menu, file dialogs
         { id: "clipboard", title: qsTr("剪贴板"), glyph: "\uE77F" }, // Paste
         { id: "plugins", title: qsTr("插件"), glyph: "" }, // Puzzle
-        { id: "guide", title: qsTr("功能一览"), glyph: "ph:lightbulb", group: true }, // what Win顺 does and how (GuidePage)
         { id: "health", title: qsTr("运行状况"), glyph: "\uE9D9" } // Diagnostic: pulse
     ]
     // Other names of each page, for the search; ";" between them. A word
@@ -49,7 +48,6 @@ Window {
         qsTr("集成;系统;integration"),
         qsTr("剪切板;粘贴板;复制;粘贴;clipboard"),
         qsTr("扩展;脚本;PowerShell;Python;内置功能;模块;网页搜索;搜索引擎;网址;web;plugin;extension;module"),
-        qsTr("帮助;怎么用;使用说明;教程;上手;help;guide;tutorial"),
         qsTr("资源;性能;走势;图表;进程;health;performance")
     ]
     // The tabs of the pages too long for one screen, each a few sections
@@ -62,13 +60,11 @@ Window {
         [qsTr("排序"), qsTr("显示与预览"), qsTr("操作习惯"), qsTr("类型与筛选")],
         [qsTr("文件管理器"), qsTr("文件夹菜单"), qsTr("对话框")],
         [qsTr("记录"), qsTr("快捷键", "settings tab"), qsTr("保留")],
-        window.editor.plugins.developerMode ? [qsTr("已安装"), qsTr("开发者")] : [qsTr("已安装")], // 开发者: in developer mode only
-        [],
-        []
+        window.editor.plugins.developerMode ? [qsTr("已安装"), qsTr("开发者")] : [qsTr("已安装")] // 开发者: in developer mode only
     ]
     readonly property int keysListTab: 1 // 快捷键 › 按键一览
     readonly property int keysSyntaxTab: 2 // 快捷键 › 搜索语法 (GitHub #516): made as 按键一览's sections, after them
-    // What opens the search box and the clipboard now, "" for nothing set (按键一览, 功能一览).
+    // What opens the search box and the clipboard now, "" for nothing set (按键一览).
     readonly property string openKeys: [editor.doubleCtrl && editor.doubleTapAction === "launcher" ? qsTr("双击 %1").arg(tapKey) : "", editor.hotkey, editor.taskbarWinS ? "Win+S" : ""].filter(keys => keys.length > 0).join(" / ")
     readonly property string clipboardOpenKeys: [editor.doubleCtrl && editor.doubleTapAction === "clipboard" ? qsTr("双击 %1").arg(tapKey) : "", editor.clipboardTapInForce ? qsTr("双击 %1").arg(editor.clipboardTapInForce) : "", editor.clipboardWinV ? "Win+V" : "", editor.clipboardHotkey].filter(keys => keys.length > 0).join(" / ")
     // 按键一览: every shortcut of the search box and the clipboard (Shortcuts),
@@ -144,7 +140,6 @@ Window {
     readonly property int integrationPage: pageIndex("integration") // 系统整合: file managers, folder menu, file dialogs
     readonly property int clipboardPage: pageIndex("clipboard")
     readonly property int pluginsPage: pageIndex("plugins") // 插件: 已安装 (PluginsSection), 开发者 (PluginDevSection)
-    readonly property int guidePage: pageIndex("guide") // 功能一览 (GuidePage)
     readonly property int healthPage: pageIndex("health") // 运行状况 (HealthPage)
     readonly property int advancedPage: generalPage // compatibility for preview clients: where the updates are
     readonly property int webPage: pluginsPage // compatibility for preview clients
@@ -335,7 +330,7 @@ Window {
     // (fillFast); something typed makes the rest one per turn (fillNow).
     property bool allPagesLoaded: false
     readonly property list<PageSlot> pageSlots: [generalSlot, keysSlot, appearanceSlot, scopeSlot, resultsSlot, integrationSlot,
-        clipboardSlot, pluginsSlot, guideSlot, healthSlot] // in the order of `pages`
+        clipboardSlot, pluginsSlot, healthSlot] // in the order of `pages`
     // 按键一览's sections made so far (its Repeater's model, one element each).
     ListModel { id: shortcutModel }
     function makeShortcuts(count: int): void {
@@ -8870,19 +8865,6 @@ Window {
                 plugins: window.editor.plugins
             }
             // </page plugins>
-                } }
-            }
-
-            PageSlot {
-                id: guideSlot
-                index: window.guidePage
-                content: Component { GuidePage {
-                    host: settingsContext
-                    editor: window.editor
-                    pageIndex: window.guidePage
-                    searchKeys: window.openKeys
-                    clipboardKeys: window.clipboardOpenKeys
-                    onCaptureCardRequested: window.showCaptureCard()
                 } }
             }
 

@@ -202,7 +202,6 @@ set(qml_files
     qml/ScopeTabSub.qml
     qml/ScopeTabPluginSub.qml
     qml/HealthPage.qml
-    qml/GuidePage.qml
     qml/TypeStrip.qml
     qml/ResultRow.qml
     qml/ElsewhereCaption.qml
