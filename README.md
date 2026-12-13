@@ -358,9 +358,7 @@ No installer, or Scoop and WinGet? See [Download and install](#download-and-inst
 | 📂 | [Open / Save dialogs](docs/features.en.md#open-and-save-dialogs) ² | A search bar beside the dialog; `Ctrl+G` jumps to the folder open in your file manager |
 | 🖱️ | [In File Explorer](docs/features.en.md#in-file-explorer) ² | Double-click empty space for your folders and the folders inside them; type in a file list to search |
 | ⭐ | [Favorites](docs/features.en.md#favorites) | Give files, folders and apps a keyword to open them; sort them by name, date, type or size with a click; your own commands too, also in the right-click menu of files, key combinations pressed by a keyword, and plugins' functions |
-| 🔎 | [Taskbar search box](docs/features.en.md#taskbar-search-box) ² | A WinShun search box on the Windows 10 / 11 taskbar |
-| 🤖 | [AI assistants and the command line](docs/features.en.md#ai-assistants-mcp) ² | Let Claude, Cursor and others search your files (read-only by default); `ws` searches from a terminal |
-| 🎨 | [Looks and backup](docs/features.en.md#looks-and-settings) | Four interface styles (including Liquid Glass), your font and interface size; settings backups and migration, to WebDAV or a private GitHub repository with the Cloud Backup plugin |
+| 🎨 | [Looks and backup](docs/features.en.md#looks-and-settings) | One look, Refined native (精修原生), your font and interface size; settings backups and migration, to WebDAV or a private GitHub repository with the Cloud Backup plugin |
 
 ¹ Chosen during the first-start setup, or turned on later in the settings.　² Off by default; turn it on in the settings.
 
@@ -444,7 +442,7 @@ Get it from the [Releases page](https://github.com/LingCore/WinShun/releases/lat
 | **Scoop** | `scoop bucket add winshun https://github.com/LingCore/WinShun`, then `scoop install winshun` |
 | **WinGet** | `winget install LingCore.WinShun` |
 
-**Updates**: WinShun tells you in the tray; “Download and install” downloads it, checks its SHA-256, installs it and starts again, keeping your settings and index. Uninstall from Windows Settings → Apps.
+**Updates**: this branch does not check for updates. To upgrade, quit WinShun and run the newly downloaded installer (or unpack the portable package over the old folder); settings and index are kept. Uninstall from Windows Settings → Apps.
 
 <details>
 <summary><b>Install details</b>: portable copy, Scoop, WinGet, enhanced text recognition, upgrading while an AI tool is connected</summary>
