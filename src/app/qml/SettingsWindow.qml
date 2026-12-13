@@ -3655,7 +3655,7 @@ Window {
                 SettingRow {
                     title: qsTr("任务栏图标")
                     keywords: qsTr("托盘;通知区域;单色;黑白;彩色;图标;tray;icon").split(";")
-                    description: qsTr("通知区域和任务栏搜索框里的图标。单色随任务栏的浅色、深色变成黑或白，和系统图标一致")
+                    description: qsTr("通知区域里的图标。单色随任务栏的浅色、深色变成黑或白，和系统图标一致")
 
                     ScopeTabs {
                         labels: [qsTr("彩色"), qsTr("单色")]
@@ -5603,13 +5603,13 @@ Window {
                 }
 
                 SettingRow {
-                    title: qsTr("任务栏搜索框里的常用应用")
+                    title: qsTr("搜索框空着时的常用应用")
                     keywords: qsTr("常用;常用应用;应用;图标;任务栏;搜索框;收藏;隐藏;关闭;自定义;frequent;apps;taskbar").split(";")
                     description: window.editor.homeApps === "favorites"
-                                 ? qsTr("从任务栏打开搜索框还没输入时，最上面一行是你收藏的应用（前 6 个，按收藏夹里的顺序）")
+                                 ? qsTr("打开搜索框还没输入时，最上面一行是你收藏的应用（前 6 个，按收藏夹里的顺序）")
                                  : window.editor.homeApps === "none"
-                                 ? qsTr("从任务栏打开搜索框还没输入时，不显示应用图标这一行")
-                                 : qsTr("从任务栏打开搜索框还没输入时，最上面一行是打开最多的应用；在图标上点右键可以让某个应用不再出现")
+                                 ? qsTr("打开搜索框还没输入时，不显示应用图标这一行")
+                                 : qsTr("打开搜索框还没输入时，最上面一行是打开最多的应用；在图标上点右键可以让某个应用不再出现")
 
                     ScopeTabs {
                         objectName: "homeAppsChoice"

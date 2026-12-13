@@ -1097,6 +1097,12 @@ void Settings::load()
     const Settings d = defaults();
     // Before anything below writes to it: nothing in it, a new install.
     const bool firstRun = s.allKeys().isEmpty();
+    // The taskbar search box is gone (2026-12-13): its three keys go, so a
+    // settings sync or a backup does not hand them to another copy.
+    for (const char* key : {"Taskbar/SearchBox", "Taskbar/SearchBoxStyle", "Taskbar/SearchBoxSide"}) {
+        if (s.contains(QLatin1String(key)))
+            s.remove(QLatin1String(key));
+    }
     onboardingComplete = readOrDefault(s, u"Setup/Completed"_s, !firstRun);
     onboardingCapturePending = readOrDefault(s, u"Setup/CapturePending"_s, false);
 
@@ -1601,13 +1607,6 @@ void Settings::load()
 
     taskbarWinS = readOrDefault(s, u"Taskbar/WinS"_s, d.taskbarWinS);
     taskbarStartTyping = readOrDefault(s, u"Taskbar/StartMenuTyping"_s, d.taskbarStartTyping);
-    taskbarSearchBox = readOrDefault(s, u"Taskbar/SearchBox"_s, d.taskbarSearchBox);
-    taskbarSearchBoxStyle = readOrDefault(s, u"Taskbar/SearchBoxStyle"_s, d.taskbarSearchBoxStyle).trimmed().toLower();
-    if (taskbarSearchBoxStyle != u"label" && taskbarSearchBoxStyle != u"icon")
-        taskbarSearchBoxStyle = d.taskbarSearchBoxStyle;
-    taskbarSearchBoxSide = readOrDefault(s, u"Taskbar/SearchBoxSide"_s, d.taskbarSearchBoxSide).trimmed().toLower();
-    if (taskbarSearchBoxSide != u"tray")
-        taskbarSearchBoxSide = d.taskbarSearchBoxSide;
     trayLeftAction = readOrDefault(s, u"Taskbar/TrayLeftAction"_s, d.trayLeftAction).trimmed();
     if (!trayaction::valid(trayLeftAction))
         trayLeftAction = d.trayLeftAction;
@@ -1615,7 +1614,7 @@ void Settings::load()
     if (!trayaction::valid(trayMiddleAction))
         trayMiddleAction = d.trayMiddleAction;
     // 0.7.1 to 0.11: the box right of Start (a DLL in Explorer made room
-    // there). The box has one place now (taskbar::SearchBox).
+    // there); that box is gone, the old value goes with it.
     s.remove(u"Taskbar/StartGap"_s);
 
     // The rest of [Capture] is the screenshot plugin's (MovedPlugins).
@@ -2001,9 +2000,6 @@ void Settings::writeTo(QSettings& s) const
     }
     s.setValue(u"Taskbar/WinS"_s, taskbarWinS);
     s.setValue(u"Taskbar/StartMenuTyping"_s, taskbarStartTyping);
-    s.setValue(u"Taskbar/SearchBox"_s, taskbarSearchBox);
-    s.setValue(u"Taskbar/SearchBoxStyle"_s, taskbarSearchBoxStyle);
-    s.setValue(u"Taskbar/SearchBoxSide"_s, taskbarSearchBoxSide);
     s.setValue(u"Taskbar/TrayLeftAction"_s, trayLeftAction);
     s.setValue(u"Taskbar/TrayMiddleAction"_s, trayMiddleAction);
     if (capturePrintScreenBefore.isEmpty())

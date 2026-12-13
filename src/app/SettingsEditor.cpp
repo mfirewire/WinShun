@@ -38,7 +38,6 @@
 #include "platform/ShortcutCapture.h"
 #include "platform/SiteIcons.h"
 #include "platform/TaskbarSearch.h"
-#include "platform/TaskbarSearchBox.h"
 
 #include <QClipboard>
 #include <QCoreApplication>
@@ -223,7 +222,6 @@ SettingsEditor::SettingsEditor(const Settings& settings, const QString& runningR
         });
     }
     m_windowsTaskbarSearchInSettings = taskbar::windowsSearchInSettings();
-    m_searchBoxCanChooseSide = taskbar::isWindows11() || taskbar::classicIconsCentred();
 }
 
 SettingsEditor::~SettingsEditor() = default; // here, where ShortcutCapture and TaskbarWatch are complete
@@ -2548,30 +2546,6 @@ void SettingsEditor::setTaskbarStartTyping(bool on)
     commit();
 }
 
-void SettingsEditor::setTaskbarSearchBox(bool on)
-{
-    if (m_settings.taskbarSearchBox == on)
-        return;
-    m_settings.taskbarSearchBox = on;
-    commit();
-}
-
-void SettingsEditor::setTaskbarSearchBoxStyle(const QString& style)
-{
-    if (m_settings.taskbarSearchBoxStyle == style || (style != u"box" && style != u"label" && style != u"icon"))
-        return;
-    m_settings.taskbarSearchBoxStyle = style;
-    commit();
-}
-
-void SettingsEditor::setTaskbarSearchBoxSide(const QString& side)
-{
-    if (m_settings.taskbarSearchBoxSide == side || (side != u"auto" && side != u"tray"))
-        return;
-    m_settings.taskbarSearchBoxSide = side;
-    commit();
-}
-
 QVariantList SettingsEditor::trayActionsFor(const QString& current) const
 {
     QVariantList actions {
@@ -2637,35 +2611,6 @@ void SettingsEditor::setTrayMiddleAction(const QString& action)
     emit trayActionsChanged();
 }
 
-bool SettingsEditor::searchBoxSupported() const
-{
-    return taskbar::SearchBox::supported();
-}
-
-void SettingsEditor::setSearchBoxShown(const QString& hidden)
-{
-    if (m_searchBoxHidden == hidden)
-        return;
-    m_searchBoxHidden = hidden;
-    emit searchBoxShownChanged();
-}
-
-void SettingsEditor::setSearchBoxForm(const QString& form)
-{
-    if (m_searchBoxForm == form)
-        return;
-    m_searchBoxForm = form;
-    emit searchBoxFormChanged();
-}
-
-void SettingsEditor::setClassicTaskbar(bool classic)
-{
-    if (m_classicTaskbar == classic)
-        return;
-    m_classicTaskbar = classic;
-    refreshTaskbarState(); // Windows' search, as that taskbar has it
-}
-
 void SettingsEditor::setWinSState(const QString& state, bool canRestartExplorer)
 {
     if (m_canRestartExplorer != canRestartExplorer) {
@@ -2692,14 +2637,12 @@ void SettingsEditor::refreshTaskbarState()
     const bool pinned = taskbar::buttonPinned(taskbarButton());
     const bool shown = taskbar::windowsSearchShown();
     const bool inSettings = taskbar::windowsSearchInSettings();
-    const bool canChooseSide = taskbar::isWindows11() || taskbar::classicIconsCentred();
     if (pinned == m_taskbarButtonPinned && shown == m_windowsSearchShown
-        && inSettings == m_windowsTaskbarSearchInSettings && canChooseSide == m_searchBoxCanChooseSide)
+        && inSettings == m_windowsTaskbarSearchInSettings)
         return;
     m_taskbarButtonPinned = pinned;
     m_windowsSearchShown = shown;
     m_windowsTaskbarSearchInSettings = inSettings;
-    m_searchBoxCanChooseSide = canChooseSide;
     emit taskbarStateChanged();
 }
 

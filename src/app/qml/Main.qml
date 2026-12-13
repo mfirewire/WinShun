@@ -47,7 +47,7 @@ Window {
     readonly property bool folderMode: !panel && launcher.folderSearch
     // 应用 (GitHub #296): the rows are a grid of app icons (AppsGrid), there with nothing typed too.
     readonly property bool appsMode: !panel && launcher.scope === Launcher.Apps
-    readonly property bool pureEmpty: launcher.pureSearch && !panel && !folderMode && !launcher.inTaskbarBox && !appsMode
+    readonly property bool pureEmpty: launcher.pureSearch && !panel && !folderMode && !appsMode
                                       && launcher.query.trim().length === 0 && searchBar.composition.length === 0
     readonly property int rowHeight: folderMode ? 40 : Theme.rowHeight
     // Read once here for all the window's parts and rows (GitHub #111): every

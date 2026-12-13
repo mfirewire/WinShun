@@ -756,9 +756,6 @@ struct Settings {
     // [Taskbar]: Win顺 in the place of Windows' search (see taskbar::)
     bool taskbarWinS = false; // Win+S opens it over the taskbar, instead of Windows' search (see winv::)
     bool taskbarStartTyping = false; // typing in the Start menu searches with Win顺 (TypeToSearch)
-    bool taskbarSearchBox = false; // Win顺's own search box on the taskbar (taskbar::SearchBox)
-    QString taskbarSearchBoxStyle = QStringLiteral("box"); // box | label | icon: the widest form it takes, as Windows' own
-    QString taskbarSearchBoxSide = QStringLiteral("auto"); // auto | tray: where on the taskbar (taskbar::Side, GitHub #271)
     // Notification-area icon clicks (TrayAction.h): built-in action id or plugin:<id>/<key>.
     QString trayLeftAction = QStringLiteral("launcher");
     QString trayMiddleAction = QStringLiteral("settings");

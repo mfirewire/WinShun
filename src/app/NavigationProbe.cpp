@@ -1852,10 +1852,6 @@ bool checkPureSearch(QQmlEngine* engine, const QDir& output)
     settle(window);
     check(!window->property("pureEmpty").toBool() && footer->isVisible(), u"folder search keeps its context and controls"_s);
     launcher.setFolderSearch(false);
-    launcher.setInTaskbarBox(true);
-    settle(window);
-    check(!window->property("pureEmpty").toBool(), u"taskbar input keeps its existing presentation"_s);
-    launcher.setInTaskbarBox(false);
     launcher.setPureSearch(false);
     {
         // 范围标签 › 合成一个按钮 (GitHub #185, #244): one key saying the

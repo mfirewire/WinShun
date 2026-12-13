@@ -384,21 +384,10 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(bool taskbarWinS READ taskbarWinS WRITE setTaskbarWinS NOTIFY changed FINAL)
     Q_PROPERTY(QString winSState READ winSState NOTIFY winSStateChanged FINAL) // as winVState, for Win+S
     Q_PROPERTY(bool taskbarStartTyping READ taskbarStartTyping WRITE setTaskbarStartTyping NOTIFY changed FINAL)
-    // Win顺's own search box on the taskbar: the setting, whether Windows has
-    // the taskbar for it (11), whether it is on the taskbar now (not where
-    // the icons leave no room for it).
-    Q_PROPERTY(bool taskbarSearchBox READ taskbarSearchBox WRITE setTaskbarSearchBox NOTIFY changed FINAL)
-    Q_PROPERTY(QString taskbarSearchBoxStyle READ taskbarSearchBoxStyle WRITE setTaskbarSearchBoxStyle NOTIFY changed FINAL) // box | label | icon
-    Q_PROPERTY(QString taskbarSearchBoxSide READ taskbarSearchBoxSide WRITE setTaskbarSearchBoxSide NOTIFY changed FINAL) // auto | tray
     Q_PROPERTY(QString trayLeftAction READ trayLeftAction WRITE setTrayLeftAction NOTIFY changed FINAL)
     Q_PROPERTY(QString trayMiddleAction READ trayMiddleAction WRITE setTrayMiddleAction NOTIFY changed FINAL)
     Q_PROPERTY(QVariantList trayLeftActions READ trayLeftActions NOTIFY trayActionsChanged FINAL)
     Q_PROPERTY(QVariantList trayMiddleActions READ trayMiddleActions NOTIFY trayActionsChanged FINAL)
-    Q_PROPERTY(bool searchBoxSupported READ searchBoxSupported CONSTANT FINAL)
-    Q_PROPERTY(bool searchBoxCanChooseSide READ searchBoxCanChooseSide NOTIFY taskbarStateChanged FINAL)
-    Q_PROPERTY(bool searchBoxShown READ searchBoxShown NOTIFY searchBoxShownChanged FINAL)
-    Q_PROPERTY(QString searchBoxHidden READ searchBoxHidden NOTIFY searchBoxShownChanged FINAL)
-    Q_PROPERTY(QString searchBoxForm READ searchBoxForm NOTIFY searchBoxFormChanged FINAL) // "" | box | label | icon
     // Read again as the window comes to the front (refreshTaskbarState): the
     // user pins the button and hides Windows' search outside Win顺.
     Q_PROPERTY(bool taskbarButtonPinned READ taskbarButtonPinned NOTIFY taskbarStateChanged FINAL)
@@ -1132,28 +1121,12 @@ public:
     void setWinSState(const QString& state, bool canRestartExplorer); // set by the app
     bool taskbarStartTyping() const { return m_settings.taskbarStartTyping; }
     void setTaskbarStartTyping(bool on);
-    bool taskbarSearchBox() const { return m_settings.taskbarSearchBox; }
-    void setTaskbarSearchBox(bool on);
-    QString taskbarSearchBoxStyle() const { return m_settings.taskbarSearchBoxStyle; }
-    void setTaskbarSearchBoxStyle(const QString& style);
-    QString taskbarSearchBoxSide() const { return m_settings.taskbarSearchBoxSide; }
-    void setTaskbarSearchBoxSide(const QString& side);
     QString trayLeftAction() const { return m_settings.trayLeftAction; }
     void setTrayLeftAction(const QString& action);
     QString trayMiddleAction() const { return m_settings.trayMiddleAction; }
     void setTrayMiddleAction(const QString& action);
     QVariantList trayLeftActions() const;
     QVariantList trayMiddleActions() const;
-    bool searchBoxSupported() const;
-    bool searchBoxCanChooseSide() const { return m_searchBoxCanChooseSide; }
-    bool searchBoxShown() const { return m_searchBoxHidden.isEmpty(); }
-    QString searchBoxHidden() const { return m_searchBoxHidden; } // why not: "pending", "noroom"... (App)
-    void setSearchBoxShown(const QString& hidden); // set by the app: empty when shown
-    QString searchBoxForm() const { return m_searchBoxForm; } // "" | "box" | "label" | "icon"
-    void setSearchBoxForm(const QString& form); // set by the app
-    // Set by the app: the box measured Windows 10's taskbar (StartAllBack,
-    // ExplorerPatcher), where Windows' search is another thing (refreshTaskbarState).
-    void setClassicTaskbar(bool classic);
     bool taskbarButtonPinned() const { return m_taskbarButtonPinned; }
     bool windowsSearchShown() const { return m_windowsSearchShown; }
     bool windowsTaskbarSearchInSettings() const { return m_windowsTaskbarSearchInSettings; }
@@ -1410,8 +1383,6 @@ signals:
     void autostartRequested(bool on); // the switch: App writes it, then refreshAutostart()
     void winVStateChanged();
     void winSStateChanged();
-    void searchBoxShownChanged();
-    void searchBoxFormChanged();
     void taskbarStateChanged();
     void fileManagersChanged();
     void clipboardCountChanged();
@@ -1510,10 +1481,6 @@ private:
     bool m_taskbarButtonPinned = false;
     bool m_windowsSearchShown = true;
     bool m_windowsTaskbarSearchInSettings = true;
-    bool m_searchBoxCanChooseSide = true;
-    QString m_searchBoxHidden = QStringLiteral("pending");
-    QString m_searchBoxForm;
-    bool m_classicTaskbar = false;
     QString m_clipboardHotkeyError;
     int m_clipboardCount = 0;
     QVariantList m_clipboardOpenTabs;

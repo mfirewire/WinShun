@@ -2871,28 +2871,12 @@ void Launcher::switchOrder()
         setSort(sort() <= OldestFirst ? static_cast<Sort>((sort() + 1) % 3) : BestMatch);
 }
 
-void Launcher::setInTaskbarBox(bool on)
-{
-    if (on == m_inTaskbarBox)
-        return;
-    m_inTaskbarBox = on;
-    if (!m_window || !m_window->isVisible())
-        m_shownStale = true;
-    emit inTaskbarBoxChanged();
-}
-
 void Launcher::setKeysRouted(bool routed)
 {
     if (routed == m_keysRouted)
         return;
     m_keysRouted = routed;
     emit keysRoutedChanged();
-}
-
-void Launcher::reportField(
-    const QString& text, int cursor, int selectionStart, int selectionEnd, const QString& composition)
-{
-    emit fieldReported(text, cursor, selectionStart, selectionEnd, composition);
 }
 
 void Launcher::pressNumber(int number)
@@ -3639,7 +3623,7 @@ void Launcher::search(bool more)
     // The words typed in a file manager are on their way (awaitTyping).
     if (m_typingAwaited && m_query.trimmed() != m_awaitedText)
         setTypingAwaited(false);
-    const bool pureEmpty = (m_pureSearch && !m_panel && !m_folderSearch && !m_inTaskbarBox && m_query.trimmed().isEmpty())
+    const bool pureEmpty = (m_pureSearch && !m_panel && !m_folderSearch && m_query.trimmed().isEmpty())
         || (m_typingAwaited && m_scope != Content)
         // The panel as set to list nothing of itself (GitHub #321): a filter
         // chosen, or a kind of file, is something asked for, and lists.

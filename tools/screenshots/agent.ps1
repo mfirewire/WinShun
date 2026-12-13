@@ -453,12 +453,6 @@ function RunLines($lines) {
                     Start-Sleep -Milliseconds 80
                 } finally { [A]::Button($true) }
             }
-            'clickbox' { # absolute physical px, on WinShun's search box in the taskbar
-                $p = $arg -split '\s+'; $x = [int]$p[0]; $y = [int]$p[1]
-                [A]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 120
-                if ([A]::ClassAt($x, $y) -ne 'WinShun.TaskbarSearchBox') { throw "click at $x,$y is not on the taskbar box" }
-                [A]::Click()
-            }
             'wheel' {
                 Guard
                 $p = $arg -split '\s+'; $h = [A]::GetForegroundWindow(); $r = [A]::Frame($h)

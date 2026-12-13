@@ -1109,14 +1109,6 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         if (m_settingsEditor)
             m_settingsEditor->setSettings(m_settings);
     });
-    connect(m_launcher.get(), &Launcher::fieldReported, this, &App::mirrorField);
-    connect(m_launcher.get(), &Launcher::scopeChanged, this, &App::updateSearchBoxLook); // the placeholder
-    m_boxPressGrace.setSingleShot(true);
-    m_boxPressGrace.setInterval(400ms);
-    connect(&m_boxPressGrace, &QTimer::timeout, this, [this] {
-        if (m_window && m_window->isVisible() && !m_window->isActive() && !m_launcher->pinned())
-            hideLauncher();
-    });
     m_strandedWatch.setInterval(30ms); // a click is held longer than that
     m_adminTapDwell.setSingleShot(true);
     m_adminTapDwell.setInterval(kAdminTapDwell);
@@ -1443,8 +1435,6 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     callbacks.shellRestarted = [this] { // Explorer let go of Win+V or Win+S, or took them back
         applyClipboardHotkeys();
         applyTaskbarHotkeys();
-        if (m_searchBox)
-            m_searchBox->reattach(); // onto the new taskbar
         if (m_dropPieHelper)
             m_dropPieHelper->retry(); // the user's token to start it with is there now
         QTimer::singleShot(3s, this, [this] { // once it has registered its own keys
@@ -1573,8 +1563,8 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     connect(m_launcher.get(), &Launcher::fileChoiceChanged, this, [this] {
         ini::Store::of(statePath()).setValue(u"Search/FileType"_s, m_launcher->fileChoice());
     });
-    // 0.11 and before: where the taskbar box was dragged to. It has one
-    // place now (taskbar::SearchBox), not to be dragged.
+    // 0.11 and before: where the taskbar box was dragged to; that box is
+    // gone, its old place is dropped with its other leftovers.
     if (ini::Store& state = ini::Store::of(statePath()); state.childGroups().contains(u"SearchBox"_s))
         state.remove(u"SearchBox"_s);
     applyTheme();
@@ -1676,7 +1666,6 @@ bool App::createWindow()
     const auto nativeLookChanged = [this] {
         if (m_pluginHost)
             m_pluginHost->setAppearance(m_language, isDarkMode() ? u"dark"_s : u"light"_s, pluginLook());
-        updateSearchBoxLook();
     };
     nativeLookChanged();
     SystemTheme::onNativeLookChanged(this, nativeLookChanged);
@@ -1748,7 +1737,6 @@ bool App::createWindow()
                 applyLauncherPin();
             }
             m_launcher->systemCommandDone();
-            m_boxPressGrace.stop();
             lettersOnOpen();
             deliverTyping(); // asked for by typing elsewhere: the keys, if it is ready for them now
         }
@@ -2075,20 +2063,6 @@ bool App::eventFilter(QObject* watched, QEvent* event)
         }
         return true;
     }
-    // The launcher's field, drawn in the box on the taskbar: the input
-    // method's window goes by the caret there.
-    if (watched == m_searchField && event->type() == QEvent::InputMethodQuery && m_launcher->inTaskbarBox()) {
-        auto* query = static_cast<QInputMethodQueryEvent*>(event);
-        const Qt::InputMethodQueries rects = query->queries() & (Qt::ImCursorRectangle | Qt::ImAnchorRectangle);
-        if (const std::optional<QRectF> caret = rects ? boxCaretInField() : std::nullopt) {
-            static_cast<QObject*>(m_searchField)->event(event); // the field's own answers to the rest
-            if (rects & Qt::ImCursorRectangle)
-                query->setValue(Qt::ImCursorRectangle, *caret);
-            if (rects & Qt::ImAnchorRectangle)
-                query->setValue(Qt::ImAnchorRectangle, *caret);
-            return true;
-        }
-    }
     // Keys typed elsewhere just went to the launcher (GitHub #103): when its
     // field first got a composition or text from them. Never what.
     if (watched == m_searchField && m_keysWatch && m_keysWatch->watching()) {
@@ -2165,7 +2139,6 @@ void App::applyTheme()
         m_pluginUi->restyleAll(SystemTheme::backdropAvailable(), dark);
     if (m_barWindow)
         styleWindow(m_barWindow);
-    updateSearchBoxLook(); // the accent
     guardDarkFrames();
 }
 
@@ -2198,7 +2171,6 @@ void App::applyAppearance()
     SystemTheme::setHoverTips(m_settings.hoverTips); // 悬停提示 (GitHub #368)
     SystemTheme::setHoverTipKinds(m_settings.hoverTipsInterface, m_settings.hoverTipsActions, m_settings.hoverTipsPaths); // GitHub #440
     SavedWindowSize::setRemembering(m_settings.rememberWindowSize); // 记住窗口大小 (GitHub #401)
-    updateSearchBoxLook(); // the native child redraws on its own thread
     // 界面大小: QML follows SystemTheme; the bar by file dialogs is placed by its heights.
     if (SystemTheme::uiSize() != m_settings.uiSize) {
         SystemTheme::setUiSize(m_settings.uiSize);
@@ -2248,7 +2220,6 @@ void App::applyAppearance()
         m_settingsQml->retranslate();
     updateDoubleTapActions();
     m_launcher->retranslate();
-    updateSearchBoxLook();
     m_clipboard->retranslate();
     if (m_settingsEditor) {
         m_settingsEditor->plugins()->setLocale(language); // the cards' names and texts
@@ -2527,7 +2498,6 @@ void App::applySettings(bool initial)
     // The tray's icon and the taskbar box's: Win顺's colours, or the taskbar's one.
     m_messages->setTrayIconMono(m_settings.taskbarIcon == u"mono");
     m_messages->setTrayTooltip(trayTooltip()); // which Ctrl
-    updateSearchBoxLook();
     m_apps->setUserApps(m_settings.userApps()); // portable programs and the names given to apps (#505)
     filemanager::setCustomCommands(m_settings.fileManagerOpenCommand, m_settings.fileManagerRevealCommand);
     for (const auto& [kind, name] : filemanager::kSettingNames) {
@@ -2628,7 +2598,7 @@ void App::applySettings(bool initial)
         m_clipPlacement->setAnimated(m_settings.openAnimation); // the clipboard as the launcher (GitHub #377)
     m_launcher->setKeyboardHints(m_settings.shortcutHelp, m_settings.footerHints);
     m_launcher->setMaxRows(m_settings.maxRows);
-    m_launcher->setPureSearch(m_settings.pureSearch && !m_launcherOverBox);
+    m_launcher->setPureSearch(m_settings.pureSearch);
     m_launcher->setPanelListsAll(m_settings.panelListsAll);
     tellLauncherFolders();
     m_clipboard->setNumberHints(m_settings.numberHints);
@@ -4274,7 +4244,6 @@ void App::applyTaskbar(bool initial)
     applyTaskbarHotkeys();
 
     applyTypeToSearch();
-    applySearchBox();
 }
 
 // 空格预览 (GitHub #637): there while the setting is on. Its window is made the
@@ -4418,224 +4387,13 @@ void App::pasteAsFile(HWND view)
         qWarning() << "Paste as file: WinShunSearch.exe did not start, error" << ::GetLastError();
 }
 
-// For the settings page: empty while the box is on the taskbar.
-static QString searchBoxHiddenName(taskbar::SearchBox::Hidden why)
-{
-    static const char* const names[] = {"", "pending", "notaskbar", "unreadable", "offscreen", "vertical", "noroom"};
-    return QString::fromLatin1(names[static_cast<int>(why)]);
-}
-
-static QString searchBoxFormName(std::optional<taskbar::Form> form)
-{
-    if (!form)
-        return {};
-    static const char* const names[] = {"box", "label", "icon"};
-    return QString::fromLatin1(names[static_cast<int>(*form)]);
-}
-
-void App::applySearchBox()
-{
-    const bool wanted = m_settings.taskbarSearchBox && taskbar::SearchBox::supported();
-    if (wanted && !m_searchBox) {
-        // Called on the box's thread: over to the GUI thread.
-        taskbar::SearchBox::Callbacks callbacks;
-        callbacks.pressed = [this](const taskbar::SearchBox::Press& press) {
-            QMetaObject::invokeMethod(this, [this, press] { searchBoxPressed(press); }, Qt::QueuedConnection);
-        };
-        callbacks.dragged = [this](int anchor, int at) {
-            QMetaObject::invokeMethod(this, [this, anchor, at] {
-                if (m_launcher->inTaskbarBox())
-                    emit m_launcher->selectionRequested(anchor, at);
-            }, Qt::QueuedConnection);
-        };
-        callbacks.shownChanged = [this](taskbar::SearchBox::Hidden why) {
-            QMetaObject::invokeMethod(this, [this, why] { setSearchBoxShown(why); }, Qt::QueuedConnection);
-        };
-        callbacks.caretMoved = [this] {
-            QMetaObject::invokeMethod(this, [this] {
-                if (m_launcher->inTaskbarBox())
-                    QGuiApplication::inputMethod()->update(Qt::ImCursorRectangle);
-            }, Qt::QueuedConnection);
-        };
-        callbacks.formChanged = [this](std::optional<taskbar::Form> form) {
-            QMetaObject::invokeMethod(this, [this, form] { setSearchBoxForm(form); }, Qt::QueuedConnection);
-        };
-        callbacks.classicChanged = [this](bool classic) {
-            QMetaObject::invokeMethod(this, [this, classic] { setClassicTaskbar(classic); }, Qt::QueuedConnection);
-        };
-        m_searchBox = std::make_unique<taskbar::SearchBox>(std::move(callbacks), taskbar::SearchBox::Look {});
-        // Until the box has measured it (classicChanged).
-        m_classicTaskbar = taskbar::classicTaskList(::FindWindowW(L"Shell_TrayWnd", nullptr)) != nullptr;
-        if (m_settingsEditor)
-            m_settingsEditor->setClassicTaskbar(m_classicTaskbar);
-        setSearchBoxShown(taskbar::SearchBox::Hidden::Pending);
-        setSearchBoxForm(std::nullopt);
-        updateSearchBoxLook();
-    } else if (!wanted && m_searchBox) {
-        if (m_launcher->inTaskbarBox())
-            hideLauncher();
-        m_searchBox.reset();
-        setSearchBoxShown(taskbar::SearchBox::Hidden::Pending);
-        setSearchBoxForm(std::nullopt);
-    }
-}
-
-void App::setClassicTaskbar(bool classic)
-{
-    if (m_classicTaskbar == classic)
-        return;
-    m_classicTaskbar = classic;
-    if (m_settingsEditor)
-        m_settingsEditor->setClassicTaskbar(classic);
-}
-
-void App::setSearchBoxShown(taskbar::SearchBox::Hidden why)
-{
-    using Hidden = taskbar::SearchBox::Hidden;
-    if (!m_searchBox)
-        why = Hidden::Pending; // a late word from a box gone since
-    const bool shown = why == Hidden::None;
-    m_searchBoxShown = shown;
-    m_searchBoxHidden = why;
-    if (m_settingsEditor)
-        m_settingsEditor->setSearchBoxShown(searchBoxHiddenName(why));
-    if (!shown && m_launcher->inTaskbarBox())
-        hideLauncher(); // what is typed there would be out of sight
-}
-
-void App::setSearchBoxForm(std::optional<taskbar::Form> form)
-{
-    if (!m_searchBox)
-        form.reset(); // a late word from a box gone since
-    m_searchBoxForm = form;
-    if (m_settingsEditor)
-        m_settingsEditor->setSearchBoxForm(searchBoxFormName(form));
-    const bool wide = form == taskbar::Form::Box;
-    // Narrowed under what is being typed (the taskbar filled up): on in the
-    // launcher's own field, the box looking open. Not back the other way
-    // while it is open, under the user's hands.
-    if (wide || !m_searchBox || !m_launcher->inTaskbarBox() || m_launcherClosing)
-        return;
-    m_launcher->setInTaskbarBox(false);
-    m_searchBox->setText({.active = true});
-    updateSearchBoxLook();
-}
-
-void App::updateSearchBoxLook()
-{
-    if (!m_searchBox)
-        return;
-    const QColor accent = SystemTheme::accentColor();
-    taskbar::SearchBox::Look look;
-    look.name = tr("Win顺 搜索").toStdWString();
-    // One short line, typing there or not: the launcher's tabs say what it
-    // searches (the scope's words here changed with it, a fade each time).
-    look.placeholder = tr("想搜索什么…").toStdWString();
-    look.label = tr("搜索").toStdWString();
-    look.accent = RGB(accent.red(), accent.green(), accent.blue());
-    // A 界面风格 that marks its search field in colours of its own (a caret
-    // colour: brand, tactile) marks the box so too, its caret and selection;
-    // otherwise (fluent) the box keeps the accent at the taskbar's light or
-    // dark alpha, as Windows' own box.
-    const QColor caret = SystemTheme::nativeColor("caret", Qt::transparent);
-    look.caret = caret.rgba();
-    look.selection = caret.alpha() ? SystemTheme::nativeColor("textSelection", Qt::transparent).rgba() : 0;
-    // Its fill, edge and corner as the style's search field, where it has its own (brand, tactile).
-    look.fill = SystemTheme::nativeColor("searchBoxFill", Qt::transparent).rgba();
-    look.edge = SystemTheme::nativeColor("searchBoxEdge", Qt::transparent).rgba();
-    look.radius = SystemTheme::nativeReal("searchBoxRadius", -1);
-    look.styleDark = SystemTheme::nativeLook().value(u"dark"_s).toBool();
-    look.monoIcon = m_settings.taskbarIcon == u"mono";
-    look.roundedCorners = win::roundedCorners();
-    using Style = taskbar::SearchBox::Style;
-    look.style = m_settings.taskbarSearchBoxStyle == u"icon" ? Style::Icon
-        : m_settings.taskbarSearchBoxStyle == u"label"       ? Style::Label
-                                                             : Style::Box;
-    look.side = m_settings.taskbarSearchBoxSide == u"tray" ? taskbar::Side::Tray : taskbar::Side::Auto;
-    m_searchBox->setLook(std::move(look));
-}
-
-void App::searchBoxPressed(const taskbar::SearchBox::Press& press)
-{
-    if (!m_window || !m_searchBox)
-        return;
-    // Pinned, a window of its own (not over the box, see showLauncher): the
-    // box opens and closes it as double Ctrl does. In front a moment ago
-    // (the press took the focus from it): hidden; else to the front.
-    if (m_launcher->pinned() && launcherShown() && !m_launcherOverBox) {
-        const bool wasInFront = m_window->isActive()
-            || (m_pinnedLostToBox.isValid() && m_pinnedLostToBox.elapsed() < 500);
-        m_pinnedLostToBox.invalidate();
-        if (wasInFront)
-            hideLauncher();
-        else
-            showLauncherInBox();
-        return;
-    }
-    if (!launcherShown() || !m_launcherOverBox) {
-        showLauncherInBox();
-        return;
-    }
-    if (!m_launcher->inTaskbarBox()) { // its label or icon alone: a button, pressed again
-        hideLauncher();
-        return;
-    }
-    // Open over it already: the press took the keyboard (see m_boxPressGrace).
-    // Back to the launcher, the caret where the box was pressed.
-    m_boxPressGrace.stop();
-    if (win::bringToFront(m_window) == win::Front::Refused)
-        watchStrandedLauncher();
-    m_window->requestActivate();
-    if (press.at)
-        emit m_launcher->caretRequested(*press.at, press.word);
-}
-
-void App::showLauncherInBox()
-{
-    const std::optional<RECT> box = m_searchBox ? m_searchBox->rect() : std::nullopt;
-    if (!box) {
-        showLauncher({}, taskbar::locate(false));
-        return;
-    }
-    showLauncher({}, taskbar::locateAt({(box->left + box->right) / 2, box->top}), true);
-}
-
-void App::mirrorField(
-    const QString& text, int cursor, int selectionStart, int selectionEnd, const QString& composition)
-{
-    m_fieldShown.active = true;
-    m_fieldShown.text = text.toStdWString();
-    m_fieldShown.cursor = cursor;
-    m_fieldShown.selectionStart = selectionStart;
-    m_fieldShown.selectionEnd = selectionEnd;
-    m_fieldShown.composition = composition.toStdWString();
-    if (m_searchBox && m_launcher->inTaskbarBox() && !m_launcherClosing) // closing: the box is idle already
-        m_searchBox->setText(m_fieldShown);
-}
-
-std::optional<QRectF> App::boxCaretInField() const
-{
-    const std::optional<RECT> caret = m_searchBox ? m_searchBox->caret() : std::nullopt;
-    if (!caret || !m_window || !m_searchField)
-        return std::nullopt;
-    // Physical pixels on the screen to the window's logical ones, then the field's.
-    POINT origin {};
-    ::ClientToScreen(reinterpret_cast<HWND>(m_window->winId()), &origin);
-    const qreal scale = m_window->devicePixelRatio();
-    const QPointF inWindow((caret->left - origin.x) / scale, (caret->top - origin.y) / scale);
-    return QRectF(m_searchField->mapFromScene(inWindow), QSizeF(1, (caret->bottom - caret->top) / scale));
-}
-
 void App::startMenuTyped()
 {
     // Over the taskbar, where the Start menu was (showing it closes the
     // Start menu, see win::bringToFront), over Win顺's box if it is there;
     // the keys follow once it is ready for them.
     beginHandoff(u"start"_s);
-    if (m_searchBoxShown)
-        showLauncherInBox();
-    else
-        showLauncher({}, taskbar::locate(false));
+    showLauncher({}, taskbar::locate(false));
     deliverTyping(); // pinned and up already: it may be now
 }
 
@@ -5048,7 +4806,7 @@ void App::showFolderSearch(HWND root, HWND tab, TypingIn in, const QString& fold
     // Pinned and up, or the panel: where it is (showLauncher).
     const QString kept = m_launcher->pinned() && launcherShown() ? u"pinned"_s : m_launcher->panel() ? u"panel"_s : QString();
     m_launcher->awaitTyping(prefix); // the key typed follows: nothing listed before it
-    showLauncher(prefix, {}, false, screenOf(::MonitorFromWindow(opus ? tab : root, MONITOR_DEFAULTTONEAREST)), opus ? tab : root, opus,
+    showLauncher(prefix, {}, screenOf(::MonitorFromWindow(opus ? tab : root, MONITOR_DEFAULTTONEAREST)), opus ? tab : root, opus,
         list);
     // Opened anew: not to be seen until the rows of the key typed are in it
     // (revealLauncher), so it comes up once, as tall as it will be. Seen
@@ -5259,10 +5017,7 @@ void App::toggleAtTaskbar(bool clicked)
     // again. The button's program starts on the release, 0.1–0.3 s later.
     if (clicked && m_launcherHidden.isValid() && m_launcherHidden.elapsed() < 500)
         return;
-    if (!clicked && m_searchBoxShown) // Win+S: into Win顺's box, as Windows' own goes into its box
-        showLauncherInBox();
-    else
-        showLauncher({}, taskbar::locate(clicked));
+    showLauncher({}, taskbar::locate(clicked));
 }
 
 void App::startScreenClip()
@@ -5981,9 +5736,6 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         applyTaskbarHotkeys(); // ... and Win+S
         applyFolderMenuHotkey(); // ... and the folder menu's
         applyPastePlainHotkey(); // ... and 粘贴为纯文本's
-        editor->setSearchBoxShown(searchBoxHiddenName(m_searchBoxHidden));
-        editor->setSearchBoxForm(searchBoxFormName(m_searchBoxForm));
-        editor->setClassicTaskbar(m_classicTaskbar);
 
         prepareBackdrop(window); // once: the format is the window's for good
         window->create();
@@ -7806,7 +7558,7 @@ QString App::copiedJustNow()
     return fresh ? searchFillOf(QGuiApplication::clipboard()->text()) : QString();
 }
 
-void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>& spot, bool inBox, QScreen* on, HWND avoid,
+void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>& spot, QScreen* on, HWND avoid,
     bool inside, const RECT& orInto, bool asPanel)
 {
     if (!m_window)
@@ -7841,7 +7593,6 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
     // Each time it is asked for, pinned and up already too: English once its
     // field has the focus (lettersOnOpen). A click into it is not asked for.
     armLettersOnOpen();
-    m_boxPressGrace.stop();
     m_launcherShown.start();
     m_launcherShownHandle = reinterpret_cast<HWND>(m_window->winId());
     m_frontTakenBack = 0;
@@ -7904,19 +7655,6 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
     // Nor there to be seen until then, however it went last (seenBy, GitHub #111).
     if (!m_window->isVisible() || m_prewarming.load())
         m_launcherRevealedAt.reset();
-    const bool wasInBox = m_launcher->inTaskbarBox();
-    // Pinned, it stays while the user works elsewhere: a window of its own,
-    // with its own field, the box idle (see launcherPinnedChanged).
-    m_launcherOverBox = inBox && m_searchBox && !m_launcher->pinned();
-    // A narrow taskbar box has its input inside the popup, but still keeps
-    // the taskbar's full start page. The preference itself stays unchanged.
-    m_launcher->setPureSearch(m_settings.pureSearch && !m_launcherOverBox);
-    m_launcher->setInTaskbarBox(m_launcherOverBox && m_searchBox->wide());
-    updateSearchBoxLook();
-    if (m_searchBox && !m_launcher->inTaskbarBox()) // opened elsewhere: the box is idle; over it, it looks open
-        m_searchBox->setText({.active = m_launcherOverBox});
-    else if (m_searchBox && wasClosing && wasInBox) // the field has not changed, nor said so again
-        m_searchBox->setText(m_fieldShown);
     if (asPanel)
         setPanel(true, true); // lay out the full panel before its first visible frame
     if (m_launcher->panel()) {
@@ -9328,23 +9066,12 @@ void App::launcherLostFront()
             applyLauncherPin(); // not to what it opened: a click elsewhere
         cancelTypingSelection();
         m_typingOrigin = {}; // used elsewhere now: a folder opened later is not for that tab
-        m_boxPressGrace.stop();
-        // A press on Win顺's box took the focus: that press hides it
-        // (searchBoxPressed), as double Ctrl would.
-        if (m_searchBox && m_searchBox->underPointer())
-            m_pinnedLostToBox.start();
-        else
-            m_pinnedLostToBox.invalidate();
         return;
     }
-    const bool justShown = m_launcherShown.isValid() && m_launcherShown.elapsed() < 500;
-    const bool onBox = m_searchBox && m_searchBox->underPointer();
     const HWND front = ::GetForegroundWindow();
     const bool elsewhere = front && front != reinterpret_cast<HWND>(m_window->winId())
-        && !(onBox && taskbar::isTaskbar(front)) && !win::isShellFlyout(front);
-    if (m_searchBox && m_launcherOverBox && !elsewhere && (justShown || onBox))
-        m_boxPressGrace.start();
-    else {
+        && !taskbar::isTaskbar(front) && !win::isShellFlyout(front);
+    if (elsewhere) {
         logLauncherLostFront(front);
         hideLauncher();
     }
@@ -9771,7 +9498,6 @@ void App::hideLauncher()
     if (m_launcher->systemMenuOpen())
         ::EndMenu(); // the shell's menu over it (Shift+right-click) goes with it: double Ctrl, say
     m_launcherHidden.start();
-    m_boxPressGrace.stop();
     m_namesRevealWait.stop();
     m_deferredSharesLook = false;
     restoreLauncherInputMode(); // while it may still have the focus (an input method shared by all programs follows)
@@ -9810,12 +9536,6 @@ void App::hideLauncher()
     }
     m_launcherClosing = true;
     m_launcher->setClosing(true);
-    // The box idle at once; the launcher keeps its look (in the box: no
-    // field) until it is gone.
-    if (m_searchBox && m_launcherOverBox) {
-        m_searchBox->setText({}); // the placeholder again
-        updateSearchBoxLook();
-    }
     m_placement->slideOut([this] {
         if (m_launcherClosing)
             finishHidingLauncher();
@@ -9889,14 +9609,6 @@ void App::finishHidingLauncher()
     m_launcherRevealedAt.reset();
     m_launcherClosing = false;
     m_launcher->setClosing(false);
-    m_launcherOverBox = false;
-    if (m_launcher->inTaskbarBox()) {
-        m_launcher->setInTaskbarBox(false);
-        if (m_searchBox) {
-            m_searchBox->setText({});
-            updateSearchBoxLook();
-        }
-    }
     if (!m_window || !m_window->isVisible())
         return;
     m_window->hide();
@@ -9924,7 +9636,7 @@ void App::finishHidingLauncher()
 
 void App::showSearchPanel()
 {
-    showLauncher({}, {}, false, nullptr, nullptr, false, {}, true);
+    showLauncher({}, {}, nullptr, nullptr, false, {}, true);
 }
 
 // The panel's own hotkey (GitHub #206). Pressed again with the panel up and
@@ -9991,20 +9703,6 @@ void App::launcherOpenedSomething()
 void App::launcherPinnedChanged()
 {
     applyLauncherPin();
-    // Over the box, its field drawn there: pinned, the window is one of its
-    // own (it stays while the user works elsewhere, and can be dragged
-    // away), so the field comes back into it and the box goes idle. Where it
-    // stands, it stays; the next press on the box brings it to the front.
-    if (!m_launcher->pinned() || !launcherShown() || !m_launcherOverBox)
-        return;
-    if (m_launcher->inTaskbarBox())
-        m_launcher->setInTaskbarBox(false);
-    if (m_searchBox) {
-        m_searchBox->setText({});
-        updateSearchBoxLook();
-    }
-    m_launcherOverBox = false;
-    m_launcher->setPureSearch(m_settings.pureSearch);
 }
 
 void App::setPanel(bool on, bool opening)
@@ -10025,15 +9723,6 @@ void App::setPanel(bool on, bool opening)
     if (on) {
         if (!opening && (!m_window->isVisible() || m_launcherClosing || m_launcherReveal.pending() || m_prewarming.load()))
             return;
-        // Over Win顺's box on the taskbar: the field comes back into the
-        // window, the box goes idle (the panel is a window of its own).
-        if (m_launcher->inTaskbarBox())
-            m_launcher->setInTaskbarBox(false);
-        if (m_searchBox && m_launcherOverBox) {
-            m_searchBox->setText({});
-            updateSearchBoxLook();
-        }
-        m_launcherOverBox = false;
         // Expanding an already-visible box into the larger panel: cloak across
         // the native resize until the first panel frame is composed by DWM,
         // avoiding a stretched/blank intermediate frame.

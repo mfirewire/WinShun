@@ -15,7 +15,6 @@
 #include "platform/KeyRouter.h"
 #include "platform/NumberKeys.h"
 #include "platform/TaskbarSearch.h"
-#include "platform/TaskbarSearchBox.h"
 
 #include <QDeadlineTimer>
 #include <QHash>
@@ -218,7 +217,7 @@ public:
     // `orInto` (screen pixels): where it goes instead when it cannot keep
     // clear of `avoid`, in that corner within `avoid`'s client area: File
     // Explorer's file list (folderview::explorerFileList, GitHub #203).
-    void showLauncher(const QString& query = {}, const std::optional<taskbar::Spot>& spot = {}, bool inBox = false,
+    void showLauncher(const QString& query = {}, const std::optional<taskbar::Spot>& spot = {},
         QScreen* on = nullptr, HWND avoid = nullptr, bool inside = false, const RECT& orInto = {}, bool asPanel = false);
     void showSearchPanel();
     void panelHotkey(std::optional<std::uint64_t> pressedAt);
@@ -523,17 +522,6 @@ private:
     // that tab, the item selected (GitHub #60). False with another file
     // manager set, for a drive, or as openInTypingTab: the usual way.
     bool revealInTypingTab(const QString& path);
-    // Win顺's own search box on the taskbar ([Taskbar] SearchBox, taskbar::SearchBox).
-    void applySearchBox();
-    void setSearchBoxShown(taskbar::SearchBox::Hidden why); // it is on the taskbar (None), or why not
-    void setSearchBoxForm(std::optional<taskbar::Form> form); // actual rendered form (none while hidden)
-    void setClassicTaskbar(bool classic); // SearchBox::Callbacks::classicChanged
-    void updateSearchBoxLook(); // placeholder, accent
-    void searchBoxPressed(const taskbar::SearchBox::Press& press);
-    void showLauncherInBox(); // the launcher over the box (or, without one shown, over the taskbar)
-    // What the launcher's field has, drawn in the box while it is open over it.
-    void mirrorField(const QString& text, int cursor, int selectionStart, int selectionEnd, const QString& composition);
-    std::optional<QRectF> boxCaretInField() const; // the box's caret, in the field's coordinates
     // Asked for by typing there (startMenuTyped, typingFolderKnown): the
     // keys typed go to it once it is ready for them (searchtyping::handoff,
     // GitHub #103). Looked at again as each part of that comes (activeChanged,
@@ -859,25 +847,9 @@ private:
     TypingOrigin m_typingOrigin;
     QTimer m_typingSelectionTimer;
     std::stop_source m_typingSelection;
-    std::unique_ptr<taskbar::SearchBox> m_searchBox; // while [Taskbar] SearchBox is on (Windows 11)
-    bool m_searchBoxShown = false; // ... and it is on the taskbar
-    taskbar::SearchBox::Hidden m_searchBoxHidden = taskbar::SearchBox::Hidden::Pending; // ... or why not
-    std::optional<taskbar::Form> m_searchBoxForm; // ... actual rendered form (box | label | icon)
-    bool m_classicTaskbar = false; // ... measured on Windows 10's taskbar (StartAllBack, ExplorerPatcher)
-    // The launcher is open over the box: typing in it when the box is wide
-    // (Launcher::inTaskbarBox), else with its own field, the box looking open.
-    bool m_launcherOverBox = false;
-    // A press on the box takes the keyboard from the launcher over it (Windows
-    // does that for whatever is clicked on the taskbar): it comes back with
-    // the press (searchBoxPressed), else it goes once this runs out.
-    QTimer m_boxPressGrace;
-    // Pinned (Launcher::pinned), it lost the focus to a press on the box:
-    // that press closes it (searchBoxPressed). Since when.
-    QElapsedTimer m_pinnedLostToBox;
     PinnedStacking m_pinnedStacking; // pinned: standing back for what it just opened, or not
     bool m_keptPinned = false; // Settings::keepPinned as last applied (applySettings)
     QPointer<QQuickItem> m_searchField; // the launcher's (SearchBar.qml): the input method asks it where the caret is
-    taskbar::SearchBox::Text m_fieldShown; // what it last reported (mirrorField), for the box
     bool m_deliverTyping = false; // the launcher was asked for by typing in the Start menu or in Explorer
     QTimer m_typingCap; // ... the keys go all the same when this runs out (searchtyping::kHandoffCapMs)
     // The box a key typed in a file manager opens (showFolderSearch) is not

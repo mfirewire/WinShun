@@ -20,10 +20,6 @@ Item {
     readonly property string composition: input.preeditText // an input method's, not typed yet
     readonly property bool inputMethodComposing: input.inputMethodComposing
     readonly property Item field: input // what the clipboard pastes into
-    // Opened over Win顺's box on the taskbar: the field is drawn there (its
-    // state reported, see Launcher.inTaskbarBox), here only the tabs show.
-    // The field stays, out of sight, with the keyboard.
-    readonly property bool inBox: launcher.inTaskbarBox
     // The search panel's own bar (Panel.qml): the button at the right
     // corner collapses the panel instead of expanding the box into it.
     property bool panelMode: false
@@ -36,8 +32,8 @@ Item {
     // is narrow), the launcher's where the settings ask for it (GitHub
     // #185, #244). The panel has the room and keeps its tabs; the taskbar
     // box's bar too.
-    readonly property bool scopeKey: bar.folderMode || (bar.launcher.scopeButton && !bar.panelMode && !bar.inBox)
-    readonly property bool pureKeys: bar.launcher.pureSearch && !bar.panelMode && !bar.folderMode && !bar.inBox
+    readonly property bool scopeKey: bar.folderMode || (bar.launcher.scopeButton && !bar.panelMode)
+    readonly property bool pureKeys: bar.launcher.pureSearch && !bar.panelMode && !bar.folderMode
     // The Logo at the left end (GitHub #433: off for a plainer box). Without
     // it the words start where it was drawn, the grip alone moves the window,
     // and a pinned box says so by the pin key at the right, as over the taskbar box.
@@ -45,7 +41,7 @@ Item {
     readonly property bool menuOpen: headerMenu.item !== null && headerMenu.item.visible
     readonly property bool editMenuOpen: menuOpen && headerMenu.item.key === "edit"
     readonly property bool favoritesMenuOpen: menuOpen && headerMenu.item.key === "favorites"
-    readonly property bool favoritesAvailable: !panelMode && !folderMode && !inBox && launcher.hasFavorites
+    readonly property bool favoritesAvailable: !panelMode && !folderMode && launcher.hasFavorites
     readonly property string favoritesShortcut: launcher.previewHotkey === "Alt+B" || launcher.openHotkey === "Alt+B"
                                                 ? "" : "Alt+B"
     enum EditAction { Cut, Copy, Paste, SelectAll, PickFolder, ClearFolder }
@@ -293,12 +289,6 @@ Item {
         keyPressed(event)
     }
 
-    function reportField() {
-        if (inBox)
-            launcher.reportField(input.text, input.cursorPosition, input.selectionStart, input.selectionEnd,
-                                 input.preeditText)
-    }
-    onInBoxChanged: reportField()
 
     Connections {
         target: bar.launcher
@@ -332,23 +322,6 @@ Item {
 
     HoverHandler { id: hover } // over the field and the tabs
 
-    states: State {
-        when: bar.inBox
-        AnchorChanges {
-            target: input
-            anchors.right: undefined
-        }
-        PropertyChanges {
-            input.width: 1 // still takes the keys; too thin to be clicked
-            input.opacity: 0
-        }
-        AnchorChanges {
-            target: tabs
-            anchors.right: undefined
-            anchors.left: bar.left
-        }
-    }
-
     // Grip: shows that the header moves the window. Faint while the pointer is
     // over the header; pointed at, it grows and brightens; while the window
     // moves, it takes the accent colour.
@@ -359,7 +332,7 @@ Item {
         readonly property bool pointed: contains(mapFromItem(null, bar.frame.pointer))
         readonly property bool held: bar.placement.moving
 
-        visible: !bar.inBox
+        visible: true
         anchors.top: parent.top
         // Above a style's field, as far from it however near the top it comes.
         anchors.topMargin: Theme.fieldInset > 0 ? bar.fieldInsetY - Theme.fieldInset : 4
@@ -394,7 +367,7 @@ Item {
             .arg(checked ? qsTr("取消保持显示") : qsTr("保持显示"))
             .arg(bar.positionActionLabel)
 
-        visible: !bar.inBox && bar.logoShown
+        visible: bar.logoShown
         anchors.left: parent.left
         // Its icon where the style puts the field's icon (iconInset, from the
         // field's left edge); 14 in a style that says nothing (fluent).
@@ -476,7 +449,7 @@ Item {
         anchors.left: bar.left
         anchors.leftMargin: Theme.snap(startX, bar.dpr)
         anchors.right: bar.minimal ? bar.right : favoritesButton.visible ? favoritesButton.left
-                           : boxPin.visible && !bar.inBox ? boxPin.left : bar.firstKey.left
+                           : boxPin.visible ? boxPin.left : bar.firstKey.left
         anchors.rightMargin: favoritesButton.visible ? 4 : boxPin.visible || regexChip.visible || fuzzyChip.visible ? 8 : 12
         height: bar.height - grip.y - 2 * grip.height
         y: grip.y + grip.height
@@ -525,15 +498,11 @@ Item {
         MouseArea {
             anchors.fill: parent
             acceptedButtons: Qt.RightButton
-            enabled: !bar.inBox
             onClicked: (mouse) => bar.showEditMenu(mapToGlobal(mouse.x, mouse.y))
         }
-        onTextChanged: bar.reportField()
         onTextEdited: { historyPicker.close(); bar.typed() }
-        onPreeditTextChanged: bar.reportField()
-        onCursorPositionChanged: bar.reportField()
-        onSelectionStartChanged: { bar.selectionGiven = false; bar.reportField() }
-        onSelectionEndChanged: { bar.selectionGiven = false; bar.reportField() }
+        onSelectionStartChanged: bar.selectionGiven = false
+        onSelectionEndChanged: bar.selectionGiven = false
         Keys.onPressed: (event) => bar.handleKey(event)
         Keys.onReleased: (event) => bar.keyReleased(event)
 
@@ -573,7 +542,7 @@ Item {
             color: fieldPart.out("placeholderColor", Theme.faint)
             font: input.font
             elide: Text.ElideRight
-            visible: text.length > 0 && input.preeditText.length === 0 && !bar.inBox
+            visible: text.length > 0 && input.preeditText.length === 0
 
             Connections {
                 target: input
@@ -659,7 +628,7 @@ Item {
         id: regexChip
 
         objectName: "regexChip"
-        visible: !bar.minimal && bar.launcher.regexMode && !bar.inBox
+        visible: !bar.minimal && bar.launcher.regexMode
         anchors.right: bar.scopeKey ? compactScope.left : tabs.left
         anchors.rightMargin: 6
         y: bar.onPixel((bar.height - height) / 2)
@@ -709,7 +678,7 @@ Item {
         id: fuzzyChip
 
         objectName: "fuzzyChip"
-        visible: !bar.minimal && !bar.inBox && !bar.launcher.regexMode
+        visible: !bar.minimal && !bar.launcher.regexMode
                  && bar.launcher.fuzzyMode === "on" && bar.launcher.scope !== Launcher.Content
         anchors.right: bar.scopeKey ? compactScope.left : tabs.left
         anchors.rightMargin: 6
@@ -760,8 +729,8 @@ Item {
         id: boxPin
         objectName: bar.panelMode ? "panelPinKey" : "searchPinKey"
 
-        visible: bar.launcher.pinned && (bar.inBox || (!bar.logoShown && !bar.minimal))
-        anchors.right: bar.inBox ? expand.left : bar.firstKey.left
+        visible: bar.launcher.pinned && !bar.logoShown && !bar.minimal
+        anchors.right: bar.firstKey.left
         anchors.rightMargin: 6
         y: bar.onPixel((bar.height - height) / 2)
         width: height
@@ -850,7 +819,7 @@ Item {
     IconKey {
         id: historyButton
         objectName: bar.panelMode ? "panelHistoryButton" : "queryHistoryButton"
-        visible: !bar.minimal && !bar.pureKeys && bar.launcher.queryHistoryEnabled && !bar.folderMode && !bar.inBox
+        visible: !bar.minimal && !bar.pureKeys && bar.launcher.queryHistoryEnabled && !bar.folderMode
         anchors.right: sidebarToggle.visible ? sidebarToggle.left : expand.left
         anchors.rightMargin: 6
         y: bar.onPixel((bar.height - height) / 2)

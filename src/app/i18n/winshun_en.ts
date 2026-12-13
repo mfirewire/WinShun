@@ -471,10 +471,6 @@
         <translation>Second key to open a result</translation>
     </message>
     <message>
-        <source>任务栏上的 Win顺</source>
-        <translation>WinShun on the taskbar</translation>
-    </message>
-    <message>
         <source>触发位置</source>
         <translation>Trigger location</translation>
     </message>
@@ -1762,10 +1758,6 @@
         <translation>Hide recent items</translation>
     </message>
     <message>
-        <source>任务栏搜索框里的常用应用</source>
-        <translation>Frequent apps in the taskbar search box</translation>
-    </message>
-    <message>
         <source>打开最多的</source>
         <translation>Opened most</translation>
     </message>
@@ -1836,6 +1828,10 @@
     <message>
         <source>右 Shift</source>
         <translation>Right Shift</translation>
+    </message>
+    <message>
+        <source>搜索框空着时的常用应用</source>
+        <translation>Apps in the empty search box</translation>
     </message>
 </context>
 <context>
@@ -8455,10 +8451,6 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Chinese;English;language</translation>
     </message>
     <message>
-        <source>任务栏上的 Win顺</source>
-        <translation>WinShun on the taskbar</translation>
-    </message>
-    <message>
         <source>固定;任务栏;按钮;图标;搜索框;取消固定;pin;taskbar</source>
         <translation>pin;unpin;taskbar;button;icon;search box</translation>
     </message>
@@ -8493,10 +8485,6 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>固定</source>
         <translation>Pin</translation>
-    </message>
-    <message>
-        <source>通知区域和任务栏搜索框里的图标。单色随任务栏的浅色、深色变成黑或白，和系统图标一致</source>
-        <translation>The icons in the notification area and the taskbar search box. Monochrome turns black or white with the taskbar&apos;s light or dark mode, like Windows&apos; own icons</translation>
     </message>
     <message>
         <source>排除;忽略;文件夹名;exclude</source>
@@ -10808,24 +10796,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Favorites style</translation>
     </message>
     <message>
-        <source>任务栏搜索框里的常用应用</source>
-        <translation>Frequent apps in the taskbar search box</translation>
-    </message>
-    <message>
         <source>常用;常用应用;应用;图标;任务栏;搜索框;收藏;隐藏;关闭;自定义;frequent;apps;taskbar</source>
         <translation>frequent;frequent apps;apps;icons;taskbar;search box;favorites;hide;turn off;customize;most used</translation>
-    </message>
-    <message>
-        <source>从任务栏打开搜索框还没输入时，最上面一行是你收藏的应用（前 6 个，按收藏夹里的顺序）</source>
-        <translation>Opened from the taskbar with nothing typed, the top row is your favorite apps (the first 6, in the favorites’ order)</translation>
-    </message>
-    <message>
-        <source>从任务栏打开搜索框还没输入时，不显示应用图标这一行</source>
-        <translation>Opened from the taskbar with nothing typed, the box has no row of app icons</translation>
-    </message>
-    <message>
-        <source>从任务栏打开搜索框还没输入时，最上面一行是打开最多的应用；在图标上点右键可以让某个应用不再出现</source>
-        <translation>Opened from the taskbar with nothing typed, the top row is the apps you open most; right-click an icon to keep that app out</translation>
     </message>
     <message>
         <source>打开最多的</source>
@@ -11610,10 +11582,6 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>包括自己设的组合键，或双击 Ctrl、Alt、Shift：可直接关闭，或展开为搜索面板并保留已输入的字；面板里再按一次才关闭</source>
         <translation>Applies to custom shortcuts or Ctrl, Alt or Shift twice: close it immediately, or expand into the search panel keeping typed text; press again in the panel to close</translation>
-    </message>
-    <message>
-        <source>任务栏搜索框可单独使用，也可与 Windows 搜索并存。</source>
-        <translation>The taskbar search box can be used standalone or alongside Windows Search.</translation>
     </message>
     <message>
         <source>命令里的 {path} 会替换为完整路径（自动加引号）</source>
@@ -12402,6 +12370,26 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>添加程序…</source>
         <translation>Add program…</translation>
+    </message>
+    <message>
+        <source>搜索框空着时的常用应用</source>
+        <translation>Apps in the empty search box</translation>
+    </message>
+    <message>
+        <source>通知区域里的图标。单色随任务栏的浅色、深色变成黑或白，和系统图标一致</source>
+        <translation>The icon in the notification area. Mono turns black or white with the taskbar, as the system icons do</translation>
+    </message>
+    <message>
+        <source>打开搜索框还没输入时，最上面一行是你收藏的应用（前 6 个，按收藏夹里的顺序）</source>
+        <translation>With nothing typed, the first row is your favorite apps (6, in the favorites’ order)</translation>
+    </message>
+    <message>
+        <source>打开搜索框还没输入时，不显示应用图标这一行</source>
+        <translation>With nothing typed, no row of app icons</translation>
+    </message>
+    <message>
+        <source>打开搜索框还没输入时，最上面一行是打开最多的应用；在图标上点右键可以让某个应用不再出现</source>
+        <translation>With nothing typed, the first row is the apps you open most; right-click an icon to stop showing it</translation>
     </message>
 </context>
 <context>

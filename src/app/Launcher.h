@@ -198,10 +198,6 @@ class Launcher : public QObject {
     // Bits 1 << n of the digits n left to one of Win顺's own shortcuts
     // (App::ownNumberDigits): their rows show the chord struck through.
     Q_PROPERTY(int numberKeysLeft READ numberKeysLeft NOTIFY resultOptionsChanged FINAL)
-    // Opened over Win顺's search box on the taskbar (taskbar::SearchBox):
-    // what is typed shows there, its own field is out of sight (SearchBar.qml
-    // reports the field, the app draws it in the box).
-    Q_PROPERTY(bool inTaskbarBox READ inTaskbarBox NOTIFY inTaskbarBoxChanged FINAL)
     // Windows refused it the front, its keys come through a hook while the
     // window in front keeps the focus (App's launcher routing, GitHub #203):
     // typed into without the focus, its field shows the caret all the same.
@@ -742,13 +738,8 @@ public:
     void setMaxRows(int rows);
     int numberKeysLeft() const { return static_cast<int>(m_numberKeysLeft); }
     void setNumberKeysLeft(unsigned digits);
-    bool inTaskbarBox() const { return m_inTaskbarBox; }
-    void setInTaskbarBox(bool on);
     bool keysRouted() const { return m_keysRouted; }
     void setKeysRouted(bool routed);
-    // The search field changed (text, caret, selection, composition): fieldReported.
-    Q_INVOKABLE void reportField(
-        const QString& text, int cursor, int selectionStart, int selectionEnd, const QString& composition);
     // Ctrl+n (or Alt+n): the nth row shown opens (numberPressed), once the
     // rows on screen are the query's (holdUntilShown).
     Q_INVOKABLE void pressNumber(int number);
@@ -1197,9 +1188,7 @@ signals:
     void regexModeChanged();
     void fuzzyModeChanged();
     void resultOptionsChanged();
-    void inTaskbarBoxChanged();
     void keysRoutedChanged();
-    void fieldReported(const QString& text, int cursor, int selectionStart, int selectionEnd, const QString& composition);
     // Pressed in the box on the taskbar: the field's caret goes there, or
     // its word is selected; dragged there, the text from `anchor` is selected.
     void caretRequested(int position, bool word);
@@ -1879,7 +1868,6 @@ private:
     QList<rowactions::Program> m_resultPrograms;
     QHash<int, int> m_fileActionKeys;
     unsigned m_numberKeysLeft = 0;
-    bool m_inTaskbarBox = false;
     bool m_keysRouted = false;
     bool m_systemMenuOpen = false; // the shell's menu is up (its loop runs inside runSystemMenu)
     std::optional<SearchResult> m_renaming; // the row whose name is being typed (beginRename)

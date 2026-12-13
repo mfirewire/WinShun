@@ -676,8 +676,8 @@ std::vector<Entry> buildCatalog()
     add(integer({"Results/RecentItems", QT_TRANSLATE_NOOP("AiSettings", "最近打开的数量"), "results", 1,
                     "How many recently opened items are listed before typing."},
         &Settings::recentItems, 1, 200));
-    add(choice({"Results/HomeApps", QT_TRANSLATE_NOOP("AiSettings", "任务栏搜索框里的常用应用"), "results", 1,
-                   "The row of app icons over the recent items in the search box opened from the taskbar, while nothing is typed."},
+    add(choice({"Results/HomeApps", QT_TRANSLATE_NOOP("AiSettings", "搜索框空着时的常用应用"), "results", 1,
+                   "The row of app icons over the recent items in the search box, while nothing is typed."},
         &Settings::homeApps,
         {{u"frequent"_s, u"the apps opened most"_s, QT_TRANSLATE_NOOP("AiSettings", "打开最多的")},
             {u"favorites"_s, u"the user's favorite apps, in the favorites' order"_s, QT_TRANSLATE_NOOP("AiSettings", "收藏的应用")},
@@ -1155,9 +1155,7 @@ std::vector<Entry> buildCatalog()
 
     // Rows the settings window has merged: found by the merged row's title.
     for (Entry& e : t) {
-        if (e.key == u"Taskbar/SearchBox")
-            e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "任务栏上的 Win顺");
-        else if (e.key == u"Launcher/FolderMenu")
+        if (e.key == u"Launcher/FolderMenu")
             e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "在资源管理器或桌面弹出文件夹快捷菜单");
         else if (e.key == u"Launcher/FolderMenuDouble" || e.key == u"Launcher/FolderMenuMiddle")
             e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "触发方式");

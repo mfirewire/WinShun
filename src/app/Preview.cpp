@@ -2587,7 +2587,6 @@ int runSettings(const QStringList& args)
     SystemTheme::setUiSize(settings.uiSize);
     if (args.contains(u"--file-actions"_s))
         settings.resultPrograms = {{uR"(C:\Program Files\Sublime Text\sublime_text.exe)"_s, {}}};
-    settings.taskbarSearchBox = true; // its style row
     settings.pasteFileEnabled = true; // its card's two ways in
     settings.dialogBar = true; // the rows they keep away when off, whatever the defaults
     settings.folderMenu = u"auto"_s;
@@ -22521,7 +22520,6 @@ int runRuntime(const QStringList& args)
     settings.opusTyping = false;
     settings.folderMenu = u"off"_s;
     settings.folderMenuHotkey.clear();
-    settings.taskbarSearchBox = false;
     settings.proxyMode = u"none"_s; // loopback/file fixtures never use the user's proxy
     settings.clipboard = args.contains(u"--with-clipboard"_s);
     if (args.contains(u"--clipboard-shell-probe"_s)) {
