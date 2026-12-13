@@ -60,7 +60,8 @@ Window {
         [qsTr("排序"), qsTr("显示与预览"), qsTr("操作习惯"), qsTr("类型与筛选")],
         [qsTr("文件管理器"), qsTr("文件夹菜单"), qsTr("对话框")],
         [qsTr("记录"), qsTr("快捷键", "settings tab"), qsTr("保留")],
-        window.editor.plugins.developerMode ? [qsTr("已安装"), qsTr("开发者")] : [qsTr("已安装")] // 开发者: in developer mode only
+        window.editor.plugins.developerMode ? [qsTr("已安装"), qsTr("开发者")] : [qsTr("已安装")], // 开发者: in developer mode only
+        []
     ]
     readonly property int keysListTab: 1 // 快捷键 › 按键一览
     readonly property int keysSyntaxTab: 2 // 快捷键 › 搜索语法 (GitHub #516): made as 按键一览's sections, after them
@@ -317,7 +318,7 @@ Window {
         // Pages are built strictly on demand (hover prefetch, edge overscroll,
         // click, or Settings Search focus/typing), never eagerly in the
         // background on every open: keeps opening Settings lean (~20-40 MB
-        // instead of 220-280 MB for all ten pages).
+        // instead of 220-280 MB for all nine pages).
     }
 
     // ---- The pages, made when needed (PageSlot) -----------------------------
@@ -537,7 +538,7 @@ Window {
     // event loop is idle (PageSlot.prefetch: the engine's incubation, hurried:
     // SettingsEditor.hurryIncubation), frames and input in between, not 40 to
     // 150 ms at once; the next as soon as one is made (pageMade). At the
-    // window's own pace, a third of a frame now and then, the ten took 5 s
+    // window's own pace, a third of a frame now and then, the nine took 5 s
     // and a press in the list a second after opening still made its page
     // itself. None started while the page is being scrolled. Then 按键一览's
     // sections, one per step (a few rows each).

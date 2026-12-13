@@ -12352,10 +12352,6 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Reset all</translation>
     </message>
     <message>
-        <source>帮助;怎么用;使用说明;教程;上手;help;guide;tutorial</source>
-        <translation>help;guide;tutorial;how to;getting started</translation>
-    </message>
-    <message>
         <source>检查 Win顺 更新访问 lcstp.com，只发送 Windows 版本和安装方式；检查插件更新从 GitHub 或镜像下载插件库列表。</source>
         <translation>Checking for WinShun updates contacts lcstp.com and sends only the Windows version and the kind of install; checking for plugin updates downloads the plugin library list from GitHub or a mirror.</translation>
     </message>

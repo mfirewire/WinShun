@@ -2678,7 +2678,7 @@ int runSettings(const QStringList& args)
     indexState.size = u"112 MB"_s;
     editor->setIndexFolderState(indexState);
     editor->setContentIndexStatus(u"已收录 337,215 个文件，其中 5,815 个文档"_s);
-    // The 运行状况 page (settings page 10): made-up current readings, indexing content or (--health-idle) at rest;
+    // The 运行状况 page (settings page 9): made-up current readings, indexing content or (--health-idle) at rest;
     // --health-memory-load <percent>: Windows' memory that much in use (IdleTrim::kShortOfMemoryLoad and up: the
     // page says what stays then, GitHub #471, #500); --health-held resumed|busy|window: the memory kept
     // for that reason since an hour and a half (the page says since when and why).

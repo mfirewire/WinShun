@@ -8,7 +8,7 @@
 //   "settings:<place>"    open it there: `--settings-at <place>`
 //
 // A place is "<page>,<tab>" (both from 0: the page's number in the window's list
-// of categories, SettingsWindow.qml pageTabs; the tab among that page's tabs,
+// of categories, SettingsWindow.qml pages; the tab among that page's tabs,
 // 0 when it has none) or "indexAccess" (the 索引方式 row). SettingsWindow.showPlace
 // reads it. `--settings-at` without `--settings` does nothing.
 
