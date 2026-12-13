@@ -331,7 +331,6 @@ void PluginSettings::setUpdates(PluginUpdates* updates)
     m_updates = updates;
     if (updates) // a version kept for the next start, or put in place: the cards say it
         connect(updates, &PluginUpdates::changed, this, &PluginSettings::rebuild);
-    m_gallery.setUpdates(updates);
 }
 
 void PluginSettings::releaseClaim()
@@ -436,32 +435,6 @@ void PluginSettings::setDeveloperMode(bool on)
     m_editor->m_settings.pluginDeveloperMode = on;
     m_editor->commit();
     emit developerModeChanged();
-}
-
-const QStringList& PluginSettings::galleryHidden() const
-{
-    return m_editor->m_settings.pluginGalleryHidden;
-}
-
-void PluginSettings::setGalleryHidden(const QStringList& ids)
-{
-    if (m_editor->m_settings.pluginGalleryHidden == ids)
-        return;
-    m_editor->m_settings.pluginGalleryHidden = ids;
-    m_editor->commit();
-}
-
-const QString& PluginSettings::galleryOrder() const
-{
-    return m_editor->m_settings.pluginGalleryOrder;
-}
-
-void PluginSettings::setGalleryOrder(const QString& order)
-{
-    if (m_editor->m_settings.pluginGalleryOrder == order)
-        return;
-    m_editor->m_settings.pluginGalleryOrder = order;
-    m_editor->commit();
 }
 
 int PluginSettings::residentLimit() const
@@ -676,7 +649,7 @@ PluginListModel::Card PluginSettings::cardFor(const QString& id) const
     c.version = m.version;
     c.author = m.author;
     // Downloaded while its program ran (a resident one runs all day): said on
-    // the card, with 立即更新, not only in the 插件库.
+    // the card, with 立即更新.
     if (m_updates && !c.bundled) {
         if (const QString staged = m_updates->stagedVersion(id); !staged.isEmpty() && plugin::compareVersions(staged, m.version) > 0)
             c.staged = staged;
@@ -684,12 +657,11 @@ PluginListModel::Card PluginSettings::cardFor(const QString& id) const
     // The manifest's is any string: 主页 is offered only for an address of
     // the web (openHomepage). Anything else would be started as a program
     // or a file is (shell::openUrl), which a button saying 主页 must not do.
-    // None given: its repository, as the library lists it.
-    const QString repo = m_gallery.repoOf(id);
-    c.homepage = readme::webLink(m.homepage) ? m.homepage : plugin::gallery::repositoryAddress(repo);
+    // None given: the manifest's homepage is what the card offers.
+    c.homepage = readme::webLink(m.homepage) ? m.homepage : QString();
     // Problems go to whoever made it, not to Win顺 (GitHub #255): its
-    // library entry's repository, else where its homepage is.
-    if (const QString feedback = plugin::gallery::issuesAddress(repo, c.homepage); readme::webLink(feedback))
+    // homepage, when that is an address of the web.
+    if (const QString feedback = plugin::gallery::issuesAddress({}, c.homepage); readme::webLink(feedback))
         c.feedback = feedback;
     c.description = m.description.pick(m_locale);
     c.resident = m.resident();
@@ -902,12 +874,10 @@ void PluginSettings::rebuild()
     if (!m_host) {
         if (m_list.setCards({}))
             emit listChanged();
-        m_gallery.rebuild();
         return;
     }
     m_onDisk.clear(); // a README or kept data may have come or gone
     updateCards();
-    m_gallery.rebuild(); // what is installed now, the cards' icons, the language
 }
 
 void PluginSettings::updateCards()
@@ -2066,7 +2036,6 @@ void PluginSettings::loadPreview(bool elevated, int logPlugins, bool hostNormal)
     emit stateChanged();
     emit logPluginsChanged();
     rebuild();
-    m_gallery.loadPreview();
 }
 
 } // namespace ws

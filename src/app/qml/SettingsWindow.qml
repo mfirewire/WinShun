@@ -188,7 +188,7 @@ Window {
     // Not while searching: the results are on the usual page.
     readonly property bool warm: false // 拾穗计划 page: not in this branch
     readonly property bool searching: settingsSearch.active
-    readonly property bool modalOpen: readmeDialog.open || notesDialog.open
+    readonly property bool modalOpen: readmeDialog.open
                                       || pluginDialog.open || webDialog.active
     readonly property bool pluginDetailActive: !searching && currentPage === pluginsPage
                                                && currentTab === 0 && (pluginsSlot.item?.parts.pluginsSection.detailOpen ?? false)
@@ -270,15 +270,12 @@ Window {
             pageSlots[i].item?.resetForReopen()
         editor.plugins.recordingHotkey = false
         readmeDialog.close()
-        notesDialog.close()
         if (pluginDialog.open)
             pluginDialog.reject()
         webEditing = -2
         webReturnFocus = null
         closePopups()
         uiSizeToast.dismiss()
-        editor.plugins.gallery.filter = ""
-        editor.plugins.gallery.updatesOnly = false
         editor.forgetMessages()
 
         leavingSearch = true
@@ -1399,7 +1396,7 @@ Window {
             const card = plugins.cardOf(pluginId)
             if (!card) {
                 navHistory.setRestoring(false)
-                showPluginLibrary(pluginId)
+                showPlugins()
                 return
             }
             plugins.expand(pluginId) // its settings are what was asked for
@@ -1452,15 +1449,8 @@ Window {
         layoutNow()
         Qt.callLater(() => flick.contentY = Math.max(0, Math.min(savedY, flick.contentHeight - flick.height)))
     }
-    // No 插件库 tab in this branch: both land on 已安装, where the rest of the
-    // plugin settings are.
-    function showPluginLibrary(pluginId) {
-        window.editor.plugins.gallery.updatesOnly = false
-        window.editor.plugins.gallery.filter = pluginId
-        showPage(pluginsPage)
-    }
-    function showPluginUpdates() {
-        showPage(pluginsPage) // the page lists what has a newer version
+    function showPlugins() {
+        showPage(pluginsPage) // where a plugin is installed or turned on
     }
     property string revealAfterFrame
     property Item scrollAfterFrame: null // showPlace
@@ -1598,19 +1588,6 @@ Window {
         property: "active"
         value: window.visible && !window.searching && window.currentPage === window.pluginsPage && window.currentTab === 0
     }
-    Binding { // the 插件库 fetches its list while its tab is on show (never for the settings search)
-        target: window.editor.plugins.gallery
-        property: "active"
-        value: window.visible && !window.searching && window.currentPage === window.pluginsPage && window.currentTab === 1
-    }
-    Timer { // the 插件库's entries made from the kept list while 已安装 is looked at, a few at a time between
-        // frames: a first click on a tab used to hold the window some 150 ms making them all,
-        // its line not moving meanwhile. After the page's own motion; once a run; nothing fetched (that waits for the tab).
-        interval: 300
-        running: window.visible && !window.searching && window.currentPage === window.pluginsPage && window.currentTab === 0
-        onTriggered: window.editor.plugins.gallery.readList()
-    }
-
     TitleBar {
         id: titleBar
         z: 1
@@ -1702,8 +1679,6 @@ Window {
             readonly property bool selected: index === window.navPage && !window.searching
             // While searching: its options on show.
             readonly property int found: window.searching ? settingsSearch.counts[index] ?? 0 : -1
-            // 插件: how many plugins have a newer version waiting (not while searching, which shows the counts)
-            readonly property int updates: index === window.pluginsPage && !window.searching ? window.editor.plugins.gallery.updateCount : 0
             readonly property color foreground: window.warm ? (selected ? Theme.accentText : WarmPalette.ink)
                                               : navArea.pressed ? Theme.subtext : Theme.text
 
@@ -1799,41 +1774,6 @@ Window {
                     window.navigate(navItem.index)
                 }
                 onContainsMouseChanged: window.hoverNav(navItem.index, containsMouse)
-            }
-
-            HoverTip { // 插件: what the number is
-                target: navItem.updates > 0 && navArea.containsMouse ? navItem : null
-                text: qsTr("%n 个插件有新版本，点击查看", "", navItem.updates)
-            }
-
-            Rectangle { // 插件: the updates waiting; a click leads to them
-                id: badge
-                visible: navItem.updates > 0
-                anchors.right: parent.right
-                anchors.rightMargin: 12
-                anchors.verticalCenter: parent.verticalCenter
-                width: Math.max(height, badgeText.implicitWidth + 10)
-                height: [18, 18, 22][Theme.step]
-                radius: Theme.pillRadius(height)
-                color: Theme.accentFill
-                Accessible.role: Accessible.Button
-                Accessible.name: qsTr("%n 个插件有新版本", "", navItem.updates)
-
-                Text {
-                    id: badgeText
-                    anchors.centerIn: parent
-                    text: navItem.updates
-                    color: Theme.accentText
-                    font.pixelSize: Theme.fontCaption
-                }
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        window.clearFocus()
-                        window.showPluginUpdates()
-                    }
-                }
             }
         }
 
@@ -8944,15 +8884,6 @@ Window {
 
     PluginReadmeDialog {
         id: readmeDialog
-        z: 1
-        Accessible.role: Accessible.Dialog
-        anchors.fill: parent
-        plugins: window.editor.plugins
-        frame: window.frame
-    }
-
-    PluginNotesDialog {
-        id: notesDialog
         z: 1
         Accessible.role: Accessible.Dialog
         anchors.fill: parent

@@ -23214,37 +23214,6 @@ int runRuntime(const QStringList& args)
             QMetaObject::invokeMethod(window, "showPage", Q_ARG(QVariant, window->property("pluginsPage")), Q_ARG(QVariant, QVariant(0)));
             settle(window, 3);
             report.insert(u"recovery_before"_s, editor->plugins()->recoveryMessage());
-            if (args.contains(u"--install-gallery"_s)) {
-                auto requests = std::make_shared<int>(0);
-                const auto connection = QObject::connect(editor->plugins(), &PluginSettings::confirmationNeeded, editor,
-                    [requests](const QVariantMap&) { ++*requests; });
-                const auto disconnect = qScopeGuard([&] { QObject::disconnect(connection); });
-                auto* gallery = editor->plugins()->gallery();
-                QMetaObject::invokeMethod(window, "showPage", Q_ARG(QVariant, window->property("pluginsPage")), Q_ARG(QVariant, QVariant(1)));
-                gallery->setActive(true);
-                QElapsedTimer waiting;
-                waiting.start();
-                while (gallery->fetching() && waiting.elapsed() < 15000)
-                    pump(20);
-                const QString id = valueAfter(args, u"--install-gallery");
-                settle(window, 3);
-                QObject* install = visualNamed(window->contentItem(), u"installPlugin-"_s + id);
-                if (!install || !install->property("enabled").toBool())
-                    return 4;
-                QMetaObject::invokeMethod(install, "clicked");
-                while (gallery->downloading() && waiting.elapsed() < 15000)
-                    pump(20);
-                report.insert(u"permission_requests"_s, *requests);
-                report.insert(u"enabled_before_consent"_s, QSettings(Settings::filePath(), QSettings::IniFormat).value(u"Plugin."_s + id + u"/Enabled"_s).toBool());
-                settle(window, 3);
-                if (!saveGrab(window, out.filePath(u"install-permission.png"_s)))
-                    return 4;
-                if (args.contains(u"--approve-install"_s))
-                    editor->plugins()->confirmEnable(id);
-                else
-                    editor->plugins()->declineEnable(id);
-                report.insert(u"enabled_after_consent"_s, QSettings(Settings::filePath(), QSettings::IniFormat).value(u"Plugin."_s + id + u"/Enabled"_s).toBool());
-            }
             if (args.contains(u"--retry-index"_s)) {
                 _wputenv_s(L"WINSHUN_PLUGIN_INDEX", valueAfter(args, u"--retry-index").toStdWString().c_str());
                 QObject* retry = visualNamed(window->contentItem(), u"retryPluginRecovery"_s);

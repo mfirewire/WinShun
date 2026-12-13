@@ -3217,32 +3217,6 @@ bool checkPluginReadmeReading(QQuickWindow* window, SettingsEditor* editor, cons
     key(text, Qt::Key_Escape);
     check(!dialog->isVisible(), u"Esc closes it"_s);
 
-    // 更新内容 (PluginNotesDialog), set the same way: the same long text, a jump
-    // to its middle, words there.
-    emit editor->plugins()->notesRequested(QVariantMap {{u"name"_s, u"截图与录屏"_s}, {u"version"_s, u"1.1.35"_s}}, html);
-    settle(window);
-    auto* notes = item(window->contentItem(), u"pluginNotesDialog"_s);
-    auto* notesText = item(window->contentItem(), u"pluginNotesText"_s);
-    auto* notesScroll = item(window->contentItem(), u"pluginNotesScroll"_s);
-    check(notes && notes->isVisible() && notesText && notesScroll, u"the 更新内容 opens with the same text"_s);
-    if (notes && notesText && notesScroll) {
-        check(!(notesText->flags() & QQuickItem::ItemObservesViewport), u"the 更新内容 drawn whole too"_s);
-        const qreal notesMax = notesScroll->property("contentHeight").toReal() - notesScroll->height();
-        notesScroll->setProperty("contentY", std::round(notesMax / 2 * dpr) / dpr);
-        settle(window);
-        const QImage image = window->grabWindow();
-        image.save(output.filePath(u"notes-middle.png"_s));
-        const QRectF shown = notesScroll->mapRectToScene(QRectF(0, 0, notesScroll->width(), notesScroll->height()));
-        const QRect shownArea = QRect(qCeil(shown.left() * dpr), qCeil(shown.top() * dpr),
-                                      qFloor(shown.width() * dpr) - 1, qFloor(shown.height() * dpr) - 1);
-        const QPointF plate = notesScroll->mapToScene(QPointF(-6, notesScroll->height() / 2));
-        const double ink = inkShare(image, shownArea, image.pixel(qRound(plate.x() * dpr), qRound(plate.y() * dpr)));
-        report.insert(u"notesInk"_s, ink);
-        check(ink > 0.01, u"words in the middle of the 更新内容 (%1 of the pixels)"_s.arg(ink, 0, 'f', 3));
-        key(notesText, Qt::Key_Escape);
-        check(!notes->isVisible(), u"Esc closes the 更新内容"_s);
-    }
-
     report.insert(u"passed"_s, check.passed);
     report.insert(u"checks"_s, check.rows);
     QFile json(output.filePath(u"plugin-readme-reading.json"_s));

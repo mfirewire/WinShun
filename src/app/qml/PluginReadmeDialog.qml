@@ -3,7 +3,7 @@ import QtQuick
 import WinShun
 
 // A plugin's 使用说明 (its README), headed as its 更新内容 are
-// (PluginNotesDialog): the icon and name, under it what this is and which
+//: the icon and name, under it what this is and which
 // version. The text is set as a page to read (ReadingStyle) in a column as
 // wide as reads well (about 44 characters a line), as tall as it is up to what
 // the window leaves; on whole device pixels wherever it has scrolled to, a

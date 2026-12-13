@@ -1097,9 +1097,10 @@ void Settings::load()
     const Settings d = defaults();
     // Before anything below writes to it: nothing in it, a new install.
     const bool firstRun = s.allKeys().isEmpty();
-    // The taskbar search box is gone (2026-12-13): its three keys go, so a
-    // settings sync or a backup does not hand them to another copy.
-    for (const char* key : {"Taskbar/SearchBox", "Taskbar/SearchBoxStyle", "Taskbar/SearchBoxSide"}) {
+    // The taskbar search box and the plugin library are gone (2026-12-13):
+    // their keys go, so a settings sync or a backup does not hand them on.
+    for (const char* key : {"Taskbar/SearchBox", "Taskbar/SearchBoxStyle", "Taskbar/SearchBoxSide",
+             "Plugins/GalleryHidden", "Plugins/GalleryOrder"}) {
         if (s.contains(QLatin1String(key)))
             s.remove(QLatin1String(key));
     }
@@ -1657,12 +1658,6 @@ void Settings::load()
 
     pluginDeveloperMode = readOrDefault(s, u"Plugins/DeveloperMode"_s, d.pluginDeveloperMode);
     pluginBuiltinsExpanded = readOrDefault(s, u"Plugins/BuiltinsExpanded"_s, d.pluginBuiltinsExpanded);
-    pluginGalleryHidden = s.value(u"Plugins/GalleryHidden"_s).toStringList();
-    pluginGalleryHidden.removeAll(QString());
-    pluginGalleryHidden.removeDuplicates();
-    pluginGalleryOrder = readOrDefault(s, u"Plugins/GalleryOrder"_s, d.pluginGalleryOrder).trimmed().toLower();
-    if (pluginGalleryOrder != u"newest" && pluginGalleryOrder != u"updated")
-        pluginGalleryOrder = d.pluginGalleryOrder;
     pluginMaxResident =std::clamp(readOrDefault(s, u"Plugins/MaxResident"_s, d.pluginMaxResident), 0, 64);
     plugins = readPlugins(s);
     // The former built-in and the old URL sample become one optional plugin.
@@ -2023,11 +2018,6 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Network/ScanUntil"_s, networkScanUntil);
     s.setValue(u"Plugins/DeveloperMode"_s, pluginDeveloperMode);
     s.setValue(u"Plugins/BuiltinsExpanded"_s, pluginBuiltinsExpanded);
-    if (pluginGalleryHidden.isEmpty())
-        s.remove(u"Plugins/GalleryHidden"_s);
-    else
-        s.setValue(u"Plugins/GalleryHidden"_s, pluginGalleryHidden);
-    s.setValue(u"Plugins/GalleryOrder"_s, pluginGalleryOrder);
     s.setValue(u"Plugins/MaxResident"_s, pluginMaxResident);
     auto pluginConfigs = plugins;
     auto web = std::find_if(pluginConfigs.begin(), pluginConfigs.end(), [](const PluginConfig& c) { return c.id == webplugin::kId; });

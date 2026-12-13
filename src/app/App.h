@@ -208,9 +208,7 @@ public:
     // GitHub #111).
     void toggleLauncher(bool byShortcut = false, std::optional<std::uint64_t> pressedAt = std::nullopt);
     void toggleClipboard(std::optional<std::uint64_t> pressedAt = std::nullopt); // the clipboard window (Win+V)
-    // With `spot`, over the taskbar, as Windows' own search (taskbar::);
-    // `inBox`: over Win顺's box there, its field drawn in the box when the
-    // box is wide enough for it.
+    // With `spot`, over the taskbar, as Windows' own search (taskbar::).
     // `on`: the screen to open on (typed in an Explorer window there), else
     // the one under the mouse. `avoid`: the window typed in, which it opens
     // beside; `inside`: in its bottom right corner instead (Placement::avoidNative).

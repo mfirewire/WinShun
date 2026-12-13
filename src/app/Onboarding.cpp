@@ -2,7 +2,6 @@
 
 #include "Host.h"
 #include "MovedPlugins.h"
-#include "PluginGallery.h"
 #include "PluginSettings.h"
 #include "platform/HotkeyText.h"
 #include "platform/IniStore.h"
@@ -336,9 +335,6 @@ void Onboarding::attachPlugins(PluginSettings* plugins, plugin::Host* host)
             updateCaptureState();
         });
     });
-    auto* gallery = plugins->gallery();
-    connect(gallery, &PluginGallery::stateChanged, this, &Onboarding::updateCaptureState);
-    connect(gallery, &PluginGallery::listChanged, this, &Onboarding::updateCaptureState);
     // Allow QML to create the existing permission dialog before any request.
     QTimer::singleShot(0, this, &Onboarding::retryCapture);
 }
@@ -374,7 +370,6 @@ void Onboarding::retryCapture()
     }
     m_canRetry = false;
     m_busy = true;
-    m_installRequested = false;
     m_enableRequested = false;
     m_plugins->clearMessage();
     m_message = tr("正在准备截图组件…");
@@ -383,12 +378,11 @@ void Onboarding::retryCapture()
         card && card->enabled && (card->tone == u"error" || card->tone == u"warn"))
         m_host->reload(kCapture);
     // Not installed: from the copy that comes with Win顺 (nothing to download,
-    // no network needed), else from the library. The library updates it from
-    // then on, as any it installed. One installed but not usable is the
-    // library's to replace (the plugin page's question is not asked here).
+    // no network needed). This branch has no plugin library to fall back on,
+    // so a copy that cannot be installed is a problem to report instead.
     if (const auto* card = m_plugins->list()->card(kCapture); !card || !card->usable) {
         if (card || !installCopy())
-            m_plugins->gallery()->refresh();
+            captureProblem(tr("截图组件暂时无法使用，请在“设置 → 插件”中检查或重新安装。"));
     }
     updateCaptureState();
 }
@@ -447,48 +441,14 @@ void Onboarding::updateCaptureState()
                 return;
             }
             m_message = tr("正在启动截图组件…");
-        } else if (!m_enableRequested && !m_installRequested) {
+        } else if (!m_enableRequested) {
             m_enableRequested = true; // setEnabled may ask for consent at once (answered above)
             m_plugins->setEnabled(kCapture, true);
             return;
         }
     } else {
-        auto* gallery = m_plugins->gallery();
-        if (gallery->fetching()) {
-            m_message = tr("正在获取截图组件信息…");
-        } else {
-            const auto& rows = gallery->list()->rows();
-            const auto row = std::ranges::find(rows, kCapture, &PluginGalleryModel::Row::id);
-            if (row == rows.end()) {
-                captureProblem(gallery->problem().isEmpty() ? tr("暂时找不到截图组件，请稍后重试。") : gallery->problem());
-                return;
-            }
-            if (row->stage == u"app") {
-                captureProblem(tr("此截图组件需要 Win顺 %1 或更新版本。可稍后在插件库中安装。").arg(row->minWinShun));
-                return;
-            }
-            if (!row->problem.isEmpty()) {
-                captureProblem(row->problem);
-                return;
-            }
-            if (!m_installRequested) {
-                if (row->stage != u"install" && row->stage != u"update") {
-                    captureProblem(card && !card->error.isEmpty() ? card->error
-                        : tr("截图组件暂时无法使用，请在“设置 → 插件”中检查或重新安装。"));
-                    return;
-                }
-                m_installRequested = true;
-                gallery->installAndEnable(kCapture);
-                return;
-            }
-            m_progress = row->busy ? row->progress : -1;
-            m_message = row->busy ? tr("正在下载截图组件… %1%").arg(qRound(row->progress * 100))
-                                 : tr("正在安装截图组件…");
-        }
-    }
-    if (!card && m_installRequested && !m_plugins->gallery()->downloading()
-        && !m_plugins->message().isEmpty()) {
-        captureProblem(m_plugins->message());
+        captureProblem(card && !card->error.isEmpty() ? card->error
+            : tr("截图组件暂时无法使用，请在“设置 → 插件”中检查或重新安装。"));
         return;
     }
     emit stateChanged();
@@ -498,10 +458,8 @@ void Onboarding::finish()
 {
     if (!m_committed)
         return;
-    if (m_plugins) {
-        m_plugins->gallery()->cancel(kCapture);
+    if (m_plugins)
         m_plugins->cancelInstall();
-    }
     emit finished();
 }
 

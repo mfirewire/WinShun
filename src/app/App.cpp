@@ -1261,7 +1261,7 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         hideClipboard(false);
         if (update) {
             showSettings([](QQuickWindow* window) {
-                QMetaObject::invokeMethod(window, "showPluginLibrary", Q_ARG(QVariant, QVariant(u"winshun.localsend"_s)));
+                QMetaObject::invokeMethod(window, "showPlugins");
             });
         } else {
             showPluginSettings(u"winshun.localsend"_s);
@@ -3403,7 +3403,7 @@ void App::setUpAppTools()
                     showPluginSettings(installed.front().pluginId);
                 else
                     showSettings([](QQuickWindow* window) {
-                        QMetaObject::invokeMethod(window, "showPluginLibrary", Q_ARG(QVariant, QVariant(u"winshun.translate"_s)));
+                        QMetaObject::invokeMethod(window, "showPlugins");
                     });
                 done({});
                 return;
@@ -3485,7 +3485,7 @@ void App::setUpAppTools()
             const QString id = kScreenshotPlugin.toString();
             if (!m_pluginHost || !m_pluginHost->catalog().find(id)) {
                 showSettings([id](QQuickWindow* window) {
-                    QMetaObject::invokeMethod(window, "showPluginLibrary", Q_ARG(QVariant, QVariant(id)));
+                    QMetaObject::invokeMethod(window, "showPlugins");
                 });
                 done({QJsonObject {{u"state"_s, u"missing"_s}}});
             } else if (!m_pluginHost->catalog().enabled(id)) {
@@ -5244,15 +5244,6 @@ void App::unloadClosedSettings()
 {
     if (!m_settingsWindow || m_settingsWindow->isVisible())
         return;
-    // Keep the window alive while a background plugin download or bulk update
-    // owns callbacks on PluginGallery; try again once it settles.
-    if (m_settingsEditor && m_settingsEditor->plugins()) {
-        const PluginGallery* gallery = m_settingsEditor->plugins()->gallery();
-        if (gallery && (gallery->downloading() || gallery->updatingAll())) {
-            m_settingsUnload.start();
-            return;
-        }
-    }
     QQuickWindow* window = m_settingsWindow.data();
     m_settingsWindow = nullptr;
     m_settingsEditor = nullptr;
@@ -5889,7 +5880,7 @@ void App::showPluginSettings(const QString& pluginId)
 
 void App::showPluginUpdates()
 {
-    showSettings([](QQuickWindow* window) { QMetaObject::invokeMethod(window, "showPluginUpdates"); });
+    showSettings([](QQuickWindow* window) { QMetaObject::invokeMethod(window, "showPlugins"); });
 }
 
 void App::refreshContentIndexStatus()

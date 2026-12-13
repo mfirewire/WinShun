@@ -47,7 +47,7 @@ INI 文件（`WinShun.ini`、`state.ini`、`update.ini`，截图插件的 `captu
 | `[Apps]` / `[AppNames]` | 便携软件文件夹与隐藏的程序；用户给应用起的别名（按启动路径） |
 | `[Content]` | 内容搜索与文档提取开关、纯文本扩展名、四类文件大小上限、内容索引开关 |
 | `[Clipboard]` | 历史开关、Win+V/自定义/纯文本粘贴热键、`PlainByDefault=false`（默认关：开后点击/双击/`Enter`/数字键/快速粘贴键粘贴文字去掉格式，`Shift` 反向，`Clipboard::pastesPlain` 唯一判定）、保留策略、图片/截图收录策略、排除应用、布局与交互 |
-| `[Taskbar]` | Win+S 接管、开始菜单打字、任务栏搜索框样式与位置、托盘左右/中键动作 |
+| `[Taskbar]` | Win+S 接管、开始菜单打字、托盘左右/中键动作 |
 | `[Shares]` / `[Network]` | 网络共享路径数组；核对周期、并发数与 NAS/macOS 专用排除项 |
 | `[Mcp]` | AI MCP 与命令行总开关、打开/剪贴板/截图/插件/改设置分级权限、AI 排除目录 |
 | `[Plugins]` / `[Plugin.<id>]` | 开发者模式、常驻上限；各插件启用状态、已确认权限、自定义关键字、AI 暴露与设置项（`password` 类只存 Windows 凭据管理器，不写 INI） |

@@ -45,7 +45,6 @@ struct Spot {
 std::optional<Spot> locate(bool atPointer);
 // Something of Win顺's on the taskbar, centred at `button`, was clicked:
 // centred on it, over the taskbar it is on.
-std::optional<Spot> locateAt(POINT button);
 
 // Current Windows build number (CurrentBuildNumber); cached per process.
 DWORD windowsBuild();

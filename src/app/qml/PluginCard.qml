@@ -418,25 +418,6 @@ Rectangle {
                 y: 0
                 spacing: 8
 
-                FlatButton { // a newer version is downloaded: it waited for the plugin's program to stop
-                    id: stagedButton
-                    dpr: card.dpr
-                    objectName: "applyStagedUpdate"
-                    anchors.verticalCenter: parent.verticalCenter
-                    visible: card.staged.length > 0
-                    implicitHeight: 32
-                    highlighted: true
-                    text: qsTr("更新到 %1").arg(card.staged)
-                    onClicked: card.plugins.gallery.applyNow(card.pluginId)
-
-                    HoverHandler { id: stagedHover }
-                    HoverTip {
-                        target: stagedHover.hovered ? stagedButton : null
-                        dpr: card.dpr
-                        maxWidth: 320
-                        text: qsTr("新版本已经下载好。现在更新会先停一下这个插件；不点的话，等你离开电脑、它闲着时自动换上")
-                    }
-                }
                 FlatButton { // the plugin's own settings window (webSearch's options are already inside the expanded card)
                     objectName: "pluginSettings-" + card.pluginId
                     dpr: card.dpr

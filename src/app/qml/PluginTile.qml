@@ -342,38 +342,6 @@ Rectangle {
             }
         }
 
-        Row { // a newer version is downloaded: it waited for the plugin's program to stop
-            visible: tile.staged.length > 0
-            width: parent.width
-            spacing: 8
-
-            Text {
-                anchors.verticalCenter: parent.verticalCenter
-                width: Math.min(implicitWidth, parent.width - stagedButton.width - parent.spacing)
-                text: qsTr("新版本 %1 已下载").arg(tile.staged)
-                textFormat: Text.PlainText
-                color: Theme.subtext
-                font.pixelSize: Theme.fontCaption
-                elide: Text.ElideRight
-            }
-            FlatButton {
-                id: stagedButton
-                dpr: tile.dpr
-                objectName: "applyStagedUpdate"
-                implicitHeight: 28
-                highlighted: true
-                text: qsTr("现在更新")
-                onClicked: tile.plugins.gallery.applyNow(tile.pluginId)
-
-                HoverHandler { id: stagedHover }
-                HoverTip {
-                    target: stagedHover.hovered ? stagedButton : null
-                    dpr: tile.dpr
-                    maxWidth: 320
-                    text: qsTr("新版本已经下载好。现在更新会先停一下这个插件；不点的话，等你离开电脑、它闲着时自动换上")
-                }
-            }
-        }
     }
 
     // Along the bottom, whatever the words above: 详情 and its own 设置 on

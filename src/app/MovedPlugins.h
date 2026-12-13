@@ -7,7 +7,7 @@
 // their old folders out of <install dir>\plugins and a portable update
 // leaves them behind, so who had one on would find it gone. Such a plugin
 // is fetched from the library at the next start and installed into the
-// user's plugins folder, as 安装 on the 插件库 tab would, without the
+// user's plugins folder, as an install would, without the
 // questions: the user had turned it on. Its settings, keywords and the
 // permissions said yes to are in [Plugin.<id>], which the new copy reads as
 // the old one did; its data (<id>.data) and passwords (Credential Manager)

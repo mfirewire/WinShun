@@ -31,7 +31,7 @@ namespace {
 // This branch ships these two only: nothing else is fetched from the library.
 constexpr std::array<QStringView, 2> kMoved {u"winshun.localsend", kCapture};
 
-constexpr int kListTimeoutMs = 15000; // as the 插件库 tab's
+constexpr int kListTimeoutMs = 15000; // as the plugin index's list
 constexpr int kPackageTimeoutMs = 30000;
 
 gallery::Fetcher webFetcher(int timeoutMs)
@@ -173,7 +173,7 @@ bool moveCaptureSettings(const QString& settingsFile, const QString& dataRoot)
 
 void install(const QStringList& ids, const QString& userDir, const QString& locale, std::function<void(const QList<Outcome>&)> done)
 {
-    const QString given = qEnvironmentVariable("WINSHUN_PLUGIN_INDEX"); // a list made for a test, as the 插件库 tab takes
+    const QString given = qEnvironmentVariable("WINSHUN_PLUGIN_INDEX"); // a list made for a test, as an install takes
     const QString source = given.isEmpty() ? QString(gallery::kIndexUrl) : given;
     QThreadPool::globalInstance()->start([ids, userDir, locale, source, done = std::move(done)] {
         QList<Outcome> outcomes;

@@ -243,7 +243,6 @@ set(qml_files
     qml/ContextMenu.qml
     qml/QueryHistoryPicker.qml
     qml/PluginReadmeDialog.qml
-    qml/PluginNotesDialog.qml
     qml/DialogBarWindow.qml
     qml/DialogBarRow.qml
     qml/FolderMenuWindow.qml
@@ -423,7 +422,6 @@ qt_add_qml_module(WinShun
         Placement.cpp Placement.h
         PointerAfterKeys.cpp PointerAfterKeys.h # the keys for a row: the pointer's when it moved last
         SavedWindowSize.cpp SavedWindowSize.h # the settings window's size, between runs (GitHub #401)
-        PluginGallery.cpp PluginGallery.h
         PluginInstalled.h
         PluginSettings.cpp PluginSettings.h
         PluginUiManager.cpp PluginUiManager.h
@@ -523,7 +521,7 @@ target_link_libraries(WinShun PRIVATE
     wscapture # the screen capture (src/capture)
     Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Network
     Qt6::Svg # SvgIcon: web shortcuts' SVG icons, drawn once into the PNG kept
-    comctl32 d2d1 d3d11 dwmapi dwrite dxgi imm32 oleacc oleaut32 shcore shell32 shlwapi ole32 user32 uxtheme version winhttp winmm
+    comctl32 d3d11 dwmapi dwrite dxgi imm32 oleacc oleaut32 shcore shell32 shlwapi ole32 user32 version winhttp winmm
     credui iphlpapi mpr psapi setupapi userenv wevtapi windowscodecs
     mfplat mfreadwrite mfuuid delayimp dbghelp
     windowsapp # TextRecognizer: Windows.Media.Ocr, through C++/WinRT from the Windows SDK

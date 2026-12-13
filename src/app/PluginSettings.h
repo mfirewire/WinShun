@@ -8,10 +8,9 @@
 // SettingsEditor, whose commit the app applies (App::applyPlugins);
 // passwords go to the Credential Manager (plugin::Secrets), never into the
 // INI. Without a host (the offscreen preview: loadPreview) it shows made-up
-// plugins. The 插件库 tab's plugins to install are its `gallery`'s.
+// plugins.
 
 #include "Install.h"
-#include "PluginGallery.h"
 #include "PluginInstalled.h"
 
 #include <QAbstractListModel>
@@ -202,7 +201,6 @@ class PluginSettings : public QObject {
     Q_PROPERTY(QString templateAuthor READ templateAuthor CONSTANT FINAL) // "<author>." of a new plugin's id
     // The made-up plugins of the offscreen preview (loadPreview): no frames, so no animations.
     Q_PROPERTY(bool preview READ preview NOTIFY listChanged FINAL)
-    Q_PROPERTY(ws::PluginGallery* gallery READ gallery CONSTANT FINAL) // the 插件库 tab
 
 public:
     explicit PluginSettings(SettingsEditor* editor, QObject* parent = nullptr);
@@ -236,12 +234,6 @@ public:
     void setLogFilter(const QString& id);
     bool developerMode() const;
     void setDeveloperMode(bool on);
-    // The library's plugins put away as 不感兴趣 (Settings::pluginGalleryHidden, GitHub #442), for PluginGallery.
-    const QStringList& galleryHidden() const;
-    void setGalleryHidden(const QStringList& ids);
-    // How the library is ordered (Settings::pluginGalleryOrder), for PluginGallery.
-    const QString& galleryOrder() const;
-    void setGalleryOrder(const QString& order);
     int residentLimit() const;
     void setResidentLimit(int limit);
     QString restrictedNote() const { return m_restrictedNote; }
@@ -257,7 +249,6 @@ public:
     bool recordingHotkey() const { return m_recordingHotkey; }
     void setRecordingHotkey(bool on);
     QString templateAuthor() const;
-    PluginGallery* gallery() { return &m_gallery; }
     // What a permission lets a plugin do, as the cards and the dialog say it.
     static QString permissionText(plugin::Permission p);
     // install(), for a package downloaded from the 插件库: it must be
@@ -344,7 +335,6 @@ signals:
     void readmeRequested(const QVariantMap& about, const QString& html);
     // A library entry's 更新内容 (GitHub #337). `about`: id, name, icon,
     // version, installedVersion, stage and staged of its row, as it was.
-    void notesRequested(const QVariantMap& about, const QString& html);
     void webSettingsRequested();
     void listChanged();
     void logPluginsChanged();
@@ -367,7 +357,6 @@ signals:
     void uninstallQuestion(const QVariantMap& info);
 
 private:
-    friend class PluginGallery; // reads the host, the language and the cards (their icons)
     struct Preview;
     void rebuild(); // the cards from the host and the settings
     void updateCards(); // as rebuild(), with what is on disk as last looked
@@ -415,7 +404,6 @@ private:
     bool m_pendingFromLibrary = false; // ... for a package the 插件库 downloaded: a no also stops that version being counted
     QString m_pendingAside; // ... over a folder that is no plugin: the name it is renamed to on a yes (install::asideName)
     std::unique_ptr<Preview> m_preview; // loadPreview(): no host
-    PluginGallery m_gallery {this};
 };
 
 } // namespace ws

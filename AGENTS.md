@@ -26,7 +26,7 @@
 | 功能 | 主要落点 | 依据 |
 |---|---|---|
 | 应用内更新、匿名统计 | `Updater`、`UpdateDelta`、`src/updater`（`WinShunUpdate.exe`）、`UpdateDialog.qml`、设置"更新"块、`autoUpdate`/`usageReport` | 本分支决定 |
-| 插件库（浏览/安装/更新/创建） | `PluginGallery*`、`PluginsSection` 的库页、CNB 插件镜像 | 本分支决定 |
+| 插件库（浏览/安装/更新/创建） | 已连实现删除（2026-12-13）：`PluginGallery.*`、`PluginNotesDialog`、更新徽标/横幅、`Plugins/Gallery*` 设置、向导的库兜底；本地装包（文件夹/`.zip`）保留 | 本分支决定 |
 | 收藏夹设置页（添加/分组/排序/圆盘开关/全局快捷键） | `FavoritesSection`、`FavoriteForm`、`#619` 的 `Favorites/Hotkeys` | 本分支决定 |
 | 三种界面风格 | `themes/brand`、`themes/tactile`、`themes/liquid`；`SystemTheme::setUiStyle` 留空壳、恒 `fluent` | 本分支决定 |
 | 捐赠、拾穗计划 | `Donate*`、`Gleaning*`、设置侧栏"拾穗"页 | 本分支决定 |

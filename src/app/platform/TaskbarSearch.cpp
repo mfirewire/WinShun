@@ -217,11 +217,6 @@ std::optional<Spot> locate(bool atPointer)
     return bar ? spotOf(bar, std::nullopt) : std::nullopt;
 }
 
-std::optional<Spot> locateAt(POINT button)
-{
-    const HWND bar = taskbarOn(::MonitorFromPoint(button, MONITOR_DEFAULTTONEAREST));
-    return bar ? spotOf(bar, button) : locate(false);
-}
 
 bool windowsSearchShown()
 {

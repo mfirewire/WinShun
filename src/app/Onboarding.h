@@ -129,7 +129,6 @@ private:
     bool m_canRetry = false;
     bool m_captureReady = false;
     double m_progress = -1;
-    bool m_installRequested = false;
     bool m_enableRequested = false;
     QString m_captureFolder;
     QString m_captureCopy; // copyOfCapture(): installed from, with no network
