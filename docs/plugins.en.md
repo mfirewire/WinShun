@@ -22,7 +22,7 @@ The Chinese version, [plugins.md](plugins.md), is the reference; this one follow
 
 Each official native library plugin states its minimum host in its manifest's `minWinShun` (capture 0.18.0 and Explorer tabs 0.19.0, for example). Their `.wsplugin` packages are built by the main repository's release script and published on the existing WinShun-plugins repository, with `bundled: false`. The first-screen rule for a content provider's rows in All (the first three after the first five name rows) applies from WinShun 0.19.0. Registry validation permits only their named executables and capture's named DLL from that repository; community submission rules are unchanged. Never replace a published package with different contents: bump the plugin version. See the registry's [maintainer instructions](https://github.com/LingCore/WinShun-plugins/blob/main/CONTRIBUTING.md#维护者).
 
-**Web search** is now the optional `winshun.web` 2.0 library plugin . It declares a host capability and starts no extra process. Its card manages sites and suggestions. Upgrades merge the former built-in settings and enabled legacy sample keywords once; uninstalling keeps the settings. Fresh profiles start disabled; existing profiles use plugin recovery, retaining their data if the library is offline.
+**Web search** is now the optional `winshun.web` 2.0 library plugin . It declares a host capability and starts no extra process. Its card manages sites and suggestions. Upgrades merge the former built-in settings and enabled legacy sample keywords once; uninstalling keeps the settings. This branch neither builds nor ships it, and has no recovery from the library.
 
 ## Quick start
 
