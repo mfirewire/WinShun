@@ -7,12 +7,14 @@
 #include <QObject>
 #include <QPointer>
 #include <QQuickImageProvider>
+#include <QQuickTextDocument>
 #include <QQuickWindow>
 #include <QRect>
 #include <QSize>
 #include <QStringList>
 #include <QStringListModel>
 #include <QTimer>
+#include <QUrl>
 #include <QUuid>
 #include <QVector>
 #include <QtQml/qqmlregistration.h>
@@ -93,6 +95,13 @@ class FilePreview : public QObject {
     // A document shown without its formatting (its text, or only what is
     // known of it): why, which PreviewBody says under it.
     Q_PROPERTY(Plain plain READ plain NOTIFY contentChanged FINAL)
+    // A Markdown file (GitHub #691): shown laid out unless its user chose
+    // the source (toggleMarkdownSource) or words searched for are in it
+    // (the source's lines mark them); `markdown`: it can be laid out.
+    Q_PROPERTY(bool markdown READ markdown NOTIFY contentChanged FINAL)
+    Q_PROPERTY(bool markdownRendered READ markdownRendered NOTIFY contentChanged FINAL)
+    Q_PROPERTY(QString markdownText READ markdownText NOTIFY contentChanged FINAL)
+    Q_PROPERTY(QUrl markdownBase READ markdownBase NOTIFY contentChanged FINAL) // its folder
 
 public:
     enum Kind { Loading, Picture, Text, Handler, Facts, Message, Video };
@@ -306,6 +315,11 @@ private:
     int m_selFromRow = 0, m_selFromPos = 0, m_selToRow = 0, m_selToPos = 0; // empty when equal
     int m_lineCount = 0;
     int m_textRows = 0;
+    QString m_markdown; // the source to lay out; none: not a Markdown file (or too long)
+    QUrl m_markdownBase;
+    QString m_picked; // setPickedText
+    static inline bool s_markdownSource = false;
+    static inline std::function<void(bool)> s_keepMarkdownSource;
     PreviewSide m_side = PreviewSide::None; // placeBeside's side; None: not chosen yet
     QRect m_sideArea; // reset the side only when the monitor/work area changes
     bool m_overLauncher = false; // no room beside it: in front of it

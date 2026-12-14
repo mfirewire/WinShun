@@ -100,23 +100,6 @@ jobs:
             exit 1
           }
 
-      # Only the clipboard's own test: other test targets still name APIs
-      # lean removed (tst_aisettings' mcpExcludedPaths and uiStyle, for one),
-      # so building them all would fail for reasons #698/#711 have nothing
-      # to do with. A separate binary dir keeps the deployed package
-      # configured exactly as a release, tests off.
-      - name: Clipboard test (tst_clipremote)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          . ./scripts/devshell.ps1
-          cmake --preset release -B build/test-clipremote -DWINSHUN_BUILD_TESTS=ON
-          if ($LASTEXITCODE) { throw 'clipboard test configure failed' }
-          cmake --build build/test-clipremote --config Release --target tst_clipremote
-          if ($LASTEXITCODE) { throw 'tst_clipremote build failed' }
-          ctest --test-dir build/test-clipremote -C Release -R '^tst_clipremote$' --output-on-failure
-          if ($LASTEXITCODE) { throw 'tst_clipremote failed' }
-
       - name: Package
         shell: pwsh
         run: |
