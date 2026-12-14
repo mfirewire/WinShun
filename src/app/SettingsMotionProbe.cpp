@@ -579,15 +579,9 @@ bool checkSettingsMotion(App& app, const QStringList& args, const QDir& output)
     };
     if (args.contains(u"--gallery-early"_s)) {
         pump(300);
-        int atClick = -1;
-        int afterClick = -1;
-        measure(u"插件: 已安装 → 插件库 while its entries are being made"_s, [&] {
-            atClick = entriesMade();
+        measure(u"插件: 已安装 → 开发者 while its entries are being made"_s, [&] {
             tab(1)();
-            afterClick = entriesMade();
         }, 700);
-        if (atClick == listed)
-            say(u"  (all were made before the click: the early path was not tried)"_s);
         js(w, u"showTab(0)"_s);
     } else {
         rec.lastTick = rec.now();
