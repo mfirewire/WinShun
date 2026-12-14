@@ -3,7 +3,6 @@
 
 #include "MonoLogo.h"
 #include "PlainHotkeys.h"
-#include "TrayBadge.h"
 
 #include <QDebug>
 #include <QDeadlineTimer>
@@ -112,24 +111,11 @@ void MessageWindow::loadIcon()
     const UINT dpi = ::GetDpiForSystem();
     const int size = ::GetSystemMetricsForDpi(SM_CXSMICON, dpi);
     if (m_mono) {
-        QImage image = monologo::image(size, monologo::taskbarInk());
-        if (m_badge)
-            image = traybadge::apply(image);
-        m_icon = image.toHICON();
+        m_icon = monologo::image(size, monologo::taskbarInk()).toHICON();
         return;
     }
     const auto base = static_cast<HICON>(::LoadImageW(::GetModuleHandleW(nullptr), kAppIconResource, IMAGE_ICON, size,
         ::GetSystemMetricsForDpi(SM_CYSMICON, dpi), LR_DEFAULTCOLOR));
-    if (!m_badge || !base) {
-        m_icon = base;
-        return;
-    }
-    const QImage image = traybadge::apply(QImage::fromHICON(base));
-    if (const HICON badged = image.isNull() ? nullptr : image.toHICON()) {
-        ::DestroyIcon(base);
-        m_icon = badged;
-        return;
-    }
     m_icon = base;
 }
 
@@ -151,14 +137,6 @@ void MessageWindow::setTrayIconMono(bool mono)
     if (m_mono == mono)
         return;
     m_mono = mono;
-    updateTrayIcon();
-}
-
-void MessageWindow::setTrayIconBadge(bool badge)
-{
-    if (m_badge == badge)
-        return;
-    m_badge = badge;
     updateTrayIcon();
 }
 

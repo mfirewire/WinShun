@@ -154,7 +154,6 @@ qt_add_executable(WinShun WIN32
     platform/KeyRouter.cpp platform/KeyRouter.h platform/QtKeys.h
     platform/MessageWindow.cpp platform/MessageWindow.h
     platform/MonoLogo.cpp platform/MonoLogo.h
-    platform/TrayBadge.cpp platform/TrayBadge.h
     platform/NetworkNotifier.cpp platform/NetworkNotifier.h
     platform/NumberKeys.cpp platform/NumberKeys.h
     platform/Paster.cpp platform/Paster.h

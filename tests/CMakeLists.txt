@@ -1759,6 +1759,9 @@ add_test(NAME tst_localsend COMMAND tst_localsend)
 set_tests_properties(tst_localsend PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
+# winshun.sync is not built in this branch (WINSHUN_PLUGIN_SYNC=OFF):
+# this target needs its library and source.
+if(WINSHUN_PLUGIN_SYNC)
 # winshun.sync's pieces (src/sync-plugin, the wsshunsync library): ShunSync v1
 # against the test vectors Mac顺 runs too (docs/shunsync-test-vectors.json),
 # then three engines on 127.0.0.1 pairing, sharing and revoking.
@@ -1769,6 +1772,8 @@ set_target_properties(tst_shunsync PROPERTIES WIN32_EXECUTABLE FALSE)
 add_test(NAME tst_shunsync COMMAND tst_shunsync)
 set_tests_properties(tst_shunsync PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+endif()
+
 
 # winshun.archive (src/archive-plugin): its index of the names inside archives
 # (Index), built in again; the reading of archives (libarchive, linked into
@@ -1968,6 +1973,9 @@ add_test(NAME tst_scoopinstall COMMAND tst_scoopinstall)
 set_tests_properties(tst_scoopinstall PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
+# winshun.sync is not built in this branch (WINSHUN_PLUGIN_SYNC=OFF):
+# this target needs its library and source.
+if(WINSHUN_PLUGIN_SYNC)
 # Clipboard pinning: real native formats on a private window station, WIC
 # file decoding, asynchronous provenance and physical multi-monitor placement.
 # The history's watcher and winshun.sync's (ClipboardWin) on the same station.
@@ -1987,6 +1995,8 @@ add_test(NAME tst_pinclipboard COMMAND tst_pinclipboard -o -,txt)
 set_tests_properties(tst_pinclipboard PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=windows;QT_FORCE_STDERR_LOGGING=1"
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+endif()
+
 
 # GitHub #609: the real display process (its window never shown) and a
 # history of 20,000 entries: only the list's top and the rows around the view
