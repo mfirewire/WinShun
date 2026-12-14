@@ -1736,7 +1736,7 @@ Window {
             }
             Text {
                 x: 48
-                width: parent.width - x - 12 - (count.visible ? count.width + 8 : badge.visible ? badge.width + 8 : 0)
+                width: parent.width - x - 12 - (count.visible ? count.width + 8 : 0)
                 anchors.verticalCenter: parent.verticalCenter
                 text: navItem.modelData.title
                 color: navItem.foreground
