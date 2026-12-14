@@ -662,8 +662,6 @@ private:
     void applyPlugins();
     void applySwitches();
     void moveCapture();
-    void installMovedPlugins(); // the ones that came with 0.16.0, from the library (GitHub #138)
-    void setPluginRecoveryState(const QString& message, bool busy = false);
     void applyOwnPlaces(); // Win顺's settings and each plugin's as places (GitHub #389, #390)
     void pluginsChanged(); // the catalog's entries: the icon provider's folders
     // A plugin's switch, wherever the switch is (its card, or a page the user
@@ -1091,8 +1089,6 @@ private:
     SettingsOpening m_settingsOpening;
     QElapsedTimer m_settingsOpenClock; // since the latest showSettings() that showed it
     bool m_settingsProbe = false; // StartOptions::settingsProbe
-    QString m_pluginRecoveryMessage;
-    bool m_pluginRecoveryBusy = false;
     QString m_renderer; // the one in use; changing it takes a restart
     QString m_language; // resolved: zh or en
     QTranslator m_translator; // English; the source strings are Chinese

@@ -1,7 +1,7 @@
-// The plugins that left Win顺's setup for the plugin library (GitHub #138,
-// src/app/MovedPlugins): the screenshot's settings, [Capture] of
-// WinShun.ini up to 0.16, moved to the plugin's capture.ini; which ones a
-// user is missing.
+// The screenshot's settings, [Capture] of WinShun.ini up to 0.16, moved to
+// the plugin's capture.ini (GitHub #138, src/app/MovedPlugins). The plugins
+// that went to the library are not fetched in this branch: those cases went
+// with the installer (2026-12-14).
 
 #include "MovedPlugins.h"
 
@@ -157,87 +157,6 @@ private slots:
         QVERIFY(!original.contains(u"Plugin.winshun.capture/Enabled"_s));
     }
 
-    void failedRecoveryCanRetryWithoutLosingData()
-    {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString index = dir.filePath(u"index.json"_s);
-        const QByteArray before = qgetenv("WINSHUN_PLUGIN_INDEX");
-        const bool wasSet = qEnvironmentVariableIsSet("WINSHUN_PLUGIN_INDEX");
-        const auto reset = qScopeGuard([&] {
-            if (wasSet)
-                qputenv("WINSHUN_PLUGIN_INDEX", before);
-            else
-                qunsetenv("WINSHUN_PLUGIN_INDEX");
-        });
-        qputenv("WINSHUN_PLUGIN_INDEX", index.toUtf8());
-        const QString userDir = dir.filePath(u"plugins"_s);
-        QVERIFY(QDir().mkpath(userDir + u"/winshun.capture.data"_s));
-        const QString settingsFile = userDir + u"/winshun.capture.data/capture.ini"_s;
-        {
-            QFile settings(settingsFile);
-            QVERIFY(settings.open(QIODevice::WriteOnly));
-            settings.write("[Capture]\nHotkey=Ctrl+Alt+A\n");
-        }
-        for (int attempt = 0; attempt < 2; ++attempt) {
-            if (attempt == 1) { // the source exists now, but has no such package
-                QFile list(index);
-                QVERIFY(list.open(QIODevice::WriteOnly));
-                list.write("{\"schema\":1,\"plugins\":[]}");
-            }
-            auto result = std::make_shared<std::optional<QList<ws::moved::Outcome>>>();
-            ws::moved::install({u"winshun.capture"_s}, userDir, u"zh"_s,
-                [result](const auto& outcomes) { *result = outcomes; });
-            QVERIFY(QTest::qWaitFor([&] { return result->has_value(); }, 5000));
-            QCOMPARE(result->value().size(), 1);
-            const auto& outcome = result->value().front();
-            QCOMPARE(outcome.id, u"winshun.capture"_s);
-            QCOMPARE(outcome.name, ws::moved::name(u"winshun.capture"));
-            QVERIFY(!outcome.error.isEmpty());
-            QVERIFY(!outcome.offline); // missing local list/package is not a network failure
-            QFile settings(settingsFile);
-            QVERIFY(settings.open(QIODevice::ReadOnly));
-            QCOMPARE(settings.readAll(), QByteArray("[Capture]\nHotkey=Ctrl+Alt+A\n"));
-            QVERIFY(!QFileInfo::exists(userDir + u"/winshun.capture/plugin.json"_s));
-        }
-    }
-
-    // Who gets one fetched: on, and no copy of it anywhere. 休息提醒 never
-    // came with Win顺, so it is nobody's to miss.
-    void missingAreTheOnesTurnedOn()
-    {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString userDir = dir.filePath(u"user"_s);
-        const QString bundledDir = dir.filePath(u"bundled"_s);
-        QVERIFY(QDir().mkpath(userDir));
-        QVERIFY(QDir().mkpath(bundledDir + u"/winshun.bookmarks"_s));
-        QFile old(bundledDir + u"/winshun.bookmarks/plugin.json"_s); // an old setup's folder, still there
-        QVERIFY(old.open(QIODevice::WriteOnly));
-        // (Built with QJsonDocument: moc loses the class over a raw string literal.)
-        const QJsonObject command {{u"id"_s, u"bm"_s}, {u"keyword"_s, u"bm"_s}, {u"title"_s, u"B"_s},
-            {u"run"_s, QJsonObject {{u"url"_s, u"https://example.com/?q=%s"_s}}}};
-        old.write(QJsonDocument(QJsonObject {{u"manifest"_s, 1}, {u"id"_s, u"winshun.bookmarks"_s}, {u"name"_s, u"B"_s},
-                                    {u"version"_s, u"1.1.0"_s}, {u"commands"_s, QJsonArray {command}}})
-                      .toJson());
-        old.close();
-        ws::plugin::Catalog catalog(userDir, bundledDir);
-        catalog.scan();
-        QVERIFY(catalog.find(u"winshun.bookmarks"));
-        const auto on = [](const QString& id, bool enabled) {
-            ws::PluginConfig c;
-            c.id = id;
-            c.enabled = enabled;
-            return c;
-        };
-        const QList<ws::PluginConfig> plugins {on(u"winshun.translate"_s, true), on(u"winshun.bookmarks"_s, true),
-            on(u"winshun.localsend"_s, false), on(u"winshun.semantic"_s, true), on(u"winshun.break"_s, true), on(u"winshun.tools"_s, true),
-            on(u"winshun.web"_s, true)};
-        QCOMPARE(ws::moved::missing(catalog, plugins), (QStringList {u"winshun.semantic"_s, u"winshun.translate"_s, u"winshun.web"_s}));
-        QFile::remove(bundledDir + u"/winshun.bookmarks/plugin.json"_s); // the setup took it out
-        catalog.scan();
-        QCOMPARE(ws::moved::missing(catalog, plugins), (QStringList {u"winshun.semantic"_s, u"winshun.translate"_s, u"winshun.bookmarks"_s, u"winshun.web"_s}));
-    }
 };
 
 QTEST_GUILESS_MAIN(MovedPluginsTest)

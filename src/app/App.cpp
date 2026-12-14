@@ -2893,7 +2893,9 @@ toolkit::ToolResult toolError(const QString& text)
 
 bool App::screenshotPluginOn() const
 {
-    return m_pluginHost && m_pluginHost->catalog().enabled(kScreenshotPlugin);
+    // Installed, not just on in the settings: without the package (a portable
+    // folder that lost plugins\) nothing takes PrtScn, so it goes back.
+    return m_pluginHost && m_pluginHost->catalog().enabled(kScreenshotPlugin) && m_pluginHost->catalog().find(kScreenshotPlugin);
 }
 
 constexpr QStringView kCommandPrefix = u"winshun-command:"; // a command favorite's path, then its id
@@ -5698,8 +5700,6 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         editor->plugins()->setLocale(m_language);
         editor->plugins()->setHost(m_pluginHost.get());
         editor->plugins()->setUpdates(m_pluginUpdates.get());
-        editor->plugins()->setRecoveryState(m_pluginRecoveryMessage, m_pluginRecoveryBusy);
-        connect(editor->plugins(), &PluginSettings::recoveryRequested, this, &App::installMovedPlugins);
         // From a plugin's card (GitHub #288): the settings come back where they were.
         connect(editor->plugins(), &PluginSettings::elevatedRestartRequested, this,
             [this] { restart({u"--settings"_s}, Elevation::Elevated); });
@@ -10725,7 +10725,6 @@ void App::createPluginHost()
         updateOptions.bundledDir = options.bundledPluginDir;
         updateOptions.source = PluginUpdates::defaultSource();
         m_pluginUpdates = std::make_unique<PluginUpdates>(m_pluginHost.get(), updateOptions);
-        m_pluginUpdates->setBusy([this] { return m_pluginRecoveryBusy; });
         m_pluginUpdates->setPolicy(m_settings.pluginDeveloperMode, m_settings.plugins);
     }
     connect(&m_pluginHost->catalog(), &plugin::Catalog::changed, this, &App::pluginsChanged);
@@ -10866,8 +10865,6 @@ void App::createPluginHost()
     m_pluginHost->catalog().setWatching(true); // a folder put into plugins\ is a plugin at once
     m_launcher->setPluginHost(m_pluginHost.get());
     // Host starts enabled eager plugins once their configuration has settled.
-    // Restore moved features asynchronously too, without a ten-second gap.
-    QTimer::singleShot(0, this, &App::installMovedPlugins);
     // On the way out: shutdown requests, two seconds, then the job ends them.
     // Not the two seconds when Windows ends the session (Qt says aboutToQuit
     // then too): they are the seconds the index needs to be saved.
@@ -10880,7 +10877,7 @@ void App::createPluginHost()
 }
 
 // The screenshot of a Win顺 before 0.17, on: the plugin winshun.capture,
-// turned on with its settings (MovedPlugins.h), fetched with the others.
+// turned on with its settings (MovedPlugins.h), which comes with the package.
 void App::moveCapture()
 {
     if (!m_settings.captureEnabled || m_settings.plugin(moved::kCapture))
@@ -10895,75 +10892,10 @@ void App::moveCapture()
     config.confirmed = moved::capturePermissions();
     m_settings.plugins.push_back(std::move(config));
     m_settings.captureEnabled = false; // gone from the file: not moved twice
-    // Keep the host's recovery record until the plugin is available: an
-    // offline upgrade must still give PrtScn back to Windows.
+    // Left on until the host (with the bundled plugin, which this branch
+    // ships) takes it: PrtScn goes back to Windows if it never does.
     m_settings.save();
     qInfo() << "Screenshot: its settings moved to the plugin" << moved::kCapture;
-}
-
-// 局域网传输, 按意思找 and the screenshot came with 0.16.0 and are in the
-// plugin library now (GitHub #138, MovedPlugins.h): one the user had on is
-// fetched from it, then started with their existing settings.
-void App::setPluginRecoveryState(const QString& message, bool busy)
-{
-    m_pluginRecoveryMessage = message;
-    m_pluginRecoveryBusy = busy;
-    if (m_settingsEditor)
-        m_settingsEditor->plugins()->setRecoveryState(message, busy);
-}
-
-void App::installMovedPlugins()
-{
-    if (!m_pluginHost || m_pluginRecoveryBusy)
-        return;
-    const QStringList ids = moved::missing(m_pluginHost->catalog(), m_settings.plugins);
-    if (ids.isEmpty()) {
-        setPluginRecoveryState({});
-        return;
-    }
-    QStringList names;
-    for (const QString& id : ids)
-        names.push_back(moved::name(id));
-    setPluginRecoveryState(tr("正在恢复 %1。原来的设置和数据会保留。").arg(names.join(u"、"_s)), true);
-    qInfo().noquote() << "Plugins moved to the library, installing:" << ids.join(u", "_s);
-    QStringList claimed; // not changed from the background meanwhile
-    if (m_pluginUpdates) {
-        for (const QString& id : ids) {
-            if (m_pluginUpdates->claim(id))
-                claimed.push_back(id);
-        }
-    }
-    moved::install(ids, m_pluginHost->options().userPluginDir, m_language, [self = QPointer(this), claimed](const QList<moved::Outcome>& outcomes) {
-        if (!self)
-            return;
-        if (self->m_pluginUpdates) {
-            for (const QString& id : claimed)
-                self->m_pluginUpdates->release(id);
-        }
-        if (!self->m_pluginHost)
-            return;
-        QStringList installed;
-        QStringList failed;
-        for (const moved::Outcome& o : outcomes) {
-            if (o.error.isEmpty()) {
-                installed.push_back(o.name);
-                continue;
-            }
-            qWarning().noquote() << "Plugin moved to the library, not installed:" << o.id << o.error;
-            failed.push_back(tr("%1：%2").arg(o.name, o.offline ? tr("网络连接失败") : o.error));
-        }
-        if (!installed.isEmpty()) {
-            self->m_pluginHost->catalog().scan();
-            self->applyPlugins(); // its settings
-            self->m_pluginHost->preload();
-            if (failed.isEmpty())
-                (void)0;
-        }
-        self->setPluginRecoveryState(failed.isEmpty() ? QString()
-            : tr("以下功能尚未恢复：%1。原来的设置和数据仍在，可以重试或从本地安装插件包。").arg(failed.join(u"；"_s)));
-        if (!failed.isEmpty())
-            (void)0;
-    });
 }
 
 void App::applySwitches()
@@ -11051,8 +10983,6 @@ void App::pluginsChanged()
         m_clipboard->setLanSendAvailable(m_pluginHost->catalog().enabled(u"winshun.localsend"_s) && !update, update);
     shellmenu::applyLanSend(m_pluginHost->catalog().enabled(u"winshun.localsend"_s) && !update);
     applyScreenshots();
-    if (!m_pluginRecoveryBusy && moved::missing(m_pluginHost->catalog(), m_settings.plugins).isEmpty())
-        setPluginRecoveryState({});
 }
 
 void App::setPluginSwitch(const QString& id, bool on)
