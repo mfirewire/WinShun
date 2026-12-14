@@ -1,0 +1,439 @@
+// Copies as other programs put them on the clipboard, heard by the watcher.
+// Made in a web editor: with a format of the page's own beside the text
+// (GitHub #698). A table copied with no text at all (GitHub #711). This
+// computer's own mark, put back by another program, is its history entry.
+// Upstream's cases for delayed rendering and another computer's mark came
+// later than this branch and stay out.
+//
+// The tests run in a window station of their own, which has a clipboard of its
+// own: the user's is neither read nor replaced (the program starts itself
+// again there, and runs nothing when that cannot be done).
+
+#include "platform/ClipboardWatcher.h"
+
+#include "CfHtml.h"
+
+#include <QGuiApplication>
+#include <QFile>
+#include <QImage>
+#include <QTest>
+
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <latch>
+#include <mutex>
+#include <string>
+#include <thread>
+
+#include <windows.h>
+
+using namespace ws;
+using namespace Qt::StringLiterals;
+
+namespace {
+
+HGLOBAL globalOf(const void* data, std::size_t size)
+{
+    const HGLOBAL memory = ::GlobalAlloc(GMEM_MOVEABLE, size);
+    if (memory) {
+        std::memcpy(::GlobalLock(memory), data, size);
+        ::GlobalUnlock(memory);
+    }
+    return memory;
+}
+
+void setText(const QString& text)
+{
+    ::SetClipboardData(CF_UNICODETEXT, globalOf(text.utf16(), (text.size() + 1) * sizeof(char16_t)));
+}
+
+UINT formatNamed(const QString& name)
+{
+    return ::RegisterClipboardFormatW(reinterpret_cast<const wchar_t*>(name.utf16()));
+}
+
+// What the clipboard has under `name` now; null when it has none.
+QByteArray clipboardData(const QString& name)
+{
+    for (int attempt = 0; attempt < 100 && !::OpenClipboard(nullptr); ++attempt)
+        ::Sleep(10);
+    QByteArray bytes;
+    if (const HANDLE memory = ::GetClipboardData(formatNamed(name))) {
+        bytes = QByteArray(static_cast<const char*>(::GlobalLock(memory)), static_cast<qsizetype>(::GlobalSize(memory)));
+        ::GlobalUnlock(memory);
+    }
+    ::CloseClipboard();
+    return bytes;
+}
+
+// The other program: a window on a thread of its own that puts things on the
+// clipboard when told, and renders them when asked.
+class Owner {
+public:
+    Owner()
+    {
+        std::latch ready(1);
+        m_thread = std::thread([this, &ready] {
+            WNDCLASSW wc {};
+            wc.lpfnWndProc = &Owner::proc;
+            wc.hInstance = ::GetModuleHandleW(nullptr);
+            wc.lpszClassName = L"WinShun.Test.ClipOwner";
+            ::RegisterClassW(&wc);
+            m_window = ::CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
+            ::SetWindowLongPtrW(m_window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+            ready.count_down();
+            MSG msg;
+            while (::GetMessageW(&msg, nullptr, 0, 0) > 0)
+                ::DispatchMessageW(&msg);
+        });
+        ready.wait();
+    }
+
+    ~Owner()
+    {
+        ::PostMessageW(m_window, WM_CLOSE, 0, 0);
+        m_thread.join();
+    }
+
+    // Text offered without its data; the first `refusals` askings get none.
+    void offerLater(const QString& text, int refusals)
+    {
+        run([&] {
+            m_text = text;
+            m_refusals = refusals;
+            m_asked = 0;
+            ::SetClipboardData(CF_UNICODETEXT, nullptr);
+        });
+    }
+
+    // Text with a mark of `format` holding `id`, as a Win顺 writes one.
+    void offerMarked(const QString& text, const std::wstring& format, qint64 id)
+    {
+        run([&] {
+            setText(text);
+            ::SetClipboardData(::RegisterClipboardFormatW(format.c_str()), globalOf(&id, sizeof id));
+        });
+    }
+
+    // Text with other formats beside it, each by its registered name.
+    void offerFormats(const QString& text, const std::vector<std::pair<QString, QByteArray>>& formats)
+    {
+        run([&] {
+            setText(text);
+            for (const auto& [name, data] : formats)
+                ::SetClipboardData(formatNamed(name), globalOf(data.constData(), static_cast<std::size_t>(data.size())));
+        });
+    }
+
+    // Only these formats, no text: by registered name, or a standard one's number.
+    void offerOnly(const std::vector<std::pair<QString, QByteArray>>& formats, const QByteArray& dib = {})
+    {
+        run([&] {
+            for (const auto& [name, data] : formats)
+                ::SetClipboardData(formatNamed(name), globalOf(data.constData(), static_cast<std::size_t>(data.size())));
+            if (!dib.isEmpty())
+                ::SetClipboardData(CF_DIB, globalOf(dib.constData(), static_cast<std::size_t>(dib.size())));
+        });
+    }
+
+    int asked() const { return m_asked.load(); }
+
+private:
+    static constexpr UINT kRun = WM_APP + 1;
+
+    // `what` on the owner's thread, with the clipboard opened and emptied.
+    void run(const std::function<void()>& what)
+    {
+        ::SendMessageW(m_window, kRun, 0, reinterpret_cast<LPARAM>(&what));
+    }
+
+    static LRESULT CALLBACK proc(HWND window, UINT msg, WPARAM wParam, LPARAM lParam)
+    {
+        auto* self = reinterpret_cast<Owner*>(::GetWindowLongPtrW(window, GWLP_USERDATA));
+        switch (msg) {
+        case kRun:
+            for (int attempt = 0; attempt < 100 && !::OpenClipboard(window); ++attempt)
+                ::Sleep(10);
+            ::EmptyClipboard();
+            (*reinterpret_cast<const std::function<void()>*>(lParam))();
+            ::CloseClipboard();
+            return 0;
+        case WM_RENDERFORMAT:
+            if (self && wParam == CF_UNICODETEXT) {
+                ++self->m_asked;
+                if (self->m_refusals > 0)
+                    --self->m_refusals;
+                else
+                    setText(self->m_text);
+            }
+            return 0;
+        case WM_DESTROY:
+            ::PostQuitMessage(0);
+            return 0;
+        default:
+            return ::DefWindowProcW(window, msg, wParam, lParam);
+        }
+    }
+
+    HWND m_window = nullptr;
+    std::thread m_thread;
+    QString m_text; // the owner's thread's
+    int m_refusals = 0;
+    std::atomic<int> m_asked = 0;
+};
+
+// What the watcher was told.
+struct Heard {
+    std::mutex mutex;
+    QStringList captured;
+    ClipCapture last;
+    QList<qint64> reused;
+
+    ClipboardWatcher::Callbacks callbacks()
+    {
+        return {.captured =
+                    [this](ClipCapture capture) {
+                        const std::lock_guard lock(mutex);
+                        captured.append(capture.text);
+                        last = std::move(capture);
+                    },
+            .reused =
+                [this](qint64 id) {
+                    const std::lock_guard lock(mutex);
+                    reused.append(id);
+                }};
+    }
+    QStringList texts()
+    {
+        const std::lock_guard lock(mutex);
+        return captured;
+    }
+    QList<qint64> ids()
+    {
+        const std::lock_guard lock(mutex);
+        return reused;
+    }
+};
+
+// The name of the mark this computer's Win顺 puts on what it writes.
+std::wstring ownMark()
+{
+    std::wstring found;
+    for (int attempt = 0; attempt < 100 && !::OpenClipboard(nullptr); ++attempt)
+        ::Sleep(10);
+    for (UINT format = ::EnumClipboardFormats(0); format; format = ::EnumClipboardFormats(format)) {
+        wchar_t name[256] {};
+        if (::GetClipboardFormatNameW(format, name, 256) > 0 && std::wstring_view(name).starts_with(L"WinShun.ClipboardEntry"))
+            found = name;
+    }
+    ::CloseClipboard();
+    return found;
+}
+
+bool onTheUsersStation()
+{
+    wchar_t name[256] {};
+    DWORD needed = 0;
+    return !::GetUserObjectInformationW(::GetProcessWindowStation(), UOI_NAME, name, sizeof name, &needed)
+        || ::_wcsicmp(name, L"WinSta0") == 0;
+}
+
+// This program again, on a window station of its own; its exit code.
+int runOnOwnStation()
+{
+    const HWINSTA station = ::CreateWindowStationW(nullptr, 0, WINSTA_ALL_ACCESS, nullptr);
+    wchar_t name[256] {};
+    DWORD needed = 0;
+    if (!station || !::GetUserObjectInformationW(station, UOI_NAME, name, sizeof name, &needed)) {
+        std::printf("SKIP   : no window station of its own (error %lu): the user's clipboard is left alone\n", ::GetLastError());
+        return 0;
+    }
+    const HWINSTA users = ::GetProcessWindowStation();
+    ::SetProcessWindowStation(station);
+    const HDESK desktop = ::CreateDesktopW(L"clip", nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+    ::SetProcessWindowStation(users);
+    if (!desktop) {
+        std::printf("SKIP   : no desktop on it (error %lu): the user's clipboard is left alone\n", ::GetLastError());
+        return 0;
+    }
+    std::wstring where = std::wstring(name) + L"\\clip";
+    STARTUPINFOW startup {sizeof startup};
+    startup.lpDesktop = where.data();
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdInput = ::GetStdHandle(STD_INPUT_HANDLE);
+    startup.hStdOutput = ::GetStdHandle(STD_OUTPUT_HANDLE);
+    startup.hStdError = ::GetStdHandle(STD_ERROR_HANDLE);
+    for (const HANDLE handle : {startup.hStdInput, startup.hStdOutput, startup.hStdError})
+        ::SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+    std::wstring command = ::GetCommandLineW();
+    PROCESS_INFORMATION process {};
+    if (!::CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &startup, &process)) {
+        std::printf("FAIL!  : could not start on the window station (error %lu)\n", ::GetLastError());
+        return 1;
+    }
+    DWORD code = 1;
+    if (::WaitForSingleObject(process.hProcess, 120'000) == WAIT_OBJECT_0)
+        ::GetExitCodeProcess(process.hProcess, &code);
+    else
+        ::TerminateProcess(process.hProcess, 1);
+    ::CloseHandle(process.hThread);
+    ::CloseHandle(process.hProcess);
+    ::CloseDesktop(desktop);
+    ::CloseWindowStation(station);
+    return static_cast<int>(code);
+}
+
+} // namespace
+
+class ClipRemoteTest : public QObject {
+    Q_OBJECT
+
+private slots:
+    void initTestCase() { QVERIFY(!onTheUsersStation()); }
+
+    // The station may be the next clipboard test's too (tst_pinclipboard runs
+    // only on an empty one): left as found. Never the user's.
+    void cleanupTestCase()
+    {
+        if (!onTheUsersStation() && ::OpenClipboard(nullptr)) {
+            ::EmptyClipboard();
+            ::CloseClipboard();
+        }
+    }
+
+    // A web editor's chips are only in the format its page wrote; the text and
+    // HTML have spaces where they were. Kept, and put back with the paste.
+    void aWebEditorsOwnFormatsAreKept()
+    {
+        const QString chromium = u"Chromium Web Custom MIME Data Format"_s;
+        const QString firefox = u"application/x-moz-custom-clipdata"_s;
+        const QByteArray chips = QByteArray("\x10\0\0\0chips\0\x01\x02", 12);
+        const QByteArray moz = QByteArray("\0\0\0\x01moz", 7);
+        Owner editor;
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        editor.offerFormats(u"words    "_s,
+            {{u"HTML Format"_s, QByteArray("Version:0.9\r\n<div>words    </div>")}, {chromium, chips}, {firefox, moz},
+                {u"Chromium internal source URL"_s, QByteArray("https://example.com/")}, {u"A.Private.Format"_s, "x"}});
+        QTRY_COMPARE(heard.texts(), QStringList {u"words    "_s});
+        ClipCapture capture;
+        {
+            const std::lock_guard lock(heard.mutex);
+            capture = heard.last;
+        }
+        QStringList names;
+        for (const ClipFormat& format : unpackClipFormats(capture.formats))
+            names.append(format.name);
+        QCOMPARE(names, (QStringList {chromium, firefox}));
+        std::atomic<int> written = -1;
+        watcher.write({.text = capture.text, .html = capture.html, .formats = capture.formats, .id = 3},
+            [&](auto sequence) { written = sequence ? 1 : 0; });
+        QTRY_COMPARE(written.load(), 1);
+        QCOMPARE(clipboardData(chromium).first(chips.size()), chips);
+        QCOMPARE(clipboardData(firefox).first(moz.size()), moz);
+    }
+
+    // PowerPoint, cells or a whole table copied: HTML and its own format, no
+    // text. Recorded by the table's words, tab-separated as Excel copies, with
+    // both formats kept for pasting back a table (GitHub #711).
+    void aTableWithoutTextIsRecorded()
+    {
+        const QByteArray html = cfhtml::make(
+            "<table><col span=2><tr><td><p><span\r\n style='x'>4</span></p></td><td><p>5 &amp; 6</p></td></tr>"
+            "<tr><td><p>7</p></td><td><p>first\r\nline</p><p>second</p></td></tr></table>");
+        const QByteArray native = QByteArray("\x01\x02""art", 5);
+        const QString table = u"Art::Table ClipFormat"_s;
+        Owner office;
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        office.offerOnly({{u"HTML Format"_s, html}, {table, native}});
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts(), QStringList {u"4\t5 & 6\n7\tfirst line second"_s}, 5000);
+        ClipCapture capture;
+        {
+            const std::lock_guard lock(heard.mutex);
+            capture = heard.last;
+        }
+        QCOMPARE(capture.kind, ClipKind::Text);
+        QCOMPARE(capture.html.first(html.size()), html);
+        const QList<ClipFormat> kept = unpackClipFormats(capture.formats);
+        QCOMPARE(kept.size(), 1);
+        QCOMPARE(kept.first().name, table);
+        std::atomic<int> written = -1;
+        watcher.write({.text = capture.text, .html = capture.html, .formats = capture.formats, .id = 3},
+            [&](auto sequence) { written = sequence ? 1 : 0; });
+        QTRY_COMPARE(written.load(), 1);
+        QCOMPARE(clipboardData(table).first(native.size()), native);
+        QCOMPARE(clipboardData(u"HTML Format"_s).first(html.size()), html);
+    }
+
+    // What PowerPoint 16 put on the clipboard for one column of a table.
+    void aColumnCopiedInPowerPointIsRecorded()
+    {
+        QFile file(QStringLiteral(WINSHUN_TEST_DATA "/clipboard/powerpoint-column.html"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        Owner office;
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        office.offerOnly({{u"HTML Format"_s, file.readAll()}});
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts(), QStringList {u"2\n5\n8"_s}, 5000);
+    }
+
+    // A browser's "copy image" offers HTML around a bitmap: still the picture.
+    // HTML alone, with words and no table, is recorded by the words.
+    void htmlWithoutTextBesideAPictureStaysThePicture()
+    {
+        QImage image(4, 3, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        BITMAPINFOHEADER header {sizeof(BITMAPINFOHEADER), 4, -3, 1, 32, BI_RGB};
+        QByteArray dib(reinterpret_cast<const char*>(&header), sizeof header);
+        dib.append(reinterpret_cast<const char*>(image.constBits()), image.sizeInBytes());
+        Owner browser;
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        browser.offerOnly({{u"HTML Format"_s, cfhtml::make("<img src=\"https://example.com/a.png\" alt=\"words\">")}}, dib);
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts().size(), 1, 5000);
+        {
+            const std::lock_guard lock(heard.mutex);
+            QCOMPARE(heard.last.kind, ClipKind::Image);
+            QCOMPARE(heard.last.width, 4);
+        }
+        browser.offerOnly({{u"HTML Format"_s, cfhtml::make("<div>one<br>two</div><style>p{}</style>")}});
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts().size(), 2, 5000);
+        QCOMPARE(heard.texts().last(), u"one\ntwo"_s);
+    }
+
+    // This computer's own write, put back by a program that borrowed the
+    // clipboard, is still its history entry.
+    void thisComputersMarkIsItsOwnEntry()
+    {
+        Owner other;
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        std::atomic<int> written = -1;
+        watcher.write({.text = u"mine"_s, .id = 7}, [&](auto sequence) { written = sequence ? 1 : 0; });
+        QTRY_COMPARE(written.load(), 1);
+        const std::wstring mark = ownMark();
+        QVERIFY(!mark.empty());
+        other.offerMarked(u"mine"_s, mark, 7);
+        QTRY_COMPARE(heard.ids(), QList<qint64> {7});
+        QVERIFY(heard.texts().isEmpty());
+    }
+};
+
+int main(int argc, char** argv)
+{
+    if (onTheUsersStation())
+        return runOnOwnStation();
+    qputenv("QT_QPA_PLATFORM", "offscreen"); // no window: only the fonts a text document wants
+    QGuiApplication app(argc, argv);
+    ClipRemoteTest test;
+    return QTest::qExec(&test, argc, argv);
+}
+
+#include "tst_clipremote.moc"
