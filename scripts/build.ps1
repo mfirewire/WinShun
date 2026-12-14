@@ -105,6 +105,9 @@ try {
         # the settings this branch ships (packaging/portable/WinShun.ini).
         New-Item -ItemType Directory -Force "$dist\data\WinShun" | Out-Null
         Copy-Item "$root\packaging\portable\WinShun.ini" "$dist\data\WinShun\WinShun.ini"
+        # The bundled plugins' own settings start from what this branch ships too
+        # (the capture plugin's hotkeys, pin history and OCR bubble).
+        Copy-Item "$root\packaging\portable\data\*" "$dist\data" -Recurse -Force
         # Documents are read by WinShunExtract.exe (src/extract), PDFs with
         # PDFium; their licenses go along.
         Copy-Item "$binary\WinShunExtract.exe", "$binary\pdfium.dll" $dist
