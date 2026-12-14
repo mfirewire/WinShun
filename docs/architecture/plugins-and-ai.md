@@ -64,7 +64,7 @@
 
 | 插件 ID | 源码目录 | 二进制 / 入口 | 分发与运行模式 | 核心职责与要点 |
 |---|---|---|---|---|
-| `winshun.go` | `plugins/winshun.go` | 无（零代码） | 随包 · 宿主内 | 快捷跳转示例，支持 `%VAR%` 展开 |
+| `winshun.go` | `plugins/winshun.go` | 无（零代码） | 不随本分支（示例） | 快捷跳转示例，支持 `%VAR%` 展开 |
 | `winshun.tools` | `src/tools-plugin` | `WinShunTools.exe` / runner 进程内 | 随包 · `resident`（`eager`/`strict`） | 算式、单位、颜色、Base64/哈希/UUID/时间戳；默认随 runner 线程运行 |
 | `winshun.switches` | `src/switches-plugin` | `WinShunSwitches.exe` + `*App.dll` | 随包 · `resident`（`eager`/进程内） | 7 项原生系统开关，共享宿主 Qt（详下）；`places.txt` 的电源命令随它启停（设置项 `powerCommands`） |
 | `winshun.capture` | `src/capture-plugin` + `src/capture` | `WinShunCapture.exe` + `*App.dll` | 插件库（安装包附带副本）· `resident`（`eager`/`normal`/`elevated`） | 截图、标注、贴图、长截图、录屏、演示白板与 OCR；详见 [capture-and-recording.md](capture-and-recording.md) |

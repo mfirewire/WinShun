@@ -3,7 +3,6 @@
 *.png binary
 *.ico binary
 *.mp3 binary
-/tests/data/signed-index/* -text
 /tests/fixtures/archives/* -text
 /tests/data/copyq/** -text
 # What a program put on the clipboard, byte for byte: its header counts bytes.

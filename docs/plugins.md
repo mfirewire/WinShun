@@ -12,7 +12,7 @@ Win顺 的插件给搜索框加关键字命令、把结果混进列表。界面�
 | **一次性脚本**（`once`） | 任何语言；查询从环境变量进，结果打印到 stdout | 几十行的小工具，偶尔用 |
 | **常驻**（`resident`） | 任何语言；stdio 上一行一条 JSON-RPC | 每键都查的、要缓存的、PowerShell（它冷启动慢） |
 
-随 Win顺 装好的插件在 `<安装目录>\plugins\`（默认全部关着，设置 → 插件 里打开）：`winshun.tools`（计算器、单位换算、颜色、时间戳、UUID、Base64、哈希；C++）、`winshun.capture`（截图与录屏）、`winshun.localsend`（局域网传输）、`winshun.archive`（压缩包搜索）、`winshun.go`（零代码示例）。
+随 Win顺 装好的插件在 `<安装目录>\plugins\`（默认全部关着，设置 → 插件 里打开）：`winshun.tools`（计算器、单位换算、颜色、时间戳、UUID、Base64、哈希；C++）、`winshun.capture`（截图与录屏）、`winshun.localsend`（局域网传输）、`winshun.archive`（压缩包搜索）。
 
 本分支随包只有四个插件：`winshun.tools`、`winshun.capture`、`winshun.localsend`、`winshun.archive`（各自的清单与 README 在其目录的 `package\`）。上游还有 `winshun.cloudbackup`、`winshun.semantic`、`winshun.sync`、`winshun.break`、`winshun.explorer-tabs`、`winshun.gestures`、`winshun.expander`、`winshun.topmost`、`winshun.translate`、`winshun.web`：本分支不构建、也不随包。
 

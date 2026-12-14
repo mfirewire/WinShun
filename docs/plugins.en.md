@@ -10,7 +10,7 @@ For a new plugin in the Library, choose **Install and enable** and review its pe
 | **Once** (a process per query) | any language; the query comes in environment variables, the rows go to stdout | small tools, used now and then |
 | **Resident** | any language; JSON-RPC lines on stdio | anything queried on every key, anything with state, PowerShell (slow to start) |
 
-The plugins that come with Win顺 are in `<install dir>\plugins\` (all off until you turn them on under Settings → Plugins): `winshun.tools` (calculator, units, colours, timestamps, UUIDs, Base64, hashes; C++), `winshun.capture` (screenshots and recording), `winshun.localsend` (LAN transfer), `winshun.archive` (inside archives) and `winshun.go` (a zero-code sample).
+The plugins that come with Win顺 are in `<install dir>\plugins\` (all off until you turn them on under Settings → Plugins): `winshun.tools` (calculator, units, colours, timestamps, UUIDs, Base64, hashes; C++), `winshun.capture` (screenshots and recording), `winshun.localsend` (LAN transfer), `winshun.archive` (inside archives).
 
 This branch ships four plugins only: `winshun.tools`, `winshun.capture`, `winshun.localsend` and `winshun.archive` (the manifest and README in each one's `package\`). Upstream also has `winshun.cloudbackup`, `winshun.semantic`, `winshun.sync`, `winshun.break`, `winshun.explorer-tabs`, `winshun.gestures`, `winshun.expander`, `winshun.topmost`, `winshun.translate` and `winshun.web`: this branch neither builds nor ships them.
 
