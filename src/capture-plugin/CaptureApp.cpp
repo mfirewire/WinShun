@@ -786,8 +786,7 @@ void CaptureApp::apply()
         // 长截图: straight into the editing window (Enter copies, Ctrl+S saves, F3 pins).
         callbacks.longCapture = [this](const QImage& picture) {
             capture::CaptureEditor* editor = this->editor();
-            if (!editor || !editor->openImage(picture))
-                (void)0;
+            (void)(!editor || !editor->openImage(picture));
         };
         callbacks.copyText = [this](const QString& text) { copyText(text); };
         callbacks.qr = [this](const QStringList& codes, const QRect& where) { showCaptureOcr(QImage(), 1.0, where, &codes); };
@@ -953,8 +952,7 @@ void CaptureApp::apply()
         QSignalBlocker quiet(&m_settings); // saved, not applied again
         m_settings.update([&](CaptureOptions& next) { next.printScreenBefore = before; });
     }
-    if (!note.isEmpty() && !(m_settingsWindow && m_settingsWindow->isVisible()))
-        (void)0;
+    (void)(!note.isEmpty() && !(m_settingsWindow && m_settingsWindow->isVisible()));
     CaptureSettings::Problems problems;
     problems.note = note;
     m_settings.setProblems(problems); // the hotkeys' come next
@@ -1005,8 +1003,7 @@ void CaptureApp::printScreenChanged()
         CaptureSettings::Problems problems = m_settings.problems();
         problems.note = note;
         m_settings.setProblems(problems);
-        if (!(m_settingsWindow && m_settingsWindow->isVisible()))
-            (void)0;
+        (void)(!(m_settingsWindow && m_settingsWindow->isVisible()));
         return;
     }
     qInfo().noquote() << u"PrtScn: taken back from the Snipping Tool (value was %1)"_s.arg(printscreen::encode(value));
@@ -2128,8 +2125,7 @@ capture::PinManager& CaptureApp::pins()
         callbacks.copy = [this](const QImage& image, bool screenshot) { copyImage(image, {}, true, screenshot); };
         callbacks.copyFile = [this](const QImage& image) {
             copyPictureAsFile(this, image, QDir(m_dataDir).filePath(u"copied"_s), [this](const QString& file) {
-                if (file.isEmpty())
-                    (void)0;
+                (void)(file.isEmpty());
             });
         };
         callbacks.save = [this](const QImage& image, const QString& path) {
@@ -2292,8 +2288,7 @@ void CaptureApp::applyLine()
             const qint64 key = -qint64(id);
             m_history[key] = HistoryPicture {file, project};
             capture::CaptureEditor* editor = this->editor();
-            if (!editor || !editor->openHistory(key))
-                (void)0;
+            (void)(!editor || !editor->openHistory(key));
         };
         callbacks.pin = [this](const QImage& image, const QByteArray& project, QPoint at) {
             if (capture::PinWindow* pin = pins().pin(image, at, true, project)) {
@@ -2548,8 +2543,7 @@ void CaptureApp::editPicture(qint64 clipId, const QString& file, const QString& 
     }
     m_history[clipId] = std::move(picture);
     capture::CaptureEditor* editor = this->editor();
-    if (editor && !editor->openHistory(clipId))
-        (void)0;
+    (void)(editor && !editor->openHistory(clipId));
 }
 
 void CaptureApp::editPin(capture::PinWindow* pin)
@@ -2584,8 +2578,7 @@ void CaptureApp::editPin(capture::PinWindow* pin)
     target.saveSource = [this, alive, pin](const QImage& image, const QString& path) {
         saveToSource(alive() ? pin : nullptr, image, path);
     };
-    if (!editor->openPin(std::move(target)))
-        (void)0;
+    (void)(!editor->openPin(std::move(target)));
 }
 
 // 贴到屏幕 on a picture file's row (the launcher) or a picture in the
@@ -2674,8 +2667,10 @@ void CaptureApp::editFile(const QString& path)
             if (image.isNull()) {
                 return;
             }
-            if (capture::CaptureEditor* editor = self->editor(); !editor || !editor->openImage(image, source))
-                (void)0;
+            {
+                capture::CaptureEditor* editor = self->editor();
+                (void)(!editor || !editor->openImage(image, source));
+            }
         }, Qt::QueuedConnection);
     }).detach();
 }
@@ -2781,8 +2776,7 @@ void CaptureApp::hangPicture(const QString& path)
         QMetaObject::invokeMethod(qApp, [self, image = std::move(image)] {
             if (!self)
                 return;
-            if (image.isNull())
-                (void)0;
+            if (image.isNull()) { }
             else if (self->m_line)
                 self->m_line->hang(image, {}, true);
         }, Qt::QueuedConnection);
@@ -3363,8 +3357,7 @@ void CaptureApp::menuChosen(const QString& id)
         const capture::PinGroupStore groups = effectivePinGroups();
         if (!groups.showingAll() && !groups.activeGroupId().isEmpty()) {
             const QString removedName = groups.nameOf(groups.activeGroupId());
-            if (pins().deleteGroup(groups.activeGroupId()))
-                (void)0;
+            (void)(pins().deleteGroup(groups.activeGroupId()));
         }
     } else if (id == u"pinGroup:*") {
         pins().showAllGroups();

@@ -1319,8 +1319,6 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     m_background = std::make_unique<BackgroundStatus>(m_index.get());
     // A big job (more than two minutes) is over: told once, as a tray notice.
     m_background->onFinished = [this](const QString& title, const QString& text) {
-        if (m_messages)
-            (void)0;
     };
     // The 运行状况 page samples only while it is shown.
     HealthMonitor::Sources sources;
@@ -1613,8 +1611,6 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         std::function<void()> onClick;
         if (noFolders)
             onClick = [this] { showSettingsFor(u"Index/Folders"_s); };
-        if (!fromOnboarding)
-            (void)0;
     } else if (clipboardIsNew) {
     } else if (m_settings.onboardingCapturePending && !fromOnboarding) {
     } else if (!m_indexFolderProblem.isEmpty()) {
@@ -2382,8 +2378,7 @@ void App::applyKeyListener(bool force)
                 callbacks.dragKeyRefused = [this](unsigned, unsigned long error) {
                     QMetaObject::invokeMethod(this, [this, error] {
                         m_dropPieKeyRefused = error;
-                        if (error == ERROR_HOTKEY_ALREADY_REGISTERED && m_messages && keyTakenFirstTime())
-                            (void)0;
+                        (void)(error == ERROR_HOTKEY_ALREADY_REGISTERED && m_messages && keyTakenFirstTime());
                     }, Qt::QueuedConnection);
                 };
             }
@@ -2656,8 +2651,7 @@ void App::applyHotkey()
                 ? tr("“%1” 已被其他程序或系统占用，请换一个。").arg(chord)
                 : tr("无法识别“%1”，请重新设置。").arg(chord);
         }
-        if (!settingsShown() && !error.isEmpty() && !m_aiApplying)
-            (void)0;
+        (void)(!settingsShown() && !error.isEmpty() && !m_aiApplying);
         return error;
     };
     const QString hotkey = m_settings.hotkey.trimmed();
@@ -2722,8 +2716,7 @@ void App::applyFolderMenuHotkey()
     }
     if (m_settingsEditor)
         m_settingsEditor->setFolderMenuHotkeyError(hotkeyError); // shown next to the shortcut
-    if (!settingsShown() && !hotkeyError.isEmpty() && !m_aiApplying)
-        (void)0;
+    (void)(!settingsShown() && !hotkeyError.isEmpty() && !m_aiApplying);
 }
 
 // 粘贴为纯文本 anywhere (GitHub #408), with the history on or off.
@@ -2743,8 +2736,7 @@ void App::applyPastePlainHotkey()
     }
     if (m_settingsEditor)
         m_settingsEditor->setPastePlainHotkeyError(hotkeyError); // shown next to the shortcut
-    if (!settingsShown() && !hotkeyError.isEmpty() && !m_aiApplying)
-        (void)0;
+    (void)(!settingsShown() && !hotkeyError.isEmpty() && !m_aiApplying);
 }
 
 // ---- 截图历史 (jt): screenshots in the clipboard history, while the screenshot plugin is on ----
@@ -2925,8 +2917,6 @@ void App::runMenuCommand(const QString& id, const QString& path)
             if (ok)
                 return;
             QMetaObject::invokeMethod(qApp, [guard, name] {
-                if (guard && guard->m_messages)
-                    (void)0;
             }, Qt::QueuedConnection);
         },
         {found->silent, found->runAsAdmin});
@@ -3017,8 +3007,7 @@ void App::pictureAction(const QString& verb, qint64 clipId, const QString& path,
     } else {
         params.insert(u"file"_s, QDir::toNativeSeparators(path));
     }
-    if (!m_pluginHost->request(plugin, u"picture"_s, params, {}, true))
-        (void)0;
+    (void)(!m_pluginHost->request(plugin, u"picture"_s, params, {}, true));
 }
 
 void App::pictureEdited(const QString& session, const pictureedit::Session& edit, QJsonObject result)
@@ -3038,11 +3027,9 @@ void App::pinText(const QString& text)
         return;
     const QJsonObject params {{u"action"_s, u"pinText"_s}, {u"text"_s, text}};
     const auto answered = [this](bool ok, const QJsonValue& result) {
-        if (ok && !result.toObject().value(u"pinned"_s).toBool())
-            (void)0;
+        (void)(ok && !result.toObject().value(u"pinned"_s).toBool());
     };
-    if (!m_pluginHost->request(plugin, u"picture"_s, params, answered, true))
-        (void)0;
+    (void)(!m_pluginHost->request(plugin, u"picture"_s, params, answered, true));
 }
 
 // Explorer's 挂到晾衣绳（Win顺）on a picture file: onto the 晾衣绳 of the
@@ -3056,11 +3043,9 @@ void App::hangPicture(const QString& file)
         return;
     const QJsonObject params {{u"action"_s, u"hang"_s}, {u"file"_s, QDir::toNativeSeparators(file)}};
     const auto answered = [this](bool ok, const QJsonValue& result) {
-        if (ok && !result.toObject().value(u"hung"_s).toBool())
-            (void)0;
+        (void)(ok && !result.toObject().value(u"hung"_s).toBool());
     };
-    if (!m_pluginHost->request(plugin, u"picture"_s, params, answered, true))
-        (void)0;
+    (void)(!m_pluginHost->request(plugin, u"picture"_s, params, answered, true));
 }
 
 // The tray icon is pressed: each plugin's submenu is asked for, and is here
@@ -3420,8 +3405,6 @@ void App::setUpAppTools()
                 return;
             }
             if (!openWebSearch(text)) {
-                if (m_messages)
-                    (void)0;
                 done(toolError(tr("网页搜索插件未启用或没有可用的网站，请在设置 → 插件中安装并启用网页搜索")));
             } else
                 done({});
@@ -3997,8 +3980,7 @@ void App::applyEntryHotkeys()
     all.sort();
     if (m_settingsEditor)
         m_settingsEditor->setClipboardEntryHotkeys(entryHotkeyRows());
-    if (!settingsShown() && !fresh.isEmpty() && !m_aiApplying)
-        (void)0;
+    (void)(!settingsShown() && !fresh.isEmpty() && !m_aiApplying);
 }
 
 void App::applyPluginHotkeysSuspended()
@@ -4093,8 +4075,7 @@ void App::applyCommandHotkeys()
     m_commandHotkeyErrors = std::move(errors);
     if (m_settingsEditor)
         m_settingsEditor->plugins()->setCommandHotkeyErrors(m_commandHotkeyErrors);
-    if (!settingsShown() && !fresh.isEmpty() && !m_aiApplying)
-        (void)0;
+    (void)(!settingsShown() && !fresh.isEmpty() && !m_aiApplying);
 }
 
 void App::setPluginHotkeyErrors(const QString& owner, const QJsonObject& errors)
@@ -5975,9 +5956,6 @@ void App::refreshShareStatuses()
             m_sharesBuilding.push_back(s.path);
         } else if (s.state != State::Building && building != m_sharesBuilding.end()) {
             m_sharesBuilding.erase(building);
-            const bool shown = m_settingsWindow && m_settingsWindow->isVisible();
-            if (s.state == State::Online && !shown)
-                (void)0;
         }
     }
     if (m_settingsEditor) {
@@ -6537,8 +6515,6 @@ void App::applyDropPie()
         // app is still there.
         auto notify = [this](const QString& title, const QString& text) {
             QMetaObject::invokeMethod(this, [this, title, text] {
-                if (m_messages)
-                    (void)0;
             }, Qt::QueuedConnection);
         };
         auto pie = std::make_unique<DropPie>(m_favorites.get(), m_places.get(), m_fileOperations.get(), notify);
@@ -10207,8 +10183,6 @@ void App::applyIndexScope(bool told)
 {
     const bool folders = foldersInEffect(m_index->volumeAccessKind() == ntfs::VolumeAccess::Kind::None);
     if (folders != m_foldersInEffect) {
-        if (told)
-            (void)0;
         m_foldersInEffect = folders;
         if (folders)
             takeDefaultIndexFolders();
