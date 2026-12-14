@@ -1220,10 +1220,6 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
             m_clipboard->refreshRecognition();
         }
     });
-    connect(m_clipboard.get(), &Clipboard::quickPasteFailed, this,
-        [this](const QString& message) { (void)0; });
-    connect(m_clipboard.get(), &Clipboard::saveProblem, this,
-        [this](const QString& message) { (void)0; });
     connect(m_clipboard.get(), &Clipboard::activeChanged, this, &App::applyQuickPasteHotkeys);
     connect(m_clipboard.get(), &Clipboard::entryHotkeysChanged, this, &App::applyEntryHotkeys);
     connect(m_clipboard.get(), &Clipboard::hotkeyRequested, this, [this](qint64 id) {
@@ -6486,9 +6482,7 @@ void App::applyDropPie()
 {
     if (m_settings.dropPie && integrity::processElevated()) {
         if (!m_dropPieHelper) {
-            auto notify = [this](const QString& title, const QString& text, std::function<void()> retry) {
-                if (m_messages) (void)0;
-            };
+            auto notify = [](const QString&, const QString&, std::function<void()>) {};
             m_dropPieHelper = std::make_unique<DropPieHelper>(m_favorites.get(), std::move(notify));
             m_dropPieHelper->setKeyTakenGate([this] { return keyTakenFirstTime(); });
         }
@@ -10181,6 +10175,7 @@ bool App::foldersInEffect(bool walked) const
 
 void App::applyIndexScope(bool told)
 {
+    Q_UNUSED(told); // nothing is told about it any more
     const bool folders = foldersInEffect(m_index->volumeAccessKind() == ntfs::VolumeAccess::Kind::None);
     if (folders != m_foldersInEffect) {
         m_foldersInEffect = folders;

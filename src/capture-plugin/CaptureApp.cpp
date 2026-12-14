@@ -703,7 +703,7 @@ void CaptureApp::apply()
             m_stallWatch.reset();
             m_idleTrim->poke();
         };
-        callbacks.cannotShow = [this](const QString& why) { (void)0; };
+        callbacks.cannotShow = [](const QString&) {};
         callbacks.openCaptureSurface = [this](HWND fullScreenHwnd, const QString& pipeName,
                                            std::function<void(capture::CaptureSurfaceBridge::OpenReply)> done) {
             m_protocol.tool(u"capture_surface_open"_s,
@@ -2187,7 +2187,7 @@ capture::PinManager& CaptureApp::pins()
             return pinKeyCardLook(m_qml.singletonInstance<QObject*>(u"WinShun"_s, u"Theme"_s), isDarkMode(), win::roundedCorners());
         };
         callbacks.groupsChanged = [this] { persistPinGroups(); };
-        callbacks.groupNotice = [this](const QString& text) { (void)0; };
+        callbacks.groupNotice = [](const QString&) {};
         callbacks.requestNewGroup = [this](capture::PinWindow* pin) { promptNewPinGroup(pin); };
         m_pins = std::make_unique<capture::PinManager>(std::move(callbacks));
         m_pins->setDoubleClick(capture::pinDoubleClickFromName(m_settings.options().pinDoubleClick));
