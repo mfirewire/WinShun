@@ -244,11 +244,6 @@ void PluginUpdates::setPolicy(bool developerMode, const QList<PluginConfig>& plu
     evaluate(false);
 }
 
-void PluginUpdates::setBusy(std::function<bool()> busy)
-{
-    m_busy = std::move(busy);
-}
-
 void PluginUpdates::setRunning(std::function<bool(const QString&)> running)
 {
     m_running = std::move(running);
@@ -402,8 +397,6 @@ void PluginUpdates::tick()
 {
     applyStaged();
     if (!m_automatic || m_checking || m_working)
-        return;
-    if (m_busy && m_busy())
         return;
     if (!hasUserPlugins())
         return; // nothing of the user's to update: no network

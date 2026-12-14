@@ -85,7 +85,6 @@ public:
     // stays false, which is what the install paths below are gated on.
     bool automatic() const { return m_automatic; }
     void setPolicy(bool developerMode, const QList<PluginConfig>& plugins); // which are on, and what they were allowed
-    void setBusy(std::function<bool()> busy); // true: not now (recovery running, Win顺 updating itself)
     void setRunning(std::function<bool(const QString&)> running); // tests; default: the host's state
     // Tests; default: the host says it does nothing (Host::quiet) and its
     // process shows no window (a picture pinned, a recording, an editor).
@@ -181,7 +180,6 @@ private:
     bool m_automatic = false;
     bool m_developerMode = false;
     QHash<QString, std::pair<bool, QStringList>> m_switches; // id -> enabled, confirmed
-    std::function<bool()> m_busy;
     std::function<bool(const QString&)> m_running;
     std::function<bool(const QString&)> m_quietOf;
     plugin::gallery::Index m_index;
