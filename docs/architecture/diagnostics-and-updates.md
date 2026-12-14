@@ -21,7 +21,7 @@ Win顺 在读取任何设置之前按以下优先级确定目录：
 | `favorites.json` | `%LOCALAPPDATA%\WinShun\` | 收藏夹（启动器与对话框共用）；损坏时旁存 `favorites.json.bad` |
 | `dialogs.json` | `%LOCALAPPDATA%\WinShun\` | 自绘文件对话框规则（`DialogRuleStore`），监听变更热重载 |
 | `sync\state.json` | `%LOCALAPPDATA%\WinShun\sync\` | 多台电脑同步的账本（`SettingsSync`/`SettingsSyncFiles`）：每个设置项、收藏、分组的值与最后改动时间。共享处每台电脑只写自己的 `WinShun-sync-<设备>.json`，按项合并（后改的赢；刚开启时的值让给任何改动和更早开启的电脑）。新增设置项默认跟着同步，**只属于本机的键要加进 `SettingsSyncFiles.cpp` 的 `kLocalSections`/`kLocalKeys`**。同步盘文件夹（即备份文件夹）由本体读写，WebDAV/GitHub 由云备份插件经 `sync_export`/`sync_merge` 搬运（握手能力 `settingsSync`）；关掉开关即清空账本。 |
-| `update.ini` | `%LOCALAPPDATA%\WinShun\` | 更新检查时间、跳过版本、`RolloutSlot`、`PendingVersion`、`Usage/LastReport`；`[PluginUpdates]`：插件列表的 `Checked`/`CheckedBy`（检查时按哪个 Win顺 版本判断）及各插件的 `Staged*`、`Failed*`、`Updated*`、`Dismissed`、`Widened`、`Notified` |
+| `update.ini` | `%LOCALAPPDATA%\WinShun\` | 更新检查时间、跳过版本、`RolloutSlot`、`PendingVersion`、`Usage/LastReport`（上游字段；本分支没有插件库，`[PluginUpdates]` 不再写入） |
 | `index.bin` 与 `content\` | 默认在数据目录，可由 `[Index] Folder` 迁移 | 文件名索引快照、`content\*.grams`（内容索引段）与 `content\*.texts`（文档正文） |
 | `clipboard\` | `%LOCALAPPDATA%\WinShun\clipboard\` | `clipboard.db`、`images\`、`projects\`、OCR 崩溃哨兵文件 `reading-picture`；手动备份为单个 ZIP（`ClipBackupFiles`），还原时先解到旁边的 `clipboard.restore\`，下次启动在打开历史前整体换入 |
 | `WinShun.log` / `.old.log` | `%LOCALAPPDATA%\WinShun\` | 运行警告/错误日志（`WINSHUN_LOG_INFO` 开 info 级）；`RepeatFilter` 折叠 10 秒内超 3 次重复消息 |
@@ -124,7 +124,7 @@ INI 文件（`WinShun.ini`、`state.ini`、`update.ini`，截图插件的 `captu
   - **便携版（`Portable`）**：严格路径/重解析点校验解压至同卷 `.winshun-update-new`，复制 `WinShunUpdate.exe` 至 `data\Updates\`（交换不动 `data`，助手仍在被替换的范围之外）持 `Local\WinShun.Updating` 交换顶层项（不动 `data`），3 分钟内未见新版窗口则自动回滚。
   - **Scoop（`Scoop`）**：高于便携版优先识别，经 `current` 联接稳定路径，以 `-EncodedCommand` 调 `scoop update winshun`；`pre_uninstall` 仅在真卸载时跑 `--uninstall-cleanup`。
 - **插件跟着更新（`PluginUpdates::follow`）**：`Updater::install()` 开始下载即发 `installStarted(版本)`，插件更新服务立刻取签名列表、按目标版本判断（`minWinShun` 只需新版满足的也算可装），与安装包并行下载并一律 `stage` 到 `plugin-updates`、不在旧版下放入；安装包校验通过后若 `following()` 仍为真，`Updater` 进入 `Stage::Plugins`（界面“正在下载插件的新版本…”），等 `followed()` 或 `kPluginWaitMs`（60 秒）再交给安装程序/便携交换。新版启动时 `prepare` 在 Host 之前按新版本复核并放入，放入的个数并进“已更新到”通知。安装取消或失败（阶段回到空）即 `unfollow()`：按当前版本复核，旧版跑不了的暂存删除、其余照常放入。Scoop 直接退出，不等插件，靠新版启动后的检查补上。
-- **插件常规更新（`PluginUpdates`）**：开关 `Update/Plugins`（未设置时沿用 `Update/Automatic`）。每天一次，另在 `CheckedBy` 不是当前版本时启动 90 秒后立即检查。正在运行的插件的新版本先暂存，有暂存时每 3 分钟看一次：插件已停就放入；用户无输入满 `kAwayMs`（10 分钟，`GetLastInputInfo`）且 `Host::quiet`（无查询/动作/设置/请求/AI 调用在途、状态不是 `busy`）且进程没有可见、非零大小的顶层窗口（贴图、录屏框、编辑器、置顶边框都算，最小化也算），才 `applyNow`：停进程、换文件夹、重扫目录，eager 插件随即重启；开发者模式与开发副本不动。都不满足时最晚由下次启动的 `prepare` 放入。
+- **插件常规更新（`PluginUpdates`）**：上游每天取一次签名列表、判定后把新版本暂存、在插件停下或用户离开时放入。**本分支没有插件库，也不联网**：不检查、不下载、不暂存；`PluginUpdates` 只剩启动时的 `prepare`（恢复上一次中断的替换）与安装期间互斥的 `claim`/`release`，诊断里的 `updates` 只有 `automatic=false`、`developer_mode`、`list="none"` 和已装版本。
 - **提权交接（`ElevationWait`）**：管理员直读更新后先等 `Local\WinShun.Updating` 释放与窗口关闭（上限 60 秒，否则发通知询问）再以管理员重启；更新前写 `PendingVersion`，下次启动核对并清理残留包。
 - **匿名统计（`core/UsageReport`）**：每日至多上报一次 `SHA-256("gleaning.install.v1:winshun:" + MachineGuid)` + 版本/OS，预览模式不上报。
 

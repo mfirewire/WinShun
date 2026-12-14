@@ -495,10 +495,6 @@
         <translation>Check for updates automatically</translation>
     </message>
     <message>
-        <source>自动更新插件</source>
-        <translation>Update plugins automatically</translation>
-    </message>
-    <message>
         <source>在桌面上直接打字搜索</source>
         <translation>Type to search on the desktop</translation>
     </message>
@@ -5539,17 +5535,6 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
         <translation>Plugins cannot see the network places you signed in to in File Explorer</translation>
     </message>
     <message>
-        <source>自动更新插件已关，新版本等你点更新。</source>
-        <translation>Automatic plugin updates are off; click to update when you are ready.</translation>
-    </message>
-    <message numerus="yes">
-        <source>%n 个插件有新版本</source>
-        <translation>
-            <numerusform>%n plugin has a newer version</numerusform>
-            <numerusform>%n plugins have newer versions</numerusform>
-        </translation>
-    </message>
-    <message>
         <source>查看</source>
         <translation>View</translation>
     </message>
@@ -7115,20 +7100,6 @@ Double-click grip: expand/collapse search panel</translation>
         <source>快捷键;底栏;提示;隐藏;Tab;极简</source>
         <translation>shortcuts;footer;hints;hide;Tab;minimal</translation>
     </message>
-    <message numerus="yes">
-        <source>%n 个插件有新版本</source>
-        <translation>
-            <numerusform>%n plugin has a newer version</numerusform>
-            <numerusform>%n plugins have newer versions</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>%n 个插件有新版本，点击查看</source>
-        <translation>
-            <numerusform>%n plugin has a newer version, click to view</numerusform>
-            <numerusform>%n plugins have newer versions, click to view</numerusform>
-        </translation>
-    </message>
     <message>
         <source>自动检查更新</source>
         <translation>Check for updates automatically</translation>
@@ -7140,10 +7111,6 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>启动后和每隔 10 分钟检查 Win顺 新版本，在托盘和搜索框底部提示</source>
         <translation>Checks for new versions of WinShun at startup and every 10 minutes and shows them in the tray and at the bottom of the search box</translation>
-    </message>
-    <message>
-        <source>自动更新插件</source>
-        <translation>Update plugins automatically</translation>
     </message>
     <message>
         <source>自动更新;升级;新版本;插件;update;plugin</source>
@@ -13904,24 +13871,6 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>Win顺 %1 可以更新了…</source>
         <translation>WinShun %1 is available…</translation>
-    </message>
-    <message numerus="yes">
-        <source>%n 个插件有新版本…</source>
-        <translation>
-            <numerusform>%n plugin has a newer version…</numerusform>
-            <numerusform>%n plugins have newer versions…</numerusform>
-        </translation>
-    </message>
-    <message>
-        <source>“%1” 的新版本要你同意新权限</source>
-        <translation>The new version of “%1” needs your permission</translation>
-    </message>
-    <message numerus="yes">
-        <source>%n 个插件的新版本要你同意新权限</source>
-        <translation>
-            <numerusform>%n plugin update needs your permission</numerusform>
-            <numerusform>%n plugin updates need your permission</numerusform>
-        </translation>
     </message>
     <message>
         <source>点这里查看并更新</source>

@@ -42,7 +42,7 @@ namespace ws::preview {
 
 namespace {
 
-// --probe-runtime <folder> --settings-motion-check [--all-pages] [--activate] [--plugins-only] [--gallery-early]
+// --probe-runtime <folder> --settings-motion-check [--all-pages] [--activate] [--plugins-only]
 //     [--other-windows]
 // The production App beside the Win顺 that runs, its settings window shown
 // without being activated, on 插件. Two things are measured.
@@ -562,10 +562,8 @@ bool checkSettingsMotion(App& app, const QStringList& args, const QDir& output)
             }, everyMs);
     };
 
-    // The 插件库's entries are made from 已安装 a moment after it shows, a few
-    // at a time between frames (SettingsWindow): how
-    // long that held the GUI thread. --gallery-early: its tab shown while they
-    // are being made, as a quick click does; all of them must be there then.
+    // The cards are made from 已安装 a moment after it shows, a few at a time
+    // between frames (SettingsWindow): how long that held the GUI thread.
     const auto entriesMade = [&] {
         int made = 0;
         std::function<void(QQuickItem*)> count = [&](QQuickItem* item) {
@@ -577,13 +575,7 @@ bool checkSettingsMotion(App& app, const QStringList& args, const QDir& output)
         count(w->contentItem());
         return made;
     };
-    if (args.contains(u"--gallery-early"_s)) {
-        pump(300);
-        measure(u"插件: 已安装 → 开发者 while its entries are being made"_s, [&] {
-            tab(1)();
-        }, 700);
-        js(w, u"showTab(0)"_s);
-    } else {
+    {
         rec.lastTick = rec.now();
         pump(std::max<qint64>(0, 1500 - (rec.now() - firstFrameAt) / 1'000'000));
         double stall = 0;
@@ -591,7 +583,7 @@ bool checkSettingsMotion(App& app, const QStringList& args, const QDir& output)
             if (start >= firstFrameAt)
                 stall = std::max(stall, ms(length));
         const int made = entriesMade();
-        say(u"on 已安装 for 1.5 s after the window's first frame: worst GUI stall %1 ms; %2 entries of the 插件库 made meanwhile"_s
+        say(u"on 已安装 for 1.5 s after the window's first frame: worst GUI stall %1 ms; %2 cards made meanwhile"_s
                 .arg(round1(stall)).arg(made));
         report.insert(u"on_installed_gui_stall_max"_s, round1(stall));
         report.insert(u"gallery_made_beforehand"_s, made);
@@ -658,19 +650,19 @@ bool checkSettingsMotion(App& app, const QStringList& args, const QDir& output)
         measure(u"in front, idle on 已安装 (this PC's UIA clients look)"_s, {}, 3000);
         js(w, u"showTab(1)"_s);
         pump(1500);
-        measure(u"in front, idle on 插件库 (this PC's UIA clients look)"_s, {}, 3000);
+        measure(u"in front, idle on 开发者 (this PC's UIA clients look)"_s, {}, 3000);
         js(w, u"showTab(0)"_s);
         pump(300);
     }
 
-    measure(u"插件: 已安装 → 插件库 (first time)"_s, tab(1), 700);
-    pump(2500); // the list fetched meanwhile, if it was
+    measure(u"插件: 已安装 → 开发者 (first time)"_s, tab(1), 700);
+    pump(300);
     for (int round = 0; round < 3; ++round) {
-        measure(u"插件: 插件库 → 已安装"_s, tab(0), 500);
-        measure(u"插件: 已安装 → 插件库"_s, tab(1), 500);
+        measure(u"插件: 开发者 → 已安装"_s, tab(0), 500);
+        measure(u"插件: 已安装 → 开发者"_s, tab(1), 500);
     }
-    scroll(u"wheel on 插件库"_s, 12, 60);
-    measure(u"插件: 插件库 → 已安装 (scrolled)"_s, tab(0), 500);
+    scroll(u"wheel on 开发者"_s, 12, 60);
+    measure(u"插件: 开发者 → 已安装 (scrolled)"_s, tab(0), 500);
     scroll(u"wheel on 已安装"_s, 12, 60);
 
     // The categories pressed as the list is (a Qt mouse press on the item:
