@@ -2000,7 +2000,6 @@ void CaptureApp::showOcrBubble(const QString& phase, const QString& words, const
             qWarning().noquote() << "Screen capture: no OCR card:" << component.errorString();
             delete object;
             m_bubbleFrame.reset();
-            if (phase != u"reading") // said the old way
             return;
         }
         prepareWindow(window, true);
