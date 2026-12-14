@@ -2924,10 +2924,7 @@ void CaptureApp::loadNextDiskHistory(bool clipboardEmpty)
         }
     }
     if (nextId.isEmpty()) {
-        if (m_pinHistory.count() > 0)
-            (void)0;
-        else if (clipboardEmpty || !m_capture || !m_capture->hasLast())
-        else
+        if (m_pinHistory.isEmpty() && !clipboardEmpty && m_capture && m_capture->hasLast())
             m_capture->pinLast();
         return;
     }
