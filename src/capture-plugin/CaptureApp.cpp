@@ -505,17 +505,13 @@ void CaptureApp::requested(const QJsonValue& id, const QString& method, const QJ
                 QString err;
                 if (const auto created = pins().createGroup(name, nullptr, &err)) {
                     pins().switchGroup(created->id);
-                    (void)0;
                 } else if (!err.isEmpty()) {
-                    (void)0;
                 }
             } else if (item == u"pinGroup:*") {
                 pins().showAllGroups();
-                (void)0;
             } else if (item.startsWith(u"pinGroup:")) {
                 const QString groupId = item.mid(9);
                 pins().switchGroup(groupId);
-                (void)0;
             } else if (m_capture && item == u"delay")
                 m_capture->startDelayed(m_settings.options().delay);
             else if (item == u"last")
@@ -1177,7 +1173,6 @@ void CaptureApp::reportHotkeyProblems(const CaptureSettings::Problems& problems)
                  problems.presentHotkey, problems.ocrHotkey, problems.ocrTableHotkey, problems.translateHotkey,
                  problems.pinCaptureHotkey, problems.pinGroupHotkey, problems.copyCaptureHotkey}) {
             if (!error.isEmpty()) {
-                (void)0;
                 break;
             }
         }
@@ -1797,7 +1792,6 @@ void CaptureApp::captureOcrThen(const QImage& image, double dpr, const QRect& wh
             return;
         }
         if (text.trimmed().isEmpty()) {
-            (void)0;
             return;
         }
         if (then == OcrThen::Search)
@@ -2007,7 +2001,6 @@ void CaptureApp::showOcrBubble(const QString& phase, const QString& words, const
             delete object;
             m_bubbleFrame.reset();
             if (phase != u"reading") // said the old way
-                (void)0;
             return;
         }
         prepareWindow(window, true);
@@ -2096,7 +2089,6 @@ void CaptureApp::editOcrText(const QString& text)
 void CaptureApp::notifySaved(const QString& path, const QString& error, bool toSource)
 {
     if (!error.isEmpty()) {
-        (void)0;
         return;
     }
     // Not the file's name: a toast stays in the Action Center.
@@ -2106,7 +2098,6 @@ void CaptureApp::notifySaved(const QString& path, const QString& error, bool toS
     const QString heading = toSource ? tr("已保存到原文件")
         : capture::isPdfExtension(path) ? tr("已保存为 PDF")
                                         : tr("截图已保存");
-    (void)0;
 }
 
 void CaptureApp::saveToSource(capture::PinWindow* pin, const QImage& image, const QString& path)
@@ -2282,7 +2273,6 @@ void CaptureApp::hangOnLine(const QImage& image, const QByteArray& project)
 void CaptureApp::hangByUser(const QImage& image, const QByteArray& project)
 {
     if (!lineOn()) {
-        (void)0;
         return;
     }
     m_line->hang(image, project, true);
@@ -2645,7 +2635,6 @@ void CaptureApp::pinInTurn(quint64 ticket, QImage image, QPoint origin, QPoint a
         m_pinsRead.erase(next);
         ++m_pinTurn;
         if (read.image.isNull()) {
-            (void)0;
         } else if (capture::PinWindow* pin = pins().pinFitted(read.image, read.origin, read.anchor, read.screenshot)) {
             if (!read.sourcePath.isEmpty())
                 pin->setSourcePath(read.sourcePath);
@@ -2684,7 +2673,6 @@ void CaptureApp::editFile(const QString& path)
             if (!self)
                 return;
             if (image.isNull()) {
-                (void)0;
                 return;
             }
             if (capture::CaptureEditor* editor = self->editor(); !editor || !editor->openImage(image, source))
@@ -2727,7 +2715,6 @@ void CaptureApp::editFor(const QString& session, const QString& file, const QStr
             };
             capture::CaptureEditor* editor = self->editor();
             if (!editor || !editor->openOwned(image, project, std::move(owner))) {
-                (void)0;
                 self->m_protocol.tool(u"picture_edit_done"_s, {{u"session"_s, session}});
             }
         }, Qt::QueuedConnection);
@@ -2783,7 +2770,6 @@ void CaptureApp::hangPicture(const QString& path)
     if (path.isEmpty())
         return;
     if (!lineOn()) {
-        (void)0;
         return;
     }
     QPointer<CaptureApp> self(this);
@@ -2816,7 +2802,6 @@ capture::PinWindow* CaptureApp::pinText(const QString& text)
     pinimage::RenderedText rendered = pinimage::renderTextWithLines(text, placement->dpi, look);
     auto prepared = pinimage::prepare(std::move(rendered.image), *placement);
     if (prepared.image.isNull()) {
-        (void)0;
         return nullptr;
     }
     return pins().pinFitted(prepared.image, prepared.origin, prepared.anchor, false, text, std::move(rendered.lines));
@@ -2942,7 +2927,6 @@ void CaptureApp::loadNextDiskHistory(bool clipboardEmpty)
         if (m_pinHistory.count() > 0)
             (void)0;
         else if (clipboardEmpty || !m_capture || !m_capture->hasLast())
-            (void)0;
         else
             m_capture->pinLast();
         return;
@@ -3034,7 +3018,6 @@ void CaptureApp::pinCurrentImage()
                 switch (status) {
                 case Status::Image:
                     if (prepared.image.isNull()) {
-                        (void)0;
                         break;
                     }
                     if (self->m_pinHistory.enabled()) {
@@ -3092,16 +3075,13 @@ void CaptureApp::pinCurrentImage()
                         self->m_lastPinnedClipboardSeq = seq;
                         self->pinNextFromHistory(status == Status::Empty);
                     } else if (!self->m_capture || !self->m_capture->hasLast()) {
-                        (void)0;
                     } else {
                         self->m_capture->pinLast();
                     }
                     break;
                 case Status::Busy:
-                    (void)0;
                     break;
                 case Status::Unreadable:
-                    (void)0;
                     break;
                 }
             },
@@ -3188,12 +3168,10 @@ void CaptureApp::cyclePinGroup()
     capture::PinManager& manager = pins();
     const std::optional<QString> next = manager.cycleGroup();
     if (!next) {
-        (void)0;
         return;
     }
     const QString name = manager.groups().nameOf(*next);
     const int n = manager.pinCountInGroup(*next);
-    (void)0;
 }
 
 void CaptureApp::ensureGroupPrompt()
@@ -3274,7 +3252,6 @@ void CaptureApp::onGroupPromptSubmitted(const QString& name)
     m_groupPromptWindow->hide();
     if (!target) {
         pins().switchGroup(created->id);
-        (void)0;
     }
 }
 

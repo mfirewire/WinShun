@@ -1046,13 +1046,11 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     });
     connect(m_launcher.get(), &Launcher::panelToggleRequested, this, &App::togglePanel);
     connect(m_launcher.get(), &Launcher::openFailed, this, [this](const QString& name) {
-        (void)0;
     });
     connect(m_launcher.get(), &Launcher::keysRequested, this, [this](const QString& command, const QString& name) {
         pressFavoriteKeys(command, name, m_launcherTarget); // asked for before the launcher goes: it has the front to give
     });
     connect(m_launcher.get(), &Launcher::unseenNotice, this, [this](const QString& title, const QString& text) {
-        (void)0;
     });
     connect(m_launcher.get(), &Launcher::contextFolderNeeded, this, &App::resolveRunContextFolder);
     connect(m_launcher.get(), &Launcher::namesShown, this, [this] {
@@ -1618,11 +1616,8 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         if (!fromOnboarding)
             (void)0;
     } else if (clipboardIsNew) {
-        (void)0;
     } else if (m_settings.onboardingCapturePending && !fromOnboarding) {
-        (void)0;
     } else if (!m_indexFolderProblem.isEmpty()) {
-        (void)0;
     }
     if (options.settings) {
         showSettings([settingsAt = options.settingsAt](QQuickWindow* window) {
@@ -2942,13 +2937,11 @@ void App::pressFavoriteKeys(const QString& command, const QString& name, HWND ta
     if (!m_keyPresser) {
         m_keyPresser = std::make_unique<KeyPresser>();
         connect(m_keyPresser.get(), &KeyPresser::failed, this, [this](const QString& title, const QString& why) {
-            (void)0;
         });
     }
     if (const std::optional<keychord::Chord> chord = keychord::ofCommand(command))
         m_keyPresser->press(*chord, target, name);
     else // written by a newer Win顺, or by hand
-        (void)0;
 }
 
 QString App::picturePlugin(const QString& verb) const
@@ -3009,12 +3002,10 @@ void App::pictureAction(const QString& verb, qint64 clipId, const QString& path,
         if (!m_clipStore || !m_clipStore->isOpen())
             return;
         if (m_clipStore->imagePending(clipId)) { // taken a moment ago: said where the user looks
-            (void)0;
             return;
         }
         const QString file = m_clipStore->imagePath(clipId);
         if (file.isEmpty() || !QFileInfo::exists(file)) {
-            (void)0;
             return;
         }
         params.insert(u"clipId"_s, clipId);
@@ -3791,7 +3782,6 @@ void App::applyClipboardHotkeys()
         m_settingsEditor->setClipboardHotkeyError(hotkeyError);
     }
     if (!settingsShown() && !hotkeyError.isEmpty() && !m_aiApplying) {
-        (void)0;
     }
 }
 
@@ -5113,9 +5103,7 @@ void App::explorerRestarted(bool back)
 {
     m_restartingExplorer = false;
     if (!back && winv::canRestartExplorer()) {
-        (void)0;
     } else if (!back) {
-        (void)0;
     }
     // Win+V and Win+S are free once the old Explorer is gone; the new one
     // also says when it is up (shellRestarted).
@@ -5146,7 +5134,6 @@ void App::setContentIndexPaused(bool paused)
     if (m_settingsEditor)
         m_settingsEditor->setSettings(m_settings);
     if (paused) {
-        (void)0;
     }
 }
 
@@ -5478,7 +5465,6 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
             m_index->rebuild();
             m_background->rebuildRequested();
             m_apps->refresh(true); // the apps too: what people mean by it (#207)
-            (void)0;
         });
         connect(editor, &SettingsEditor::dialogRuleLearnRequested, this, [this] { dialogRules().learn(); });
         connect(editor, &SettingsEditor::dialogRulesFileRequested, this, [this] {
@@ -6179,7 +6165,6 @@ void App::indexMoved(int error)
             QDir().rmdir(from); // a folder of its own, empty now
         refreshIndexFolder(true);
         if (!m_settingsWindow || !m_settingsWindow->isVisible()) {
-            (void)0;
         }
     } else {
         if (m_indexMoveMadeDir)
@@ -6207,7 +6192,6 @@ void App::indexMoveFailed(const QString& attempted, const QString& problem)
     if (m_settingsWindow && m_settingsWindow->isVisible())
         refreshIndexFolder();
     else
-        (void)0;
 }
 
 void App::refreshIndexFolder(bool measure)
@@ -6466,7 +6450,6 @@ void App::applyFolderMenu()
         connect(menu.get(), &FolderMenu::settingsPlaceRequested, this,
             [this](const QString& command) { showSettingsAt(winshunuri::parse(command)); });
         connect(menu.get(), &FolderMenu::notice, this, [this](const QString& text) {
-            (void)0;
         });
         connect(menu.get(), &FolderMenu::keysRequested, this, [this](const QString& command, const QString& name, quintptr window) {
             pressFavoriteKeys(command, name, reinterpret_cast<HWND>(window));
@@ -7011,7 +6994,6 @@ void App::runTrayAction(const QString& action, std::uint64_t pressedAt)
     if (action == trayaction::kScreenshots) {
         const QString keyword = screenshotKeyword();
         if (keyword.isEmpty()) {
-            (void)0;
             return;
         }
         m_launcher->setScope(Launcher::All);
@@ -7020,15 +7002,12 @@ void App::runTrayAction(const QString& action, std::uint64_t pressedAt)
     }
     if (action == trayaction::kPauseClipboard) {
         if (!m_settings.clipboard) {
-            (void)0;
             return;
         }
         setClipboardPaused(!m_clipboardPaused);
-        (void)0;
         return;
     }
     if (!invokePluginAction(action)) {
-        (void)0;
     }
 }
 
@@ -7058,7 +7037,6 @@ void App::onDoubleCtrl(const KeyListener::Tap& tap)
         if (m_settings.doubleTapAction != u"launcher") {
             m_triggers->decided("plugin-action");
             if (!invokePluginAction(m_settings.doubleTapAction)) {
-                (void)0;
             }
             return;
         }
@@ -9254,7 +9232,6 @@ void App::adminTapCheck()
     QString who = programTitle(front, m_apps->apps());
     if (who.isEmpty())
         who = f.program;
-    (void)0;
 }
 
 // A file dialog of a program run as administrator, in front a moment: when
@@ -9324,7 +9301,6 @@ void App::adminDialogFront(HWND dialog)
     QString who = programTitle(dialog, m_apps->apps());
     if (who.isEmpty())
         who = f.program;
-    (void)0;
 }
 
 // Tessoa's own Open or Save window, shown in place of Windows' for a program
@@ -9376,7 +9352,6 @@ void App::tessoaPickerFront(HWND dialog)
             ? tr("点 Tessoa 窗口里的“改用系统窗口”，就能转过去。")
             : tr("点 Tessoa 窗口里的“改用系统窗口”，或在 Tessoa 设置的安装页把 %1 加入“不接管的程序”，就能转过去。")
                   .arg(program);
-        (void)0;
     });
 }
 
@@ -9399,7 +9374,6 @@ void App::rustyfilesStateOff()
     if (m_settingsEditor)
         m_settingsEditor->setSettings(m_settings); // its copy must not forget it with its next change
     m_backup->soon();
-    (void)0;
 }
 
 void App::logLauncherLostFront(HWND front)
@@ -9998,7 +9972,6 @@ void App::askToElevateAfterUpdate()
 {
     if (!m_messages)
         return;
-    (void)0;
 }
 
 // ---- 索引方式: how the volumes are read (GitHub #21) --------------------------
@@ -10050,7 +10023,6 @@ void App::setAutostart(bool on)
                 [this, ran] {
                     showAutostart();
                     if (autostart::isEnabled()) {
-                        (void)0;
                     }
                 },
                 Qt::QueuedConnection);
@@ -10204,7 +10176,6 @@ void App::serviceUpdateHint()
         m_backup->soon();
     qWarning().noquote() << u"The index service (%1) is older than this Win顺 (%2), which installed it: offered to update it"_s.arg(
         m_serviceVersionSeen, version);
-    (void)0;
 }
 
 // Windows has no graphics driver here (Microsoft Basic Display Adapter, a
@@ -10226,7 +10197,6 @@ void App::noGraphicsDriverHint()
         m_settingsEditor->setSettings(m_settings); // its copy must not forget it with its next change
     if (m_backup)
         m_backup->soon();
-    (void)0;
 }
 
 bool App::foldersInEffect(bool walked) const
@@ -10291,7 +10261,6 @@ void App::addFolderFromLauncher(const QString& path)
     if (added) {
         m_launcher->flash(tr("已加入索引，几秒后就能直接搜到"));
     } else if (!problem.isEmpty()) {
-        (void)0;
     }
 }
 
@@ -10834,7 +10803,6 @@ void App::createPluginHost()
         const plugin::Entry* e = m_pluginHost->catalog().find(id);
         const QString name = e && e->manifest ? e->manifest->name.pick(m_language) : id;
         const plugin::Host::State state = m_pluginHost->state(id);
-        (void)0;
     });
     connect(m_pluginHost.get(), &plugin::Host::reloaded, this, [this](const QString& id) {
         const plugin::Entry* e = m_pluginHost->catalog().find(id);
