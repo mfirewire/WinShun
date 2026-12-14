@@ -1918,7 +1918,6 @@ bool previewLazyPages(QQuickWindow* window, const std::function<QQuickWindow*()>
         {u"showShortcutsPage"_s, call("showShortcutsPage"), keysPage, keysListTab, {keysPage}},
         {u"showWebPage"_s, call("showWebPage"), pluginsPage, -1, {pluginsPage}},
         {u"showFileTypesPage"_s, call("showFileTypesPage"), resultsPage, 3, {resultsPage}},
-        {u"showPluginUpdates"_s, call("showPluginUpdates"), pluginsPage, 1, {pluginsPage}},
         {u"showPlace indexAccess"_s, call("showPlace", {u"indexAccess"_s}), scopePage, -1, {scopePage}},
         {u"showPlace results,2 (--settings-at)"_s, call("showPlace", {u"results,2"_s}), resultsPage, 2, {resultsPage}},
         {u"showSetting (open_settings)"_s, call("showSetting", {u"results"_s, 2, rowTitle}), resultsPage, 2, all},

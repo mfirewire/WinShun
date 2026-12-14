@@ -269,7 +269,6 @@ enum TrayCommand {
     ClipboardCommand,
     PauseClipboardCommand,
     KeepAwakeCommand, // 保持唤醒（到 16:42）: only while it is on; ends it
-    PluginUpdatesCommand, // N plugins have a newer version
     PauseContentIndexCommand, // 暂停建立内容索引: while it is built, or paused
     PluginMenuCommand = 1000 // and up: the entries of the plugins' submenus (trayMenu)
 };
@@ -5878,11 +5877,6 @@ void App::showPluginSettings(const QString& pluginId)
     });
 }
 
-void App::showPluginUpdates()
-{
-    showSettings([](QQuickWindow* window) { QMetaObject::invokeMethod(window, "showPlugins"); });
-}
-
 void App::refreshContentIndexStatus()
 {
     if (!m_settingsEditor) {
@@ -9856,8 +9850,6 @@ void App::showTrayMenu()
                  true},
                 shell::MenuItem::separator()});
     }
-    if (m_pluginUpdates && m_pluginUpdates->count() > 0) // under the line for Win顺's own update, if there is one
-        items.insert(items.begin(), {{PluginUpdatesCommand, tr("%n 个插件有新版本…", "", m_pluginUpdates->count())}, shell::MenuItem::separator()});
     POINT pos {};
     ::GetCursorPos(&pos);
     const DWORD built = ::GetTickCount();
@@ -9873,7 +9865,6 @@ void App::showTrayMenu()
         case AccessInfo: glyph = 0xE7BA; break;
         case AutostartCommand: glyph = 0xE7E8; break;
         case SettingsCommand: glyph = 0xE713; break;
-        case PluginUpdatesCommand: glyph = 0xE896; break;
         case KeepAwakeCommand: glyph = 0xE823; break;
         case RestartCommand: glyph = 0xE72C; break;
         case QuitCommand: glyph = 0xE8BB; break;
@@ -9920,9 +9911,6 @@ void App::showTrayMenu()
     case KeepAwakeCommand:
         if (m_switches)
             (void)m_switches->apply(u"keep-awake", SwitchIntent {SwitchIntent::Kind::Off, 0});
-        break;
-    case PluginUpdatesCommand:
-        showPluginUpdates();
         break;
     case RestartCommand:
         restart({u"--background"_s});
@@ -10717,14 +10705,12 @@ void App::createPluginHost()
     options.version = QStringLiteral(WINSHUN_VERSION);
     options.appearance = pluginLook();
     // What an earlier run kept aside for a plugin that was running, and what an
-    // interrupted swap left: before the host can start anything.
-    const QList<plugin::updates::Applied> applied
-        = PluginUpdates::prepare(dataDir, options.userPluginDir, QStringLiteral(WINSHUN_VERSION), [this](const QString& id) {
-              const PluginConfig* c = m_settings.plugin(id);
-              return std::pair<bool, QStringList>(c && c->enabled, c ? c->confirmed : QStringList());
-          });
-    m_pluginsUpdatedAtStart = static_cast<int>(
-        std::ranges::count_if(applied, [](const plugin::updates::Applied& a) { return !a.dropped && a.error.isEmpty(); }));
+    // interrupted swap left: before the host can start anything. Nothing is
+    // counted for a notice: this branch downloads no plugin (2026-12-14).
+    (void)PluginUpdates::prepare(dataDir, options.userPluginDir, QStringLiteral(WINSHUN_VERSION), [this](const QString& id) {
+        const PluginConfig* c = m_settings.plugin(id);
+        return std::pair<bool, QStringList>(c && c->enabled, c ? c->confirmed : QStringList());
+    });
     m_pluginHost = std::make_unique<plugin::Host>(options);
     m_pluginKeyRelay = std::make_unique<PluginHotkeys>([this](const QString& owner, const QString& key) {
         if (owner == kCommandKeysOwner)
@@ -10741,19 +10727,6 @@ void App::createPluginHost()
         m_pluginUpdates = std::make_unique<PluginUpdates>(m_pluginHost.get(), updateOptions);
         m_pluginUpdates->setBusy([this] { return m_pluginRecoveryBusy; });
         m_pluginUpdates->setPolicy(m_settings.pluginDeveloperMode, m_settings.plugins);
-        // A newer version that asks for permissions the user has not agreed to,
-        // of a plugin that is on: told once per version, not over the settings
-        // window (it shows them there).
-        connect(m_pluginUpdates.get(), &PluginUpdates::consentNeeded, this, [this](const QStringList& ids) {
-            if (m_settingsWindow && m_settingsWindow->isVisible())
-                return;
-            QString title = tr("%n 个插件的新版本要你同意新权限", "", static_cast<int>(ids.size()));
-            if (ids.size() == 1) {
-                const plugin::Entry* e = m_pluginHost->catalog().find(ids.front());
-                title = tr("“%1” 的新版本要你同意新权限").arg(e && e->manifest ? e->manifest->name.pick(m_language) : ids.front());
-            }
-            (void)0;
-        });
     }
     connect(&m_pluginHost->catalog(), &plugin::Catalog::changed, this, &App::pluginsChanged);
     {

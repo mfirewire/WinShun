@@ -104,14 +104,9 @@ PluginUpdates::PluginUpdates(plugin::Host* host, Options options, QObject* paren
     connect(&m_quiet, &QTimer::timeout, this, &PluginUpdates::applyWhenQuiet);
     armQuiet(); // what the last start could not put in place
     connect(&catalog(), &plugin::Catalog::changed, this, [this] { evaluate(false); });
-    // The list kept from the last time, for hints until a signed one comes.
-    if (m_options.source == gallery::kIndexUrl) {
-        QFile file(m_options.dataDir + u"/plugin-index.json"_s);
-        if (file.open(QIODevice::ReadOnly)) {
-            if (std::optional<gallery::Index> index = gallery::parse(file.read(gallery::kMaxIndexBytes), m_options.source, nullptr))
-                setIndex(std::move(*index), false);
-        }
-    }
+    // No list is read from plugin-index.json either: a copy left by an older
+    // build (when the library was still here) must not bring the tray line
+    // "N 个插件有新版本" back (2026-12-14).
 }
 
 PluginUpdates::~PluginUpdates()
@@ -238,24 +233,6 @@ updates::History PluginUpdates::historyOf(const QString& id) const
     h.failedVersion = s.value(key("Failed", id)).toString();
     h.failedAt = s.value(key("FailedAt", id)).toDateTime();
     return h;
-}
-
-void PluginUpdates::setAutomatic(bool on)
-{
-    if (m_automatic == on && (m_hourly.isActive() == on))
-        return;
-    const bool switched = m_automatic != on;
-    m_automatic = on;
-    if (switched)
-        emit automaticChanged();
-    if (on) {
-        m_hourly.start();
-        m_first.start(kFirstCheckMs);
-    } else {
-        m_hourly.stop();
-        m_first.stop();
-    }
-    evaluate(false);
 }
 
 void PluginUpdates::setPolicy(bool developerMode, const QList<PluginConfig>& plugins)
