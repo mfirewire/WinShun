@@ -40,7 +40,7 @@
 //     cards; --english and --compact cover translation and minimum size.
 //     --backup-settings checks the real backup worker and success/failure
 //     feedback with automatic backups off; --compact uses 760x420.
-//     states; --english --compact also checks the minimum translated layout.
+//     --english --compact also checks the minimum translated layout.
 //     --preview-hotkeys checks the real shortcut recorder, persistence,
 //     cancellation, clearing and conflicts; --compact covers minimum width.
 //     The whole settings window (the real SettingsWindow.qml over a real
@@ -116,8 +116,8 @@
 //     --web-plugin-check checks the real optional web provider's keyword/name/
 //     pinyin search, disable/enable and uninstall/reinstall on this profile;
 //     --web-suggest-url <loopback URL with %s> adds a live suggestion fixture.
-//     copied to the profile, enabled there, and stopped on exit. The reusable
-//     including native hotkey readiness, with local packages and test data.
+//     copied to the profile, enabled there, and stopped on exit, including
+//     native hotkey readiness, with local packages and test data.
 //     --folder-typing opens a test-owned Explorer window over temporary files,
 //     exercises the real App/QML search, avoidance and focus-preserving selection,
 //     checks same-count result replacements, cancellation and nested results,
