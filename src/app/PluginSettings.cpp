@@ -494,21 +494,6 @@ void PluginSettings::clearMessage()
     setMessage({});
 }
 
-void PluginSettings::setRecoveryState(const QString& message, bool busy)
-{
-    if (m_recoveryMessage == message && m_recovering == busy)
-        return;
-    m_recoveryMessage = message;
-    m_recovering = busy;
-    emit recoveryChanged();
-}
-
-void PluginSettings::retryRecovery()
-{
-    if (!m_recovering && !m_recoveryMessage.isEmpty())
-        emit recoveryRequested();
-}
-
 QString PluginSettings::permissionsNote() const
 {
     return tr("这些由 Windows 强制：不是管理员、内存上限。其余是插件自己的说明，Win顺 不拦：启动程序、剪贴板、窗口、联网、开端口、读写哪些文件（严格沙箱的插件除外）。只安装你信得过来源的插件。");

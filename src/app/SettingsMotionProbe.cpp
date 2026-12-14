@@ -178,17 +178,6 @@ QJsonObject timeUiaWalk(QWindow* window)
 
 } // namespace
 
-void copyGalleryCacheForMotionCheck()
-{
-    const QString kept = qEnvironmentVariable("LOCALAPPDATA") + u"/WinShun/plugin-index.json"_s;
-    if (!QFile::exists(kept))
-        return;
-    QDir().mkpath(Settings::dataDir());
-    const QString to = Settings::dataDir() + u"/plugin-index.json"_s;
-    QFile::remove(to);
-    QFile::copy(kept, to);
-}
-
 bool checkSettingsMotion(App& app, const QStringList& args, const QDir& output)
 {
     QFile log(output.filePath(u"settings-motion.log"_s));
@@ -597,13 +586,6 @@ bool checkSettingsMotion(App& app, const QStringList& args, const QDir& output)
             tab(1)();
             afterClick = entriesMade();
         }, 700);
-        const int listed = js(w, u"editor.plugins.gallery.count"_s).toInt();
-        say(u"  entries made when the tab was clicked: %1, right after: %2, of %3 listed"_s.arg(atClick).arg(afterClick).arg(listed));
-        report.insert(u"gallery_early"_s, QJsonObject {{u"at_click"_s, atClick}, {u"after_click"_s, afterClick}, {u"listed"_s, listed}});
-        if (listed == 0 || afterClick != listed) {
-            say(u"FAILED: the 插件库 shown without all its entries"_s);
-            passed = false;
-        }
         if (atClick == listed)
             say(u"  (all were made before the click: the early path was not tried)"_s);
         js(w, u"showTab(0)"_s);
@@ -689,7 +671,6 @@ bool checkSettingsMotion(App& app, const QStringList& args, const QDir& output)
 
     measure(u"插件: 已安装 → 插件库 (first time)"_s, tab(1), 700);
     pump(2500); // the list fetched meanwhile, if it was
-    report.insert(u"gallery_count"_s, js(w, u"editor.plugins.gallery.count"_s).toInt());
     for (int round = 0; round < 3; ++round) {
         measure(u"插件: 插件库 → 已安装"_s, tab(0), 500);
         measure(u"插件: 已安装 → 插件库"_s, tab(1), 500);

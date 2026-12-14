@@ -192,8 +192,6 @@ class PluginSettings : public QObject {
     // File Explorer (Runner::TokenSource::Restricted); empty when they do.
     Q_PROPERTY(QString restrictedNote READ restrictedNote NOTIFY stateChanged FINAL)
     Q_PROPERTY(QString message READ message NOTIFY messageChanged FINAL) // how the last install or removal went
-    Q_PROPERTY(QString recoveryMessage READ recoveryMessage NOTIFY recoveryChanged FINAL)
-    Q_PROPERTY(bool recovering READ recovering NOTIFY recoveryChanged FINAL)
     Q_PROPERTY(QString userDir READ userDir NOTIFY stateChanged FINAL)
     Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged FINAL) // the page is on show: memory figures are read
     // A card's hotkey recorder has the keyboard (SettingsWindow suspends the global hotkeys).
@@ -238,10 +236,6 @@ public:
     void setResidentLimit(int limit);
     QString restrictedNote() const { return m_restrictedNote; }
     QString message() const { return m_message; }
-    QString recoveryMessage() const { return m_recoveryMessage; }
-    bool recovering() const { return m_recovering; }
-    void setRecoveryState(const QString& message, bool busy = false);
-    Q_INVOKABLE void retryRecovery();
     QString userDir() const { return m_userDir; }
     bool active() const { return m_active; }
     bool preview() const { return m_preview != nullptr; }
@@ -343,8 +337,6 @@ signals:
     void residentLimitChanged();
     void stateChanged();
     void messageChanged();
-    void recoveryChanged();
-    void recoveryRequested();
     void elevatedRestartRequested();
     void activeChanged();
     void recordingHotkeyChanged();
@@ -389,8 +381,6 @@ private:
     QString m_logPath;
     QString m_restrictedNote;
     QString m_message;
-    QString m_recoveryMessage;
-    bool m_recovering = false;
     PluginListModel m_list;
     PluginLogModel m_log;
     QTimer m_memoryTimer;

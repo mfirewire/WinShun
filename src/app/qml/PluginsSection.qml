@@ -158,35 +158,6 @@ SettingsSection {
         return shown
     }
 
-    SettingRow {
-        objectName: "pluginRecoveryRow"
-        title: qsTr("恢复升级前的功能")
-        keywords: qsTr("升级;迁移;恢复;重试;离线;upgrade;restore;retry;offline").split(";")
-        description: pluginsSection.plugins.recoveryMessage
-        shown: pluginsSection.plugins.recoveryMessage.length > 0 && !pluginsSection.detailOpen
-
-        FlatButton {
-            dpr: pluginsSection.dpr
-            objectName: "retryPluginRecovery"
-            text: pluginsSection.plugins.recovering ? qsTr("正在恢复…") : qsTr("重试恢复")
-            enabled: !pluginsSection.plugins.recovering
-            onClicked: pluginsSection.plugins.retryRecovery()
-        }
-
-        body: Flow {
-            width: parent.width
-            spacing: 8
-
-            FlatButton {
-                dpr: pluginsSection.dpr
-                objectName: "installRecoveryArchive"
-                text: qsTr("从本地安装插件包…")
-                enabled: !pluginsSection.plugins.recovering
-                onClicked: pluginsSection.plugins.installFromArchive()
-            }
-        }
-    }
-
     SettingRow { // the plugins cannot see what Explorer signed in to (Runner::TokenSource::Restricted)
         title: qsTr("插件看不到你在资源管理器里登录的网络位置")
         keywords: qsTr("网络;共享;NAS;登录;令牌;plugin;network").split(";")

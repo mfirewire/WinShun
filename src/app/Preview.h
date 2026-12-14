@@ -40,7 +40,6 @@
 //     cards; --english and --compact cover translation and minimum size.
 //     --backup-settings checks the real backup worker and success/failure
 //     feedback with automatic backups off; --compact uses 760x420.
-//     --plugin-recovery checks the recovery row's busy, offline and retry
 //     states; --english --compact also checks the minimum translated layout.
 //     --preview-hotkeys checks the real shortcut recorder, persistence,
 //     cancellation, clearing and conflicts; --compact covers minimum width.
@@ -118,7 +117,6 @@
 //     pinyin search, disable/enable and uninstall/reinstall on this profile;
 //     --web-suggest-url <loopback URL with %s> adds a live suggestion fixture.
 //     copied to the profile, enabled there, and stopped on exit. The reusable
-//     tools/verify-plugin-recovery.ps1 drives recovery and permission cases,
 //     including native hotkey readiness, with local packages and test data.
 //     --folder-typing opens a test-owned Explorer window over temporary files,
 //     exercises the real App/QML search, avoidance and focus-preserving selection,

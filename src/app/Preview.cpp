@@ -3373,56 +3373,6 @@ int runSettings(const QStringList& args)
         return finish(window, previewWebForms(window, editor, out, tree));
     }
 
-    if (args.contains(u"--plugin-recovery"_s)) {
-        bool ok = true;
-        const auto check = [&](bool condition, const char* message) {
-            if (!condition) {
-                qWarning("plugin recovery: %s", message);
-                ok = false;
-            }
-        };
-        auto* plugins = editor->plugins();
-        plugins->setRecoveryState(App::tr("正在从插件库恢复 %1。原来的设置和数据会保留。")
-            .arg(QCoreApplication::translate("MovedPlugins", "截图与录屏")), true);
-        QMetaObject::invokeMethod(window, "showPage", Q_ARG(QVariant, QVariant(pluginsPage)), Q_ARG(QVariant, QVariant(0)));
-        window->resize(args.contains(u"--compact"_s) ? QSize(760, 420) : QSize(920, 720));
-        settle(window, 3);
-        QObject* row = visualNamed(window->contentItem(), u"pluginRecoveryRow"_s);
-        QObject* retry = visualNamed(window->contentItem(), u"retryPluginRecovery"_s);
-        QObject* local = visualNamed(window->contentItem(), u"installRecoveryArchive"_s);
-        if (!row || !retry || !local)
-            return finish(window, false);
-        int requests = 0;
-        QObject::connect(plugins, &PluginSettings::recoveryRequested, plugins, [&] {
-            ++requests;
-            plugins->setRecoveryState(App::tr("正在从插件库恢复 %1。原来的设置和数据会保留。")
-                .arg(QCoreApplication::translate("MovedPlugins", "截图与录屏")), true);
-        });
-        const auto grabRecovery = [&](const QString& name) {
-            settle(window, 3);
-            ok = saveGrab(window, out.filePath(name + u".png"_s)) && ok;
-        };
-        plugins->setRecoveryState(App::tr("正在从插件库恢复 %1。原来的设置和数据会保留。")
-            .arg(QCoreApplication::translate("MovedPlugins", "截图与录屏")), true);
-        check(!retry->property("enabled").toBool() && !local->property("enabled").toBool(), "busy controls accept another operation");
-        QMetaObject::invokeMethod(retry, "clicked");
-        check(requests == 0, "busy recovery was requested again");
-        grabRecovery(u"recovery-busy"_s);
-
-        plugins->setRecoveryState(App::tr("以下功能尚未恢复：%1。原来的设置和数据仍在，可以重试或从本地安装插件包。")
-            .arg(App::tr("%1：%2").arg(QCoreApplication::translate("MovedPlugins", "截图与录屏"),
-                App::tr("网络连接失败"))));
-        check(retry->property("enabled").toBool() && local->property("enabled").toBool(), "offline recovery has no enabled retry/local action");
-        grabRecovery(u"recovery-offline"_s);
-        QMetaObject::invokeMethod(retry, "clicked");
-        check(requests == 1 && plugins->recovering(), "retry did not reach the view-model");
-        grabRecovery(u"recovery-retry"_s);
-        plugins->setRecoveryState({}, false);
-        settle(window, 2);
-        check(!row->property("shown").toBool(), "completed recovery kept its warning row");
-        say(u"plugin recovery: real QML controls, busy/offline/retry/completed states; no network or file picker used"_s);
-        return finish(window, ok);
-    }
 
     // 快捷键 › 打开 Win顺's 截图的快捷键 row and the 按键一览 entry follow the capture plugin: not installed, off, on without
     // and with shortcuts (App::updateScreenshotPlugin hands them over).
@@ -22773,10 +22723,6 @@ int runRuntime(const QStringList& args)
         legacy.remove(u"Setup/Completed"_s);
         legacy.sync();
     }
-    if (args.contains(u"--legacy-semantic"_s)) {
-        QSettings legacy(Settings::filePath(), QSettings::IniFormat);
-        legacy.setValue(u"Plugin.winshun.semantic/Enabled"_s, true);
-    }
     if (args.contains(u"--legacy-capture"_s)) {
         QSettings legacy(Settings::filePath(), QSettings::IniFormat);
         legacy.setValue(u"Capture/Enabled"_s, true);
@@ -22799,8 +22745,6 @@ int runRuntime(const QStringList& args)
         // The probe's own: showOffScreen gives the guide, shown already, new
         // window flags, and Qt a new native handle for them (WindowFrame says so).
         qsizetype expectedWarnings = logged.count("WARNING: Window frame: the window has a new native handle (onboardingWindow), hooked again");
-        if (onboardingAction == u"offline" || onboardingAction == u"retry")
-            expectedWarnings += logged.count("WARNING: Plugin library: no list from http://127.0.0.1:1/unreachable.json");
         // The screenshot's copy made unreadable on purpose (verify-onboarding.ps1, included-broken): the library instead.
         if (args.contains(u"--copy-fallback"_s))
             expectedWarnings += logged.count("WARNING: Onboarding: screenshot not installed from");
@@ -22864,8 +22808,6 @@ int runRuntime(const QStringList& args)
         // Before the App is made, so that what it holds from its start is told too.
         if (args.contains(u"--foreground-use-trace"_s) && !(memory::allocationTrace::start() && checkAllocationTrace()))
             return 4;
-        if (args.contains(u"--settings-motion-check"_s))
-            copyGalleryCacheForMotionCheck();
         App app;
         QElapsedTimer since;
         since.start();
@@ -23212,20 +23154,8 @@ int runRuntime(const QStringList& args)
             } else {
             QMetaObject::invokeMethod(window, "showPage", Q_ARG(QVariant, window->property("pluginsPage")), Q_ARG(QVariant, QVariant(0)));
             settle(window, 3);
-            report.insert(u"recovery_before"_s, editor->plugins()->recoveryMessage());
-            if (args.contains(u"--retry-index"_s)) {
-                _wputenv_s(L"WINSHUN_PLUGIN_INDEX", valueAfter(args, u"--retry-index").toStdWString().c_str());
-                QObject* retry = visualNamed(window->contentItem(), u"retryPluginRecovery"_s);
-                if (!retry)
-                    return 4;
-                QMetaObject::invokeMethod(retry, "clicked");
-            }
-            if (args.contains(u"--local-package"_s))
-                editor->plugins()->install(valueAfter(args, u"--local-package"));
             QElapsedTimer waiting;
             waiting.start();
-            while (editor->plugins()->recovering() && waiting.elapsed() < 15000)
-                pump(20);
             const bool captureInstalled = QFileInfo::exists(Settings::profile() + u"/plugins/winshun.capture/plugin.json"_s);
             const auto captureRunning = [&] {
                 auto* list = editor->plugins()->list();
@@ -23241,8 +23171,6 @@ int runRuntime(const QStringList& args)
             while (captureInstalled && (!captureRunning() || (!readyFile.isEmpty() && !QFileInfo::exists(readyFile)))
                 && waiting.elapsed() < 5000)
                 pump(20);
-            report.insert(u"recovery_after"_s, editor->plugins()->recoveryMessage());
-            report.insert(u"recovering"_s, editor->plugins()->recovering());
             report.insert(u"capture_installed"_s, captureInstalled);
             report.insert(u"capture_running"_s, captureRunning());
             QSettings capture(Settings::profile() + u"/plugins/winshun.capture.data/capture.ini"_s, QSettings::IniFormat);

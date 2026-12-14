@@ -11,5 +11,4 @@ namespace ws::preview {
 bool checkSettingsMotion(App& app, const QStringList& args, const QDir& output);
 // The 插件库's list kept by the Win顺 that runs, into the probe's profile
 // (read-only), so that the 插件库 tab has its entries without a fetch.
-void copyGalleryCacheForMotionCheck();
 }
