@@ -2941,7 +2941,7 @@ void App::pressFavoriteKeys(const QString& command, const QString& name, HWND ta
     }
     if (const std::optional<keychord::Chord> chord = keychord::ofCommand(command))
         m_keyPresser->press(*chord, target, name);
-    else // written by a newer Win顺, or by hand
+    // A chord written by a newer Win顺, or by hand, is not pressed.
 }
 
 QString App::picturePlugin(const QString& verb) const
@@ -6191,7 +6191,6 @@ void App::indexMoveFailed(const QString& attempted, const QString& problem)
     }
     if (m_settingsWindow && m_settingsWindow->isVisible())
         refreshIndexFolder();
-    else
 }
 
 void App::refreshIndexFolder(bool measure)
