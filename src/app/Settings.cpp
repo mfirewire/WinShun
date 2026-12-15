@@ -298,64 +298,6 @@ QList<AppName> readAppNames(QSettings& s)
     return names;
 }
 
-void writeWebShortcuts(QSettings& s, const WebShortcuts& shortcuts, bool suggestions)
-{
-    s.remove(u"WebSearch"_s); // no entries left over from a longer list
-    s.beginWriteArray(u"WebSearch"_s, static_cast<int>(shortcuts.size()));
-    for (int i = 0; i < shortcuts.size(); ++i) {
-        s.setArrayIndex(i);
-        s.setValue(u"Keyword"_s, shortcuts[i].keyword);
-        s.setValue(u"Name"_s, shortcuts[i].name);
-        s.setValue(u"Url"_s, shortcuts[i].url);
-        s.setValue(u"Home"_s, shortcuts[i].home);
-        if (!shortcuts[i].icon.isEmpty())
-            s.setValue(u"Icon"_s, shortcuts[i].icon);
-        s.setValue(u"Suggest"_s, shortcuts[i].suggest); // even empty: none, as its user left it
-    }
-    s.endArray();
-    s.setValue(u"WebSearch/Defaults"_s, kWebDefaultsVersion); // the list as its user left it, new defaults seen
-    s.setValue(u"WebSearch/Suggestions"_s, suggestions); // within the group: written again with it
-}
-
-// The file may have been edited by hand: addresses are tidied as the settings
-// window would ("github.com/..." gets https://), an entry without a name takes
-// its keyword, and one that cannot be used (no keyword to type, an address
-// Win顺 does not open) is left out.
-WebShortcuts readWebShortcuts(QSettings& s, const WebShortcuts& fallback, bool suggestions)
-{
-    if (!s.contains(u"WebSearch/size"_s)) { // never written: the defaults, and into the file with them
-        writeWebShortcuts(s, fallback, suggestions);
-        return fallback;
-    }
-    WebShortcuts shortcuts;
-    const int size = s.beginReadArray(u"WebSearch"_s);
-    for (int i = 0; i < size; ++i) {
-        s.setArrayIndex(i);
-        WebShortcut shortcut;
-        shortcut.keyword = s.value(u"Keyword"_s).toString().trimmed();
-        shortcut.name = s.value(u"Name"_s).toString().trimmed();
-        shortcut.url = normalizeWebUrl(s.value(u"Url"_s).toString());
-        shortcut.home = normalizeWebUrl(s.value(u"Home"_s).toString());
-        if (const QString icon = s.value(u"Icon"_s).toString(); isValidCustomIconName(icon))
-            shortcut.icon = icon; // a name of ours, never a path
-        if (!isValidWebKeyword(shortcut.keyword) || shortcut.url.isEmpty())
-            continue; // nothing to type, or nothing to open
-        // No Suggest= at all: written before there were suggestions.
-        shortcut.suggest = s.contains(u"Suggest"_s) ? normalizeSuggestUrl(s.value(u"Suggest"_s).toString())
-                                                    : knownSuggestUrl(shortcut.url);
-        if (shortcut.name.isEmpty())
-            shortcut.name = shortcut.keyword;
-        shortcuts.append(shortcut);
-    }
-    s.endArray();
-    // Written by an older Win顺: the defaults added since, once.
-    if (s.value(u"WebSearch/Defaults"_s, 1).toInt() < kWebDefaultsVersion) {
-        shortcuts = withNewDefaults(shortcuts, fallback);
-        writeWebShortcuts(s, shortcuts, suggestions);
-    }
-    return shortcuts;
-}
-
 // The built-in file types: id, name (to translate), extensions. As
 // Everything groups them, less what few people look for; 代码 last, the
 // least asked for.
@@ -581,6 +523,8 @@ QList<PluginConfig> readPlugins(QSettings& s)
                 config.settings.append({key.mid(8), value});
         }
         s.endGroup();
+        if (config.id == webplugin::kId || config.id == u"winshun.cloudbackup"_s)
+            continue;
         plugins.append(std::move(config));
     }
     return plugins;
@@ -1100,10 +1044,14 @@ void Settings::load()
     // The taskbar search box and the plugin library are gone (2026-12-13):
     // their keys go, so a settings sync or a backup does not hand them on.
     for (const char* key : {"Taskbar/SearchBox", "Taskbar/SearchBoxStyle", "Taskbar/SearchBoxSide",
-             "Plugins/GalleryHidden", "Plugins/GalleryOrder"}) {
+             "Plugins/GalleryHidden", "Plugins/GalleryOrder", "Plugins/WebSearchMigrated"}) {
         if (s.contains(QLatin1String(key)))
             s.remove(QLatin1String(key));
     }
+    // The MCP server and the cloud backup plugin are gone; their settings go too.
+    s.beginGroup(u"Mcp"_s);
+    s.remove(QString());
+    s.endGroup();
     onboardingComplete = readOrDefault(s, u"Setup/Completed"_s, !firstRun);
     onboardingCapturePending = readOrDefault(s, u"Setup/CapturePending"_s, false);
 
@@ -1660,40 +1608,6 @@ void Settings::load()
     pluginBuiltinsExpanded = readOrDefault(s, u"Plugins/BuiltinsExpanded"_s, d.pluginBuiltinsExpanded);
     pluginMaxResident =std::clamp(readOrDefault(s, u"Plugins/MaxResident"_s, d.pluginMaxResident), 0, 64);
     plugins = readPlugins(s);
-    // The former built-in and the old URL sample become one optional plugin.
-    // Keep the old section for rollback, but read it only during this migration.
-    if (!s.value(u"Plugins/WebSearchMigrated"_s, false).toBool()) {
-        PluginConfig& config = pluginConfig(webplugin::kId.toString());
-        if (!webplugin::value(config, u"shortcuts")) {
-            const bool legacy = s.contains(u"WebSearch/size"_s);
-            webSuggestions = legacy ? s.value(u"WebSearch/Suggestions"_s, true).toBool() : true;
-            auto defaults = d.webShortcuts;
-            if (!firstRun) {
-                // These three belonged only to the old sample. Its overrides
-                // (including a removed keyword) must decide their migration.
-                defaults.removeIf([](const WebShortcut& shortcut) {
-                    return shortcut.keyword == u"gh" || shortcut.keyword == u"yt" || shortcut.keyword == u"wiki";
-                });
-            }
-            webShortcuts = legacy ? readWebShortcuts(s, defaults, webSuggestions) : defaults;
-            QJsonArray legacyCommands;
-            QFile userManifest(QDir(dataDir()).filePath(u"plugins/winshun.web/plugin.json"_s));
-            if (userManifest.open(QIODevice::ReadOnly) && userManifest.size() <= (1 << 20)) {
-                const auto object = QJsonDocument::fromJson(userManifest.readAll()).object();
-                if (!object.contains(u"runtime"_s) && object.value(u"id"_s).toString() == webplugin::kId)
-                    legacyCommands = object.value(u"commands"_s).toArray();
-            }
-            webplugin::mergeLegacyCommands(webShortcuts, config, legacyCommands);
-            webplugin::store(config, webShortcuts, webSuggestions, webFallback, webBrowser);
-            // This branch has no web search plugin to turn on (and never fetches
-            // one): what the settings say stays as it is.
-            if (config.enabled && config.confirmed.isEmpty())
-                config.confirmed = {u"none"_s}; // URL-only; the migration adds no permission.
-        }
-        writePlugins(s, plugins);
-        s.setValue(u"Plugins/WebSearchMigrated"_s, true);
-        s.sync();
-    }
     webShortcuts = webplugin::shortcuts(plugin(webplugin::kId));
     webSuggestions = webplugin::suggestions(plugin(webplugin::kId));
     webFallback = webplugin::fallback(plugin(webplugin::kId));
@@ -2019,17 +1933,7 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Plugins/DeveloperMode"_s, pluginDeveloperMode);
     s.setValue(u"Plugins/BuiltinsExpanded"_s, pluginBuiltinsExpanded);
     s.setValue(u"Plugins/MaxResident"_s, pluginMaxResident);
-    auto pluginConfigs = plugins;
-    auto web = std::find_if(pluginConfigs.begin(), pluginConfigs.end(), [](const PluginConfig& c) { return c.id == webplugin::kId; });
-    if (web == pluginConfigs.end()) {
-        PluginConfig config;
-        config.id = webplugin::kId.toString();
-        pluginConfigs.append(config);
-        web = std::prev(pluginConfigs.end());
-    }
-    webplugin::store(*web, webShortcuts, webSuggestions, webFallback, webBrowser);
-    writePlugins(s, pluginConfigs);
-    s.setValue(u"Plugins/WebSearchMigrated"_s, true);
+    writePlugins(s, plugins);
 }
 
 ContentSizeLimits Settings::contentSizeLimits() const

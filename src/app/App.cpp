@@ -2506,15 +2506,8 @@ void App::applySettings(bool initial)
         m_pluginUpdates->setPolicy(m_settings.pluginDeveloperMode, m_settings.plugins);
     }
     m_backup->setFolder(m_settings.backupFolder);
-    if (m_sync) {
-        // Besides the backup folder, settings sync can go through the cloud
-        // backup plugin once it is on and has an address.
-        const PluginConfig* cloud = m_settings.plugin(u"winshun.cloudbackup");
-        const bool throughCloud = cloud && cloud->enabled && std::ranges::any_of(cloud->settings, [](const auto& setting) {
-            return (setting.first == u"webdavUrl" || setting.first == u"githubRepo") && !setting.second.trimmed().isEmpty();
-        });
-        m_sync->configure(m_settings.settingsSync, m_settings.backupFolder, throughCloud);
-    }
+    if (m_sync)
+        m_sync->configure(m_settings.settingsSync, m_settings.backupFolder, false);
     m_launcher->setRecordHistory(m_settings.recordHistory);
     m_launcher->setRememberAdmin(m_settings.rememberAdmin);
     m_launcher->setMergeFileScope(m_settings.mergeFileScope);

@@ -48,14 +48,7 @@ QString processName(const memory::Process& p, bool self)
         {L"WinShunExtract.exe", QT_TRANSLATE_NOOP("ws::HealthMonitor", "读文档")},
         {L"WinShunPluginHost.exe", QT_TRANSLATE_NOOP("ws::HealthMonitor", "插件运行环境")},
         {L"WinShunCapture.exe", QT_TRANSLATE_NOOP("ws::HealthMonitor", "截图录屏")},
-        {L"WinShunOcrSearch.exe", QT_TRANSLATE_NOOP("ws::HealthMonitor", "图片文字搜索")},
-        {L"WinShunSemantic.exe", QT_TRANSLATE_NOOP("ws::HealthMonitor", "语义搜索")},
-        {L"WinShunTranslate.exe", QT_TRANSLATE_NOOP("ws::HealthMonitor", "翻译")},
-        {L"WinShunBookmarks.exe", QT_TRANSLATE_NOOP("ws::HealthMonitor", "书签")},
-        {L"WinShunBreak.exe", QT_TRANSLATE_NOOP("ws::HealthMonitor", "休息提醒")},
         {L"WinShunLocalSend.exe", QT_TRANSLATE_NOOP("ws::HealthMonitor", "LocalSend")},
-        {L"WinShunExplorerTabs.exe", QT_TRANSLATE_NOOP("ws::HealthMonitor", "资源管理器标签")},
-        {L"WinShunSwitches.exe", QT_TRANSLATE_NOOP("ws::HealthMonitor", "系统开关")},
         {L"WinShunTools.exe", QT_TRANSLATE_NOOP("ws::HealthMonitor", "小工具")},
     };
     for (const Known& k : known) {

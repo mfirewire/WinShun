@@ -38,8 +38,8 @@ constexpr const char16_t* kLists[] {u"AppNames", u"FileTypes", u"QuickFilters"};
 
 // Whole sections that are the computer's own. The cloud backup plugin's is
 // how the files travel: set up on each computer by itself.
-constexpr const char16_t* kLocalSections[] {u"Setup", u"Proxy", u"Backup", u"Sync", u"Shares", u"Network", u"Mcp",
-    u"Plugins", u"WebSearch", u"Plugin.winshun.cloudbackup"};
+constexpr const char16_t* kLocalSections[] {u"Setup", u"Proxy", u"Backup", u"Sync", u"Shares", u"Network",
+    u"Plugins", u"WebSearch"};
 
 constexpr const char16_t* kLocalKeys[] {
     // where it searches, and how it reads those disks
