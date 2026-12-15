@@ -429,8 +429,8 @@ private slots:
 
         ws::Settings restored;
         restored.load();
-        QCOMPARE(restored.plugin(u"winshun.bookmarks")->hotkeys, on.hotkeys);
-        QCOMPARE(restored.plugin(u"winshun.translate")->hotkeys, off.hotkeys); // kept while the plugin is off
+        QCOMPARE(restored.plugin(u"winshun.bookmarks")->hotkeys, onHotkeys);
+        QCOMPARE(restored.plugin(u"winshun.translate")->hotkeys, offHotkeys); // kept while the plugin is off
         const QList<ws::Settings::CommandHotkey> wanted {
             {u"winshun.bookmarks"_s, u"bookmarks"_s, u"Ctrl+Alt+B"_s}, {u"winshun.bookmarks"_s, u"history"_s, u"Alt+H"_s}};
         QCOMPARE(restored.commandHotkeys(), wanted);
