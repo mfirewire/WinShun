@@ -445,6 +445,40 @@ private slots:
         QCOMPARE(settings.plugin(u"winshun.bookmarks")->hotkeys, kept);
     }
 
+    // web/cloudbackup sections and unknown plugin keys survive load+save.
+    void pluginSectionsAndUnknownKeysKept()
+    {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        ws::Settings::useProfile(profile.path());
+        {
+            QSettings ini(ws::Settings::filePath(), QSettings::IniFormat);
+            ini.setValue(u"Plugin.winshun.web/Enabled"_s, true);
+            ini.setValue(u"Plugin.winshun.web/Setting.engine"_s, u"bing"_s);
+            ini.setValue(u"Plugin.winshun.cloudbackup/Enabled"_s, true);
+            ini.setValue(u"Plugin.winshun.cloudbackup/Setting.repo"_s, u"https://example.invalid/r"_s);
+            ini.setValue(u"Plugin.winshun.web/Future"_s, QStringList {u"a"_s, u"b"_s});
+            ini.setValue(u"Plugin.winshun.web/Nested/Deep"_s, 42);
+            ini.setValue(u"Plugin.winshun.web/Blank"_s, QVariant());
+            ini.setValue(u"Capture/Enabled"_s, true);
+            ini.setValue(u"Plugin.winshun.capture/Enabled"_s, false);
+        }
+        ws::Settings settings;
+        settings.load();
+        QVERIFY(settings.plugin(u"winshun.web") && settings.plugin(u"winshun.web")->enabled);
+        QVERIFY(settings.plugin(u"winshun.cloudbackup") && settings.plugin(u"winshun.cloudbackup")->enabled);
+        QVERIFY(!settings.captureEnabled); // residual legacy switch cleaned
+        QVERIFY(settings.saveChecked());
+        QSettings ini(settled(ws::Settings::filePath()), QSettings::IniFormat);
+        QCOMPARE(ini.value(u"Plugin.winshun.web/Setting.engine"_s).toString(), u"bing"_s);
+        QCOMPARE(ini.value(u"Plugin.winshun.cloudbackup/Setting.repo"_s).toString(),
+            u"https://example.invalid/r"_s);
+        QCOMPARE(ini.value(u"Plugin.winshun.web/Future"_s).toStringList(), (QStringList {u"a"_s, u"b"_s}));
+        QCOMPARE(ini.value(u"Plugin.winshun.web/Nested/Deep"_s).toInt(), 42);
+        QVERIFY(ini.contains(u"Plugin.winshun.web/Blank"_s));
+        QVERIFY(!ini.contains(u"Capture/Enabled"_s));
+    }
+
     void trayClickActionPreferences()
     {
         QTemporaryDir profile;

@@ -1,3 +1,7 @@
+## 修复轮次（2026-12-16 起，lean-fix-20261216）
+
+- B1：空格预览 Markdown 选字后 Ctrl+C 复制选中文字（不再复制文件）；web/cloudbackup 插件配置与未知键 load/save 不丢失；CI 恢复最小测试集（tst_clipremote/tst_settings/tst_clipselect/tst_previewinteractions）；#729 空表与标题测试入 CI。
+
 ## 发版摘要（0.87.0-lean-20261215）
 
 - **上游基线**：v0.87.0（合并点 `4e632f25`）；lean 版本号保持上游基线 `0.87.0`，应用启动/关于页显示 `0.87.0-lean-20261215`（`CMakeLists.txt` 的 `WINSHUN_LEAN_DATE`）。本轮另从上游 0.94–0.96 单独挑选引入：#691 Markdown 排版预览（`20103b6`）、#711 PowerPoint 表格剪贴板（`1fdf87f`）、#729 空表格与 Word 表格格式（`760ba5a4` + `ef825df1`）。

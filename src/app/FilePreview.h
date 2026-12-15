@@ -209,7 +209,7 @@ public:
     // of one long line joined again. Gone with the content.
     Q_INVOKABLE void setSelection(int fromRow, int fromPos, int toRow, int toPos);
     Q_INVOKABLE QString selectedText() const;
-    bool hasSelection() const { return m_selFromRow != m_selToRow || m_selFromPos != m_selToPos; }
+    bool hasSelection() const { return !m_picked.isEmpty() || m_selFromRow != m_selToRow || m_selFromPos != m_selToPos; }
     bool markdown() const { return m_kind == Text && !m_markdown.isEmpty() && m_firstMarkRow < 0; }
     bool markdownRendered() const { return markdown() && !s_markdownSource; }
     QString markdownText() const { return markdownRendered() ? m_markdown : QString(); }

@@ -498,6 +498,22 @@ constexpr QStringView kPluginGroup = u"Plugin."; // [Plugin.<id>]
 
 // [Plugin.<id>] sections, as they are: nothing is written back that was
 // not there (no defaults), and nothing dropped that is.
+void readExtra(QSettings& s, const QString& prefix, PluginConfig& config)
+{
+    for (const QString& key : s.childKeys()) {
+        const QString path = prefix.isEmpty() ? key : prefix + u'/' + key;
+        if (prefix.isEmpty() && (key == u"Enabled" || key == u"Confirmed" || key == u"Ai"
+                || key.startsWith(u"Keyword.") || key.startsWith(u"Hotkey.") || key.startsWith(u"Setting.")))
+            continue;
+        config.extra.append({path, s.value(key)});
+    }
+    for (const QString& group : s.childGroups()) {
+        s.beginGroup(group);
+        readExtra(s, prefix.isEmpty() ? group : prefix + u'/' + group, config);
+        s.endGroup();
+    }
+}
+
 QList<PluginConfig> readPlugins(QSettings& s)
 {
     QList<PluginConfig> plugins;
@@ -522,9 +538,8 @@ QList<PluginConfig> readPlugins(QSettings& s)
             else if (key.startsWith(u"Setting."))
                 config.settings.append({key.mid(8), value});
         }
+        readExtra(s, {}, config);
         s.endGroup();
-        if (config.id == webplugin::kId || config.id == u"winshun.cloudbackup"_s)
-            continue;
         plugins.append(std::move(config));
     }
     return plugins;
@@ -549,6 +564,8 @@ void writePlugins(QSettings& s, const QList<PluginConfig>& plugins)
             s.setValue(u"Hotkey."_s + command, keys);
         for (const auto& [key, value] : config.settings)
             s.setValue(u"Setting."_s + key, value);
+        for (const auto& [path, value] : config.extra)
+            s.setValue(path, value);
         s.endGroup();
     }
 }
@@ -1608,6 +1625,10 @@ void Settings::load()
     pluginBuiltinsExpanded = readOrDefault(s, u"Plugins/BuiltinsExpanded"_s, d.pluginBuiltinsExpanded);
     pluginMaxResident =std::clamp(readOrDefault(s, u"Plugins/MaxResident"_s, d.pluginMaxResident), 0, 64);
     plugins = readPlugins(s);
+    if (plugin(u"winshun.capture")) { // residual legacy switch: the plugin config rules
+        s.remove(u"Capture/Enabled"_s);
+        captureEnabled = false;
+    }
     webShortcuts = webplugin::shortcuts(plugin(webplugin::kId));
     webSuggestions = webplugin::suggestions(plugin(webplugin::kId));
     webFallback = webplugin::fallback(plugin(webplugin::kId));

@@ -14,6 +14,7 @@
 #include <QString>
 #include <QStringList>
 #include <QStringView>
+#include <QVariant>
 
 #include <algorithm>
 #include <cmath>
@@ -84,6 +85,9 @@ struct PluginConfig {
     // Ai=: legacy per-plugin field (MCP tool exposure). Kept for old ini
     // compatibility; AI/MCP is removed in this branch.
     bool ai = true;
+    // Unknown keys in the section, kept verbatim (recursive key path ->
+    // raw value) so load/save loses nothing.
+    QList<std::pair<QString, QVariant>> extra;
 
     bool operator==(const PluginConfig&) const = default;
 };

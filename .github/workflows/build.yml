@@ -100,6 +100,18 @@ jobs:
             exit 1
           }
 
+      - name: Test (minimal set)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . ./scripts/devshell.ps1
+          cmake --preset release -B build/release -DWINSHUN_BUILD_TESTS=ON
+          if ($LASTEXITCODE) { throw 'test configure failed' }
+          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect
+          if ($LASTEXITCODE) { throw 'test build failed' }
+          ctest --test-dir build/release -C Release --output-on-failure -R '^(tst_clipremote|tst_settings|tst_clipselect|tst_previewinteractions)$'
+          if ($LASTEXITCODE) { throw 'tests failed' }
+
       - name: Package
         shell: pwsh
         run: |

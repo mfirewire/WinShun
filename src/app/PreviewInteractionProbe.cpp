@@ -20,6 +20,7 @@
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
+#include <QClipboard>
 #include <QGuiApplication>
 #include <QImage>
 #include <QJsonArray>
@@ -354,6 +355,31 @@ bool checkPreviewInteractions(QQmlEngine* engine, const QDir& output)
         }
         check(opened == QStringList {file}, u"打开 asks for the file shown, got: "_s + opened.join(u'|'));
         check(!look->isOpen(), u"and closes the preview"_s);
+        // Markdown laid out: picking words there is a selection, and Ctrl+C
+        // copies the words, not the file (P1-1).
+        {
+            const QString notes = QDir::toNativeSeparators(profile.filePath(u"notes.md"_s));
+            QFile written(notes);
+            check(written.open(QIODevice::WriteOnly)
+                    && written.write("# Title\n\nSome **bold** words to pick.\n") > 0,
+                u"a Markdown file to preview"_s);
+            written.close();
+            look->show({.path = notes, .name = u"notes.md"_s});
+            for (int i = 0; i < 100 && (look->reading() || !lookWindow->isVisible()); ++i)
+                wait(20);
+            wait(150);
+            auto* page = named(lookWindow->contentItem(), u"previewMarkdownText");
+            check(look->markdownRendered() && page && page->isVisible(), u"a .md is laid out"_s);
+            if (page) {
+                QMetaObject::invokeMethod(page, "selectAll");
+                wait(50);
+                check(look->hasSelection(), u"picked words in the laid-out view are a selection"_s);
+                check(quickLook.hasTextPicked(), u"Ctrl+C would copy text, not the file"_s);
+                quickLook.key(spacepreview::Act::Copy, nullptr, nullptr, 0);
+                check(QGuiApplication::clipboard()->text().contains(u"bold"_s),
+                    u"Ctrl+C copies the picked words"_s);
+            }
+        }
         look->setWindowFactory({});
     }
     QFile report(output.filePath(u"preview-interactions.json"_s));
