@@ -5,8 +5,8 @@ import WinShun
 // An installed plugin (PluginSettings.list) as a tile of 已安装的插件's grid
 // (TileFlow, PluginsSection): its icon, name, version and tags; what it
 // does, three lines at most; its first keywords as keys to press; where it
-// stands when that needs a look (starting, waiting for 确认, broken, a newer
-// version downloaded), with the one click it may need; along the bottom 详情
+// stands when that needs a look (starting, waiting for 确认, broken),
+// with the one click it may need; along the bottom 详情
 // and its own 设置 window, its switch on the right. A click anywhere else, 详情
 // or a key opens it: the whole card (PluginCard) in place of the grid, with
 // its keywords, permissions and settings. The grid sizes it (its row as
@@ -34,7 +34,6 @@ Rectangle {
     required property bool settingsWindow // the plugin's own settings window: 设置 by the switch
     required property string elevation
     required property string elevationNote
-    required property string staged // a newer version downloaded, put in place when the user is away (PluginUpdates)
     required property string report // what its running process says of its work (winshun/status)
     required property string reportTone
     required property real progress

@@ -83,9 +83,6 @@ public:
         // (the note and 以管理员身份重新启动); empty otherwise.
         QString elevation;
         QString elevationNote;
-        // A newer version already downloaded, put in place when Win顺 starts
-        // again or at 立即更新 (PluginUpdates: its program was running). Empty: none.
-        QString staged;
         friend bool operator==(const Card&, const Card&) = default;
     };
     enum Role {
@@ -114,7 +111,6 @@ public:
         ElevationRole,
         ElevationNoteRole,
         FeedbackRole,
-        StagedRole,
         ReportRole,
         ReportToneRole,
         ProgressRole,
@@ -249,10 +245,6 @@ public:
     // `expectedId`, and is called `name` in what is said of it.
     PluginInstalled installFrom(const QString& path, const QString& expectedId, const QString& name, bool enableAfterInstall = false,
         bool unreviewed = false);
-    // 全部更新's: the package at `path` put over the installed `id` without a question, when the list's `version` is not
-    // wider than what the user allowed (plugin::updates::review). Empty on success, else why not.
-    QString installUpdate(const QString& path, const QString& id, const QString& version);
-
     // The switch: turning on asks first (confirmationNeeded) when the plugin
     // was never confirmed or asks for more permissions than it did.
     Q_INVOKABLE void setEnabled(const QString& id, bool on);
@@ -293,7 +285,7 @@ public:
     Q_INVOKABLE void confirmInstall();
     Q_INVOKABLE void openPendingFolder(); // the question's folder (foreignFolder), for a look before answering
     Q_INVOKABLE void cancelInstall();
-    Q_INVOKABLE void declineInstall(); // the answer no to 更新并允许: the installed version stays, and this one stops being counted
+    Q_INVOKABLE void declineInstall(); // the answer no to 更新并允许: the installed version stays
     // Removing: uninstallQuestion() first (whether to take its data too).
     Q_INVOKABLE void uninstall(const QString& id);
     Q_INVOKABLE void confirmUninstall(const QString& id, bool withData);
@@ -328,7 +320,7 @@ signals:
     // A plugin's 使用说明, installed or in the library. `about`: name, icon, version.
     void readmeRequested(const QVariantMap& about, const QString& html);
     // A library entry's 更新内容 (GitHub #337). `about`: id, name, icon,
-    // version, installedVersion, stage and staged of its row, as it was.
+    // version and installedVersion of its row, as it was.
     void webSettingsRequested();
     void listChanged();
     void logPluginsChanged();
@@ -391,7 +383,6 @@ private:
     std::optional<plugin::install::Candidate> m_pendingInstall; // waiting for the user's answer
     bool m_pendingEnable = false;
     bool m_pendingAllow = false; // ... and the question is 更新并允许 (a yes also confirms the new permissions)
-    bool m_pendingFromLibrary = false; // ... for a package the 插件库 downloaded: a no also stops that version being counted
     QString m_pendingAside; // ... over a folder that is no plugin: the name it is renamed to on a yes (install::asideName)
     std::unique_ptr<Preview> m_preview; // loadPreview(): no host
 };

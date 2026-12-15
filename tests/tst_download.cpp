@@ -1,14 +1,12 @@
 #include "DiagnosticLog.h"
 #include "Download.h"
 #include "Release.h"
-#include "Gallery.h"
 
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QScopeGuard>
-#include <QCryptographicHash>
 #include <QTemporaryDir>
 #include <QUrl>
 #include <QtTest>
@@ -169,121 +167,6 @@ private slots:
             [](const QString&, qint64, const download::Progress&) { return download::Fetched {200, "bad", 0}; }, {},
             [](const QByteArray&) { return false; });
         QCOMPARE(result.error, static_cast<unsigned long>(ERROR_CRC));
-    }
-
-    void pluginIndexesRejectInvalidMirrorContent()
-    {
-        namespace gallery = plugin::gallery;
-        const QString source(gallery::kIndexUrl);
-        QStringList tried;
-        const QByteArray valid("{\"schema\":1,\"plugins\":[]}");
-        const auto result = gallery::fetch(source, gallery::kMaxIndexBytes,
-            [&](const QString& url, qint64, const gallery::Progress&) {
-                tried.append(url);
-                return gallery::Fetched {200, tried.size() < 3 ? QByteArray("<html>proxy error</html>") : valid, 0};
-            }, {}, [&](const QByteArray& bytes) { return gallery::parse(bytes, source, nullptr).has_value(); });
-        QCOMPARE(tried, download::sources(source));
-        QCOMPARE(result.error, 0ul);
-        QCOMPARE(result.body, valid);
-    }
-
-    // The plugin library's copy on CNB (GitHub #603): asked first where the
-    // computer is set up for mainland China, last elsewhere; only for a
-    // package that is a file of a GitHub release; and only what the list's
-    // size and SHA-256 pass is taken from it, as from any source.
-    void pluginPackagesHaveACopyOnCnb()
-    {
-        namespace gallery = plugin::gallery;
-        const QByteArray good("expected package bytes");
-        gallery::Item item;
-        item.url = u"https://github.com/someone/their-plugin/releases/download/v1.2.0/someone.thing-1.2.0.wsplugin"_s;
-        item.size = good.size();
-        item.sha256 = QString::fromLatin1(QCryptographicHash::hash(good, QCryptographicHash::Sha256).toHex());
-        const QString copy = u"https://cnb.cool/lcstp/WinShun/-/releases/download/plugin-library/someone.thing-1.2.0.wsplugin"_s;
-        const QStringList usual = download::sources(item.url);
-        QCOMPARE(usual.size(), 3);
-        QCOMPARE(gallery::packageSources(item, true), QStringList {copy} + usual);
-        QCOMPARE(gallery::packageSources(item, false), usual + QStringList {copy});
-
-        gallery::Item elsewhere = item; // not GitHub's: no copy is kept of it
-        elsewhere.url = u"https://example.org/files/someone.thing-1.2.0.wsplugin"_s;
-        QCOMPARE(gallery::packageSources(elsewhere, true), QStringList {elsewhere.url});
-        gallery::Item other = item; // nor of a file that is no package
-        other.url = u"https://github.com/someone/their-plugin/releases/download/v1.2.0/readme.md"_s;
-        QCOMPARE(gallery::packageSources(other, true), download::sources(other.url));
-
-        // A copy that is not the package (an older upload, a page saying no): the next source.
-        const QStringList order = gallery::packageSources(item, gallery::nearMirror());
-        QStringList tried;
-        const gallery::Fetched fetched = gallery::fetchPackage(item, [&](const QString& url, qint64, const gallery::Progress&) {
-            tried.append(url);
-            if (url == copy)
-                return gallery::Fetched {200, "something else here...", 0};
-            return gallery::Fetched {200, good, 0};
-        });
-        QCOMPARE(fetched.body, good);
-        QCOMPARE(fetched.error, 0ul);
-        QCOMPARE(tried, order.first() == copy ? order.first(2) : order.first(1));
-
-        // A list that is a file names its packages as files: read there, the web not asked.
-        QTemporaryDir folder;
-        QVERIFY(folder.isValid());
-        QFile package(folder.filePath(u"someone.thing-1.2.0.wsplugin"_s));
-        QVERIFY(package.open(QIODevice::WriteOnly) && package.write(good) == good.size());
-        package.close();
-        gallery::Item local = item;
-        local.url = package.fileName();
-        bool asked = false;
-        const gallery::Fetched read = gallery::fetchPackage(local, [&](const QString&, qint64, const gallery::Progress&) {
-            asked = true;
-            return gallery::Fetched {};
-        });
-        QCOMPARE(read.body, good);
-        QVERIFY(!asked);
-    }
-
-    // The library's list and its signature have a copy there too, asked
-    // last: with GitHub and both relays out of reach the list still comes.
-    // No other file has one.
-    void pluginListHasACopyOnCnb()
-    {
-        namespace gallery = plugin::gallery;
-        const QString list(gallery::kIndexUrl);
-        const QString copies = u"https://cnb.cool/lcstp/WinShun/-/releases/download/plugin-library/"_s;
-        QCOMPARE(gallery::listSources(list), download::sources(list) + QStringList {copies + u"index.json"_s});
-        QCOMPARE(gallery::listSources(list + u".sig"_s), download::sources(list + u".sig"_s) + QStringList {copies + u"index.json.sig"_s});
-        const QString other = u"https://github.com/LingCore/WinShun-plugins/releases/download/index/readme-a.b-1.0.0.md"_s;
-        QCOMPARE(gallery::listSources(other), download::sources(other));
-        QCOMPARE(gallery::listSources(u"C:/lists/index.json"_s), QStringList {u"C:/lists/index.json"_s});
-
-        QStringList tried;
-        const gallery::Fetched fetched = gallery::fetch(list, 1024, [&](const QString& url, qint64, const gallery::Progress&) {
-            tried.append(url);
-            return url.startsWith(copies) ? gallery::Fetched {200, "the list", 0} : gallery::Fetched {0, {}, 12002};
-        });
-        QCOMPARE(fetched.body, QByteArray("the list"));
-        QCOMPARE(tried, gallery::listSources(list));
-    }
-
-    void pluginPackagesRejectWrongSizeAndHash()
-    {
-        namespace gallery = plugin::gallery;
-        const QByteArray good("expected package bytes");
-        gallery::Item item;
-        item.url = u"https://github.com/a/b/releases/download/v1/plugin.wsplugin"_s;
-        item.size = good.size();
-        item.sha256 = QString::fromLatin1(QCryptographicHash::hash(good, QCryptographicHash::Sha256).toHex());
-        QStringList tried;
-        const auto result = gallery::fetch(item.url, item.size + 1,
-            [&](const QString& url, qint64, const gallery::Progress&) {
-                tried.append(url);
-                QByteArray bytes = good;
-                if (tried.size() == 1) bytes.chop(1);
-                else if (tried.size() == 2) bytes[0] = '!';
-                return gallery::Fetched {200, bytes, 0};
-            }, {}, [&](const QByteArray& bytes) { return gallery::check(item, bytes) == gallery::Problem::None; });
-        QCOMPARE(tried, download::sources(item.url));
-        QCOMPARE(gallery::check(item, result.body), gallery::Problem::None);
     }
 
     void cancellationNeverStartsAnotherSource()

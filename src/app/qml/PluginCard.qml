@@ -52,7 +52,6 @@ Rectangle {
     // line with 以管理员身份重新启动.
     required property string elevation
     required property string elevationNote
-    required property string staged // a newer version downloaded, put in place when the user is away (PluginUpdates)
     required property string report // what its running process says of its work (winshun/status)
     required property string reportTone
     required property real progress

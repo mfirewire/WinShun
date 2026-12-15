@@ -1,20 +1,16 @@
 #pragma once
 
-// Updating the plugins the user has installed (the plugin updates design):
-// what the plugin library's list says to do about each one (decide), whether
-// the package that came is not asking for more than the one installed
-// (review, widening), the list fetched together with its signature
-// (fetchSigned; IndexSignature.h), the swap of a folder for a newer one
-// (replace), and the new version kept aside for the next start when the
-// plugin is running (stage, prepare). No window and no timer here: the
-// service that drives these lives in the app.
+// What is left of updating the plugins the user has installed, now that
+// the plugin library is gone (lean branch): whether a package put over
+// an installed copy asks for more than the one installed (review,
+// widening), the swap of a folder for a newer one (replace), and the
+// recovery at start (prepare -- what an earlier run kept aside for the
+// next start, and what an interrupted swap left). No window and no
+// timer here: the service that drives these lives in the app.
 
-#include "Gallery.h"
-#include "IndexSignature.h"
 #include "Install.h"
 
-#include <QDateTime>
-#include <QDir>
+#include <QList>
 #include <QSettings>
 #include <QString>
 #include <QStringList>
@@ -28,55 +24,13 @@ class Host;
 
 namespace ws::plugin::updates {
 
-enum class Action {
-    None, // nothing to do (also: not installed, comes with Win顺, as new as the list's)
-    Install, // may be put in place without asking
-    Ask, // a newer version the user is to be told about
-    NeedsNewerApp, // asks for a newer Win顺 than this one
-};
-
-struct Policy {
-    bool automatic = false; // the 自动更新 switch
-    bool developerMode = false;
-    bool trusted = false; // the list's signature checked
-    QString appVersion;
-};
-
-struct Installed {
-    gallery::Local local;
-    const Manifest* manifest = nullptr; // the user's copy; nothing when it cannot be read
-    bool developerCopy = false; // developerCopy(): a link or a repository
-    bool enabled = false; // switched on
-    QStringList confirmed; // the permissions the user said yes to
-};
-
-// What happened to this plugin before.
-struct History {
-    QString widened; // the version whose package asked for more than the list said
-    QString dismissed; // the version the user said no to (decide() ignores it: it only keeps the version out of the count)
-    QString failedVersion; // the version that failed to download, check, unpack or place
-    QDateTime failedAt;
-};
-
-struct Decision {
-    Action action = Action::None;
-    QStringList more; // the permissions the list names that the installed one does not
-    bool needsConsent = false; // more, and the plugin is on, and the user has not said yes to some of it
-    QString why; // for the log
-};
-
-// The list's `item` against what is installed (never to a lower version).
-// One asking for more permissions is the user's to update (Win顺's own:
-// not); an unreviewed native one is not asked about again once installed.
-Decision decide(const gallery::Item& item, const Installed& installed, const Policy& policy, const History& history, const QDateTime& now);
-
 // Why `candidate` may not replace `installed`, or empty: it asks for more
 // (permissions, the paths it reads, the ports it opens, a sandbox loosened, a
 // program where there was none), or, when it is on, for permissions the
 // installed one did not need the user's yes for.
 QString widening(const Manifest& installed, const Manifest& candidate, const QStringList& confirmed, bool enabled);
 // The whole check of a package before it replaces the installed copy: it is
-// the plugin and version the list named, newer, for this Win顺, and
+// the plugin and version named, newer, for this Win顺, and
 // widening() finds nothing (not asked of Win顺's own: officialPluginId).
 // Why not, or empty.
 QString review(const Manifest& installed, const Manifest& candidate, QStringView id, QStringView version, QStringView appVersion,
@@ -89,22 +43,6 @@ QStringList permissionsToAllow(const Manifest& candidate, bool enabled, const QS
 // Confirmed= once the user said yes to `manifest`: its permission names ("none" for no permission at all).
 QStringList confirmedFor(const Manifest& manifest);
 
-// A copy under development: a link, or a folder with a repository in it.
-bool developerCopy(const QString& pluginDir);
-
-// The list fetched with its signature (blocking: off the GUI thread).
-struct SignedList {
-    gallery::Fetched list; // the list's bytes as fetched; empty body when it could not be had
-    bool trusted = false; // the signature checks (or: a local file with no signature)
-    QString key; // the key that checked; "local" for a local file with no signature
-    QString why; // when not trusted: why (for the log)
-};
-// `source`: the list's address or file; its signature is `source` + ".sig".
-// Mirrors first; when the pair does not check, both come again from the
-// origin once (a mirror's cache, or an upload in between). A local file with
-// no .sig beside it is trusted (WINSHUN_PLUGIN_INDEX: development).
-SignedList fetchSigned(const QString& source, const gallery::Fetcher& web, const QList<signing::PublicKey>& keys);
-
 // Puts `candidate` in the place of the plugin of its id in `userDir`: its
 // program is asked to leave (up to `waitMs`, the event loop running), then
 // install::place(), then the candidate's folder is discarded. Empty on
@@ -112,33 +50,6 @@ SignedList fetchSigned(const QString& source, const gallery::Fetcher& web, const
 // the plugin's claim: this runs an event loop. `asideForeignTo`: as
 // install::place()'s, for a folder there that is no installed plugin.
 QString replace(Host& host, install::Candidate& candidate, const QString& userDir, int waitMs = 2500, const QString& asideForeignTo = {});
-
-// The candidate (unpacked into its own folder under the staging root,
-// inspect(path, <root>\<id>)) is kept for the next start: `fromVersion` is
-// the version it was meant to replace. update.ini's [PluginUpdates] gets
-// Staged, StagedFrom and StagedDir of the id; an earlier stage of the id is
-// removed. The candidate no longer owns its folder afterwards. Empty or why not.
-// `state`: a QSettings, or Win顺's ini::Store (written off the GUI thread:
-// QSettings' sync may wait 30 s for its lock file).
-QString stageKey(const char* what, const QString& id);
-QString stageProblem(const install::Candidate& candidate); // empty: it can be staged
-void removeEarlierStage(const QString& earlierDir, const QString& candidateDir);
-template <typename State>
-QString stage(install::Candidate& candidate, const QString& fromVersion, State& state)
-{
-    if (const QString problem = stageProblem(candidate); !problem.isEmpty())
-        return problem;
-    const QString id = candidate.manifest->id;
-    removeEarlierStage(state.value(stageKey("StagedDir", id)).toString(), candidate.dir);
-    state.setValue(stageKey("Staged", id), candidate.manifest->version);
-    state.setValue(stageKey("StagedFrom", id), fromVersion);
-    state.setValue(stageKey("StagedDir", id), QDir::toNativeSeparators(candidate.dir));
-    state.remove(stageKey("StagedTries", id));
-    if constexpr (requires { state.sync(); })
-        state.sync();
-    candidate.dir.clear(); // the staging record owns the folder now
-    return {};
-}
 
 struct Applied {
     QString id, version, from, error;

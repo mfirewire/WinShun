@@ -34,7 +34,6 @@ qt_add_library(wsplugin STATIC
     Details.cpp Details.h
     Gallery.cpp Gallery.h
     Host.cpp Host.h
-    IndexSignature.cpp IndexSignature.h
     Install.cpp Install.h
     Items.cpp Items.h
     Manifest.cpp Manifest.h
@@ -54,5 +53,4 @@ qt_add_library(wsplugin STATIC
 target_include_directories(wsplugin PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/runner)
 # miniz: archives of plugins (Install.cpp); the Credential Manager keeps
 # their passwords (Secrets.cpp).
-# bcrypt: the plugin list's signature (IndexSignature.cpp).
-target_link_libraries(wsplugin PUBLIC wscore wstoolhost wspipe PRIVATE miniz advapi32 bcrypt userenv user32 shlwapi shell32 ole32 version)
+target_link_libraries(wsplugin PUBLIC wscore wstoolhost wspipe PRIVATE miniz advapi32 userenv user32 shlwapi shell32 ole32 version)

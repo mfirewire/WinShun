@@ -3,15 +3,13 @@
 #include "Host.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDebug>
 #include <QDeadlineTimer>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QSet>
-#include <QUrl>
-
-#include <windows.h>
 
 using namespace Qt::StringLiterals;
 
@@ -36,24 +34,6 @@ QString firstNotIn(const QStringList& have, const QStringList& allowed)
     }
     return {};
 }
-
-QStringList moreThan(const QStringList& names, const QStringList& known)
-{
-    QStringList out;
-    for (const QString& name : names) {
-        if (!containsNoCase(known, name) && !containsNoCase(out, name))
-            out.push_back(name);
-    }
-    return out;
-}
-
-bool isWebSource(const QString& source)
-{
-    const QString scheme = QUrl(source).scheme();
-    return scheme == u"https" || scheme == u"http";
-}
-
-bool fetchedOk(const gallery::Fetched& f, qint64 maxBytes) { return f.status == 200 && f.error == 0 && f.body.size() <= maxBytes; }
 
 QString key(const char* what, const QString& id) { return u"PluginUpdates/"_s + QLatin1StringView(what) + u'/' + id; }
 
@@ -118,65 +98,6 @@ void repairInterruptedSwaps(const QString& userDir)
 
 } // namespace
 
-Decision decide(const gallery::Item& item, const Installed& installed, const Policy& policy, const History& history, const QDateTime& now)
-{
-    Decision d;
-    if (!installed.local.userCopy) {
-        d.why = u"not installed by the user"_s;
-        return d;
-    }
-    if (item.bundled || installed.local.bundled) {
-        d.why = u"comes with WinShun"_s;
-        return d;
-    }
-    if (!installed.manifest) {
-        d.action = Action::Ask;
-        d.why = u"the installed manifest cannot be read"_s;
-        return d;
-    }
-    if (compareVersions(installed.manifest->version, item.version) >= 0) {
-        d.why = u"up to date"_s;
-        return d;
-    }
-    if (!item.minWinShun.isEmpty() && compareVersions(item.minWinShun, policy.appVersion) > 0) {
-        d.action = Action::NeedsNewerApp;
-        d.why = u"needs WinShun %1"_s.arg(item.minWinShun);
-        return d;
-    }
-    // An unreviewed native plugin was confirmed when it was installed: its
-    // updates come as any other's. Win顺's own ask nothing, more or not.
-    d.more = moreThan(item.permissions, installed.manifest->permissions.names());
-    if (!d.more.isEmpty() && !officialPluginId(item.id)) {
-        d.action = Action::Ask;
-        d.needsConsent = installed.enabled && !moreThan(item.permissions, installed.confirmed).isEmpty();
-        d.why = u"asks for more: %1"_s.arg(d.more.join(u", "_s));
-        return d;
-    }
-    if (!policy.automatic || policy.developerMode || installed.developerCopy) {
-        d.action = Action::Ask;
-        d.why = !policy.automatic ? u"automatic updates are off"_s : policy.developerMode ? u"developer mode"_s : u"a copy in development"_s;
-        return d;
-    }
-    if (!policy.trusted) {
-        d.action = Action::Ask;
-        d.why = u"the list is not signed"_s;
-        return d;
-    }
-    if (history.widened == item.version) {
-        d.action = Action::Ask;
-        d.why = u"its package asked for more than the list said"_s;
-        return d;
-    }
-    if (history.failedVersion == item.version && history.failedAt.isValid() && history.failedAt.secsTo(now) < 24 * 3600) {
-        d.action = Action::Ask;
-        d.why = u"failed within 24 hours"_s;
-        return d;
-    }
-    d.action = Action::Install;
-    d.why = u"%1 -> %2"_s.arg(installed.manifest->version, item.version);
-    return d;
-}
-
 QStringList permissionsToAllow(const Manifest& candidate, bool enabled, const QStringList& confirmed)
 {
     if (!enabled || confirmed.isEmpty())
@@ -196,7 +117,12 @@ QString widening(const Manifest& installed, const Manifest& candidate, const QSt
 {
     const Permissions& was = installed.permissions;
     const Permissions& now = candidate.permissions;
-    if (const QStringList more = moreThan(now.names(), was.names()); !more.isEmpty() || (now.flags & ~was.flags) != 0)
+    QStringList more; // the permission names the candidate adds
+    for (const QString& name : now.names()) {
+        if (!containsNoCase(was.names(), name) && !containsNoCase(more, name))
+            more.push_back(name);
+    }
+    if (!more.isEmpty() || (now.flags & ~was.flags) != 0)
         return u"要更多权限：%1"_s.arg(more.join(u"、"_s));
     if (const QString path = firstNotIn(now.readPaths, was.readPaths); !path.isEmpty())
         return u"要读更多的路径：%1"_s.arg(path);
@@ -231,71 +157,6 @@ QString review(const Manifest& installed, const Manifest& candidate, QStringView
     return widening(installed, candidate, confirmed, enabled);
 }
 
-bool developerCopy(const QString& pluginDir)
-{
-    return isLink(pluginDir) || QFileInfo::exists(QDir(pluginDir).filePath(u".git"_s));
-}
-
-SignedList fetchSigned(const QString& source, const gallery::Fetcher& web, const QList<signing::PublicKey>& keys)
-{
-    SignedList out;
-    const QString sigSource = source + u".sig"_s;
-    const auto isList = [&](const QByteArray& b) { return b.size() <= gallery::kMaxIndexBytes && gallery::parse(b, source, nullptr).has_value(); };
-    const auto isSignature = [](const QByteArray& b) { return signing::parseFile(b, nullptr).has_value(); };
-
-    out.list = gallery::fetch(source, gallery::kMaxIndexBytes + 1, web, {}, isList);
-    if (!fetchedOk(out.list, gallery::kMaxIndexBytes)) {
-        out.list.body.clear();
-        out.why = u"the list could not be fetched"_s;
-        return out;
-    }
-    const gallery::Fetched sig = gallery::fetch(sigSource, signing::kMaxSignatureBytes + 1, web, {}, isSignature);
-
-    if (!isWebSource(source)) {
-        if (sig.status != 200) {
-            if (sig.error == ERROR_FILE_NOT_FOUND) {
-                out.trusted = true;
-                out.key = u"local"_s;
-                out.why = u"unsigned local index trusted (WINSHUN_PLUGIN_INDEX)"_s;
-            } else
-                out.why = u"the signature file could not be read"_s;
-            return out;
-        }
-        const signing::Verdict verdict = signing::verify(out.list.body, sig.body, keys);
-        out.trusted = verdict.ok;
-        out.key = verdict.key;
-        out.why = verdict.why;
-        return out;
-    }
-
-    signing::Verdict verdict {false, {}, u"no signature file"_s};
-    if (fetchedOk(sig, signing::kMaxSignatureBytes))
-        verdict = signing::verify(out.list.body, sig.body, keys);
-    if (verdict.ok) {
-        out.trusted = true;
-        out.key = verdict.key;
-        return out;
-    }
-    // The pair may come from two moments (a mirror's cache, an upload in
-    // between): both once more, from the origin itself.
-    if (web) {
-        const gallery::Fetched list = web(source, gallery::kMaxIndexBytes + 1, {});
-        const gallery::Fetched signature = web(sigSource, signing::kMaxSignatureBytes + 1, {});
-        if (fetchedOk(list, gallery::kMaxIndexBytes) && isList(list.body) && fetchedOk(signature, signing::kMaxSignatureBytes)) {
-            const signing::Verdict again = signing::verify(list.body, signature.body, keys);
-            if (again.ok) {
-                out.list = list;
-                out.trusted = true;
-                out.key = again.key;
-                return out;
-            }
-            verdict = again;
-        }
-    }
-    out.why = verdict.why;
-    return out;
-}
-
 QString replace(Host& host, install::Candidate& candidate, const QString& userDir, int waitMs, const QString& asideForeignTo)
 {
     if (!candidate.manifest)
@@ -314,22 +175,6 @@ QString replace(Host& host, install::Candidate& candidate, const QString& userDi
     const QString placed = install::place(candidate, userDir, &error, asideForeignTo);
     install::discard(candidate);
     return placed.isEmpty() ? error : QString();
-}
-
-QString stageKey(const char* what, const QString& id)
-{
-    return key(what, id);
-}
-
-QString stageProblem(const install::Candidate& candidate)
-{
-    return !candidate.manifest || !candidate.archive || candidate.dir.isEmpty() ? u"没有可暂存的插件"_s : QString();
-}
-
-void removeEarlierStage(const QString& earlierDir, const QString& candidateDir)
-{
-    if (!earlierDir.isEmpty() && QDir::cleanPath(earlierDir).compare(QDir::cleanPath(candidateDir), Qt::CaseInsensitive) != 0)
-        removeFolder(earlierDir);
 }
 
 QList<Applied> prepare(const QString& stagingRoot, const QString& userDir, QSettings& state, QStringView appVersion,

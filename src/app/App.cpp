@@ -5355,9 +5355,6 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
                         {u"enabled"_s, m_pluginHost->catalog().enabled(e.id)}, {u"usable"_s, e.usable()}});
                 context[u"plugins"_s] = plugins;
             }
-            // Why a plugin is behind (2026-11-30: one 16 versions old): the
-            // switches, the last check and each plugin against the list.
-            context[u"updates"_s] = QJsonObject {{u"plugins"_s, m_pluginUpdates ? m_pluginUpdates->facts() : QJsonObject()}};
             // "It downloads without the proxy, not with it" (GitHub #594):
             // which proxy Win顺 goes through and what Windows has set, no address.
             context[u"network"_s] = http::proxyFacts();
@@ -10477,7 +10474,6 @@ void App::createPluginHost()
         updateOptions.dataDir = dataDir;
         updateOptions.userDir = options.userPluginDir;
         updateOptions.bundledDir = options.bundledPluginDir;
-        updateOptions.source = PluginUpdates::defaultSource();
         m_pluginUpdates = std::make_unique<PluginUpdates>(m_pluginHost.get(), updateOptions);
         m_pluginUpdates->setPolicy(m_settings.pluginDeveloperMode, m_settings.plugins);
     }

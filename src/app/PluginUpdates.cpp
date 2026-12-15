@@ -4,14 +4,11 @@
 #include "Host.h"
 #include "Settings.h"
 
-#include <QJsonArray>
 #include <QSettings>
 
 using namespace Qt::StringLiterals;
 
 namespace ws {
-
-namespace gallery = plugin::gallery;
 
 PluginUpdates::PluginUpdates(plugin::Host* host, Options options, QObject* parent)
     : QObject(parent)
@@ -25,12 +22,6 @@ PluginUpdates::PluginUpdates(plugin::Host* host, Options options, QObject* paren
 }
 
 PluginUpdates::~PluginUpdates() = default;
-
-QString PluginUpdates::defaultSource()
-{
-    const QString given = qEnvironmentVariable("WINSHUN_PLUGIN_INDEX");
-    return given.isEmpty() ? QString(gallery::kIndexUrl) : given;
-}
 
 QList<plugin::updates::Applied> PluginUpdates::prepare(const QString& dataDir, const QString& userDir, QStringView appVersion,
     const std::function<std::pair<bool, QStringList>(const QString&)>& switchOf)
@@ -58,11 +49,6 @@ void PluginUpdates::setPolicy(bool developerMode, const QList<PluginConfig>& plu
     emit changed();
 }
 
-QString PluginUpdates::stagedVersion(const QString&) const
-{
-    return {};
-}
-
 bool PluginUpdates::claim(const QString& id)
 {
     if (m_claims.contains(id))
@@ -79,27 +65,6 @@ void PluginUpdates::release(const QString& id)
 bool PluginUpdates::claimed(const QString& id) const
 {
     return m_claims.contains(id);
-}
-
-void PluginUpdates::forget(const QString&)
-{
-}
-
-void PluginUpdates::dismiss(const QString&, const QString&)
-{
-}
-
-QJsonObject PluginUpdates::facts() const
-{
-    QJsonObject out {{u"automatic"_s, false}, {u"developer_mode"_s, m_developerMode}, {u"list"_s, u"none"_s}};
-    QJsonArray plugins;
-    for (const plugin::Entry& e : catalog().entries()) {
-        if (e.source != plugin::Entry::Source::User)
-            continue;
-        plugins.append(QJsonObject {{u"id"_s, e.id}, {u"installed"_s, e.manifest ? e.manifest->version : QString()}});
-    }
-    out[u"plugins"_s] = plugins;
-    return out;
 }
 
 } // namespace ws

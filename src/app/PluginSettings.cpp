@@ -4,6 +4,7 @@
 
 #include "Catalog.h"
 #include "FileIconProvider.h"
+#include "Gallery.h"
 #include "Host.h"
 #include "PluginUpdates.h"
 #include "Secrets.h"
@@ -137,7 +138,6 @@ QVariant PluginListModel::data(const QModelIndex& index, int role) const
     case ElevationRole: return c.elevation;
     case ElevationNoteRole: return c.elevationNote;
     case FeedbackRole: return c.feedback;
-    case StagedRole: return c.staged;
     case ReportRole: return c.report;
     case ReportToneRole: return c.reportTone;
     case ProgressRole: return c.progress;
@@ -154,7 +154,7 @@ QHash<int, QByteArray> PluginListModel::roleNames() const
         {StatusRole, "status"}, {ToneRole, "tone"}, {ErrorRole, "error"}, {CrashedRole, "crashed"}, {ResidentRole, "resident"}, {KeywordsRole, "keywords"},
         {PermissionsRole, "permissions"}, {SettingsRole, "settings"}, {HasReadmeRole, "hasReadme"}, {SettingsWindowRole, "settingsWindow"}, {HasDataRole, "hasData"},
         {WebSearchRole, "webSearch"},
-        {ElevationRole, "elevation"}, {ElevationNoteRole, "elevationNote"}, {FeedbackRole, "feedback"}, {StagedRole, "staged"},
+        {ElevationRole, "elevation"}, {ElevationNoteRole, "elevationNote"}, {FeedbackRole, "feedback"},
         {ReportRole, "report"}, {ReportToneRole, "reportTone"}, {ProgressRole, "progress"}, {ReportActionsRole, "reportActions"},
         {OfficialRole, "official"}};
 }
@@ -633,12 +633,6 @@ PluginListModel::Card PluginSettings::cardFor(const QString& id) const
     c.name = m.name.pick(m_locale);
     c.version = m.version;
     c.author = m.author;
-    // Downloaded while its program ran (a resident one runs all day): said on
-    // the card, with 立即更新.
-    if (m_updates && !c.bundled) {
-        if (const QString staged = m_updates->stagedVersion(id); !staged.isEmpty() && plugin::compareVersions(staged, m.version) > 0)
-            c.staged = staged;
-    }
     // The manifest's is any string: 主页 is offered only for an address of
     // the web (openHomepage). Anything else would be started as a program
     // or a file is (shell::openUrl), which a button saying 主页 must not do.
@@ -1253,7 +1247,6 @@ PluginInstalled PluginSettings::installFrom(const QString& given, const QString&
             info.insert(u"permissions"_s, permissionRows(*candidate->manifest));
         }
         m_pendingAllow = !more.isEmpty();
-        m_pendingFromLibrary = !expectedId.isEmpty();
         m_pendingInstall = std::move(candidate);
         m_pendingEnable = enableAfterInstall;
         emit installQuestion(info);
@@ -1273,7 +1266,6 @@ PluginInstalled PluginSettings::installFrom(const QString& given, const QString&
             info.insert(u"foreignFolder"_s, QDir::toNativeSeparators(QDir(m_userDir).filePath(id)));
             info.insert(u"asideName"_s, m_pendingAside);
         }
-        m_pendingFromLibrary = !expectedId.isEmpty();
         m_pendingInstall = std::move(candidate);
         m_pendingEnable = enableAfterInstall;
         emit installQuestion(info);
@@ -1299,9 +1291,7 @@ void PluginSettings::confirmInstall()
 
 void PluginSettings::declineInstall()
 {
-    // The dialog's no to 更新并允许: the old version was never stopped; this version stops being counted and told of.
-    if (m_pendingInstall && m_pendingAllow && m_pendingFromLibrary && m_updates)
-        m_updates->dismiss(m_pendingInstall->manifest->id, m_pendingInstall->manifest->version);
+    // The dialog's no to 更新并允许: the old version was never stopped.
     cancelInstall();
 }
 
@@ -1314,7 +1304,6 @@ void PluginSettings::cancelInstall()
     m_pendingInstall.reset();
     m_pendingEnable = false;
     m_pendingAllow = false;
-    m_pendingFromLibrary = false;
     m_pendingAside.clear();
 }
 
@@ -1333,8 +1322,6 @@ PluginInstalled PluginSettings::finishInstall(plugin::install::Candidate candida
     // Where the folder that was no plugin went, said with the result (GitHub #253).
     const QString asideNote = asideForeignTo.isEmpty() ? QString() : tr("。原来的文件夹改名为 %1，留在旁边").arg(asideForeignTo);
     m_host->catalog().scan();
-    if (m_updates)
-        m_updates->forget(id); // what was kept for the old version (after the scan: the new one is what is judged)
     if (allow) { // the yes was given with the question: on as before, and allowed what the new version names
         confirmEnable(id);
         setMessage(tr("已安装 %1 %2").arg(name, candidate.manifest->version) + asideNote);
@@ -1355,52 +1342,6 @@ PluginInstalled PluginSettings::finishInstall(plugin::install::Candidate candida
     if (enableAfterInstall)
         setEnabled(id, true); // the normal permission dialog still applies
     return done;
-}
-
-QString PluginSettings::installUpdate(const QString& path, const QString& id, const QString& version)
-{
-    if (!m_host)
-        return tr("这个插件已经不在了");
-    std::optional<plugin::install::Candidate> candidate = plugin::install::inspect(path);
-    if (!candidate)
-        return tr("找不到下载的文件");
-    if (!candidate->manifest) {
-        const QString why = candidate->error;
-        plugin::install::discard(*candidate);
-        return why;
-    }
-    const plugin::Entry* e = m_host->catalog().find(id);
-    if (!e || e->source != plugin::Entry::Source::User || !e->manifest) {
-        plugin::install::discard(*candidate);
-        return tr("这个插件已经不在了");
-    }
-    if (m_updates && !m_updates->claim(id)) {
-        plugin::install::discard(*candidate);
-        return tr("正在后台更新这个插件，稍后再试");
-    }
-    const auto releaseIt = qScopeGuard([this, id] {
-        if (m_updates)
-            m_updates->release(id);
-    });
-    // Nothing is asked here: what asks for more than the user agreed to is not put in place.
-    const PluginConfig* config = m_editor->m_settings.plugin(id);
-    const QStringList confirmed = config ? config->confirmed : QStringList();
-    const bool enabled = config && config->enabled;
-    QString error = plugin::updates::review(*e->manifest, *candidate->manifest, id, version, QStringLiteral(WINSHUN_VERSION), confirmed, enabled);
-    if (!error.isEmpty()) { // the reason is for the log; the user is told in words
-        qWarning().noquote() << "Plugin updates: not put over" << id << "-" << error;
-        const bool wider = !plugin::updates::widening(*e->manifest, *candidate->manifest, confirmed, enabled).isEmpty();
-        plugin::install::discard(*candidate);
-        return wider ? tr("新版本要更多权限，请单独更新") : tr("这个版本现在装不了");
-    }
-    error = plugin::updates::replace(*m_host, *candidate, m_userDir);
-    if (!error.isEmpty())
-        return error;
-    m_host->catalog().scan();
-    if (m_updates)
-        m_updates->forget(id);
-    rebuild();
-    return {};
 }
 
 void PluginSettings::uninstall(const QString& id)
@@ -1441,8 +1382,6 @@ void PluginSettings::confirmUninstall(const QString& id, bool withData)
         QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
     }
     const QString error = plugin::install::remove(m_userDir, m_dataRoot, id, withData);
-    if (m_updates && error.isEmpty())
-        m_updates->forget(id);
     // Its section and its passwords go with it, whatever became of the folder.
     plugin::secrets::removeAll(id);
     Settings& settings = m_editor->m_settings;
@@ -1877,8 +1816,6 @@ void PluginSettings::loadPreview(bool elevated, int logPlugins, bool hostNormal)
         c.settings = {QVariantMap {{u"key"_s, u"showSystem"_s}, {u"type"_s, u"bool"_s}, {u"title"_s, tr("也列出系统进程")}, {u"hint"_s, QString()}, {u"value"_s, true}}};
         c.hasReadme = true;
         c.hasData = true;
-        if (qEnvironmentVariableIsSet("WINSHUN_PREVIEW_STAGED")) // the card of a version waiting for the next start, to look at
-            c.staged = u"1.3.0"_s;
         cards.push_back(c);
     }
     {
