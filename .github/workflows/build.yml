@@ -116,7 +116,7 @@ jobs:
           cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect
           if ($LASTEXITCODE) { throw 'test build failed' }
           ctest --test-dir build/release -C Release -V --output-on-failure -R '^(tst_clipremote|tst_settings|tst_clipselect|tst_previewinteractions)$'
-          if ($LASTEXITCODE) { $env:PATH = "$env:QTDIR\bin;$env:PATH"; & build/release/tst_settings.exe -o settings-test.txt,txt; Write-Host "tst_settings exit $LASTEXITCODE"; Get-Content settings-test.txt | Select-String -Pattern 'FAIL|Totals' ; throw 'tests failed' }
+          if ($LASTEXITCODE) { $env:PATH = "$env:QTDIR\bin;$env:PATH"; & build/release/tst_settings.exe -o settings-test.txt,txt; Write-Host "tst_settings exit $LASTEXITCODE"; Get-Content settings-test.txt -Raw; throw 'tests failed' }
 
       - uses: actions/cache/save@v4
         if: always()
