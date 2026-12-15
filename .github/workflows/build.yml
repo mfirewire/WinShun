@@ -22,7 +22,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          # Full history: the mtime step below reads per-file commit times.
+          fetch-depth: 0
+
+      # actions/checkout stamps every file with the checkout time, which
+      # makes ninja rebuild the world against the restored build cache.
+      # Put each file's mtime back to its last commit time: unchanged
+      # files predate the cached objects, changed files postdate them.
+      - name: Restore source mtimes from git history
+        shell: pwsh
+        run: |
+          $times = @{}
+          $time = $null
+          foreach ($line in git -c core.quotePath=false log --pretty=format:%ct --name-only) {
+            if ($line -match '^\d+$') { $time = [long]$line; continue }
+            if ($line -and -not $times.ContainsKey($line)) { $times[$line] = $time }
+          }
+          foreach ($path in $times.Keys) {
+            if (Test-Path -LiteralPath $path) {
+              (Get-Item -LiteralPath $path).LastWriteTimeUtc =
+                [DateTimeOffset]::FromUnixTimeSeconds($times[$path]).UtcDateTime
+            }
+          }
+          Write-Host "mtimes restored for $($times.Count) paths"
 
       # Qt 6.12.1 from the official 7z archives. aqt 3.3.0 cannot read the
       # per-architecture layout Qt moved to with 6.11 (it looks for
