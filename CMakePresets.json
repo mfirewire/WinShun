@@ -29,7 +29,7 @@
       "name": "asan",
       "displayName": "MSVC AddressSanitizer (tests)",
       "inherits": "base",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "WINSHUN_ASAN": "ON" }
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "WINSHUN_ASAN": "ON", "WINSHUN_BUILD_TESTS": "ON" }
     }
   ],
   "buildPresets": [

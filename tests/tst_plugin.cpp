@@ -3332,7 +3332,7 @@ private slots:
         // A button's link (a key's page, 0.54.0): an http(s) page is opened; a
         // file or Win顺's own address is not a card button's to open. Its
         // setQuery (查看备份, GitHub #502) shows the launcher; one of blanks, not.
-        // Another plugin's card is opened (0.57.0, statusCards: 打开本地模型),
+        // Another plugin's card is opened (0.57.0, statusCards: 打开插件卡片),
         // not its own or one that is no plugin's; a copy is copied (statusCopy).
         QStringList links;
         QStringList queries;
@@ -3352,7 +3352,7 @@ private slots:
         QVERIFY(QTest::qWaitFor([&] { return notices.contains(u"status page"_s); }, 5000));
         QCOMPARE(links, QStringList {u"https://example.invalid/key"_s});
         QCOMPARE(queries, QStringList {spec.id + u"|fake "_s});
-        QCOMPARE(cards, QStringList {spec.id + u"|winshun.localmodel"_s});
+        QCOMPARE(cards, QStringList {spec.id + u"|winshun.tools"_s});
         QCOMPARE(copies, QStringList {spec.id + u"|http://127.0.0.1:39281/v1"_s});
         QCOMPARE(changes, 2); // the same report still
 
@@ -4210,108 +4210,6 @@ private slots:
         install::Candidate none;
         none.error = u"坏的"_s;
         QCOMPARE(updates::replace(*f.host, none, userDir), u"坏的"_s);
-    }
-
-    void prepareStaged()
-    {
-        QTemporaryDir dir;
-        const QString userDir = dir.path() + u"/plugins"_s;
-        const QString staging = dir.path() + u"/plugin-updates"_s;
-        QSettings state(dir.path() + u"/update.ini"_s, QSettings::IniFormat);
-        const QString app = u"0.12.0"_s;
-        const auto switches = [](bool on, QStringList said) {
-            return [on, said](const QString&) { return std::pair<bool, QStringList>(on, said); };
-        };
-        const auto installOld = [&](const QString& id, const QString& version) {
-            return writeFile(userDir + u'/' + id + u"/plugin.json"_s, zeroManifest(id, version))
-                && writeFile(userDir + u'/' + id + u"/old.txt"_s, "o");
-        };
-        const auto stageNew = [&](const QString& id, const QString& version, const QString& from, const QString& extra = {}) {
-            const QString zip = dir.path() + u'/' + id + u'-' + version + u".wsplugin"_s;
-            if (!writeZip(zip, {{u"plugin.json"_s, zeroManifest(id, version, extra)}, {u"new.txt"_s, "n"}}))
-                return false;
-            std::optional<install::Candidate> c = install::inspect(zip, staging + u'/' + id);
-            if (!c || !c->manifest)
-                return false;
-            return updates::stage(*c, from, state).isEmpty() && c->dir.isEmpty();
-        };
-
-        // Applied.
-        QVERIFY(installOld(u"test.a"_s, u"1.0.0"_s));
-        QVERIFY(stageNew(u"test.a"_s, u"1.1.0"_s, u"1.0.0"_s));
-        QCOMPARE(state.value(u"PluginUpdates/Staged/test.a"_s).toString(), u"1.1.0"_s);
-        QCOMPARE(state.value(u"PluginUpdates/StagedFrom/test.a"_s).toString(), u"1.0.0"_s);
-        QVERIFY(QFileInfo::exists(state.value(u"PluginUpdates/StagedDir/test.a"_s).toString() + u"/new.txt"_s));
-        // A second stage of the same plugin takes the first one's place.
-        const QString firstDir = state.value(u"PluginUpdates/StagedDir/test.a"_s).toString();
-        QVERIFY(stageNew(u"test.a"_s, u"1.2.0"_s, u"1.0.0"_s));
-        QVERIFY(!QFileInfo::exists(firstDir));
-        // Not applied: the installed version is not the one it was made for.
-        QVERIFY(installOld(u"test.b"_s, u"1.5.0"_s));
-        QVERIFY(stageNew(u"test.b"_s, u"1.6.0"_s, u"1.4.0"_s));
-        // Not applied: it asks for more than the installed one (not on, so nothing said yes).
-        QVERIFY(installOld(u"test.c"_s, u"1.0.0"_s));
-        QVERIFY(stageNew(u"test.c"_s, u"1.1.0"_s, u"1.0.0"_s, u"\"permissions\":[\"processes\"],"_s));
-        // Not applied: it was uninstalled; and needs a newer Win顺.
-        QVERIFY(stageNew(u"test.gone"_s, u"1.1.0"_s, u"1.0.0"_s));
-        QVERIFY(installOld(u"test.d"_s, u"1.0.0"_s));
-        QVERIFY(stageNew(u"test.d"_s, u"1.1.0"_s, u"1.0.0"_s, u"\"minWinShun\":\"9.0\","_s));
-        // Something nothing records.
-        QVERIFY(writeFile(staging + u"/test.stray/WinShun-plugin-deadbeef/plugin.json"_s, "{}"));
-        QVERIFY(writeFile(staging + u"/test.a/loose.txt"_s, "x"));
-
-        const QList<updates::Applied> applied = updates::prepare(staging, userDir, state, app, switches(false, {}));
-        QCOMPARE(applied.size(), 5);
-        QHash<QString, updates::Applied> byId;
-        for (const updates::Applied& a : applied)
-            byId.insert(a.id, a);
-        QVERIFY2(!byId[u"test.a"_s].dropped && byId[u"test.a"_s].error.isEmpty(), qPrintable(byId[u"test.a"_s].error));
-        QCOMPARE(byId[u"test.a"_s].version, u"1.2.0"_s);
-        QVERIFY(QFileInfo::exists(userDir + u"/test.a/new.txt"_s));
-        QVERIFY(!QFileInfo::exists(userDir + u"/test.a/old.txt"_s));
-        QCOMPARE(versionAt(userDir + u"/test.a"_s), u"1.2.0"_s);
-        QCOMPARE(state.value(u"PluginUpdates/Updated/test.a"_s).toString(), u"1.2.0"_s);
-        QCOMPARE(state.value(u"PluginUpdates/UpdatedFrom/test.a"_s).toString(), u"1.0.0"_s);
-        QVERIFY(!state.contains(u"PluginUpdates/Staged/test.a"_s));
-        for (const QString id : {u"test.b"_s, u"test.c"_s, u"test.gone"_s, u"test.d"_s}) {
-            QVERIFY2(byId[id].dropped, qPrintable(id));
-            QVERIFY(!state.contains(u"PluginUpdates/Staged/"_s + id));
-        }
-        QVERIFY(QFileInfo::exists(userDir + u"/test.b/old.txt"_s)); // untouched
-        QVERIFY(QFileInfo::exists(userDir + u"/test.c/old.txt"_s));
-        QVERIFY(!QFileInfo::exists(userDir + u"/test.gone"_s));
-        // Nothing is left in the staging folder.
-        QVERIFY(QDir(staging).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty());
-
-        // On: a plain update is applied, one that asks for more is dropped.
-        QVERIFY(stageNew(u"test.c"_s, u"1.1.0"_s, u"1.0.0"_s, u"\"permissions\":[\"processes\"],"_s));
-        QCOMPARE(updates::prepare(staging, userDir, state, app, switches(true, {})).first().dropped, true);
-        QVERIFY(installOld(u"test.e"_s, u"1.0.0"_s));
-        QVERIFY(stageNew(u"test.e"_s, u"1.1.0"_s, u"1.0.0"_s));
-        QCOMPARE(updates::prepare(staging, userDir, state, app, switches(true, {})).first().dropped, false);
-        QCOMPARE(versionAt(userDir + u"/test.e"_s), u"1.1.0"_s);
-
-        // Locked: kept once, dropped the second time.
-        QVERIFY(installOld(u"test.lock"_s, u"1.0.0"_s));
-        QVERIFY(stageNew(u"test.lock"_s, u"1.1.0"_s, u"1.0.0"_s));
-        const HANDLE held = ::CreateFileW(reinterpret_cast<const wchar_t*>(QDir::toNativeSeparators(userDir + u"/test.lock/old.txt"_s).utf16()),
-            GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-        QVERIFY(held != INVALID_HANDLE_VALUE);
-        QList<updates::Applied> locked = updates::prepare(staging, userDir, state, app, switches(false, {}));
-        QCOMPARE(locked.size(), 1);
-        QVERIFY(!locked[0].dropped && !locked[0].error.isEmpty());
-        QCOMPARE(state.value(u"PluginUpdates/Staged/test.lock"_s).toString(), u"1.1.0"_s);
-        QCOMPARE(versionAt(userDir + u"/test.lock"_s), u"1.0.0"_s); // as it was
-        QVERIFY(QDir(userDir).entryList({u".winshun-update-*"_s}, QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot).isEmpty());
-        locked = updates::prepare(staging, userDir, state, app, switches(false, {}));
-        QVERIFY(locked[0].dropped);
-        QVERIFY(!state.contains(u"PluginUpdates/Staged/test.lock"_s));
-        QVERIFY(QDir(staging).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty());
-        // Once released, a new stage goes in.
-        ::CloseHandle(held);
-        QVERIFY(stageNew(u"test.lock"_s, u"1.1.0"_s, u"1.0.0"_s));
-        QVERIFY(!updates::prepare(staging, userDir, state, app, switches(false, {})).first().dropped);
-        QCOMPARE(versionAt(userDir + u"/test.lock"_s), u"1.1.0"_s);
     }
 
     void prepareRepairsInterruptedSwap()

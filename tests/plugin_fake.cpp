@@ -420,7 +420,7 @@ struct Server {
                         json::Value(json::Value::Object {{"type", "open"}, {"url", "file:///C:/Windows/System32/notepad.exe"}}),
                         json::Value(json::Value::Object {{"type", "open"}, {"url", "winshun:settings"}}),
                         // Another plugin's card (statusCards); its own, or no plugin's, is no card to open.
-                        json::Value(json::Value::Object {{"type", "open"}, {"url", "winshun:settings/plugin/winshun.localmodel"}}),
+                        json::Value(json::Value::Object {{"type", "open"}, {"url", "winshun:settings/plugin/winshun.tools"}}),
                         json::Value(json::Value::Object {{"type", "open"}, {"url", "winshun:settings/plugin/Not An Id"}}),
                         json::Value(json::Value::Object {{"type", "open"}, {"url", "winshun:settings/plugin/test.fake"}}),
                         json::Value(json::Value::Object {{"type", "copy"}, {"text", "http://127.0.0.1:39281/v1"}}), // statusCopy

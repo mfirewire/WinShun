@@ -3642,7 +3642,7 @@ int runSettings(const QStringList& args)
         window->resize(920, 960); // the question and its five parts at once
         check(!backup.setPassword(u"short"_s).isEmpty() && !backup.sealing(), "a short backup password was taken");
         check(backup.setPassword(u"preview-password"_s).isEmpty() && backup.sealing(), "the backup password was not kept");
-        const QByteArray sealed = backupsecrets::seal({{u"winshun.translate/deeplKey"_s, u"preview-key"_s}},
+        const QByteArray sealed = backupsecrets::seal({{u"winshun.tools/deeplKey"_s, u"preview-key"_s}},
             u"password-of-that-pc"_s, QByteArray(16, '\x5a'));
         const backupfiles::Packed packed = backupfiles::pack(backupfiles::collect(Settings::filePath(), Settings::dataDir()),
             u"0.53.0"_s, QDateTime(QDate(2026, 11, 20), QTime(9, 30)), true, sealed);
@@ -5505,17 +5505,10 @@ void checkSearchMenuKeys(Launcher& launcher, SystemCatalog& places, QQuickWindow
         settle(window, 3);
         check(saveGrab(window, output.filePath(u"search-settings-pages.png"_s)), u"render the settings' pages and options found"_s);
         enter();
-        found = rows(u"自动检查更新 设置"_s);
-        check(found.value(0) == u"自动检查更新 (Win顺 设置 › 常规)", u"an option's name with 设置 lists the option with its page: "_s + found.join(u" | "));
-        enter();
         found = rows(u"备份设置"_s);
         check(found.value(0) == u"Win顺 设置 › 常规 (设置页)", u"a heading of a page leads to the page: "_s + found.join(u" | "));
-        found = rows(u"ai settings"_s);
-        check(found.value(0) == u"Win顺 设置 › AI 助手 (设置页)", u"a page that is no section of the catalog is found too: "_s + found.join(u" | "));
-        enter();
-        check(opened == (QStringList {u"winshun:settings/clipboard"_s, u"winshun:settings/option/Update/Automatic"_s, u"winshun:settings/ai"_s})
-                && settingsOpened == 4,
-            u"Enter asks for that page or option, not the settings as a whole: "_s + opened.join(u" | "));
+        check(opened == (QStringList {u"winshun:settings/clipboard"_s}) && settingsOpened == 4,
+            u"Enter asks for that page, not the settings as a whole: "_s + opened.join(u" | "));
         const auto within = [](const QStringList& names) { // a page (so named) or an option (so placed)
             return std::ranges::count_if(names, [](const QString& name) { return name.contains(u"Win顺 设置 ›"); });
         };

@@ -613,7 +613,7 @@ private slots:
     // not once a byte changed.
     void sealsThePasswords()
     {
-        const secrets::Values values {{u"winshun.translate/deeplKey"_s, u"k-123"_s}, {u"winshun.cloudbackup/webdavPassword"_s, u"密码 ✓"_s}};
+        const secrets::Values values {{u"winshun.tools/testSecret"_s, u"k-123"_s}, {u"winshun.capture/testPassword"_s, u"密码 ✓"_s}};
         const QByteArray salt(16, '\x5a');
         const QByteArray sealed = secrets::seal(values, u"correct horse"_s, salt);
         QVERIFY(sealed.startsWith("WSB1"));

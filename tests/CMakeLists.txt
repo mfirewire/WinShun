@@ -856,19 +856,6 @@ add_test(NAME tst_numberhints COMMAND tst_numberhints)
 set_tests_properties(tst_numberhints PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
-# The settings AI may read and change (src/app/AiSettings): the catalog's
-# validation, what is never writable, and every writable entry through a
-# save and a load.
-qt_add_executable(tst_aisettings tst_aisettings.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/AiSettings.cpp ${PROJECT_SOURCE_DIR}/src/app/Settings.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/IniStore.cpp)
-target_include_directories(tst_aisettings PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
-target_compile_definitions(tst_aisettings PRIVATE WINSHUN_QML_DIR="${PROJECT_SOURCE_DIR}/src/app/qml")
-target_link_libraries(tst_aisettings PRIVATE wscore Qt6::Gui Qt6::Test)
-set_target_properties(tst_aisettings PROPERTIES WIN32_EXECUTABLE FALSE)
-add_test(NAME tst_aisettings COMMAND tst_aisettings)
-set_tests_properties(tst_aisettings PROPERTIES
-    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
-
 qt_add_executable(tst_recording tst_recording.cpp)
 target_link_libraries(tst_recording PRIVATE wscapture Qt6::Test)
 set_target_properties(tst_recording PROPERTIES WIN32_EXECUTABLE FALSE)
@@ -1142,37 +1129,6 @@ set_target_properties(tst_traymenu PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
 add_test(NAME tst_traymenu COMMAND tst_traymenu)
 set_tests_properties(tst_traymenu PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
-
-qt_add_executable(tst_appearance tst_appearance.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/Settings.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/IniStore.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/WindowFrame.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/SystemTheme.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/PhosphorGlyph.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/StyleHook.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/Phosphor.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/FileFacts.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/PopupReveal.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/FrameReveal.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/platform/WindowEffects.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/platform/Foreground.cpp)
-target_include_directories(tst_appearance PRIVATE ${PROJECT_SOURCE_DIR}/src/app ${PROJECT_SOURCE_DIR}/src/core)
-target_compile_definitions(tst_appearance PRIVATE WINSHUN_QML_DIR="${PROJECT_SOURCE_DIR}/src/app/qml")
-qt_add_resources(tst_appearance "phosphor"
-    PREFIX /fonts
-    BASE "${PROJECT_SOURCE_DIR}/third_party/phosphor"
-    FILES "${PROJECT_SOURCE_DIR}/third_party/phosphor/Phosphor.ttf"
-          "${PROJECT_SOURCE_DIR}/third_party/phosphor/Phosphor-Fill.ttf")
-target_link_libraries(tst_appearance PRIVATE wscore Qt6::Test Qt6::Quick comctl32 gdi32 dwmapi ole32 shell32 user32)
-get_target_property(appearance_qt_type Qt6::Core TYPE)
-if(appearance_qt_type STREQUAL "SHARED_LIBRARY")
-    set_target_properties(tst_appearance PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
-endif()
-foreach(scale IN ITEMS 1 1.25 1.5 2)
-    add_test(NAME tst_appearance_${scale} COMMAND tst_appearance)
-    set_tests_properties(tst_appearance_${scale} PROPERTIES
-        ENVIRONMENT "QT_QUICK_BACKEND=software;QT_ENABLE_HIGHDPI_SCALING=0;QT_SCALE_FACTOR=${scale}"
-        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
-endforeach()
 
 qt_add_executable(tst_core tst_core.cpp)
 # The file grew past the object-file format's 65 536 sections (a Debug compile

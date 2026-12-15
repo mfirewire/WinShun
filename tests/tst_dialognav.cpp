@@ -725,7 +725,7 @@ private slots:
         const QString service = QStringLiteral("C:\\Program Files\\WinShun\\WinShunService.exe");
         QTest::newRow("beside") << QStringLiteral("C:\\Program Files\\WinShun\\WinShun.exe") << service << true;
         QTest::newRow("case") << QStringLiteral("c:\\PROGRAM FILES\\winshun\\WINSHUN.EXE") << service << true;
-        QTest::newRow("other program") << QStringLiteral("C:\\Program Files\\WinShun\\WinShunMcp.exe") << service << false;
+        QTest::newRow("other program") << QStringLiteral("C:\\Program Files\\WinShun\\WinShunSearch.exe") << service << false;
         QTest::newRow("portable") << QStringLiteral("D:\\tools\\WinShun\\WinShun.exe") << service << false;
         QTest::newRow("folder prefix") << QStringLiteral("C:\\Program Files\\WinShun2\\WinShun.exe") << service << false;
         QTest::newRow("subfolder") << QStringLiteral("C:\\Program Files\\WinShun\\bin\\WinShun.exe") << service << false;
@@ -759,7 +759,7 @@ private slots:
         QTest::newRow("case") << QStringLiteral("d:\\softwares\\winshun\\WINSHUN.exe") << from << true;
         QTest::newRow("beside still") << QStringLiteral("C:\\Program Files\\WinShun Service\\WinShun.exe") << from << true;
         QTest::newRow("other copy") << QStringLiteral("D:\\tools\\WinShun\\WinShun.exe") << from << false;
-        QTest::newRow("other program there") << QStringLiteral("D:\\Softwares\\WinShun\\WinShunMcp.exe") << from << false;
+        QTest::newRow("other program there") << QStringLiteral("D:\\Softwares\\WinShun\\WinShunSearch.exe") << from << false;
         QTest::newRow("folder prefix") << QStringLiteral("D:\\Softwares\\WinShun2\\WinShun.exe") << from << false;
         QTest::newRow("none recorded") << from << QString() << false;
         QTest::newRow("empty client") << QString() << QString() << false;
