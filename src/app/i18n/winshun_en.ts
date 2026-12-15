@@ -2342,7 +2342,7 @@
     </message>
     <message>
         <source>这个分组还没有收藏；切到「全部」，把图标拖到分组名上</source>
-        <translation type="unfinished"></translation>
+        <translation>This group has no favorites yet; switch to All and drag icons onto the group name</translation>
     </message>
     <message>
         <source>关键词 %1</source>
@@ -4200,11 +4200,11 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
     </message>
     <message>
         <source>清除全部搜索记录</source>
-        <translation type="unfinished"></translation>
+        <translation>Clear all search history</translation>
     </message>
     <message>
         <source>确认清除</source>
-        <translation type="unfinished">Clear</translation>
+        <translation>Clear</translation>
     </message>
     <message>
         <source>移除这条搜索记录</source>
@@ -8310,11 +8310,11 @@ Double-click grip: expand/collapse search panel</translation>
     </message>
     <message>
         <source>重建索引</source>
-        <translation type="unfinished">Rebuild index</translation>
+        <translation>Rebuild index</translation>
     </message>
     <message>
         <source>重建;索引;刷新;重新扫描;rebuild;reindex;index</source>
-        <translation type="unfinished"></translation>
+        <translation>rebuild;index;refresh;rescan;reindex</translation>
     </message>
     <message>
         <source>重新读取磁盘上的文件名。搜索照常可用，完成后结果自动更新</source>
@@ -8326,7 +8326,7 @@ Double-click grip: expand/collapse search panel</translation>
     </message>
     <message>
         <source>添加整台服务器（如 \192.168.1.10）、共享文件夹或 WSL 目录，和本机文件一起搜索</source>
-        <translation type="unfinished"></translation>
+        <translation>Add a whole server (e.g. \\192.168.1.10), a shared folder or a WSL directory to search alongside local files</translation>
     </message>
     <message>
         <source>回到上次的位置</source>
@@ -12024,7 +12024,7 @@ Double-click grip: expand/collapse search panel</translation>
     </message>
     <message>
         <source>隐藏“%1”</source>
-        <translation type="unfinished"></translation>
+        <translation>Hide “%1”</translation>
     </message>
     <message>
         <source>显示“%1”</source>
@@ -16774,7 +16774,7 @@ Content index: %5</translation>
     <name>ws::SwitchAudio</name>
     <message>
         <source>没有声音输出设备</source>
-        <translation type="unfinished"></translation>
+        <translation>No sound output device</translation>
     </message>
     <message>
         <source>声音设备没有回应</source>
@@ -16782,11 +16782,11 @@ Content index: %5</translation>
     </message>
     <message>
         <source>被系统改回去了</source>
-        <translation type="unfinished">Windows changed it back</translation>
+        <translation>Windows changed it back</translation>
     </message>
     <message>
         <source>没能静音：%1</source>
-        <translation type="unfinished"></translation>
+        <translation>Could not mute: %1</translation>
     </message>
     <message>
         <source>没能取消静音：%1</source>
