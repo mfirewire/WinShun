@@ -30,7 +30,7 @@ Win顺 采用多进程、最小权限设计：日常界面保持普通用户权�
 | `integrations/`、`plugins/` | 外部程序集成扩展（如 Blender 文件对话框扩展）与内置脚本插件清单。 |
 | `skills/` | Agent 技能包：`winshun`（Agent 技能）、`winshun-dev`（本体开发）、`winshun-plugin-dev`（插件开发）。 |
 | `tests/`、`tools/` | Qt Test 套件（手工登记于 `tests/CMakeLists.txt`）、探针/压测、安装升级验真与截图生成工具（`tools/screenshots/`）。 |
-| `scripts/`、`installer/`、`cmake/` | 构建/发布脚本（`build.ps1`、`release.ps1`、`devshell.ps1`）、Inno Setup 安装脚本与依赖下载规则。 |
+| `scripts/`、`cmake/` | 构建脚本（`build.ps1`、`devshell.ps1`）与依赖下载规则。 |
 | `docs/` | 架构与踩坑路由、专题规范、用户文档、发版说明（`release-notes/`）与验证证据（`validation/`）。 |
 
 ## 3. 跨子系统硬约束

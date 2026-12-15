@@ -101,7 +101,7 @@ add_subdirectory(src/stub)
 add_subdirectory(src/service)
 
 # ---- what comes with the build ----
-# Staged next to the build's WinShun.exe the way the installer lays it out:
+# Staged next to the build's WinShun.exe the way the portable zip lays it out:
 # each plugin's folder as it is in the source tree, its program (and DLL,
 # licenses) copied in. The app reads <exe dir>\plugins as the bundled folder;
 # wsbench --plugin and the tests use these staged copies; build.ps1 -Deploy

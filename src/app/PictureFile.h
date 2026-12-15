@@ -13,8 +13,7 @@ namespace ws {
 
 // Picture extensions Windows Imaging Component reads (built-in codecs plus
 // Windows' WebP, HEIF and AVIF extensions): the files Explorer's 贴到屏幕 is
-// on (ShellMenu.cpp; the uninstaller's list in installer/WinShun.iss is the
-// same, kept so by tst_settings), and 贴到屏幕 and 编辑 on a picture file in
+// on (ShellMenu.cpp), and 贴到屏幕 and 编辑 on a picture file in
 // the launcher's and the clipboard history's menus.
 inline constexpr std::array<QStringView, 18> kPinnablePictureExtensions {
     u"png", u"jpg", u"jpeg", u"jpe", u"jfif", u"bmp", u"dib", u"gif", u"webp",

@@ -14,9 +14,9 @@
 
 namespace ws::update {
 
-// How this copy was installed, which decides how an update is put in place
-// (Updater): Setup again in the same mode (the Inno Setup uninstall key's
-// hive, for this very folder), or the portable zip unpacked over it. Scoop:
+// How this copy was installed: by the upstream installer (its uninstall
+// key's hive, for this very folder; lean ships no installer, this only
+// recognizes a coexisting installed copy), or the portable zip. Scoop:
 // installed by Scoop (core/ScoopInstall.h), which owns the files and the
 // versions: updated by `scoop update`, never by swapping files in place.
 // None: none of these (a build run from its folder, a copy installed
@@ -24,10 +24,9 @@ namespace ws::update {
 enum class Kind { None, AllUsers, CurrentUser, Portable, Scoop };
 Kind installKind(const QString& appDir, bool portable);
 
-// The programs a silent Setup found holding Win顺's files, as its log names
-// them in its last "Update blocked by: A、B" line (installer/WinShun.iss,
-// GitHub #300); empty when the log has none. For the notice of an update
-// that did not happen. Cut to a length a notice can show.
+// The programs a silent upstream Setup found holding Win顺's files, as its
+// log names them in its last "Update blocked by: A、B" line (GitHub #300);
+// empty when the log has none. Cut to a length a notice can show.
 QString setupBlockedBy(const QByteArray& log);
 
 // Where an update's downloads, the helper's copy and the logs go. A portable

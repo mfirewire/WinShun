@@ -160,9 +160,6 @@ class App : public QObject {
 public:
     struct StartOptions {
         bool background = false; // start in the tray without showing the window
-        // Started by Setup while its last page is up (--setup-page): the
-        // welcome guide, if it is still to come, waits for Finish to ask for it.
-        bool setupPage = false;
         QString query;
         bool settings = false; // open the settings window
         QString settingsAt; // there (SettingsWindow.showPlace), after a restart from the settings

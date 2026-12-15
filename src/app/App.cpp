@@ -685,25 +685,6 @@ bool App::start(const StartOptions& options)
     return startRuntime(options, firstRun, clipboardIsNew);
 }
 
-namespace {
-// The process that started this one: Setup's, for --setup-page (for an
-// install that asks for administrator rights, its unelevated first process,
-// which starts the programs run as the user and lasts until Setup ends).
-DWORD parentProcessId()
-{
-    const win32::UniqueHandle snapshot(::CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
-    PROCESSENTRY32W entry {sizeof entry};
-    const DWORD self = ::GetCurrentProcessId();
-    if (snapshot.valid() && ::Process32FirstW(snapshot.get(), &entry)) {
-        do {
-            if (entry.th32ProcessID == self)
-                return entry.th32ParentProcessID;
-        } while (::Process32NextW(snapshot.get(), &entry));
-    }
-    return 0;
-}
-} // namespace
-
 bool App::showOnboarding(const StartOptions& options)
 {
     // Made first, so that a second start finds it at once: what it hands
@@ -771,35 +752,6 @@ bool App::showOnboarding(const StartOptions& options)
             m_onboardingEditor->setSettings(m_settings);
     });
     connect(m_onboarding.get(), &Onboarding::finished, this, [this, options] { finishOnboarding(options); });
-    // Started by Setup while its last page is up: the guide would come over
-    // that page, and Finish then start Win顺 a second time. It waits for
-    // Finish ("show"), made and ready, so that it comes up at once.
-    if (options.setupPage) {
-        // Should Setup end without a word from Finish (closed some other
-        // way, its second start lost), the guide comes up all the same: what
-        // it did before it waited.
-        const DWORD setup = parentProcessId();
-        HANDLE process = setup ? ::OpenProcess(SYNCHRONIZE, FALSE, setup) : nullptr;
-        if (!process) {
-            qWarning() << "Welcome guide: Setup's process not found, shown at once";
-            revealOnboarding();
-            return true;
-        }
-        qInfo() << "Welcome guide: waits for Setup's Finish";
-        auto* ended = new QWinEventNotifier(process, window);
-        connect(ended, &QObject::destroyed, [process] { ::CloseHandle(process); });
-        connect(ended, &QWinEventNotifier::activated, this, [this, ended] {
-            ended->setEnabled(false);
-            ended->deleteLater();
-            QTimer::singleShot(10s, this, [this] {
-                if (m_onboardingWindow && !m_onboardingWindow->isVisible()) {
-                    qWarning() << "Welcome guide: Setup ended without asking for it, shown";
-                    revealOnboarding();
-                }
-            });
-        });
-        return true;
-    }
     revealOnboarding();
     return true;
 }
@@ -9948,8 +9900,7 @@ void App::applyAutostartLevel()
     // elevated at login, while a double click runs it with normal rights now
     // (the manifest's asInvoker), with another way to the volumes and other
     // folders seen. The old way is kept, as the mode, said so in the
-    // settings; another mode chosen rewrites the task. An installed copy's
-    // task is rewritten by the installer (--take-autostart).
+    // settings; another mode chosen rewrites the task.
     if (task == true && m_settings.indexAccess == u"auto" && !Settings::portableFolder().isEmpty()) {
         m_settings.indexAccess = u"direct"_s;
         m_settings.save();

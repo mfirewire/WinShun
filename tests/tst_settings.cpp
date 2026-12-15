@@ -922,20 +922,6 @@ private slots:
              }) {
             QVERIFY2(!ws::isPinnablePicture(bad), qPrintable(bad));
         }
-        // Explorer's entry is one verb per extension (ShellMenu.cpp), which the
-        // uninstaller takes away by a list of its own: the same extensions.
-        QFile script(QStringLiteral(WINSHUN_INSTALLER_SCRIPT));
-        QVERIFY2(script.open(QIODevice::ReadOnly), qPrintable(script.fileName()));
-        const QString text = QString::fromUtf8(script.readAll());
-        const qsizetype from = text.indexOf(u"Pictures := StringSplit('");
-        QVERIFY2(from >= 0, "the uninstaller's picture extensions are not where they were");
-        const qsizetype start = from + QStringView(u"Pictures := StringSplit('").size();
-        const QStringList uninstalled = text.sliced(start, text.indexOf(u'\'', start) - start).split(u',');
-        QStringList pinned;
-        for (const QStringView extension : ws::kPinnablePictureExtensions)
-            pinned.append(extension.toString());
-        QCOMPARE(uninstalled, pinned);
-        QVERIFY2(text.contains(u"'\\shell\\WinShun.PinPictureLine'"), "the uninstaller leaves 挂到晾衣绳 behind");
     }
 
     void letterJumpOnOpenDelay()

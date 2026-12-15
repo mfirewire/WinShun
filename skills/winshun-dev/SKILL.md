@@ -35,7 +35,6 @@ WinShun is single-instance: a second start, and `--quit`, `--toggle` or `--setti
 - Qt Test, one program per `tests/tst_<topic>.cpp`, each registered by hand in `tests/CMakeLists.txt`.
 - Run only the tests your change touches, never the whole suite: `ctest --test-dir build\<dir> --output-on-failure -R '<regex>'`, or one function directly: `build\<dir>\tst_core.exe <function>`.
 - Write the failing test first for a bug, then fix it. Some tests skip unless elevated, and say so.
-- Anything in `installer/`, or the code that starts Setup, is checked by a real install and upgrade: `tools/verify-installer.ps1`.
 
 ## Where things are
 
@@ -47,7 +46,7 @@ WinShun is single-instance: a second start, and `--quit`, `--toggle` or `--setti
 | `src/mcp`, `src/cli` | the MCP server inside WinShun and its relay; `ws.exe` |
 | `src/plugin`, `src/plugins-sdk`, `src/*-plugin`, `plugins/` | plugin system, SDK, official plugins |
 | `src/extract`, `src/capture` | document text readers; screenshot and recording |
-| `tests`, `tools`, `scripts`, `installer`, `docs` | tests, probes and checks, build and release scripts, Inno Setup, documents |
+| `tests`, `tools`, `scripts`, `docs` | tests, probes and checks, build scripts, documents |
 
 | Task | Read |
 |---|---|

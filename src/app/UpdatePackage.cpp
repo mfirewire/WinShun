@@ -27,7 +27,7 @@ namespace ws::update {
 namespace {
 
 constexpr auto kUninstallKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\"
-                               L"{C582F95C-EAF2-4AF2-961D-E35C4506652A}_is1"; // installer/WinShun.iss AppId
+                               L"{C582F95C-EAF2-4AF2-961D-E35C4506652A}_is1"; // upstream installer AppId
 constexpr int kMaxEntries = 5000;
 constexpr qint64 kMaxEntryBytes = 512LL << 20;
 constexpr qint64 kMaxUnpackedBytes = 1LL << 30;

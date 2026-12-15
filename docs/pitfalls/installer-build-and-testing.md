@@ -1,27 +1,15 @@
-# 安装升级、构建、编码、内存与测试踩坑
+# 构建、编码、内存与测试踩坑
 
 ## 乱码与编码
 
 - **UTF-8 路径被当成 GBK 解码（#346）**：外壳扩展或外部调用方可能将 UTF-8 字节按系统代码页（中文 Windows 为 CP936/GBK）解码（如 `预设` → `棰勮…`） → 用 `core/Mojibake.h`（`utf8ReadAsAnsi()`、`ungarbledPath()`）仅在还原路径磁盘存在时替换；文件对话框（`ShellDialogs.cpp` 的 `onDisk()`）先还原再试外壳解析名，读设置时同步还原备份与索引目录。
-- **文件编码与 BOM 规范（`tst_encoding`）**：Windows PowerShell 5.1 与 Inno Setup 将无 BOM 脚本按 ANSI 解析，中文字符串会吞掉引号或造成向导乱码 → 文本一律 UTF-8；含中文的 `.ps1/.psm1/.psd1` 及 `installer/` 下 `.iss`/`.isl` 必须带 UTF-8 BOM；`.bat/.cmd` 只用 ASCII；含非 ASCII 的 `.rc` 须写 `#pragma code_page(65001)`；改动后运行 `ctest -R ^tst_encoding$`。
+- **文件编码与 BOM 规范（`tst_encoding`）**：Windows PowerShell 5.1 将无 BOM 脚本按 ANSI 解析，中文字符串会吞掉引号 → 文本一律 UTF-8；含中文的 `.ps1/.psm1/.psd1` 必须带 UTF-8 BOM；`.bat/.cmd` 只用 ASCII；含非 ASCII 的 `.rc` 须写 `#pragma code_page(65001)`；改动后运行 `ctest -R ^tst_encoding$`。
 - **Win32 字符集与代码页调用白名单**：`A` 后缀 Win32 调用或随意转本地代码页在非中文区域下会静默损坏路径 → 代码内文字一律走 `QString` 与 `W` 后缀 Win32 API，禁止任何 `A` 后缀调用；仅当外部数据确属系统代码页（旧剪贴板格式、旧 zip、给 `cmd` 的 `.bat`、Everything ANSI 协议等）才允许 `fromLocal8Bit`/`CP_ACP`/`CP_OEMCP`，并须在 `tests/tst_encoding.cpp` 的 `kCodePageUsers` 登记理由，停用时及时移出。
 - **子进程与命令行输出编码**：设 `QT_FORCE_STDERR_LOGGING=1` 时 Qt 默认消息处理器按 ANSI 写 stderr；`cmd /c mklink` 按控制台代码页输出，且 `VsDevCmd` 找不到 `vswhere` 时在 GBK 控制台输出乱码 → 插件进程须装 UTF-8 消息处理器，运行器对非 UTF-8 stderr 回退 ANSI 转换且控制行绝不放非法 UTF-8；测试建联接用 `tests/TestJunction.h` 的 `makeJunction()`；进 MSVC 环境统一用 `scripts/devshell.ps1`。
 - **向 Qt 子进程/探针写入 Unicode 环境变量**：`qputenv` 经字节接口受 ANSI 代码页影响（CP1252 下中文路径变乱码），而 `SetEnvironmentVariableW` 不更新 Qt 读取的 CRT 环境表 → 统一用 `_wputenv_s` 设置与清理环境变量，并在探针中断言 Qt 能读回相同路径。
 - **会上屏的测试与预览文字不能像乱码**：`tst_foldermenu`、`tst_pinwindow` 等测试和 `--preview-*` 会在用户屏幕上真实弹窗，`QString(90, u'长')` 这类单字重复或无意义填充（「长长长长…」「很长很长很长…」）编码没错，但看上去就是乱码 → 凡是会显示出来的测试数据都用读得通的真实名称（长名用 `tests/tst_foldermenu.cpp` 的 `longFolderName(n)` 这类按长度截取的自然文本）；改完看一眼实际弹出的画面，不只看断言通过。
 
-## 安装程序（Inno Setup）、升级、卸载与 Scoop
-
-### Inno Setup 流程、占用文件与提权
-
-- **装完点“完成”才启动会导致无响应假象**：新 exe 首次启动受杀毒扫描阻塞，`main()` 前无窗无托盘，用户点向别处后搜索框随即失焦收起；二实例在 `MessageWindow` 未建好或忙时转交也会丢命令 → `[Run]` 中不带 `postinstall` 先以 `--background` 启动完成冷启动（禁加 `runhidden`，否则隐藏后续首个正常窗），“完成”仅唤醒或退出；二实例等待 `MessageWindow` 最多 30 秒且命令只发一次（超时重发 `--toggle` 会抵消）。首次安装时这份提前启动的会直接弹出欢迎引导（压在“完成”页上），点“完成”后再弹一次搜索框 → 非静默安装另带 `--setup-page`：引导建好但不显示，引导期间由临时 `MessageWindow`（`App::m_guideMessages`）收“显示”/“退出”，“完成”才弹出；安装程序进程结束 10 秒仍没收到就照常显示并记警告。
-- **自定义安装模式对话框与非管理员提权（`installer/InstallMode.iss`）**：内置 `PrivilegesRequiredOverridesAllowed=dialog` 不看账户是否管理员且早于 `[Code]` 弹出；`[Code]` 的 `Exec` 在安装前禁止自启（`IsProtectedSrcExe` 错 5），`InitializeSetup` 返回 False 恒定退出码 1（跳过 `GetCustomSetupExitCode`） → 改 `PrivilegesRequired=lowest` + `PrivilegesRequiredOverridesAllowed=commandline`，在 `InitializeSetup` 按 `TokenElevationType` 排序双按钮对话框；需提权时用 `Exec('>', ...)` 以普通权限重跑自身并带 `/ALLUSERS`、`/LANG` 与标记文件让 Inno 自行提权（禁 `runas`，否则破坏 `runasoriginaluser`，#21；`/LOG` 另写 `.allusers.log`），结束后 `ExitProcess` 透传退出码；标记缺失且非 0 退出（UAC 取消为 2）时询问改为“只为我安装”。
-- **占用文件侧移（`.wsold`）与等待占用释放（#97 / #300）**：被杀软、插件进程或挂起 WebDAV（约 61 秒）占住的 DLL，只靠 Restart Manager 等待重试会在复制时报代码 5 → `PrepareToInstall` 先关闭程序、结束残留进程并等待释放，仍被占用的文件再侧移（改用 `.wsold` 等名字），随后才替换文件；现版本已移除 MCP 中继（`WinShunMcp.exe`）与 `ws` 命令行，安装器只保留卸载时对旧版遗留 `ws` PATH 项与 `WinShunMcp.exe.old` 的清理。
-- **WMI 性能、`RmGetList`、`{app}` 展开与静默安装**：WMI 循环调 `ItemIndex(i)` 扫全机进程呈 O(N²)（547 进程耗 27 秒）；`RmGetList` 缓冲过小返回 `ERROR_MORE_DATA(234)` 会漏报；`DeinitializeSetup` 在选目录前或 `InitializeSetup` 失败时展开 `{app}` 报内部错误；`/VERYSILENT` 下 `PrepareToInstall` 失败仍弹窗 → WMI 须用 `WHERE ExecutablePath LIKE ...`（`WqlLike` 转义）限定 `{app}`（含 `.exe.old`），严禁全局 `taskkill /IM`；RM 仅用于列示占用者名称（256 项缓冲、单次批量 `RmRegisterResources`、忽略瞬时 `svchost.exe`）；仅在 `RelayMoved <> ''` 后展开 `{app}`；静默调用必带 `/SUPPRESSMSGBOXES`；改安装器前必跑 `tools/verify-installer.ps1`（`/DTestInstall` 隔离验证）。
-- **`UsePreviousTasks` 会把用户删掉的桌面快捷方式每次更新都建回来**：首次安装勾过“创建桌面快捷方式”，之后每次静默更新（应用内更新、winget、Scoop）Inno 都按上次的勾选重建，用户删了也回来 → `[Icons]` 的桌面项带 `Check: DesktopIconWanted`：静默装在已有的一份上时（`PrepareToInstall` 最开头 `NoteDesktopLink` 记下，早于写任何文件），快捷方式还在才保留，没有就不建，除非命令行点名（`/TASKS=`、`/MERGETASKS=` 里有 `desktopicon`）；首次安装和向导照勾选来。`verify-installer.ps1` 的 `desktop-shortcut-removed` 守这条（测试版的“桌面”是 `{app}\test-desktop`，任务恒勾，模拟上次勾过）。
-- **深色模式向导图、卸载时机与旧版 `WM_CLOSE`**：`WizardStyle=... dynamic` 深色模式读 `WizardImageFileDynamicDark`/`WizardSmallImageFileDynamicDark`，缺省退回内置光盘图；`InitializeUninstall` 早于确认框运行；0.2.0 及更早版本收 `WM_CLOSE` 只毁消息窗不退进程 → 浅/深两组向导图齐设；卸载关程序放 `CurUninstallStepChanged(usUninstall)`；安装器按进程等退出 15 秒未退再 `taskkill /F`。
-- **Inno 6.7 `TaskDialogMsgBox` 与 `[Code]` 语法陷阱**：6.7 的 `TaskDialogMsgBox` 是 VCL `TTaskDialogForm`（非 `#32770`/`TDM_CLICK_BUTTON`），按钮为 `TNewButton`（UIA 中向导按钮类型为 `Pane`，命令链接标题尾带 `\r`，英文重试为 `&Try again`），中文自动折行会劈开“Win顺”；`[Code]` 中行首 `[` 被 ISCC 当新段名报 `Invalid section tag` → 测试脚本按标题给父窗发 `WM_COMMAND(BN_CLICKED)`，中文手加 `%n` 并在 150% 复核；`[` 留在上一行末尾。
-- **右键动词、`schtasks /Change` 与覆盖安装保留提权任务（#20 / #400）**：右键直接指向提权 exe 每次弹 UAC，普通转发的 `WM_COPYDATA` 被 UIPI 拦截；`schtasks /Change` 改交互式登录任务会在隐藏控制台卡在输密码；覆盖安装若无条件删旧任务再由普通权限 `--take-autostart` 重建，会把管理员直读的 `HIGHEST` 降为 `LUA` → 右键走普通权限 `WinShunSearch.exe --search-here "%V"`（直接读原始命令行，避开盘根 `"D:\"` 被 `CommandLineToArgvW` 转义引号），转发给仅认合法目录路径的 `WinShun.SearchHere` 窗；`runAutostartTask` 先核对任务目标确为同目录 `WinShun.exe` 再用；重注册开机任务走 COM（`--take-autostart`），覆盖安装时原用户 `schtasks /Query` 可读的自建任务原样保留（仅删他人答 UAC 所建任务，#21），且 `--take-autostart` 遇需提权模式且任务已为 `HIGHEST` 时不改写。
-- **卸载与 Scoop 清理恢复 `Win+V` / `Win+S`（#270）**：资源管理器仅在启动时读 `DisabledHotkeys`，删掉注册表项后不重启 Explorer 会导致系统 `Win+V`/`Win+S` 失效至注销 → 卸载删文件前运行 `WinShun.exe --restart-explorer`（提权卸载也能以用户权限拉回 Explorer；开着文件夹或复制窗时先询问，静默卸载不重启）；Scoop 清理仅在无此类窗口时重启。
+## 升级、卸载与 Scoop
 
 ### 应用内升级、便携版与 `RUNASADMIN`
 

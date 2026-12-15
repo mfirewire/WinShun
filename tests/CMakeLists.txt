@@ -896,7 +896,6 @@ set_tests_properties(tst_remotecontent PROPERTIES
 
 qt_add_executable(tst_settings tst_settings.cpp ${PROJECT_SOURCE_DIR}/src/app/Settings.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/IniStore.cpp)
 target_include_directories(tst_settings PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
-target_compile_definitions(tst_settings PRIVATE WINSHUN_INSTALLER_SCRIPT="${PROJECT_SOURCE_DIR}/installer/WinShun.iss")
 target_link_libraries(tst_settings PRIVATE wscore Qt6::Gui Qt6::Test)
 set_target_properties(tst_settings PROPERTIES WIN32_EXECUTABLE FALSE)
 add_test(NAME tst_settings COMMAND tst_settings)

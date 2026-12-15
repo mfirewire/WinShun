@@ -365,16 +365,9 @@ int main(int argc, char* argv[])
     const QCommandLineOption query(u"query"_s, u"Open the window with this search text."_s, u"text"_s);
     const QCommandLineOption quit(u"quit"_s, u"Exit the running instance (saves its index)."_s);
     const QCommandLineOption settings(u"settings"_s, u"Open the settings window."_s);
-    const QCommandLineOption takeAutostart(u"take-autostart"_s,
-        u"If WinShun starts at login, start this copy instead, then exit (run by the installer)."_s);
     const QCommandLineOption uninstallCleanup(u"uninstall-cleanup"_s,
         u"Remove what this copy registered with Windows (autostart, Explorer menus, PATH, Opus, Win+V/S, index service), "
         u"then exit; run by Scoop before it deletes the files. Settings and data stay."_s);
-    // With --take-autostart: the installer removed this copy's task (it may
-    // have been another user's: the administrator who answered UAC for a
-    // standard user's install), so one is written whether or not one is left.
-    QCommandLineOption hadAutostart(u"had-autostart"_s, u"With --take-autostart: there was an autostart task."_s);
-    hadAutostart.setFlags(QCommandLineOption::HiddenFromHelp);
     // With --settings, after a restart from them: where they were (App::restart).
     QCommandLineOption settingsAt(u"settings-at"_s, u"With --settings: open them there."_s, u"place"_s);
     settingsAt.setFlags(QCommandLineOption::HiddenFromHelp);
@@ -385,45 +378,17 @@ int main(int argc, char* argv[])
     // For tests: the running copy writes what its launcher shows into this file (App::dumpLauncher).
     QCommandLineOption dump(u"dump"_s, u"Write the launcher's rows and state to this file."_s, u"file"_s);
     dump.setFlags(QCommandLineOption::HiddenFromHelp);
-    // With --background, from Setup while its last page is up (installer [Run]):
-    // a welcome guide still to come waits for Finish (App::showOnboarding).
-    QCommandLineOption setupPage(u"setup-page"_s, u"With --background: started by Setup before its last page closes."_s);
-    setupPage.setFlags(QCommandLineOption::HiddenFromHelp);
     // With --uninstall-cleanup, from the settings' 清理并退出: how it went, in a box.
     QCommandLineOption showResult(u"show-result"_s, u"With --uninstall-cleanup: say how it went in a message box."_s);
     showResult.setFlags(QCommandLineOption::HiddenFromHelp);
-    parser.addOptions({background, toggle, query, quit, settings, settingsAt, takeAutostart, hadAutostart, uninstallCleanup, profile,
-        dump, unelevatedOnce, setupPage, showResult});
+    parser.addOptions({background, toggle, query, quit, settings, settingsAt, uninstallCleanup, profile,
+        dump, unelevatedOnce, showResult});
     parser.process(app);
 
     // Before the instance check: it ends this copy itself and must not hand
     // anything to another copy that runs (the mutex is the same for all).
     if (parser.isSet(uninstallCleanup))
         return ws::uninstall::cleanup(parser.isSet(showResult));
-
-    // The installer, once it has installed this copy: an autostart set up by
-    // a portable copy (or the version before) now starts it. Through the
-    // Task Scheduler API like the switch in the app; schtasks /Change would
-    // ask for the user's password. Run as the user who started Setup, with
-    // normal rights (GitHub #21): the task is theirs and runs Win顺 so (a
-    // process without administrator rights may not register a task that has
-    // them: writeTask). The 管理员直读 mode's elevated task is written again
-    // by the copy that runs as administrator, when it next starts. One that
-    // starts this copy elevated already, as the mode wants, is left as it
-    // is (GitHub #400): written here it would come down to normal rights,
-    // and a login before the elevated copy's next start would ask UAC.
-    if (parser.isSet(takeAutostart)) {
-        if (ws::autostart::isSetUp() || parser.isSet(hadAutostart)) {
-            ws::Settings stored;
-            stored.load();
-            const bool elevated = stored.indexAccess == u"direct" && ws::userIsAdministrator();
-            if (elevated && ws::autostart::taskElevated() == true)
-                return 0;
-            ws::autostart::setElevated(elevated);
-            ws::autostart::setEnabled(true);
-        }
-        return 0;
-    }
 
     // Single instance: hand the request to the copy that is already running.
     // An elevated copy's opens to one that is not (measured 2026-10-14); should
@@ -524,7 +489,6 @@ int main(int argc, char* argv[])
         ws::App application;
         ws::App::StartOptions options;
         options.background = parser.isSet(background);
-        options.setupPage = parser.isSet(setupPage);
         options.query = parser.value(query);
         options.settings = parser.isSet(settings);
         options.settingsAt = parser.value(settingsAt);
