@@ -518,7 +518,7 @@ target_link_libraries(WinShun PRIVATE
     mfplat mfreadwrite mfuuid delayimp dbghelp
     windowsapp # TextRecognizer: Windows.Media.Ocr, through C++/WinRT from the Windows SDK
     wsonnx) # PaddleOcr
-target_link_libraries(WinShun PRIVATE advapi32 userenv miniz zstd_decompress comdlg32 gdi32) # native report printing; delta updates
+target_link_libraries(WinShun PRIVATE advapi32 userenv miniz comdlg32 gdi32) # native report printing
 target_link_libraries(WinShun PRIVATE powrprof) # platform/Power: SetSuspendState, IsPwrHibernateAllowed
 target_link_libraries(WinShun PRIVATE bcrypt) # BackupSecrets: PBKDF2, AES-GCM
 # Documents are read and thumbnails made by handlers in it (DocExtractor, ThumbnailHost): built with WinShun.

@@ -1,6 +1,5 @@
 #include "DiagnosticLog.h"
 #include "Download.h"
-#include "Release.h"
 
 #include <QFile>
 #include <QJsonArray>
@@ -35,9 +34,6 @@ private slots:
     {
         QFETCH(QString, url);
         QCOMPARE(download::sources(url), (QStringList {u"https://gh-proxy.com/"_s + url, u"https://ghfast.top/"_s + url, url}));
-        release::Asset asset;
-        asset.url = url;
-        QCOMPARE(release::downloadUrls(asset), download::sources(url));
     }
 
     void otherRequestsStayAtTheirSource_data()

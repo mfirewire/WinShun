@@ -51,20 +51,6 @@ if(MSVC)
     endif()
 endif()
 
-# zstd (BSD, third_party/zstd: lib/ of the 1.5.7 release, unchanged).
-# zstd (kept for future use)
-# alone; the compressor goes only into tools/delta and the tests.
-file(GLOB zstd_common_sources ${PROJECT_SOURCE_DIR}/third_party/zstd/common/*.c)
-file(GLOB zstd_decompress_sources ${PROJECT_SOURCE_DIR}/third_party/zstd/decompress/*.c)
-file(GLOB zstd_compress_sources ${PROJECT_SOURCE_DIR}/third_party/zstd/compress/*.c)
-add_library(zstd_decompress STATIC ${zstd_common_sources} ${zstd_decompress_sources})
-add_library(zstd_full STATIC ${zstd_common_sources} ${zstd_decompress_sources} ${zstd_compress_sources})
-foreach(zstd_target zstd_decompress zstd_full)
-    target_include_directories(${zstd_target} PUBLIC ${PROJECT_SOURCE_DIR}/third_party/zstd)
-    # No assembly (the Huffman decoder's is for GCC/Clang), no threads.
-    target_compile_definitions(${zstd_target} PRIVATE ZSTD_DISABLE_ASM)
-endforeach()
-
 # ---- the plugins this build has ----
 # Upstream builds all twenty. This branch keeps the five that are used; the
 # rest are not configured, built or packaged at all, which also takes most of
