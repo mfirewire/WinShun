@@ -73,6 +73,12 @@ jobs:
             exit 1
           }
 
+      - uses: actions/cache@v4
+        with:
+          path: build/release
+          key: lean-build-${{ github.sha }}
+          restore-keys: lean-build-
+
       - name: Build and deploy
         shell: pwsh
         run: |
