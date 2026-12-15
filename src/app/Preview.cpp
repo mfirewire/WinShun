@@ -1919,7 +1919,7 @@ bool previewLazyPages(QQuickWindow* window, const std::function<QQuickWindow*()>
         {u"showFileTypesPage"_s, call("showFileTypesPage"), resultsPage, 3, {resultsPage}},
         {u"showPlace indexAccess"_s, call("showPlace", {u"indexAccess"_s}), scopePage, -1, {scopePage}},
         {u"showPlace results,2 (--settings-at)"_s, call("showPlace", {u"results,2"_s}), resultsPage, 2, {resultsPage}},
-        {u"showSetting (open_settings)"_s, call("showSetting", {u"results"_s, 2, rowTitle}), resultsPage, 2, all},
+        {u"showSetting (settings link)"_s, call("showSetting", {u"results"_s, 2, rowTitle}), resultsPage, 2, all},
         {u"showClipboardPage after show"_s, call("showClipboardPage"), clipboardPage, 0, {0, clipboardPage}, true},
     };
     for (const Link& link : links) {
@@ -2457,7 +2457,7 @@ bool checkSettingsSearch(QQuickWindow* window, QQuickItem* input, QObject* setti
         {QCoreApplication::translate("PluginDevSection", "消息记录"), pluginsPage, 2}, // the 开发者 tab
         {PluginSettings::tr("API 密钥"), pluginsPage, 0}, // a plugin's own setting
         {QCoreApplication::translate("PasteFileCard", "粘贴为文件"), pluginsPage, 0}, // a built-in card
-        // Shown as 内置功能 cards too, the rows of their own page first (open_settings searches them by title).
+        // Shown as 内置功能 cards too, the rows of their own page first (showSetting searches them by title).
         {QCoreApplication::translate("SettingsWindow", "在资源管理器或桌面弹出文件夹快捷菜单"), integrationPage, 2}, // 文件夹菜单
         {QCoreApplication::translate("SettingsWindow", "菜单里列出的内容"), integrationPage, 2},
         {QCoreApplication::translate("SettingsWindow", "收藏夹里显示的类型"), integrationPage, 2},
@@ -4783,7 +4783,7 @@ int runSettings(const QStringList& args)
         {QCoreApplication::translate("PluginDevSection", "消息记录"), pluginsPage, 1}, // the 开发者 tab
         {PluginSettings::tr("API 密钥"), pluginsPage, 0}, // a plugin's own setting
         {QCoreApplication::translate("PasteFileCard", "粘贴为文件"), pluginsPage, 0}, // a built-in card
-        // Shown as 内置功能 cards too, the rows of their own page first (open_settings searches them by title).
+        // Shown as 内置功能 cards too, the rows of their own page first (showSetting searches them by title).
         {QCoreApplication::translate("SettingsWindow", "在资源管理器或桌面弹出文件夹快捷菜单"), integrationPage, 1}, // 文件夹菜单
         {QCoreApplication::translate("SettingsWindow", "菜单里列出的内容"), integrationPage, 1},
         {QCoreApplication::translate("SettingsWindow", "收藏夹里显示的类型"), integrationPage, 1},
@@ -18686,21 +18686,6 @@ bool checkStyleWindows(QQmlEngine* engine, const QDir& output)
             // The caret shown without making the window active (the user's focus stays where it is).
             evaluate(box, u"takeFocus(); for (const c of children) if (c.cursorVisible !== undefined) { c.cursorPosition = 4; c.cursorVisible = true }"_s);
             shoot(window, u"style-controls"_s);
-            window->hide();
-        }
-    }
-
-    { // ScreenshotConfirm
-        WindowFrame frame(false);
-        QQmlComponent component(engine, u"WinShun"_s, u"ScreenshotConfirm"_s);
-        std::unique_ptr<QObject> object(component.createWithInitialProperties({{u"frame"_s, QVariant::fromValue(&frame)},
-            {u"client"_s, u"Claude Code"_s}, {u"monitor"_s, u"显示器 1（2560 × 1600，主显示器）"_s}}));
-        auto* window = qobject_cast<QQuickWindow*>(object.get());
-        check(window, u"confirm: "_s + component.errorString());
-        if (window) {
-            frame.setWindow(window);
-            showOffScreen(window);
-            shoot(window, u"style-confirm"_s);
             window->hide();
         }
     }

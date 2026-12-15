@@ -1353,7 +1353,7 @@ Window {
         if (at.length === 2 && index >= 0 && /^\d+$/.test(at[1]))
             showPage(index, Number(at[1]))
     }
-    // open_settings (App::openAiSettings): that page and tab, then the row
+    // App::openAiSettings: that page and tab, then the row
     // whose title is given, found with the search box and gone to (its page,
     // the row in view and flashed). No row by that title: the page it is.
     function showSetting(page, tab, title) { // page: its index or id; none (""): the page on show

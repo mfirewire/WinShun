@@ -336,7 +336,6 @@ set(qml_files
     qml/PluginUiCode.qml
     qml/BuiltinCard.qml
     qml/PasteFileCard.qml
-    qml/ScreenshotConfirm.qml
 )
 set_source_files_properties(qml/Theme.qml qml/SearchKeys.qml qml/Shortcuts.qml
     qml/SearchSyntax.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)

@@ -122,14 +122,7 @@ namespace toolkit {
 class ToolHost;
 struct Policy;
 struct Services;
-struct ScreenshotRequest;
-struct ScreenshotTaken;
-enum class SettingsAnswer : int;
 struct ToolResult;
-struct SettingsQuery;
-struct SettingsPlan;
-struct SettingsApply;
-struct SettingsAsk;
 }
 namespace ntfs {
 class ServiceVolumeAccess;
@@ -308,9 +301,6 @@ private:
     // the screenshot plugin, nor when a web search or a favorite has the word.
     QString screenshotKeyword() const;
     void applyScreenshots(); // the keyword to the launcher and the plugins' catalog
-    // take_screenshot (MCP): the user is asked on the screen
-    // (ScreenshotConfirm.qml); only 允许 takes the picture, on a thread of
-    // its own, into a PNG in the temporary folder (never the clipboard).
     void onDoubleCtrl(const KeyListener::Tap& tap); // toggleLauncher(), unless a game is played (GameGuard)
     // A press that opens or closes a window of ours reached the GUI thread
     // (the diagnostics journal's "trigger", TriggerJournal); a double tap's
@@ -1012,14 +1002,6 @@ private:
     pictureedit::Sessions m_pictureEdits;
     std::map<QString, QStringList> m_pluginHotkeys; // the shortcuts plugins register themselves (winshun/hotkeys)
     std::map<QString, QStringList> m_pluginTapActions; // register_hotkeys: plugins that accept host notifications
-    struct ScreenshotAsk { // take_screenshot waiting for the user's answer: one at a time
-        std::function<void(toolkit::ScreenshotTaken)> done;
-        HMONITOR monitor = nullptr;
-        QString label; // the monitor, in English words, for the client
-        std::unique_ptr<WindowFrame> frame;
-        QPointer<QQuickWindow> window;
-    };
-    std::unique_ptr<ScreenshotAsk> m_screenshotAsk;
     std::unique_ptr<WindowFrame> m_noticeFrame; // the notice after an AI changed settings: made once, kept
     QPointer<QQuickWindow> m_noticeWindow;
     bool m_aiApplying = false; // an AI's change is being applied: what goes wrong is in its answer, not in a balloon

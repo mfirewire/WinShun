@@ -14,7 +14,6 @@
 #include "Backup.h"
 #include "BackupFiles.h"
 #include "SettingsSync.h"
-#include "Grabber.h" // take_screenshot (MCP)
 #include "ClipBackupFiles.h"
 #include "ScoopInstall.h"
 #include "ServiceUpdate.h"
@@ -605,9 +604,6 @@ App::~App()
     // and its hooks reach the bar: it goes while both are here (joined), the
     // bar and then the navigator at the end, as applyDialogs does.
     m_dialogJump.reset();
-    if (m_screenshotAsk && m_screenshotAsk->window)
-        delete m_screenshotAsk->window.data(); // before the QML engine, and before its frame
-    m_screenshotAsk.reset();
     // The AI's host asks the app (to close that card) while it goes: it goes
     // before the members the app's own order would take first.
     delete m_noticeWindow.data();
@@ -6066,8 +6062,8 @@ void App::openLink(const QString& link)
 
 void App::showSettingsAt(const winshunuri::Request& request)
 {
-    // A plugin's card (GitHub #390); one option's row (GitHub #601); a page by the id open_settings
-    // knows (AiSettings' sections) or the window's own; another, or none: the window as it is.
+    // A plugin's card (GitHub #390); one option's row (GitHub #601); a page by the id
+    // AiSettings' sections know or the window's own; another, or none: the window as it is.
     if (!request.plugin.isEmpty()) {
         showPluginSettings(request.plugin);
     } else if (!request.option.isEmpty() && !openAiSettings(request.option, {}).isError) {
@@ -10812,18 +10808,9 @@ void App::applyPlugins()
     applyCommandHotkeys(); // the keywords in place: what the shortcuts type
 }
 
-// ---- AI 助手: the settings tools (AiSettings) -----------------------------------------
-
-// What only the app can tell the catalog.
-// Only what is known already (no probing): cheap enough for the GUI thread.
-// Plans again against the settings as they are now: the card may have waited
-// a minute, and the user may have used the settings window meanwhile. Only
-// what the user was shown (apply.approved) is made: a change that comes to
-// something else now, or to more, is refused whole.
-// Puts back what the batch changed, where it still is what AI set (what the
-// user changed since stays), through the same path as the change.
-// open_settings, and the notice's 打开设置: the window at the setting's page and
-// tab, its row found by its title (SettingsWindow.qml's showSetting).
+// The window at a setting's page and tab, its row found by its title
+// (SettingsWindow.qml's showSetting): the notice's 打开设置 and the
+// winshun://settings links land here.
 toolkit::ToolResult App::openAiSettings(const QString& key, const QString& section)
 {
     QString page; // its id; none: the window as it is
@@ -10833,7 +10820,7 @@ toolkit::ToolResult App::openAiSettings(const QString& key, const QString& secti
     if (!key.isEmpty()) {
         const aisettings::Entry* entry = aisettings::find(key);
         if (!entry || !aisettings::visible(*entry))
-            return {{}, true, u"Unknown setting '%1'; keys come from get_settings."_s.arg(key)};
+            return {{}, true, u"Unknown setting '%1'."_s.arg(key)};
         const aisettings::Section* of = aisettings::sectionOf(entry->section);
         where = of ? u"%1 › %2"_s.arg(of->titleText(), entry->titleText()) : entry->titleText();
         if (entry->section == u"web") { // the web plugin's card on the 插件 page, not a row the search finds

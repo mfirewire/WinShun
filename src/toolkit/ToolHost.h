@@ -44,15 +44,6 @@ class AsideWorkers;
 struct AsideContext;
 class Visibility;
 
-// Whether AI may change Win顺's settings (change_settings): not at all, each
-// change asked of the user on the screen, or at once with the user told
-// afterwards (and able to undo it). The settings' [Mcp] Settings.
-enum class SettingsMode { Off, Ask, Auto };
-inline const char* settingsModeName(SettingsMode mode) noexcept
-{
-    return mode == SettingsMode::Auto ? "auto" : mode == SettingsMode::Ask ? "ask" : "off";
-}
-
 // What the user allows and how searches are set up (from the settings).
 struct Policy {
     bool allowOpen = false; // open_item, show_in_folder
@@ -60,16 +51,12 @@ struct Policy {
     // Win顺 keeps a clipboard history at all (设置 → 剪贴板 → 记录剪贴板历史):
     // without it the clipboard tools are off too, whatever allowClipboard says.
     bool clipboardHistory = true;
-    // take_screenshot; even so every call waits for the user to allow it on
-    // the screen (Services::takeScreenshot).
-    bool allowScreenshot = false;
     // Win顺's screen capture is on: screenshot_history lists nothing while
     // it is off (and says why).
     bool captureEnabled = false;
     // list_documents and list_files, which list everything a page at a time:
     // for plugins (winshun:content, winshun:search), not AI clients.
     bool allowDocuments = false;
-    SettingsMode settingsMode = SettingsMode::Off; // change_settings
     QStringList excludedPaths; // folders AI never sees (%VARS% expanded by setPolicy)
     bool content = true; // search_content: off with the launcher's content search
     QStringList contentExtensions; // as the launcher's content search
@@ -115,19 +102,6 @@ struct ScreenshotSummary {
     QString imagePath; // its PNG in the history; empty while still being written
 };
 
-// take_screenshot: asked of the user on the screen (App::confirmScreenshot).
-struct ScreenshotRequest {
-    QString client; // who asks, as it named itself
-    int monitor = 0; // 1: the primary monitor, then the others; 0: the one with the mouse pointer
-};
-struct ScreenshotTaken {
-    QString error; // empty: taken
-    QString path; // a PNG of its own in the temporary folder, never in the clipboard history
-    int width = 0;
-    int height = 0;
-    QString monitor; // which, in words
-};
-
 struct ToolResult {
     QJsonObject structured; // the result (structuredContent), also serialized as the text
     bool isError = false;
@@ -161,10 +135,6 @@ inline constexpr const char* kErrorOff = "off";
 inline constexpr const char* kSettingAiClipboard = "ai_clipboard";
 inline constexpr const char* kSettingClipboardHistory = "clipboard_history";
 
-// ws plugin's tools (Services::plugins). Never listed and unknown to every
-// client but ws: an AI client's model is not offered them (a shell agent
-// reaches them through ws, whose SKILL.md says how).
-inline constexpr const char* kPluginTools[] = {"plugins_list", "plugins_search", "plugins_install", "plugins_switch", "plugins_remove"};
 // The answer would not fit in one message (pipe::kMaxLineBytes).
 inline constexpr const char* kErrorTooLarge = "too_large";
 
@@ -174,73 +144,6 @@ inline constexpr const char* kErrorTooLarge = "too_large";
 QJsonObject callToolResult(const ToolResult& result, bool cli);
 // The error in place of an answer of `bytes`, more than one message holds.
 ToolResult tooLargeResult(qint64 bytes);
-
-// ---- the settings tools (the app answers: src/app/AiSettings) ---------------------------------
-
-// get_settings: what to list.
-struct SettingsQuery {
-    QStringList sections; // ids; empty: all
-    QStringList keys; // empty: all
-    QString words; // all of them in the key, title or description
-    bool changedOnly = false; // only what differs from the defaults
-    bool facts = false; // and what Win顺 knows of this PC that bears on the settings
-};
-
-// One change as the app worked it out.
-struct SettingsPlanItem {
-    QString key;
-    bool changed = false; // false: it is so already
-    bool askAlways = false; // the user is asked even when AI may change settings by itself
-    QJsonValue newValue; // what the setting becomes
-    QJsonObject shown; // for the confirmation card: title, old_text, new_text, removed_text, added_text …
-};
-
-// What the app made of the changes asked for.
-struct SettingsPlan {
-    QStringList problems; // any: nothing is to be applied
-    std::vector<SettingsPlanItem> items; // in the order asked
-};
-
-// How the user answered the card that asks (App::confirmSettingsChange). The
-// values are those of the card's own signal (SettingsConfirm.qml).
-enum class SettingsAnswer : int {
-    Busy = -3, // another card is waiting
-    Unavailable = -2, // it could not be shown
-    Timeout = -1, // no answer in time
-    Refused = 0,
-    Allowed = 1,
-};
-
-// What the user was shown for one setting, and so what is allowed to happen.
-struct ApprovedChange {
-    QString key;
-    QJsonValue value;
-};
-
-// The card that asks the user.
-struct SettingsAsk {
-    QString client; // who asks, as it named itself
-    QString reason; // the AI's own words, one line, at most 200 characters
-    QJsonArray items; // the changes that are to be made (the plan's `shown` of those that changed)
-    bool askAlways = false; // one of them asks even in auto mode: no "from now on" box
-};
-
-// To apply, once the user has agreed (or needs not): the app plans again
-// against the settings as they are by then, so the card may have waited, and
-// applies only what comes to what `approved` says.
-struct SettingsApply {
-    QString client;
-    QString reason;
-    QJsonArray changes; // as asked
-    std::vector<ApprovedChange> approved; // every change that was to be made, as the user was shown it
-    bool asked = false; // the user answered a card; else the mode was auto and nothing asked always
-    bool alwaysAllow = false; // the user ticked "from now on" on a card with nothing that asks always
-};
-
-// Text of AI's (a reason, a client's name) as it may be shown to the user: on
-// one line, without control or invisible formatting characters (line breaks,
-// direction marks), cut to `maxChars`.
-QString cleanShownText(const QString& text, qsizetype maxChars);
 
 // What the host needs from the app. Those left empty take their tools away
 // (wsbench has no shell and no clipboard).
@@ -263,32 +166,6 @@ struct Services {
     // The screenshot history, newest first, `query` in the words read in
     // them (pinyin too), at most `limit`.
     std::function<std::vector<ScreenshotSummary>(const QString& query, int limit)> screenshots;
-    // Shows the user who asks and for which monitor; only 允许 takes the
-    // picture. `done` once, on any thread: the PNG, or why not (refused,
-    // no answer in time, another request waiting). Only the AI host's:
-    // plugins never take screenshots.
-    std::function<void(const ScreenshotRequest&, std::function<void(ScreenshotTaken)> done)> takeScreenshot;
-    // The settings tools, the AI's alone (plugins never change settings).
-    // getSettings, planSettings and openSettings answer at once, on the GUI
-    // thread. confirmSettings shows the card; `done` once, with an answer
-    // and whether the user ticked "from now on";
-    // cancelSettings takes the card away without an answer (the client
-    // gave the call up). applySettings makes the changes and says what came
-    // of each; `done` once, on the GUI thread.
-    std::function<ToolResult(const SettingsQuery&)> getSettings;
-    std::function<SettingsPlan(const QJsonArray& changes)> planSettings;
-    std::function<void(const SettingsAsk&, std::function<void(SettingsAnswer answer, bool always)> done)> confirmSettings;
-    std::function<void()> cancelSettings;
-    std::function<void(const SettingsApply&, std::function<void(ToolResult)> done)> applySettings;
-    // Opens the settings window at a setting (its key) or a section (its
-    // id) and brings it to the front.
-    std::function<ToolResult(const QString& key, const QString& section)> openSettings;
-    // ws plugin (GitHub #251), the command line's alone (Tool::cliOnly): the
-    // plugins installed and the library's, installing one, its switch,
-    // removing it. `tool` is one of kPluginTools, `arguments` as ws sent
-    // them. `done` once, on the GUI thread; the words of the answer are for
-    // the person at the terminal, in Win顺's language.
-    std::function<void(const QString& tool, const QJsonObject& arguments, std::function<void(ToolResult)> done)> plugins;
     // Where screenshot_history puts its copies of the pictures; empty:
     // %TEMP%\WinShun\mcp.
     QString tempFolder;
@@ -349,10 +226,9 @@ public:
 
     QJsonArray tools() const; // MCP tool objects, the ones on offer
     QStringList toolNames() const; // likewise, the names
-    // `cli`: asked by ws, which also knows the tools kept for it (kPluginTools).
-    Known known(const QString& name, bool cli = false) const;
+    Known known(const QString& name) const;
     // Known::Off: the tool's own words on why, when it has any (an external
-    // tool's offReason, change_settings' switch); empty for the others.
+    // tool's offReason); empty for the others.
     QString offReason(const QString& name) const;
     // Known::Off: which switch it is, for ws (kSettingAiClipboard,
     // kSettingClipboardHistory); empty for the tools with one switch.
@@ -374,12 +250,6 @@ public:
     void cancel(std::uint64_t id); // queued or running: done() is not called
     int pendingCalls() const;
     void log(const QString& line) const; // a line of the server's own in the call log
-
-    // For the initialize result: how to search with Win顺.
-    static QString instructions();
-    // The prompt "setup" (prompts/get): asks the model to find out how the
-    // user works and propose settings; `focus` narrows it to one area.
-    static QString setupPrompt(const QString& focus);
 
 signals:
     void toolsChanged();
@@ -422,17 +292,11 @@ private:
     void clipboardHistory(const std::shared_ptr<Call>& call);
     void clipboardGet(const std::shared_ptr<Call>& call);
     void screenshotHistory(const std::shared_ptr<Call>& call);
-    void takeScreenshot(const std::shared_ptr<Call>& call);
     QString tempFolder() const;
     void indexStatus(const std::shared_ptr<Call>& call);
     void readFileText(const std::shared_ptr<Call>& call);
     void listDocuments(const std::shared_ptr<Call>& call);
     void listFiles(const std::shared_ptr<Call>& call);
-    void getSettings(const std::shared_ptr<Call>& call);
-    void changeSettings(const std::shared_ptr<Call>& call);
-    void applySettings(const std::shared_ptr<Call>& call, SettingsApply apply);
-    void openSettings(const std::shared_ptr<Call>& call);
-    void pluginCommand(const std::shared_ptr<Call>& call);
 
     const Tool* find(const QString& name) const; // among the host's own and the external ones
 

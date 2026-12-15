@@ -5827,33 +5827,6 @@ Send suggestions and problems on our website</translation>
     </message>
 </context>
 <context>
-    <name>ScreenshotConfirm</name>
-    <message>
-        <source>AI 请求截屏</source>
-        <translation>AI asks for a screenshot</translation>
-    </message>
-    <message>
-        <source>“%1”想截取 %2 的画面。</source>
-        <translation>“%1” wants a picture of %2.</translation>
-    </message>
-    <message>
-        <source>点“允许”才截，图只交给它，不进剪贴板历史。这个窗口不会被截进去。</source>
-        <translation>It is taken only if you click Allow, and goes to it alone, not into the clipboard history. This window is not in the picture.</translation>
-    </message>
-    <message>
-        <source>%1 秒后自动拒绝</source>
-        <translation>Refused in %1 s</translation>
-    </message>
-    <message>
-        <source>拒绝</source>
-        <translation>Refuse</translation>
-    </message>
-    <message>
-        <source>允许</source>
-        <translation>Allow</translation>
-    </message>
-</context>
-<context>
     <name>SearchBar</name>
     <message>
         <source>收藏夹</source>

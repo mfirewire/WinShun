@@ -15,9 +15,6 @@
 #include "Settings.h"
 #include "SystemCatalog.h"
 
-#include <QJsonArray>
-#include <QJsonObject>
-#include <QJsonValue>
 #include <QString>
 #include <QStringList>
 
@@ -159,66 +156,5 @@ inline bool visible(const Entry& e) noexcept { return e.access != Access::Hidden
 // found by the Chinese name in any, always with a word for settings.
 // `settings`: what the settings are called ("Win顺 设置", translated).
 PlaceList settingsPlaces(const QString& settings, const QString& icon);
-
-// The value as AI reads it: true/false, a choice's value, a number, a text,
-// an array of strings; for web shortcuts an array of {keyword, name, url,
-// home, suggest, icon}. `state` is read, not changed.
-QJsonValue valueOf(const Entry& entry, const State& state);
-
-// ---- reading --------------------------------------------------------------
-
-struct Query {
-    QStringList sections; // ids (or titles); empty: all
-    QStringList keys; // empty: all
-    QString words; // all of them in the key, title, description or choices; Chinese or English
-    bool changedOnly = false; // only what differs from the defaults
-};
-
-// {settings: [...], sections: [...]} for what is visible and fits the query.
-QJsonObject describe(const State& current, const Query& query);
-
-// ---- changing ---------------------------------------------------------------
-
-// What one change comes to, as the user is shown it and AI is told.
-struct Item {
-    const Entry* entry = nullptr;
-    QJsonValue oldValue;
-    QJsonValue newValue;
-    QString oldText; // translated, for the user: 开, 关, a choice's label, a list's items
-    QString newText;
-    // Lists and web shortcuts, what went and what came, each line short
-    // ("还有 3 项" for the rest); else empty. diffText is the two lines, what went first.
-    QString removedText; // "− c"
-    QString addedText; // "+ a, b"
-    QString diffText;
-    bool changed = false; // false: it is so already
-    bool askAlways = false; // the user is asked even when AI may change settings by itself
-};
-
-struct Plan {
-    QStringList problems; // any: none of it is to be applied
-    std::vector<Item> items; // in the order asked
-    State result; // the state with every change made
-
-    bool changed() const;
-    bool askAlways() const;
-};
-
-// Checks `changes` (a JSON array of {key, value | add | remove}) against
-// `current`, every one, and works out what they come to. Nothing is
-// rejected by being clamped: a value out of range is a problem naming the
-// range.
-Plan makePlan(const State& current, const QJsonArray& changes, const Env& env);
-
-// Puts `entry` back to `value` as valueOf gave it, no questions asked: for
-// undoing a change that was made. `state` is changed.
-void restore(const Entry& entry, State& state, const QJsonValue& value);
-
-// The item as the host has it for the card and the answer (QML-friendly
-// too): {key, title, section, old, new, old_text, new_text, removed_text,
-// added_text, diff_text, changed, ask_always, effect}.
-QJsonObject itemJson(const Item& item);
-
-const char* effectName(Effect effect); // now | explorer_restart | app_restart
 
 } // namespace ws::aisettings
