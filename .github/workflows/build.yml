@@ -73,7 +73,7 @@ jobs:
             exit 1
           }
 
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with:
           path: build/release
           key: lean-build-${{ github.sha }}
@@ -117,6 +117,12 @@ jobs:
           if ($LASTEXITCODE) { throw 'test build failed' }
           ctest --test-dir build/release -C Release -V --output-on-failure -R '^(tst_clipremote|tst_settings|tst_clipselect|tst_previewinteractions)$'
           if ($LASTEXITCODE) { & build/release/tst_settings.exe -o -,txt; throw 'tests failed' }
+
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: build/release
+          key: lean-build-${{ github.sha }}
 
       - name: Package
         shell: pwsh
