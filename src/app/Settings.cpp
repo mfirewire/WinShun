@@ -565,7 +565,9 @@ void writePlugins(QSettings& s, const QList<PluginConfig>& plugins)
         for (const auto& [key, value] : config.settings)
             s.setValue(u"Setting."_s + key, value);
         for (const auto& [path, value] : config.extra)
-            s.setValue(path, value);
+            // An invalid value (@Invalid() in the file, an empty list as
+            // written) would remove the key if set as-is.
+            s.setValue(path, value.isValid() ? value : QVariant(QStringList {}));
         s.endGroup();
     }
 }
