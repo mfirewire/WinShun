@@ -13,7 +13,6 @@ Item {
     property real progress: 0 // 0..1
     property bool ready: false // threshold reached; waiting for deliberate push or minArmMs
     property string targetLabel: ""
-    property bool warm: false
     property real dpr: 1
 
     signal clicked()
@@ -45,7 +44,7 @@ Item {
     }
 
     readonly property bool atBottom: shownDirection > 0
-    readonly property color accentColor: warm ? WarmPalette.accent : Theme.accent
+    readonly property color accentColor: Theme.accent
     readonly property real easedProgress: 1 - Math.pow(1 - Math.max(0, Math.min(1, shownProgress)), 2)
     readonly property real maxTabWidth: Math.max(140, width - 48)
     readonly property real dockRadius: Math.max(8, Theme.menuRadius)
@@ -138,13 +137,11 @@ Item {
             height: parent.height + hint.dockRadius
             radius: hint.dockRadius
             clip: true
-            color: hint.warm
-                   ? (area.containsMouse ? Qt.rgba(1, 0.99, 0.97, 0.98) : Qt.rgba(1, 0.98, 0.95, 0.96))
-                   : (area.containsMouse ? Theme.menuHover : Theme.menuBackground)
+            color: area.containsMouse ? Theme.menuHover : Theme.menuBackground
             border.width: Theme.edge(hint.dpr)
             border.color: hint.shownReady
                           ? Qt.alpha(hint.accentColor, 0.72)
-                          : (hint.warm ? WarmPalette.iconStroke : Theme.menuEdge)
+                          : Theme.menuEdge
 
             Behavior on border.color {
                 enabled: SystemTheme.animations
@@ -173,7 +170,7 @@ Item {
             width: Math.max(0, parent.width - 2 * surface.border.width)
             y: hint.atBottom ? parent.height - height : 0
             height: Theme.snap(2.5, hint.dpr)
-            color: hint.warm ? Qt.alpha(WarmPalette.ink, 0.10) : Qt.alpha(Theme.divider, 0.7)
+            color: Qt.alpha(Theme.divider, 0.7)
 
             Rectangle {
                 height: parent.height
@@ -215,7 +212,7 @@ Item {
                       ? qsTr("继续向下滚动，切到「%1」").arg(hint.shownLabel)
                       : qsTr("继续向上滚动，切到「%1」").arg(hint.shownLabel)
                 textFormat: Text.PlainText
-                color: hint.warm ? WarmPalette.ink : Theme.text
+                color: Theme.text
                 font.pixelSize: Theme.fontCaption
                 elide: Text.ElideRight
             }

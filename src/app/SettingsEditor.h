@@ -1319,7 +1319,7 @@ public:
     // Windows and quits, saying so in a box (UninstallCleanup.h).
     Q_INVOKABLE void cleanUpAndQuit();
 
-    // 拾穗计划 page
+    // Links and text the settings page hands out
     Q_INVOKABLE void openUrl(const QString& url);
     Q_INVOKABLE void copyText(const QString& text);
 

@@ -44,7 +44,6 @@ bool checkSearchExperienceSettings(QQuickWindow* window, SettingsEditor* editor,
 bool checkPluginReadmeReading(QQuickWindow* window, SettingsEditor* editor, const QDir& output, const QString& readme);
 bool checkLogoPositionSettings(QQuickWindow* window, SettingsEditor* editor, const QDir& output);
 bool checkDialogRuleSettings(QQuickWindow* window, SettingsEditor* editor, const QDir& output, const QString& fixture);
-// The 捐赠 button moved to the 拾穗计划 page and back (GitHub #402).
 // The update dialog after a failed install (--update-failed): blocked here
 // (security software) and a package that did not check out, each with its
 // words, 打开下载页 and 重试, the buttons in one row inside the card.

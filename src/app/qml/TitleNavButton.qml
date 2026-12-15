@@ -11,7 +11,6 @@ Item {
     property string iconName
     property string accessibleName
     property bool active: true
-    property bool warm: false
     property color ink: Theme.subtext
     property color strongInk: Theme.text
     property real dpr: 1
@@ -33,8 +32,7 @@ Item {
     Hook { // the style's toolbar key (Theme.keySurface), flat until hovered
         id: surface
         anchors.fill: parent
-        visible: !button.warm
-        part: button.warm ? null : Theme.keySurface
+        part: Theme.keySurface
         hovered: button.active && area.containsMouse
         pressed: button.leftPressed
         flat: true
@@ -42,23 +40,14 @@ Item {
         dpr: button.dpr
     }
 
-    Rectangle { // warm-scene hover surface (拾穗计划)
-        anchors.fill: parent
-        visible: button.warm && button.active && (area.containsMouse || button.leftPressed)
-        radius: Theme.controlRadius
-        color: button.leftPressed ? Qt.darker(WarmPalette.chip, 1.06) : WarmPalette.chip
-    }
-
     Glyph {
         anchors.centerIn: parent
-        anchors.verticalCenterOffset: button.warm ? 0 : surface.out("contentOffsetY", 0)
-        inkScale: button.warm ? 1 : surface.out("contentScale", 1)
+        anchors.verticalCenterOffset: surface.out("contentOffsetY", 0)
+        inkScale: surface.out("contentScale", 1)
         iconName: button.iconName
         size: 16
         opacity: button.active ? 1 : 0.34
-        color: button.warm
-               ? (button.active && area.containsMouse ? WarmPalette.ink : button.ink)
-               : surface.out("foreground", button.active && area.containsMouse ? button.strongInk : button.ink)
+        color: surface.out("foreground", button.active && area.containsMouse ? button.strongInk : button.ink)
     }
 
     Timer {

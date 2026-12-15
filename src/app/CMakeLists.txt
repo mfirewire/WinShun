@@ -316,7 +316,6 @@ set(qml_files
     qml/KeyCap.qml
     qml/Chip.qml
     qml/HotkeyRecorder.qml
-    qml/WarmPalette.qml
     qml/UserAppsSection.qml
     qml/PluginsSection.qml
     qml/OcrPackageRow.qml
@@ -342,7 +341,7 @@ set(qml_files
     qml/PasteFileCard.qml
     qml/ScreenshotConfirm.qml
 )
-set_source_files_properties(qml/Theme.qml qml/WarmPalette.qml qml/SearchKeys.qml qml/Shortcuts.qml
+set_source_files_properties(qml/Theme.qml qml/SearchKeys.qml qml/Shortcuts.qml
     qml/SearchSyntax.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 # Serve every QML file from the module root (":/qt/qml/WinShun/Main.qml").
 foreach(file IN LISTS qml_files)
@@ -442,7 +441,6 @@ qt_add_qml_module(WinShun
         TextCheck.cpp TextCheck.h
         SettingsSearch.cpp SettingsSearch.h
         SettingsNavigation.cpp SettingsNavigation.h
-        SoundClip.cpp SoundClip.h
         SystemTheme.cpp SystemTheme.h
         PhosphorGlyph.cpp PhosphorGlyph.h
         StyleHook.cpp StyleHook.h
@@ -533,7 +531,7 @@ target_link_libraries(WinShun PRIVATE bcrypt) # BackupSecrets: PBKDF2, AES-GCM
 add_dependencies(WinShun WinShunExtract)
 # The execution level (asInvoker, since 0.8.0) comes from app.manifest alone,
 # with the rest of the manifest; the linker's own UAC fragment would be a
-# second one. Media Foundation is loaded only when used (SoundClip): Windows
+# second one. Media Foundation is loaded only when used (VideoView): Windows
 # N editions do not have it.
 target_link_options(WinShun PRIVATE /MANIFESTUAC:NO /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll /DELAYLOAD:dbghelp.dll)
 

@@ -184,9 +184,6 @@ Window {
                 navHistory.replaceCurrent(pages[currentPage].id, currentTab, activePluginDetailId(), "", currentScrollY())
         }
     }
-    // On the 拾穗计划 page the whole window, sidebar included, is a warm scene.
-    // Not while searching: the results are on the usual page.
-    readonly property bool warm: false // 拾穗计划 page: not in this branch
     readonly property bool searching: settingsSearch.active
     readonly property bool modalOpen: readmeDialog.open
                                       || pluginDialog.open || webDialog.active
@@ -1275,14 +1272,14 @@ Window {
     }
     Shortcut { // Ctrl+Tab, Ctrl+Shift+Tab: through the page's tabs
         sequences: [StandardKey.NextChild]
-        enabled: !window.searching && !window.warm && !window.editor.recordingHotkey && !window.modalOpen
+        enabled: !window.searching && !window.editor.recordingHotkey && !window.modalOpen
         onActivated: window.cycleTab(1)
     }
     Shortcut {
         // Not StandardKey.PreviousChild: its Ctrl+Shift+Backtab never matches
         // on Windows (Qt 6.12), the written-out keys do.
         sequences: ["Ctrl+Shift+Tab"]
-        enabled: !window.searching && !window.warm && !window.editor.recordingHotkey && !window.modalOpen
+        enabled: !window.searching && !window.editor.recordingHotkey && !window.modalOpen
         onActivated: window.cycleTab(-1)
     }
 
@@ -1595,7 +1592,7 @@ Window {
         frame: window.frame
         title: window.title + " - " + Qt.application.displayName
         iconX: navList.x + 16 // over the categories' icons, the title over their names
-        foreground: window.warm ? WarmPalette.ink : Theme.text
+        foreground: Theme.text
         leadingToolsX: nav.width // icon ink sits at nav.width + 8, lined up with the page title and cards below
         leadingTools: [
             TitleNavButton {
@@ -1604,9 +1601,8 @@ Window {
                 anchors.verticalCenter: parent.verticalCenter
                 iconName: "arrow-left"
                 active: window.canNavigateBack
-                warm: window.warm
                 ink: titleBar.ink
-                strongInk: window.warm ? WarmPalette.ink : Theme.text
+                strongInk: Theme.text
                 dpr: window.dpr
                 accessibleName: window.backTargetLabel.length > 0
                                 ? qsTr("返回「%1」").arg(window.backTargetLabel)
@@ -1620,9 +1616,8 @@ Window {
                 anchors.verticalCenter: parent.verticalCenter
                 iconName: "arrow-right"
                 active: window.canNavigateForward
-                warm: window.warm
                 ink: titleBar.ink
-                strongInk: window.warm ? WarmPalette.ink : Theme.text
+                strongInk: Theme.text
                 dpr: window.dpr
                 accessibleName: window.forwardTargetLabel.length > 0
                                 ? qsTr("前进到「%1」").arg(window.forwardTargetLabel)
@@ -1679,8 +1674,7 @@ Window {
             readonly property bool selected: index === window.navPage && !window.searching
             // While searching: its options on show.
             readonly property int found: window.searching ? settingsSearch.counts[index] ?? 0 : -1
-            readonly property color foreground: window.warm ? (selected ? Theme.accentText : WarmPalette.ink)
-                                              : navArea.pressed ? Theme.subtext : Theme.text
+            readonly property color foreground: navArea.pressed ? Theme.subtext : Theme.text
 
             function select(to) {
                 window.navigate(to)
@@ -1691,8 +1685,7 @@ Window {
             height: navList.itemHeight
             radius: Theme.controlRadius
             opacity: found === 0 ? 0.45 : 1
-            // On the warm scene the item itself is drawn; else the style's row highlight (below).
-            color: window.warm && navArea.containsMouse && !selected ? WarmPalette.chip : "transparent"
+            color: "transparent"
             activeFocusOnTab: true
 
             Keys.onSpacePressed: window.navigate(navItem.index)
@@ -1709,22 +1702,11 @@ Window {
 
             Hook { // the style's highlight (Theme.rowHighlight): the chosen category, or the one under the mouse
                 anchors.fill: parent
-                visible: !window.warm
-                part: window.warm ? null : Theme.rowHighlight
+                part: Theme.rowHighlight
                 selected: navItem.selected
                 hovered: navArea.containsMouse
                 role: "panel"
                 dpr: window.dpr
-            }
-
-            Rectangle { // the selected item on the warm scene
-                visible: window.warm && navItem.selected
-                anchors.fill: parent
-                radius: Theme.largeControlRadius
-                gradient: Gradient {
-                    GradientStop { position: 0; color: WarmPalette.accentLight }
-                    GradientStop { position: 1; color: WarmPalette.accent }
-                }
             }
 
             Glyph {
@@ -1750,7 +1732,7 @@ Window {
                 anchors.rightMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
                 text: navItem.found
-                color: window.warm ? WarmPalette.inkSoft : Theme.subtext
+                color: Theme.subtext
                 font.pixelSize: Theme.fontCaption
             }
 
@@ -1760,7 +1742,7 @@ Window {
                 radius: Theme.controlRadius
                 color: "transparent"
                 border.width: 2
-                border.color: window.warm ? WarmPalette.ink : Theme.text
+                border.color: Theme.text
             }
 
             MouseArea {
@@ -1783,7 +1765,6 @@ Window {
             x: 12
             y: 8
             width: parent.width - 24
-            warm: window.warm
             onMoved: (delta) => window.moveCurrent(delta)
             onActivated: {
                 if (!window.searchReady && query.length > 0)
@@ -1864,7 +1845,7 @@ Window {
         Text {
             id: navNote
             // Only where there is room for it below the categories.
-            visible: !window.warm && navFlick.y + navContent.height + 8 <= y
+            visible: navFlick.y + navContent.height + 8 <= y
             x: 24
             width: parent.width - 48
             anchors.bottom: versionLink.top
@@ -1878,7 +1859,6 @@ Window {
 
     Item {
         id: pageHeader
-        visible: !window.warm
         Accessible.role: Accessible.Pane // see nav
         anchors.left: nav.right
         anchors.right: parent.right
@@ -1935,7 +1915,6 @@ Window {
 
     Flickable {
         id: flick
-        visible: !window.warm
         Accessible.role: Accessible.Pane // see nav; the pages under it (PageSlot)
         Accessible.name: pageTitle.text
         anchors.left: nav.right
@@ -1998,7 +1977,7 @@ Window {
                     pixelBias: 0.02
                 },
                 Translate {
-                    y: !window.warm ? window.edgePullY : 0
+                    y: window.edgePullY
                     Behavior on y {
                         enabled: SystemTheme.animations
                         NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
@@ -8839,7 +8818,7 @@ Window {
     Item { // bounds the edge-overscroll cue to the right-hand content pane
         anchors.left: nav.right
         anchors.right: parent.right
-        anchors.top: window.warm ? titleBar.bottom : pageHeader.bottom
+        anchors.top: pageHeader.bottom
         anchors.bottom: parent.bottom
         z: 0.5
         Accessible.role: Accessible.Pane
@@ -8853,7 +8832,6 @@ Window {
             progress: edgeGate.progress
             ready: edgeGate.readyToSwitch
             targetLabel: window.adjacentLabel(window.adjacentView(edgeGate.direction))
-            warm: window.warm
             dpr: window.dpr
             onClicked: {
                 const dir = edgeGate.direction

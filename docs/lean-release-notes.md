@@ -1,5 +1,6 @@
 ## 修复轮次（2026-12-16 起，lean-fix-20261216）
 
+- B4：死模块整删/瘦身（收藏后端瘦身、AI 面、插件库/更新管道、拾穗残留、首启引导）。
 - B3：安装器组件整删（installer/、verify-installer、release.ps1、--setup-page/--take-autostart 入口）；只出便携包，升级靠覆盖解压。`setupInstalled()` 保留以识别共存的上游安装版。
 - B2：随包配置脱敏——zip 只带空 `data/` 目录，不再有作者本机 ini/capture.ini 预设；全新解压直达主界面（无首启引导），四随包插件（tools/capture/localsend/archive）默认启用（官方插件权限为出厂预授权，capture 热键需在设置页手动录制，localsend 网络范围回 private）；覆盖解压不冲已有 data。Golden diff 裁决：预设与空 profile 的 27 处差异均为个人偏好/历史状态/预授权，无一烘焙为代码默认。
 - B1：空格预览 Markdown 选字后 Ctrl+C 复制选中文字（不再复制文件）；web/cloudbackup 插件配置与未知键 load/save 不丢失；CI 恢复最小测试集（tst_clipremote/tst_settings/tst_clipselect/tst_previewinteractions）；#729 空表与标题测试入 CI。
