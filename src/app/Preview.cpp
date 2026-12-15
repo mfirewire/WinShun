@@ -2724,15 +2724,20 @@ int runSettings(const QStringList& args)
     favorites.add({Favorite::Kind::File, QDir::toNativeSeparators(QCoreApplication::applicationFilePath()), {}, {}});
     favorites.add({Favorite::Kind::Folder, u"Z:\\项目\\已删除的文件夹"_s, {}, u"xm"_s});
     editor->favorites()->setStore(&favorites);
-    const QString command = u"\"C:\\Tools\\Code.exe\" {query}"_s;
-    if (editor->favorites()->saveCommand(-1, u"编辑器"_s, u"tmp"_s, command, {}).isEmpty()
-        || editor->favorites()->saveCommand(-1, {}, u"code"_s, command, {}).isEmpty()
-        || editor->favorites()->saveCommand(-1, u"编辑器"_s, u"code"_s, u"{query}"_s, {}).isEmpty()
-        || favorites.items().size() != 3)
-        qWarning("preview: invalid custom command changed favorites");
-    if (!editor->favorites()->saveCommand(-1, u"用编辑器打开"_s, u"code"_s, command, u"D:\\Projects"_s).isEmpty()
-        || favorites.items().size() != 4)
-        qWarning("preview: custom command was not saved");
+    { // a command favorite, seeded as the store keeps it (no add UI in lean)
+        Favorite command;
+        command.kind = Favorite::Kind::Command;
+        command.name = u"用编辑器打开"_s;
+        command.keyword = u"code"_s;
+        command.command = u"\"C:\\Tools\\Code.exe\" {query}"_s;
+        command.workingDirectory = u"D:\\Projects"_s;
+        favorites.add(command);
+    }
+    // Renaming onto a keyword another favorite has is refused, and the
+    // favorite is left as it was (FavoritesSettings::save).
+    if (editor->favorites()->save(3, u"编辑器"_s, u"tmp"_s).isEmpty()
+        || favorites.items().size() != 4 || favorites.items()[3].keyword != u"code"_s)
+        qWarning("preview: keyword conflict was not refused");
     say(u"loading SettingsWindow.qml"_s);
 
     // The Credential Manager entries of a preview (--backup-settings sets a

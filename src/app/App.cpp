@@ -5491,10 +5491,6 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         connect(editor->plugins(), &PluginSettings::elevatedRestartRequested, this,
             [this] { restart({u"--settings"_s}, Elevation::Elevated); });
         editor->favorites()->setCatalogs(m_apps.get(), m_places.get());
-        editor->favorites()->setPluginNames([this](const QString& id) {
-            const plugin::Entry* e = m_pluginHost ? m_pluginHost->catalog().find(id) : nullptr;
-            return e && e->manifest ? e->manifest->name.pick(m_language) : QString();
-        });
         editor->userApps()->setCatalog(m_apps.get());
         editor->favorites()->setStore(m_favorites.get());
         m_settingsWindow = window;
