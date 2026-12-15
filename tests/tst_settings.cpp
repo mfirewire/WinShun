@@ -67,6 +67,7 @@ private slots:
             QTemporaryDir profile;
             QVERIFY(profile.isValid());
             ws::Settings::useProfile(profile.path());
+            QVERIFY(QDir().mkpath(QFileInfo(ws::Settings::filePath()).absolutePath()));
             QVERIFY(QFile::copy(preset, ws::Settings::filePath()));
             ws::Settings settings;
             settings.load();
