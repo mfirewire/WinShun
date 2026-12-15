@@ -135,9 +135,15 @@ jobs:
           . ./scripts/devshell.ps1
           cmake --preset release -B build/release -DWINSHUN_BUILD_TESTS=ON
           if ($LASTEXITCODE) { throw 'test configure failed' }
-          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect
+          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings
           if ($LASTEXITCODE) { throw 'test build failed' }
-          ctest --test-dir build/release -C Release -V --output-on-failure -R '^(tst_clipremote|tst_settings|tst_clipselect|tst_previewinteractions)$'
+          $env:WINSHUN_GOLDEN_PRESET = "$PWD/packaging/portable/WinShun.ini"
+          $env:WINSHUN_GOLDEN_OUT = "$PWD/golden-diff.txt"
+          $env:WINSHUN_GOLDEN_CAPTURE_PRESET = "$PWD/packaging/portable/data/plugins/winshun.capture.data/capture.ini"
+          $env:WINSHUN_GOLDEN_CAPTURE_OUT = "$PWD/golden-capture-diff.txt"
+          ctest --test-dir build/release -C Release -V --output-on-failure -R '^(tst_clipremote|tst_settings|tst_clipselect|tst_previewinteractions|tst_capturesettings)$'
+          if (Test-Path golden-diff.txt) { Write-Host '--- golden diff ---'; Get-Content golden-diff.txt -Raw }
+          if (Test-Path golden-capture-diff.txt) { Write-Host '--- golden capture diff ---'; Get-Content golden-capture-diff.txt -Raw }
           if ($LASTEXITCODE) { $env:PATH = "$env:QTDIR\bin;$env:PATH"; & build/release/tst_settings.exe -o settings-test.txt,txt; Write-Host "tst_settings exit $LASTEXITCODE"; Get-Content settings-test.txt -Raw; throw 'tests failed' }
 
       - uses: actions/cache/save@v4

@@ -46,6 +46,60 @@ class SettingsTest : public QObject {
     Q_OBJECT
 
 private slots:
+
+    // B2 one-time golden diff: preset profile vs empty profile, load+save
+    // both, write the key diff to $WINSHUN_GOLDEN_OUT. Skipped without env.
+    void goldenPresetDiff()
+    {
+        const QString preset = qEnvironmentVariable("WINSHUN_GOLDEN_PRESET");
+        const QString out = qEnvironmentVariable("WINSHUN_GOLDEN_OUT");
+        if (preset.isEmpty() || out.isEmpty())
+            QSKIP("golden harness env not set");
+        auto snapshot = [](const QString& file) {
+            QSettings ini(file, QSettings::IniFormat);
+            QMap<QString, QString> map;
+            for (const QString& key : ini.allKeys())
+                map.insert(key, ini.value(key).toStringList().join(u'\x1f'));
+            return map;
+        };
+        QMap<QString, QString> presetMap, emptyMap;
+        {
+            QTemporaryDir profile;
+            QVERIFY(profile.isValid());
+            ws::Settings::useProfile(profile.path());
+            QVERIFY(QFile::copy(preset, ws::Settings::filePath()));
+            ws::Settings settings;
+            settings.load();
+            QVERIFY(settings.saveChecked());
+            presetMap = snapshot(settled(ws::Settings::filePath()));
+        }
+        {
+            QTemporaryDir profile;
+            QVERIFY(profile.isValid());
+            ws::Settings::useProfile(profile.path());
+            ws::Settings settings;
+            settings.load();
+            QVERIFY(settings.saveChecked());
+            emptyMap = snapshot(settled(ws::Settings::filePath()));
+        }
+        QStringList lines;
+        lines << u"preset keys %1, empty keys %2"_s.arg(presetMap.size()).arg(emptyMap.size());
+        QSet<QString> keys;
+        for (auto it = presetMap.cbegin(); it != presetMap.cend(); ++it) keys.insert(it.key());
+        for (auto it = emptyMap.cbegin(); it != emptyMap.cend(); ++it) keys.insert(it.key());
+        QStringList sorted(keys.cbegin(), keys.cend());
+        sorted.sort();
+        for (const QString& key : sorted) {
+            const QString a = presetMap.value(key, u"<absent>"_s);
+            const QString b = emptyMap.value(key, u"<absent>"_s);
+            if (a != b)
+                lines << u"%1 | preset=%2 | empty=%3"_s.arg(key, a, b);
+        }
+        QFile file(out);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+        file.write(lines.join(u'\n').toUtf8());
+    }
+
     void localContentFoldersPreference()
     {
         QTemporaryDir profile;

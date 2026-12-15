@@ -71,6 +71,47 @@ private slots:
     // The screenshot's functions found in the search box by their own words
     // (FeatureWords.h): Win顺 asks the plugin only when plugin.json's regex
     // matches, so it lists the same words as the plugin answers to.
+
+    void goldenPresetDiff()
+    {
+        const QString preset = qEnvironmentVariable("WINSHUN_GOLDEN_CAPTURE_PRESET");
+        const QString out = qEnvironmentVariable("WINSHUN_GOLDEN_CAPTURE_OUT");
+        if (preset.isEmpty() || out.isEmpty())
+            QSKIP("golden harness env not set");
+        auto snapshot = [](const QString& file) {
+            QSettings ini(file, QSettings::IniFormat);
+            QMap<QString, QString> map;
+            for (const QString& key : ini.allKeys())
+                map.insert(key, ini.value(key).toStringList().join(u'\x1f'));
+            return map;
+        };
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString presetFile = dir.filePath(u"preset.ini"_s);
+        const QString emptyFile = dir.filePath(u"empty.ini"_s);
+        QVERIFY(QFile::copy(preset, presetFile));
+        CaptureOptions::load(presetFile).save(presetFile);
+        CaptureOptions::load(emptyFile).save(emptyFile);
+        const QMap<QString, QString> presetMap = snapshot(settled(presetFile));
+        const QMap<QString, QString> emptyMap = snapshot(settled(emptyFile));
+        QStringList lines;
+        lines << u"preset keys %1, empty keys %2"_s.arg(presetMap.size()).arg(emptyMap.size());
+        QSet<QString> keys;
+        for (auto it = presetMap.cbegin(); it != presetMap.cend(); ++it) keys.insert(it.key());
+        for (auto it = emptyMap.cbegin(); it != emptyMap.cend(); ++it) keys.insert(it.key());
+        QStringList sorted(keys.cbegin(), keys.cend());
+        sorted.sort();
+        for (const QString& key : sorted) {
+            const QString a = presetMap.value(key, u"<absent>"_s);
+            const QString b = emptyMap.value(key, u"<absent>"_s);
+            if (a != b)
+                lines << u"%1 | preset=%2 | empty=%3"_s.arg(key, a, b);
+        }
+        QFile file(out);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+        file.write(lines.join(u'\n').toUtf8());
+    }
+
     void featureWords()
     {
         QFile file(QFINDTESTDATA("../src/capture-plugin/package/plugin.json"));
