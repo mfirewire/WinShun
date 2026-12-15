@@ -613,7 +613,7 @@ PluginListModel::Card PluginSettings::cardFor(const QString& id) const
         disk = m_onDisk.insert(id, {readme::exists(e->dir), QFileInfo::exists(QDir(m_dataRoot).filePath(id + u".data"_s))});
     c.hasReadme = disk->readme;
     c.hasData = disk->data;
-    c.enabled = config && config->enabled;
+    c.enabled = pluginSwitchOn(c.bundled, config);
     if (!e->manifest) {
         c.name = id;
         c.usable = false;
@@ -972,9 +972,11 @@ void PluginSettings::setEnabled(const QString& id, bool on)
         return;
     Settings& settings = m_editor->m_settings;
     if (!on) {
-        PluginConfig& config = settings.pluginConfig(id);
-        if (!config.enabled)
+        // A bundled plugin with no config is on by default: write the off
+        // down. Already off: return without creating an empty section.
+        if (!pluginSwitchOn(e->source == plugin::Entry::Source::Bundled, settings.plugin(id)))
             return;
+        PluginConfig& config = settings.pluginConfig(id);
         config.enabled = false;
         m_editor->commit(); // App::applyPlugins turns it off in the host
         return;

@@ -20511,7 +20511,7 @@ bool probeOnboarding(const QStringList& args, const QDir& out, QJsonObject& repo
         }
         Settings loaded;
         loaded.load();
-        check(u"fresh_profile_still_pending"_s, !loaded.onboardingComplete);
+        check(u"fresh_profile_straight_in"_s, loaded.onboardingComplete);
         report.insert(u"checks"_s, checks);
         return passed;
     }
@@ -20520,7 +20520,7 @@ bool probeOnboarding(const QStringList& args, const QDir& out, QJsonObject& repo
     check(u"draft_toggle"_s, toggle && QMetaObject::invokeMethod(toggle, "toggled", Q_ARG(bool, true)));
     Settings draft;
     draft.load();
-    check(u"draft_not_saved"_s, !draft.onboardingComplete && !draft.contentIndex && !draft.clipboard);
+    check(u"draft_not_saved"_s, !draft.contentIndex && !draft.clipboard);
     {
         // Exercise opt-in persistence through the production controller without
         // recording the user's clipboard. Restore this probe's draft afterwards.
@@ -20573,7 +20573,7 @@ bool probeOnboarding(const QStringList& args, const QDir& out, QJsonObject& repo
     {
         Settings uncommitted;
         uncommitted.load();
-        check(u"next_keeps_choices_in_draft"_s, !uncommitted.onboardingComplete && !uncommitted.contentIndex
+        check(u"next_keeps_choices_in_draft"_s, !uncommitted.contentIndex
             && uncommitted.hotkey.isEmpty() && !launcherWindow());
     }
     setup->setProperty("clipboard", true);

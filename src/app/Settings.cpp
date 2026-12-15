@@ -1071,7 +1071,7 @@ void Settings::load()
     s.beginGroup(u"Mcp"_s);
     s.remove(QString());
     s.endGroup();
-    onboardingComplete = readOrDefault(s, u"Setup/Completed"_s, !firstRun);
+    onboardingComplete = readOrDefault(s, u"Setup/Completed"_s, true); // lean Q1: no first-run guide, fresh profiles go straight in
     onboardingCapturePending = readOrDefault(s, u"Setup/CapturePending"_s, false);
 
     doubleCtrl = readOrDefault(s, u"Launcher/DoubleCtrl"_s, d.doubleCtrl);

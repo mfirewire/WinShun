@@ -667,7 +667,6 @@ private:
     // A plugin's switch, wherever the switch is (its card, or a page the user
     // is shown first); the 插件 page in front of the user with that switch on,
     // or its 卸载 clicked (false: no settings window).
-    void setPluginSwitch(const QString& id, bool on);
     PluginSettings* pluginPage(const QString& id);
     // Win顺's tools for the plugins' winshun/tool (plugin::Tools): made
     // with the first call, whatever the AI switch says.

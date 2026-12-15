@@ -10640,10 +10640,12 @@ void App::createPluginHost()
     // What an earlier run kept aside for a plugin that was running, and what an
     // interrupted swap left: before the host can start anything. Nothing is
     // counted for a notice: this branch downloads no plugin (2026-12-14).
-    (void)PluginUpdates::prepare(dataDir, options.userPluginDir, QStringLiteral(WINSHUN_VERSION), [this](const QString& id) {
-        const PluginConfig* c = m_settings.plugin(id);
-        return std::pair<bool, QStringList>(c && c->enabled, c ? c->confirmed : QStringList());
-    });
+    (void)PluginUpdates::prepare(dataDir, options.userPluginDir, QStringLiteral(WINSHUN_VERSION),
+        [this, bundledDir = options.bundledPluginDir](const QString& id) {
+            const PluginConfig* c = m_settings.plugin(id);
+            const bool bundled = QFileInfo::exists(QDir(bundledDir).filePath(id + u"/plugin.json"_s));
+            return std::pair<bool, QStringList>(pluginSwitchOn(bundled, c), c ? c->confirmed : QStringList());
+        });
     m_pluginHost = std::make_unique<plugin::Host>(options);
     m_pluginKeyRelay = std::make_unique<PluginHotkeys>([this](const QString& owner, const QString& key) {
         if (owner == kCommandKeysOwner)
@@ -10917,19 +10919,6 @@ void App::pluginsChanged()
     applyScreenshots();
 }
 
-void App::setPluginSwitch(const QString& id, bool on)
-{
-    PluginConfig& config = m_settings.pluginConfig(id);
-    if (config.enabled == on)
-        return;
-    config.enabled = on;
-    m_settings.save();
-    if (m_settingsEditor)
-        m_settingsEditor->setSettings(m_settings); // its copy, and the card's switch
-    applyPlugins();
-    m_backup->soon();
-}
-
 PluginSettings* App::pluginPage(const QString& id)
 {
     showPluginSettings(id);
@@ -10942,8 +10931,20 @@ void App::applyPlugins()
         return;
     m_pluginHost->setDeveloperMode(m_settings.pluginDeveloperMode);
     m_pluginHost->setMaxResident(m_settings.pluginMaxResident);
-    if (m_pluginUpdates)
-        m_pluginUpdates->setPolicy(m_settings.pluginDeveloperMode, m_settings.plugins);
+    if (m_pluginUpdates) {
+        // Bundled plugins with no config are on by default (pluginSwitchOn):
+        // the policy list says so too, or update review would judge them off.
+        QList<PluginConfig> policy = m_settings.plugins;
+        for (const plugin::Entry& e : m_pluginHost->catalog().entries()) {
+            if (e.source == plugin::Entry::Source::Bundled && !m_settings.plugin(e.id)) {
+                PluginConfig config;
+                config.id = e.id;
+                config.enabled = true;
+                policy.append(config);
+            }
+        }
+        m_pluginUpdates->setPolicy(m_settings.pluginDeveloperMode, policy);
+    }
     if (m_pluginTools)
         m_pluginTools->setPolicy(pluginToolsPolicy());
     plugin::Catalog& catalog = m_pluginHost->catalog();
@@ -10953,6 +10954,10 @@ void App::applyPlugins()
         if (c.enabled)
             enabled.insert(c.id);
         confirmed.insert(c.id, c.confirmed);
+    }
+    for (const plugin::Entry& e : catalog.entries()) {
+        if (pluginSwitchOn(e.source == plugin::Entry::Source::Bundled, m_settings.plugin(e.id)))
+            enabled.insert(e.id);
     }
     // What the user said yes to, before the switches: a plugin of theirs
     // whose newer version asks for more waits for their OK from the moment

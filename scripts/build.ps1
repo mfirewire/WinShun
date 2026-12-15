@@ -64,7 +64,12 @@ function Assert-DeploymentTarget {
             throw "Deployment would replace a drive, source or build directory: $dist"
         }
     }
-    if (Test-Path -LiteralPath (Join-Path $dist 'data')) { throw "User data exists in $dist; choose a fresh -DeployDir." }
+    # An empty data\ is the shipped portable marker; files in it are user data.
+    $dataDir = Join-Path $dist 'data'
+    if ((Test-Path -LiteralPath $dataDir) -and
+        (Get-ChildItem -LiteralPath $dataDir -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1)) {
+        throw "User data exists in $dist; choose a fresh -DeployDir."
+    }
     $running = Get-Process WinShun -ErrorAction SilentlyContinue | Where-Object {
         $_.Path -and [IO.Path]::GetFullPath($_.Path).StartsWith($target + '\', [StringComparison]::OrdinalIgnoreCase)
     }
@@ -100,14 +105,11 @@ try {
         # No library-plugins folder in this branch: archive, localsend and
         # capture are staged into plugins\ with the rest of the bundle
         # (CMakeLists.txt), so there is nothing to install from a gallery.
-        # A data\ folder beside the exe makes the copy portable
-        # (Settings::portableFolder): everything lives here, and it starts with
-        # the settings this branch ships (packaging/portable/WinShun.ini).
-        New-Item -ItemType Directory -Force "$dist\data\WinShun" | Out-Null
-        Copy-Item "$root\packaging\portable\WinShun.ini" "$dist\data\WinShun\WinShun.ini"
-        # The bundled plugins' own settings start from what this branch ships too
-        # (the capture plugin's hotkeys, pin history and OCR bubble).
-        Copy-Item "$root\packaging\portable\data\*" "$dist\data" -Recurse -Force
+        # An empty data\ folder beside the exe makes the copy portable
+        # (Settings::portableFolder). No preset ships: a fresh copy starts
+        # from code defaults (bundled plugins on, capture hotkey unset),
+        # and overlay-extracting a new zip does not touch the user's data.
+        New-Item -ItemType Directory -Force "$dist\data" | Out-Null
         # Documents are read by WinShunExtract.exe (src/extract), PDFs with
         # PDFium; their licenses go along.
         Copy-Item "$binary\WinShunExtract.exe", "$binary\pdfium.dll" $dist

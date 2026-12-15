@@ -137,13 +137,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'test configure failed' }
           cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings
           if ($LASTEXITCODE) { throw 'test build failed' }
-          $env:WINSHUN_GOLDEN_PRESET = "$PWD/packaging/portable/WinShun.ini"
-          $env:WINSHUN_GOLDEN_OUT = "$PWD/golden-diff.txt"
-          $env:WINSHUN_GOLDEN_CAPTURE_PRESET = "$PWD/packaging/portable/data/plugins/winshun.capture.data/capture.ini"
-          $env:WINSHUN_GOLDEN_CAPTURE_OUT = "$PWD/golden-capture-diff.txt"
           ctest --test-dir build/release -C Release -V --output-on-failure -R '^(tst_clipremote|tst_settings|tst_clipselect|tst_previewinteractions|tst_capturesettings)$'
-          if (Test-Path golden-diff.txt) { Write-Host '--- golden diff ---'; Get-Content golden-diff.txt -Raw }
-          if (Test-Path golden-capture-diff.txt) { Write-Host '--- golden capture diff ---'; Get-Content golden-capture-diff.txt -Raw }
           if ($LASTEXITCODE) { $env:PATH = "$env:QTDIR\bin;$env:PATH"; & build/release/tst_settings.exe -o settings-test.txt,txt; Write-Host "tst_settings exit $LASTEXITCODE"; Get-Content settings-test.txt -Raw; throw 'tests failed' }
 
       - uses: actions/cache/save@v4
@@ -155,13 +149,36 @@ jobs:
       - name: Package
         shell: pwsh
         run: |
-          # The portable profile has to be in the zip, or a fresh copy lands in
-          # %LOCALAPPDATA% with defaults.
-          if (-not (Test-Path 'dist/WinShun/data/WinShun/WinShun.ini')) {
-            throw 'dist/WinShun/data/WinShun/WinShun.ini is missing'
+          # No preset ships (B2 desensitized): data\ must exist and be empty,
+          # or a fresh copy is not portable / carries someone's settings.
+          if (-not (Test-Path 'dist/WinShun/data')) { throw 'dist/WinShun/data is missing' }
+          $shipped = Get-ChildItem 'dist/WinShun/data' -Recurse -File
+          if ($shipped) { throw "data/ ships files: $($shipped.FullName -join ', ')" }
+          # Payload text scan: no pre-authorized permissions or hinted-state
+          # keys anywhere in the package.
+          $text = Get-ChildItem 'dist/WinShun' -Recurse -File |
+            Where-Object { $_.Extension -in '.ini', '.json', '.txt', '.md', '.qml', '.xml' }
+          foreach ($file in $text) {
+            $hits = Select-String -LiteralPath $file.FullName -Pattern 'Confirmed=|Hinted=' -ErrorAction SilentlyContinue
+            if ($hits) { throw "preset residue in $($file.FullName): $($hits[0].Line)" }
           }
+          # Explicit zip entries: Compress-Archive drops the empty data\ dir,
+          # and without it the copy is not portable.
           $zip = "WinShun-lean-${{ github.run_number }}.zip"
-          Compress-Archive -Path dist/WinShun -DestinationPath $zip -CompressionLevel Optimal
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [IO.Compression.ZipFile]::Open($zip, 'Create')
+          try {
+            $root = (Resolve-Path 'dist').Path
+            foreach ($file in Get-ChildItem 'dist/WinShun' -Recurse -File) {
+              $entry = $file.FullName.Substring($root.Length + 1).Replace('\', '/')
+              [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $entry, 'Optimal') | Out-Null
+            }
+            $archive.CreateEntry('WinShun/data/') | Out-Null
+          } finally { $archive.Dispose() }
+          $check = [IO.Compression.ZipFile]::OpenRead($zip)
+          try {
+            if (-not ($check.Entries.FullName -contains 'WinShun/data/')) { throw 'zip lacks WinShun/data/ entry' }
+          } finally { $check.Dispose() }
           $size = [math]::Round((Get-Item $zip).Length / 1MB, 1)
           "portable zip: $zip, $size MB" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
 

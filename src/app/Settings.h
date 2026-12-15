@@ -92,6 +92,16 @@ struct PluginConfig {
     bool operator==(const PluginConfig&) const = default;
 };
 
+// The plugin switch as it stands: a written config rules; with none, a
+// bundled plugin is on (lean Q5: the four bundled plugins work out of the
+// box, their official permissions pre-authorized as a factory default and
+// disclosed in the README) and a user-installed one is off. Turning a
+// bundled plugin off writes Enabled=false, which then rules.
+inline bool pluginSwitchOn(bool bundled, const PluginConfig* config)
+{
+    return config ? config->enabled : bundled;
+}
+
 // User settings, edited in the settings window and stored as an INI file
 // (%APPDATA%\WinShun\WinShun.ini). Missing keys are written back with
 // their defaults so every option is discoverable in the file.
