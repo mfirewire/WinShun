@@ -48,12 +48,20 @@ void Catalog::scanFolder(const QString& folder, Entry::Source source, std::vecto
         entry.id = info.fileName();
         entry.dir = QDir::toNativeSeparators(info.absoluteFilePath());
         entry.source = source;
-        if (std::any_of(out.begin(), out.end(), [&](const Entry& e) { return e.id == entry.id; }))
-            continue; // the user's folder was read first and wins
         entry.manifest = Manifest::load(manifestPath, &entry.error);
         if (entry.manifest && entry.manifest->id != entry.id) {
             entry.error = u"文件夹叫 %1，manifest 里的 id 是 %2：两者要一样"_s.arg(entry.id, entry.manifest->id);
             entry.manifest.reset();
+        }
+        const auto existing = std::find_if(out.begin(), out.end(), [&](const Entry& e) { return e.id == entry.id; });
+        if (existing != out.end()) {
+            // The user's folder was read first. A bundled copy of the same or a
+            // newer version takes over (only upgrades): an old unpacked copy
+            // cannot shadow the plugin shipped with this release.
+            if (source == Entry::Source::Bundled && existing->source == Entry::Source::User && entry.usable()
+                && (!existing->usable() || compareVersions(entry.manifest->version, existing->manifest->version) >= 0))
+                *existing = std::move(entry);
+            continue;
         }
         out.push_back(std::move(entry));
     }

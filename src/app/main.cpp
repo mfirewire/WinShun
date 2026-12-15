@@ -309,7 +309,7 @@ int main(int argc, char* argv[])
         ws::preview::note(u"making the application"_s);
         QCoreApplication::setOrganizationName(u"WinShun"_s);
         QCoreApplication::setApplicationName(u"WinShun"_s);
-        QCoreApplication::setApplicationVersion(QStringLiteral(WINSHUN_VERSION)); // the version the window shows
+        QCoreApplication::setApplicationVersion(QStringLiteral(WINSHUN_DISPLAY_VERSION)); // the version the window shows
         QGuiApplication previewApp(argc, argv);
         ws::clipboardtext::install(); // pasted text in the wrong medium crashed Qt (GitHub #513)
         QGuiApplication::setApplicationDisplayName(u"Win顺"_s);
@@ -331,7 +331,7 @@ int main(int argc, char* argv[])
 
     QCoreApplication::setOrganizationName(u"WinShun"_s);
     QCoreApplication::setApplicationName(u"WinShun"_s);
-    QCoreApplication::setApplicationVersion(QStringLiteral(WINSHUN_VERSION));
+    QCoreApplication::setApplicationVersion(QStringLiteral(WINSHUN_DISPLAY_VERSION));
     LogShutdown logShutdown; // before app: runs after it
     QGuiApplication app(argc, argv);
     ws::clipboardtext::install(); // pasted text in the wrong medium crashed Qt (GitHub #513)

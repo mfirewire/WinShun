@@ -3686,7 +3686,7 @@ private slots:
         QVERIFY(stateNow(*lib) == gallery::State::Bundled);
         QVERIFY(stateNow(asks) == gallery::State::Bundled); // updated with Win顺
         QVERIFY(writeFile(userDir + u"/test.lib/plugin.json"_s, zeroManifest(u"test.lib"_s, u"1.0.0"_s)));
-        QVERIFY(stateNow(*lib) == gallery::State::Update);
+        QVERIFY(stateNow(*lib) == gallery::State::Bundled); // same version: bundled takes over
         QVERIFY(stateNow(asks) == gallery::State::NeedsNewerApp);
         QVERIFY(writeFile(userDir + u"/test.lib/plugin.json"_s, zeroManifest(u"test.lib"_s, u"1.2.0"_s)));
         QVERIFY(stateNow(*lib) == gallery::State::Installed);

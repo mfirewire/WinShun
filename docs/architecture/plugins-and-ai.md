@@ -75,24 +75,6 @@
 - **电源命令归属（#477）**：关机、重启、睡眠、休眠、锁屏、注销（`winshun:power/*`）的行只在 `winshun.switches` 已安装、已启用且其设置 `powerCommands`（默认开）为真时出现：`App::applySwitches` 经 `SwitchPlugin::powerCommands` 调 `SystemCatalog::setPowerCommands`，在合并地点列表时整体滤掉，搜索、收藏、文件夹菜单与历史列表一致。执行仍在宿主 `platform/Power`（插件令牌无关机特权，手势插件的 `power` 工具共用同一实现），插件进程不必运行。按拼音或猜测命中的电源命令与开关行，排在名字里以所打字母开头某个词的应用、文件和文件夹之后（`spelledIn`）。
 - **系统开关线程模型（`winshun.switches`）**：宿主仅留 `SwitchCommand` 语法解析、`places.txt` 与 GUI 异步缓存（`Switches`/`SwitchPlugin`）。插件内部三线程分离：① 插件事件线程（`RegistryWatch`、`PowerCreateRequest` 与保持唤醒定时器，严禁调 WinRT `.get()` 或全局广播）；② MTA `ComWorker` 开关线程（串行硬件读写，回调经 `SwitchRelay` 转回）；③ 独立 `detach` 广播线程（深色模式先同步刷本进程窗再 `HWND_BROADCAST` `ImmersiveColorSet` 配 `SMTO_ABORTIFHUNG`，退出不 `join` 防主消息循环死锁）。因全属当前用户会话与 HKCU，不经 LocalSystem 服务；崩溃或停用立即撤销电源请求，重启仅重读不重放写入。“保持唤醒时合盖也不睡眠”（`keepAwakeLidClosed`，#503）由 `LidOverride` 改活动电源方案的 `GUID_LIDCLOSE_ACTION`（交流/直流置 0 后 `PowerSetActiveScheme` 生效，普通用户即可写）：改前先把原值写入插件数据目录 `lid-close.json`，放开时只把仍为 0 的项改回（用户期间自改的保留），崩溃后由下次启动的构造函数按记录改回；组策略设定合盖动作时不改，行上红字说明；设置经 `initialize`/`settingsChanged` → `Service::configure` → 开关线程 `SwitchBackend::configure` 送达；隐藏窗口订阅 `GUID_ACTIVE_POWERSCHEME`，换电源计划时通知宿主重读，`read()` 里放开旧方案、改新方案。
 
-## 4. AI 助手（MCP）与 `AiBridge`
+## 4. 已移除：MCP / AiBridge / ws 命令行
 
-MCP 服务端位于 `src/mcp/`（`wsmcp`），实现 MCP 2025-11-25（兼容 2025-06-18 / 2025-03-26 / 2024-11-05）。
-
-- **命名管道与中继进程**：AI 客户端以 stdio 启普通权 `WinShunMcp.exe`（`src/mcp/relay/main.cpp`），透传至 `\\.\pipe\WinShun.Mcp.<用户 SID>`（DACL 仅本用户 + 中完整性标签，杜绝本地端口嗅探/DNS 重绑定）。服务端 `PipeServer` 每连接一线程，复用 `LineChannel`（16 MiB 单行上限，停止直接取消 I/O 不等客户端读空）。中继延迟建连、断线重连重放 `initialize`，宿主未运行时读 `mcp-tools.json` 应答 `tools/list`，带 `--start-winshun` 经计划任务无 UAC 拉起（自身提权且无任务时拒绝直起）。
-- **双引擎车道与工作池**：`McpServer` 持独立名称/内容双 `SearchEngine` 车道互不阻塞；所有碰盘与收尾（访问检查、大小、正文与 JSON 编码）投递至 3 线程 `AsideWorkers`（SSD 4096 条/批并行预检父目录，HDD 活跃时 `QuietIo` 降级 I/O；长扫描先持 `m_scanMutex` 再取读锁防写饥饿）。单行受 `kAnswerBudget` 预算约束（CLI 15 MiB，AI 客户端三分之一），按条截断并置 `truncated` / `next_cursor`。
-- **分级门控（`Policy` / `Gate`）**：`[Mcp] Enabled` 默认关；开启仅露只读工具，其余受独立开关门控并广播 `tools/list_changed`：`Gate::Open`（普通权打开/定位）、`Gate::Clipboard`（需 AI 与历史双开，截图拷至 `%TEMP%\WinShun\mcp\`）、`Gate::Screenshot`（仅 AI 可用，弹 `ScreenshotConfirm.qml` 须鼠标点允许、30 秒超时、隐藏后两次 `DwmFlush` 抓图）、`Gate::Documents`、`Gate::Settings`（`AiSettings` 默认拒绝白名单，`[Mcp]`/插件/共享/备份路径永不可写，`SettingsConfirm.qml` 确认 + `SettingsNotice.qml` 可安全撤销）。
-- **权限与防绕过安全边界**：首包 `ImpersonateNamedPipeClient` 拷贝调用者令牌供工作线程做 `AccessCheck`（**永不用宿主提权令牌**），不可见项视同不存在。路径入参先拦 `\\?\`/`\\.\`/`\??\`、排除目录与本机回环 UNC，再 `OPEN_NO_RECALL` 句柄取 `GetFinalPathNameByHandleW` 复核排除与权限，`read_file_text` 经 `ReOpenFile` 消 TOCTOU；非已索引远程根的任意 UNC 触盘前拒访（防 NTLM 泄漏）。每次调用记入 `mcp.log`（绝不记剪贴板正文）。
-- **`AiBridge`**：`[Mcp] Plugins` 开启时把声明 `ai.expose` 且启用的插件命令映为 `plugin_<id>_<command>`（去私有 `data`），`PluginActions` 开启再加 `_run`，走 `Host::callCommand` 与启动器隔离；提权宿主下隐藏并拒绝 `elevated` 插件。
-
-## 5. 命令行 `ws` 与 Skills
-
-- **`ws.exe`（`src/cli/`）**：无 Qt、静态 CRT、部署于 `<安装目录>\bin`（仅此目录进 `PATH`），作为一次性 MCP 客户端（`clientInfo.name = "ws"`）复用管道、`ToolHost`、权限与 `mcp.log`。服务端 `capabilities.experimental.winshun.cli = 1` 启用高上限、仅 `structuredContent` 与结构化错误码。`ws open` 发包前经 `GetNamedPipeServerProcessId` 验证对端为合法 `WinShun.exe`；`ws plugin` 由 `src/app/PluginCommands` 承接，需用户决策的操作弹窗并返回退出码 1。详见 [design-cli.md](../design-cli.md)。
-- **Skills（`skills/`）**：提供 `winshun`（编入 `ws.exe`）、`winshun-plugin-dev`、`winshun-dev` 三个 Skill，支持 `npx skills add LingCore/WinShun` 与 `ws skill --install claude`（设置页以普通用户权限执行）。
-
-## 6. 相关测试入口
-
-- **插件运行时与安全**：`tst_plugin`、`tst_pluginui`、`tst_plugincommands`、`tst_pluginhotkeys`、`tst_pluginupdates`、`tst_pluginsdk`、`tst_pysdk`、`tst_movedplugins`、`tst_pluginreadme`、`tst_pluginconfirm`、`tst_pluginhomepage`、`tst_pluginkeywords`、`tst_pluginsliders`。
-- **MCP 与命令行**：`tst_mcp`、`tst_aisettings`、`tst_cli`、`tst_commandline`、`tst_shelllaunch`。
-- **官方插件回归**：`tst_switchplugin`、`tst_switches`、`tst_tools`、`tst_shunsync`、`tst_semantic`、`tst_localsend`、`tst_ocrsearch`、`tst_devtools`、`tst_cloudbackup`、`tst_explorertabs`、`tst_gestures`、`tst_expander`、`tst_topmost`、`tst_break`、`tst_translate`、`tst_bookmarks`、`tst_archive`。
-- **探针与预览**：`wsbench --plugin` / `--launcher-sim` / `--mcp-host` / `--switches`、`plugin-probe --parent`、`WinShun.exe --preview-plugins` / `--preview-plugin-ui` / `--preview-ai-cards`。
+本分支已删除 AI 助手设置页、MCP 服务（`src/mcp`）、命令行 `ws`（`src/cli`）、`WinShunMcp.exe` 及 `[Mcp]` 配置；原 §4 AI/MCP、§5 `ws`/Skills 与 §6 测试入口清单仅属于上游历史，不再适用。当前保留插件测试以 `tests/CMakeLists.txt` 为准（默认 CI 不构建测试）。

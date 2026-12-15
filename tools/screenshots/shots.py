@@ -86,7 +86,6 @@ PAGES = (
     ("15-settings", "L-setsearch", "设置[一搜就到]", "打 kjj 就找到“快捷键”，开关直接点"),
     ("16-dark", "D-clipboard", "深色模式，[一样好看]", "跟随系统切换浅色、深色，Win11 云母效果", "silk"),
 )
-TASKBAR_PAGE = ("13-taskbar", "L-taskbar", "screen-taskbar", "任务栏上的[搜索框]", "点一下就搜，结果从任务栏上方滑出来")
 # The README's pictures that the post (18 at most) has no room for: file
 # (docs/images/<file>.jpg), shot, title, subtitle.
 README_ONLY = (
@@ -114,7 +113,6 @@ README_ONLY = (
     ("typing-frame", "L-typing-frame", "选中的文件，[一眼就看到]", "资源管理器里打字搜 · 上下键挑到哪，框就跟到哪"),
     # 0.66.0 (scenes/release066.txt, #569)
     ("dialog-programs", "L-dialog-programs", "选程序时，[打应用名就找到]", "“打开方式”里打 微信 → Weixin.exe，不用一层层找"),
-    ("plugin-library", "L-plugin-library", "社区插件，[在这里安装]", "现有 WinShun-plugins · 下载后核对校验 · 安装和更新"),
     ("backup", "L-backup", "设置和收藏，[带到新电脑]", "导出 ZIP · 校验后恢复 · 恢复前保存当前配置"),
     ("file-types", "L-file-types", "文件类型，[由你来定义]", "扩展名、搜索前缀、顺序，都能自己改"),
     ("search-scope", "L-search-scope", "只索引[你需要的文件夹]", "选择收录范围，按时核对，后台更新"),
@@ -146,8 +144,6 @@ def jobs(sets, shots, out):
         named = lambda file: images / f"{file.split('-', 1)[1]}.jpg"
         for file, name, title, subtitle, *bg in PAGES:
             found.append(("compose", (shot(name), "square", (bg or ["letters"])[0], title, subtitle), named(file)))
-        file, launcher, screen, title, subtitle = TASKBAR_PAGE
-        found.append(("taskbar", (shot(launcher), shot(screen), title, subtitle, "square"), named(file)))
         found.append(("cover", (shot("L-search"), "square", "letters"), images / "cover.jpg"))
         for file, name, title, subtitle, *how in README_ONLY:
             if not pathlib.Path(shot(name)).is_file() and name in PENDING:
@@ -159,8 +155,6 @@ def jobs(sets, shots, out):
             for file, name, title, subtitle, *bg in PAGES:
                 found.append(("compose", (shot(name), preset, (bg or ["letters"])[0], title, subtitle),
                               out / folder / f"{file}.png"))
-            file, launcher, screen, title, subtitle = TASKBAR_PAGE
-            found.append(("taskbar", (shot(launcher), shot(screen), title, subtitle, preset), out / folder / f"{file}.png"))
             found.append(("ending", (preset,), out / folder / f"{ENDING_PAGE}.png"))
     if "covers" in sets:
         for file, name, preset, bg in COVERS:
@@ -264,14 +258,6 @@ def main() -> None:
     c.add_argument("--keys", nargs="*", default=["Ctrl", "Ctrl"], help="keys floating by the window")
     c.add_argument("--tilt", nargs=3, type=float, metavar=("YAW", "PITCH", "ROLL"), help="degrees")
     c.add_argument("--github", default=art.REPOSITORY, help="the name by GitHub's mark, '' for none")
-    c = commands.add_parser("taskbar")
-    c.add_argument("launcher")
-    c.add_argument("screen")
-    c.add_argument("-o", "--out", required=True)
-    c.add_argument("--preset", choices=[p for p in PRESETS if PRESETS[p]], default="xhs")
-    c.add_argument("--bg", default="letters", help=f"{', '.join(NAMES)} or a photo")
-    c.add_argument("--title", default=TASKBAR_PAGE[3])
-    c.add_argument("--subtitle", default=TASKBAR_PAGE[4])
     c = commands.add_parser("render")
     c.add_argument("sets", nargs="*", metavar="SET", help=f"{', '.join(SETS)}; all when none is named")
     c.add_argument("--shots", type=pathlib.Path, default=WORK / "shots")

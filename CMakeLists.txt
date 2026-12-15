@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.21)
 
+# Release identity: upstream baseline version stays as-is; the app shows the lean date suffix.
+set(WINSHUN_LEAN_DATE "20261215" CACHE STRING "Date suffix shown in the lean version string")
+
 project(WinShun
     VERSION 0.87.0
     DESCRIPTION "Fast file, folder and text-content search launcher for Windows"
@@ -33,6 +36,7 @@ target_compile_definitions(winshun_options INTERFACE
     _WIN32_WINNT=0x0A00 WINVER=0x0A00
     QT_NO_CAST_FROM_ASCII QT_NO_URL_CAST_FROM_STRING
     WINSHUN_VERSION="${PROJECT_VERSION}"
+    WINSHUN_DISPLAY_VERSION="${PROJECT_VERSION}-lean-${WINSHUN_LEAN_DATE}"
     WINSHUN_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
     WINSHUN_VERSION_MINOR=${PROJECT_VERSION_MINOR}
     WINSHUN_VERSION_PATCH=${PROJECT_VERSION_PATCH})
