@@ -14425,6 +14425,10 @@ Double-click grip: expand/collapse search panel</translation>
         <source>yyyy年M月d日</source>
         <translation>MMM d, yyyy</translation>
     </message>
+        <message>
+          <source>空白表格</source>
+          <translation>Blank table</translation>
+        </message>
 </context>
 <context>
     <name>ws::Clipboard</name>
