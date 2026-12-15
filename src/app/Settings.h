@@ -106,10 +106,6 @@ inline bool pluginSwitchOn(bool bundled, const PluginConfig* config)
 // (%APPDATA%\WinShun\WinShun.ini). Missing keys are written back with
 // their defaults so every option is discoverable in the file.
 struct Settings {
-    // Existing profiles and deliberately prepared profiles skip the welcome
-    // screen. load() marks an empty profile incomplete before writing defaults.
-    bool onboardingComplete = true;
-    bool onboardingCapturePending = false;
     // [Launcher]
     bool doubleCtrl = true; // enable the Ctrl/Alt/Shift gesture (doubleTapKey), routed by doubleTapAction
     QString doubleTapKey = QStringLiteral("ctrl"); // ctrl | alt | shift

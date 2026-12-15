@@ -109,9 +109,6 @@
 //     launcher is in it (in 全部 with 每次打开时清空搜索 on): runtime.json's
 //     scope_restore (GitHub #263).
 //     Optional clipboard recording reads but never changes the clipboard;
-//     --onboarding-probe fresh|later|apply|legacy|capture|decline|offline|incompatible|retry
-//     checks first-run gating and choices in the real guide. Capture cases use
-//     WINSHUN_PLUGIN_INDEX local fixtures; approval still uses PluginDialog.
 //     runtime.json exports resource and lifecycle checks. Plugin fixtures are
 //     copied to the profile, enabled there, and stopped on exit, including
 //     native hotkey readiness, with local packages and test data.

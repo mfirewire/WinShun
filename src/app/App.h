@@ -99,7 +99,6 @@ class MessageWindow;
 class PluginHotkeys;
 class MissingFiles;
 class NetworkNotifier;
-class Onboarding;
 class Placement;
 class SavedWindowSize;
 class SearchEngine;
@@ -264,7 +263,7 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    bool startRuntime(const StartOptions& options, bool firstRun, bool clipboardIsNew, bool fromOnboarding = false);
+    bool startRuntime(const StartOptions& options, bool firstRun, bool clipboardIsNew);
     void showSettingsNow(const std::function<void(QQuickWindow*)>& at = {});
     void unloadClosedSettings();
     bool settingsShown() const; // the settings window on show (it is kept, hidden, once made)
@@ -272,9 +271,6 @@ private:
     // The settings window put pages away: once their objects are gone, what
     // they held goes back (and, closed, what the window draws with).
     void settingsPagesWentAway(bool open);
-    bool showOnboarding(const StartOptions& options);
-    void revealOnboarding(); // the guide's window up and in front
-    void finishOnboarding(const StartOptions& options);
     bool createWindow();
     bool createClipWindow();
     QQuickWindow* createPreviewWindow(); // FilePreview's, the first time it is wanted
@@ -1010,14 +1006,6 @@ private:
     FrameReveal m_launcherReveal; // armed once the fresh results are ready (showLauncher)
     std::atomic<bool> m_prewarming {false}; // shown cloaked for one frame (see prewarmLauncher)
     std::unique_ptr<QQmlApplicationEngine> m_qml; // destroyed first: QML references the objects above
-    std::unique_ptr<Onboarding> m_onboarding;
-    std::unique_ptr<WindowFrame> m_onboardingFrame;
-    std::unique_ptr<SettingsEditor> m_onboardingEditor;
-    std::unique_ptr<QQmlApplicationEngine> m_onboardingQml;
-    QPointer<QQuickWindow> m_onboardingWindow;
-    // While the guide is up and the runtime (with m_messages) is not: what a
-    // second start of Win顺 asks for, Setup's Finish among them, comes here.
-    std::unique_ptr<MessageWindow> m_guideMessages;
     // The plugins' tray submenus as they last answered trayMenu (prefetchTrayMenus): plugin id -> entries.
     std::map<QString, QJsonArray> m_trayMenus;
     // picture_edit: the pictures plugins lent to the annotation editor, until it hands each back.

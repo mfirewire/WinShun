@@ -1071,8 +1071,11 @@ void Settings::load()
     s.beginGroup(u"Mcp"_s);
     s.remove(QString());
     s.endGroup();
-    onboardingComplete = readOrDefault(s, u"Setup/Completed"_s, true); // lean Q1: no first-run guide, fresh profiles go straight in
-    onboardingCapturePending = readOrDefault(s, u"Setup/CapturePending"_s, false);
+    // The first-run guide is gone (lean Q1): its [Setup] keys go, after
+    // firstRun above has had its say on the file as found.
+    s.beginGroup(u"Setup"_s);
+    s.remove(QString());
+    s.endGroup();
 
     doubleCtrl = readOrDefault(s, u"Launcher/DoubleCtrl"_s, d.doubleCtrl);
     doubleTapAction = readOrDefault(s, u"Launcher/DoubleTapAction"_s, d.doubleTapAction);
@@ -1668,8 +1671,6 @@ bool Settings::saveChecked() const
 // On the writer thread (ini::write), with a copy of the settings.
 void Settings::writeTo(QSettings& s) const
 {
-    s.setValue(u"Setup/Completed"_s, onboardingComplete);
-    s.setValue(u"Setup/CapturePending"_s, onboardingCapturePending);
     s.setValue(u"Launcher/DoubleCtrl"_s, doubleCtrl);
     s.setValue(u"Launcher/DoubleTapAction"_s, doubleTapAction);
     s.setValue(u"Launcher/DoubleTapKey"_s, doubleTapKey);

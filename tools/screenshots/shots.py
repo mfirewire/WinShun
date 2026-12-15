@@ -96,7 +96,6 @@ README_ONLY = (
     ("panel", "L-panel", "搜索面板，[列由你定]", "右键选列，拖动改宽度和顺序；布局自动保存"),
     ("clipboard-resize", "L-clipboard-resize", "剪贴板大小，[拖动就改]", "四边和角落可调，宽高自动记住；双击边框恢复"),
     ("content-details", "L-content-details", "文件内容，[分栏细看]", "摘要、匹配、文本、预览、报告，五个标签切换"),
-    ("onboarding", "L-onboarding", "第一次打开，[两步设好]", "先选使用方式，再按需安装截图等插件"),
     ("recording", "L-recording", "框选区域，[录成视频]", "Ctrl+R 开始录制 · 暂停继续 · 角落显示按键"),
     ("recording-gif", "L-recording-gif", "录一小段，[存成 GIF]", "选择画质、鼠标和点击高亮，导出进度看得见"),
     ("preview", "L-preview", "Alt+P，[先看一眼]", "图片、文本、Office、PDF，启动器不关"),

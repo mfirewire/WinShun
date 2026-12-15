@@ -80,7 +80,6 @@ qt_add_executable(WinShun WIN32
     FileIconProvider.cpp FileIconProvider.h
     DragPicture.cpp DragPicture.h
     Migration.cpp Migration.h
-    Onboarding.cpp Onboarding.h
     PieGeometry.cpp PieGeometry.h
     PieLabels.cpp PieLabels.h
     Phosphor.cpp Phosphor.h PhosphorAliases.h PhosphorIcons.generated.h
@@ -279,8 +278,6 @@ set(qml_files
     qml/SettingRowMarks.qml
     qml/SettingRowTip.qml
     qml/SettingsWindow.qml
-    qml/OnboardingRail.qml
-    qml/OnboardingWindow.qml
     qml/SettingsSearchBox.qml
     qml/TitleBar.qml
     qml/TitleNavButton.qml
@@ -498,9 +495,7 @@ qt_add_resources(WinShun "ocr_component"
 qt_add_resources(WinShun "branding"
     PREFIX /branding
     BASE "${PROJECT_SOURCE_DIR}/resources"
-    FILES "${PROJECT_SOURCE_DIR}/resources/logo.svg"
-          "${PROJECT_SOURCE_DIR}/resources/onboarding-rail-light.svg"
-          "${PROJECT_SOURCE_DIR}/resources/onboarding-rail-dark.svg")
+    FILES "${PROJECT_SOURCE_DIR}/resources/logo.svg")
 # The icons: Phosphor Icons 2.1.2 (MIT), Regular and Fill (see Phosphor.h).
 qt_add_resources(WinShun "phosphor"
     PREFIX /fonts

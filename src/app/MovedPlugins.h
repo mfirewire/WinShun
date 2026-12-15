@@ -21,9 +21,6 @@ inline constexpr QStringView kCapture = u"winshun.capture";
 // This is the migration's original scope, not the latest manifest's list;
 // later additions still go through Catalog's permission confirmation.
 QStringList capturePermissions();
-// The familiar name of a feature that came with Win顺 before it was a plugin
-// (the wizard says it while installing the copy it carries).
-QString name(QStringView id);
 // For who had the screenshot on: [Capture] of `settingsFile` into the
 // plugin's capture.ini under `dataRoot` (not over one there; PrintScreenBefore
 // too, so that PrtScn can still be given back), and out of `settingsFile`

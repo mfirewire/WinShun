@@ -48,7 +48,6 @@
 #include "LauncherNavigation.h"
 #include "LoneAlt.h"
 #include "MissingFiles.h"
-#include "Onboarding.h"
 #include "Mojibake.h"
 #include "MovedPlugins.h"
 #include "PhosphorGlyph.h"
@@ -570,8 +569,8 @@ App::~App()
     // plugin's last call (the screenshot giving its keys back) reaches the
     // tools of setUpAppTools. Left to the host's destructor, that came after
     // the members those tools use were gone (a crash on the way out wherever
-    // aboutToQuit had not ended them first: the onboarding probe with the
-    // screenshot installed). Nothing more to do where aboutToQuit did.
+    // aboutToQuit had not ended them first). Nothing more to do where
+    // aboutToQuit did.
     if (m_pluginUi) {
         m_pluginUi->closeAll();
         m_pluginUi.reset();
@@ -579,11 +578,6 @@ App::~App()
     if (m_pluginHost)
         m_pluginHost->shutdown(::GetSystemMetrics(SM_SHUTTINGDOWN) == 0);
     m_clipDisplay.reset();
-    delete m_onboardingWindow.data();
-    m_onboardingQml.reset();
-    m_onboarding.reset();
-    m_onboardingEditor.reset();
-    m_onboardingFrame.reset();
     if (m_launcher)
         m_launcher->setSwitches(nullptr, {});
     m_switches.reset();
@@ -680,123 +674,10 @@ bool App::start(const StartOptions& options)
     if (options.elevateAfterUpdate)
         elevateOnceUpdated();
     ntfs::ServiceVolumeAccess::start(); // it stopped with the last Win顺
-    if (!m_settings.onboardingComplete)
-        return showOnboarding(options);
     return startRuntime(options, firstRun, clipboardIsNew);
 }
 
-bool App::showOnboarding(const StartOptions& options)
-{
-    // Made first, so that a second start finds it at once: what it hands
-    // over waits until the guide below is made (sendToRunningInstance waits
-    // for the answer). Setup's Finish says "show" (the guide comes up), Finish
-    // with "run Win顺" unticked says "quit"; any other start brings the guide
-    // up, there being nothing else yet to show.
-    MessageWindow::Callbacks guide;
-    guide.commandReceived = [this](const QString& command) {
-        if (command == u"quit")
-            QCoreApplication::exit(0);
-        else
-            revealOnboarding();
-    };
-    m_guideMessages = std::make_unique<MessageWindow>(std::move(guide));
-    m_onboarding = std::make_unique<Onboarding>(m_settings);
-    m_onboardingFrame = std::make_unique<WindowFrame>(true);
-    m_onboardingQml = std::make_unique<QQmlApplicationEngine>();
-    m_onboardingQml->addImageProvider(u"fileicon"_s, new FileIconProvider);
-    m_onboardingQml->setInitialProperties({
-        {u"setup"_s, QVariant::fromValue(m_onboarding.get())},
-        {u"frame"_s, QVariant::fromValue(m_onboardingFrame.get())},
-    });
-    m_onboardingQml->loadFromModule(u"WinShun"_s, u"OnboardingWindow"_s);
-    const auto roots = m_onboardingQml->rootObjects();
-    if (roots.isEmpty())
-        return false;
-    auto* window = qobject_cast<QQuickWindow*>(roots.constFirst());
-    if (!window)
-        return false;
-    m_onboardingWindow = window;
-    window->setObjectName(u"onboardingWindow"_s);
-    m_onboardingFrame->setWindow(window);
-    m_onboardingFrame->setFixedSize(true); // as large as what it holds (OnboardingWindow.qml), within the screen
-    m_onboarding->setWindow(window);
-    styleWindow(window, SystemTheme::backdropAvailable());
-    win::setDarkFrame(window, isDarkMode());
-    const QRect area = QGuiApplication::primaryScreen()->availableGeometry();
-    window->setPosition(area.center() - QPoint(window->width() / 2, window->height() / 2));
-    connect(m_onboarding.get(), &Onboarding::accepted, this, [this, options] {
-        m_settings = m_onboarding->settings();
-        m_guideMessages.reset(); // the runtime's own takes over (startRuntime)
-        StartOptions quiet;
-        quiet.background = true;
-        if (!startRuntime(quiet, true, false, true)) {
-            QCoreApplication::exit(1);
-            return;
-        }
-        if (!m_settings.onboardingCapturePending) {
-            finishOnboarding(options);
-            return;
-        }
-        m_onboardingEditor = std::make_unique<SettingsEditor>(m_settings, m_renderer);
-        m_onboardingEditor->setWindow(m_onboardingWindow);
-        connect(m_onboardingEditor.get(), &SettingsEditor::edited, this, &App::settingsEdited);
-        auto* plugins = m_onboardingEditor->plugins();
-        plugins->setLocale(m_language);
-        plugins->setHost(m_pluginHost.get());
-        m_onboarding->attachPlugins(plugins, m_pluginHost.get());
-    });
-    connect(m_onboarding.get(), &Onboarding::captureActivated, this, [this] {
-        m_settings.onboardingCapturePending = false;
-        m_settings.save();
-        if (m_onboardingEditor)
-            m_onboardingEditor->setSettings(m_settings);
-    });
-    connect(m_onboarding.get(), &Onboarding::finished, this, [this, options] { finishOnboarding(options); });
-    revealOnboarding();
-    return true;
-}
-
-void App::revealOnboarding()
-{
-    QQuickWindow* window = m_onboardingWindow;
-    if (!window)
-        return;
-    if (!window->isVisible()) {
-        window->setProperty("arriving", true);
-        win::expectActivation(window);
-        window->show();
-    }
-    window->raise();
-    win::bringToFront(window);
-    window->requestActivate();
-}
-
-void App::finishOnboarding(const StartOptions& options)
-{
-    // apply()/finish() can be on the QML call stack. Destroy its window and
-    // model on the next turn, after all signals and permission callbacks.
-    QTimer::singleShot(0, this, [this, options] {
-        if (!m_onboarding)
-            return;
-        delete m_onboardingWindow.data();
-        m_onboardingQml.reset();
-        m_onboarding.reset();
-        m_onboardingEditor.reset();
-        m_onboardingFrame.reset();
-        if (options.settings) {
-            showSettings([settingsAt = options.settingsAt](QQuickWindow* window) {
-                if (!settingsAt.isEmpty())
-                    QMetaObject::invokeMethod(window, "showPlace", Q_ARG(QVariant, QVariant(settingsAt)));
-            });
-        } else if (!options.query.isEmpty()) {
-            // Nothing is opened when the guide is finished: a word handed over
-            // as the guide began (a winshun:// link) is the one reason to.
-            showLauncher(options.query);
-        }
-    });
-}
-
-bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboardIsNew, bool fromOnboarding)
+bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboardIsNew)
 {
     const QString dataDir = Settings::dataDir();
     QDir().mkpath(dataDir);
@@ -1563,7 +1444,6 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         if (noFolders)
             onClick = [this] { showSettingsFor(u"Index/Folders"_s); };
     } else if (clipboardIsNew) {
-    } else if (m_settings.onboardingCapturePending && !fromOnboarding) {
     } else if (!m_indexFolderProblem.isEmpty()) {
     }
     if (options.settings) {
@@ -5080,8 +4960,6 @@ void App::reloadSettings()
     applySettings(false);
     if (m_settingsEditor)
         m_settingsEditor->setSettings(m_settings);
-    if (m_onboardingEditor)
-        m_onboardingEditor->setSettings(m_settings);
     if (accessChanged)
         applyIndexAccess();
 }
@@ -5099,8 +4977,6 @@ void App::settingsEdited(const Settings& edited)
             m_settingsEditor->setSettings(m_settings);
     }
     applySettings(false);
-    if (m_onboardingEditor)
-        m_onboardingEditor->setSettings(m_settings);
     m_backup->soon();
     if (m_sync)
         m_sync->soon();
@@ -10673,15 +10549,6 @@ void App::createPluginHost()
             setPluginHotkeyErrors(id, {});
             if (m_pluginUi)
                 m_pluginUi->closePluginWindows(id);
-        }
-        // A deferred install completed later from the regular plugin page.
-        if (!m_onboarding && id == u"winshun.capture" && m_settings.onboardingCapturePending
-            && m_pluginHost->catalog().enabled(id)
-            && m_pluginHost->state(id).status == plugin::Host::State::Status::Running) {
-            m_settings.onboardingCapturePending = false;
-            m_settings.save();
-            if (m_settingsEditor)
-                m_settingsEditor->setSettings(m_settings);
         }
     });
     setUpAppTools();

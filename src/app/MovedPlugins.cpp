@@ -1,6 +1,5 @@
 #include "MovedPlugins.h"
 
-#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QSettings>
@@ -8,15 +7,6 @@
 using namespace Qt::StringLiterals;
 
 namespace ws::moved {
-
-QString name(QStringView id)
-{
-    if (id == kCapture)
-        return QCoreApplication::translate("MovedPlugins", "截图与录屏");
-    if (id == u"winshun.localsend")
-        return QCoreApplication::translate("MovedPlugins", "局域网传输");
-    return id.toString();
-}
 
 QStringList capturePermissions()
 {

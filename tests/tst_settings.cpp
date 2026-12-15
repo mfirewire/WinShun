@@ -647,32 +647,31 @@ private slots:
         QCOMPARE(saved.value(u"Appearance/TaskbarIcon"_s).toString(), u"mono"_s);
     }
 
-    void onboardingLifecycle()
+    void setupKeysCleared()
     {
+        // The first-run guide is gone (lean Q1): a profile that still carries
+        // its [Setup] keys loads straight in, and the keys do not survive.
         QTemporaryDir profile;
         QVERIFY(profile.isValid());
         ws::Settings::useProfile(profile.path());
-        ws::Settings fresh;
-        fresh.load();
-        QVERIFY(fresh.onboardingComplete); // lean Q1: no first-run guide
-        ws::Settings interrupted;
-        interrupted.load();
-        QVERIFY(interrupted.onboardingComplete);
-        interrupted.onboardingComplete = true;
-        interrupted.onboardingCapturePending = true;
-        QVERIFY(interrupted.saveChecked());
-        ws::Settings completed;
-        completed.load();
-        QVERIFY(completed.onboardingComplete);
-        QVERIFY(completed.onboardingCapturePending);
-        completed.onboardingCapturePending = false;
-        QVERIFY(completed.saveChecked());
-        ws::Settings ready;
-        ready.load();
-        QVERIFY(!ready.onboardingCapturePending);
+        {
+            QSettings legacy(settled(ws::Settings::filePath()), QSettings::IniFormat);
+            legacy.setValue(u"Setup/Completed"_s, false);
+            legacy.setValue(u"Setup/CapturePending"_s, true);
+            legacy.sync();
+        }
+        ws::Settings loaded;
+        loaded.load();
+        QSettings after(settled(ws::Settings::filePath()), QSettings::IniFormat);
+        QVERIFY(!after.contains(u"Setup/Completed"_s));
+        QVERIFY(!after.contains(u"Setup/CapturePending"_s));
+        QVERIFY(loaded.saveChecked());
+        QSettings saved(settled(ws::Settings::filePath()), QSettings::IniFormat);
+        QVERIFY(!saved.contains(u"Setup/Completed"_s));
+        QVERIFY(!saved.contains(u"Setup/CapturePending"_s));
     }
 
-    void onboardingExistingProfile()
+    void existingProfileKept()
     {
         QTemporaryDir profile;
         QVERIFY(profile.isValid());
@@ -686,12 +685,9 @@ private slots:
         }
         ws::Settings upgraded;
         upgraded.load();
-        QVERIFY(upgraded.onboardingComplete);
         QVERIFY(upgraded.clipboard);
         QVERIFY(upgraded.contentIndex);
         QCOMPARE(upgraded.hotkey, u"Ctrl+Alt+F9"_s);
-        // Prepared profiles and previews deliberately skip the first-run UI.
-        QVERIFY(ws::Settings::defaults().onboardingComplete);
     }
 
     void settingsSaveFailure()
@@ -1458,7 +1454,7 @@ private slots:
         QTemporaryDir used;
         QVERIFY(used.isValid());
         ws::Settings::useProfile(used.path());
-        QSettings(ws::Settings::filePath(), QSettings::IniFormat).setValue(u"Setup/Completed"_s, true);
+        QSettings(ws::Settings::filePath(), QSettings::IniFormat).setValue(u"Launcher/Hotkey"_s, u"Ctrl+Space"_s);
         ws::Settings old;
         old.load();
         QCOMPARE(adds(old), all);
