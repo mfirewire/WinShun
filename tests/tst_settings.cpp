@@ -411,11 +411,16 @@ private slots:
         ws::Settings settings;
         settings.load();
         QVERIFY(settings.commandHotkeys().isEmpty());
+        // Expected lists kept by value: pluginConfig() appends to a QList,
+        // so a reference taken before the next append may dangle.
+        const QList<std::pair<QString, QString>> onHotkeys {
+            {u"bookmarks"_s, u"Ctrl+Alt+B"_s}, {u"history"_s, u"Alt+H"_s}};
+        const QList<std::pair<QString, QString>> offHotkeys {{u"tr"_s, u"Ctrl+Alt+T"_s}};
         ws::PluginConfig& on = settings.pluginConfig(u"winshun.bookmarks"_s);
         on.enabled = true;
-        on.hotkeys = {{u"bookmarks"_s, u"Ctrl+Alt+B"_s}, {u"history"_s, u"Alt+H"_s}};
+        on.hotkeys = onHotkeys;
         ws::PluginConfig& off = settings.pluginConfig(u"winshun.translate"_s);
-        off.hotkeys = {{u"tr"_s, u"Ctrl+Alt+T"_s}};
+        off.hotkeys = offHotkeys;
         QVERIFY(settings.saveChecked());
         {
             QSettings ini(settled(ws::Settings::filePath()), QSettings::IniFormat);
@@ -959,14 +964,14 @@ private slots:
         ws::Settings settings;
         settings.load();
         QCOMPARE(settings.recentItems, 5);
-        QVERIFY(settings.favoritesOnStart);
+        QVERIFY(!settings.favoritesOnStart); // lean default off (0ba27caa)
         settings.recentItems = 20;
-        settings.favoritesOnStart = false;
+        settings.favoritesOnStart = true;
         settings.save();
         ws::Settings restored;
         restored.load();
         QCOMPARE(restored.recentItems, 20);
-        QVERIFY(!restored.favoritesOnStart);
+        QVERIFY(restored.favoritesOnStart);
         QSettings ini(settled(ws::Settings::filePath()), QSettings::IniFormat);
         for (const int invalid : {-1, 0, 10000}) {
             ini.setValue(u"Results/RecentItems"_s, invalid);
