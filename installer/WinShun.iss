@@ -133,24 +133,6 @@ english.StillRunning=WinShun is still running, probably as administrator, and Se
 chinesesimplified.StillRunning=Win顺 还在运行（可能是以管理员身份运行的），安装程序关不掉它。%n%n请在任务栏右下角右键 Win顺，点“退出”，然后点“重试”。
 english.NotClosed=WinShun is still running, so its files cannot be replaced. Exit WinShun and run Setup again.
 chinesesimplified.NotClosed=Win顺 还在运行，它的文件换不了。请先退出 Win顺，再运行安装程序。
-; An AI tool using WinShun through its MCP relay (GitHub #97), asked about
-; before anything is closed; %1 names the tools (Claude Code, Cursor …).
-english.AiInUseTitle=An AI tool is using WinShun
-chinesesimplified.AiInUseTitle=有 AI 工具正在用 Win顺
-english.AiInUse=Using WinShun right now: %1.%n%nInstalling now disconnects it from WinShun. When Setup is done, reconnect WinShun in it, or restart it.
-chinesesimplified.AiInUse=%1 正在用 Win顺。%n%n现在安装，它会和 Win顺 断开。%n装好后在它里面重新连接 Win顺，或者重启它就行。
-english.AiInstallNow=&Install now
-chinesesimplified.AiInstallNow=现在安装(&I)
-english.AiInstallNowNote=The AI tool is disconnected until you reconnect it
-chinesesimplified.AiInstallNowNote=AI 工具会断开，装好后重新连接
-english.AiInstallLater=&Later
-chinesesimplified.AiInstallLater=以后再装(&L)
-english.AiInstallLaterNote=Nothing is changed; run Setup again when it is done
-chinesesimplified.AiInstallLaterNote=什么都不动，等它用完再运行安装程序
-english.AiLater=Nothing was changed. Run Setup again when the AI tool is done with WinShun.
-chinesesimplified.AiLater=什么都没改。等 AI 工具用完 Win顺，再运行安装程序。
-english.AiTool=An AI tool
-chinesesimplified.AiTool=AI 工具
 ; Still holding WinShun's files after it was closed (Restart Manager names
 ; them): %1 is the list, one per line.
 english.FilesInUseTitle=Some programs are still using WinShun's files
@@ -163,8 +145,6 @@ english.FilesTryInstall=&Try installing
 chinesesimplified.FilesTryInstall=尝试安装(&I)
 english.FilesCancel=&Cancel
 chinesesimplified.FilesCancel=取消安装(&C)
-english.FilesInUseAi=%1 (connected to WinShun)
-chinesesimplified.FilesInUseAi=%1（连着 Win顺）
 ; Shown on the "Preparing to Install" page while a silent Setup (the in-app
 ; update) waits for them, so that it does not look stuck (GitHub #300): %1
 ; is the list, in one line.
@@ -181,13 +161,6 @@ chinesesimplified.FilesNotFreed=还有程序在用 Win顺 的文件，这次没�
 ; The Start menu shortcut users pin to the taskbar (WinShunSearch.exe).
 english.SearchShortcut=WinShun Search
 chinesesimplified.SearchShortcut=Win顺 搜索
-; The command line ws (bin\ws.exe, src/cli): the task that puts its folder on the PATH.
-english.WsGroup=Command line:
-chinesesimplified.WsGroup=命令行：
-english.WsCommand=Add the ws command (search files from the command line)
-chinesesimplified.WsCommand=添加 ws 命令（在命令行里搜索文件）
-english.WsNewTerminal=To use the ws command, type ws in a newly opened terminal. Terminals that are already open do not see the change (restart VS Code for its terminal).
-chinesesimplified.WsNewTerminal=要用 ws 命令，请在新打开的终端里输入 ws。已经开着的终端看不到这个变化（VS Code 的终端要重开 VS Code）。
 
 #ifdef TestInstall
 [Tasks]
@@ -202,10 +175,6 @@ Name: "{#DesktopLink}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon; Check: 
 #ifndef TestInstall
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-; Checked, as asking costs a click and the command is no use unless it is on the PATH.
-; Not a [Registry] entry: the PATH is one value that other programs write
-; too, and it is only appended to (AddWsToPath), never replaced.
-Name: "wscommand"; Description: "{cm:WsCommand}"; GroupDescription: "{cm:WsGroup}"; Flags: unchecked
 #endif
 
 [Files]
@@ -213,11 +182,6 @@ Name: "wscommand"; Description: "{cm:WsCommand}"; GroupDescription: "{cm:WsGroup
 ; WinShunService.exe (src/service) among them: it is stopped in
 ; PrepareToInstall before the files are replaced, and registered again in [Run].
 ; Installed for the user alone (GitHub #52) there is no service: its file stays out.
-; The MCP relay WinShunMcp.exe comes last (GitHub #97). PrepareToInstall moved
-; the old one aside, so an AI client cannot start it again until every other
-; file is new: one started earlier would load Qt6Core.dll and the C++ runtime
-; from here again, and with --start-winshun start Win顺 through its autostart
-; task while the qml\ and plugin folders are still being replaced.
 #ifdef DeltaPayload
 ; A delta update's Setup (/DDeltaPayload /DPackageSuffix=-delta; src/app/UpdateDelta.h):
 ; no files of its own. Win顺 built the new version's files from the installed
@@ -297,10 +261,6 @@ Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""WinShun LAN transfer"""; Flags: runhidden waituntilterminated; Check: IsAdminInstallMode; RunOnceId: "DelLanTransferRules"
 
 [UninstallDelete]
-; The relay MoveRelayAside put aside when a Setup ended before the new one was
-; in (power cut), or that an AI tool still ran as administrator (GitHub #97):
-; without this {app} would stay behind with that one file.
-Type: files; Name: "{app}\WinShunMcp.exe.old"
 ; The copies plugins with the permission `elevated` run from when Win顺 runs
 ; as administrator (src/plugin/Elevation: %ProgramFiles%\WinShun Elevated
 ; Plugins\<SID>, only administrators may open it). After CloseWinShun, so no
@@ -324,10 +284,6 @@ begin
   Result := Exec(ExpandConstant('{cmd}'), '/C tasklist /NH /FI "IMAGENAME eq {#AppExe}" | find /I "{#AppExe}"',
     '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
 end;
-
-// ---- AI tools using Win顺 (GitHub #97) ----------------------------------------
-// They run its MCP relay, WinShunMcp.exe, with Qt6Core.dll and the C++
-// runtime from {app} loaded; the program that started a relay is the tool.
 
 var
   Wmi: Variant; // WMI's root\cimv2, once connected
@@ -381,62 +337,12 @@ begin
   end;
 end;
 
-// The AI tool that started a relay, by the name its users know: the first
-// program up from it that is not a shell, runtime or terminal in between
-// (cmd.exe, node.exe running npx …; an elevated one's command line cannot be
-// read). '' when none is found.
-function AiToolOf(Relay: Integer): String;
-var
-  Name, Path, Command, Image: String;
-  Pid, Parent, Depth: Integer;
-begin
-  Result := '';
-  if not ProcessInfo(Relay, Name, Path, Command, Pid) then
-    exit;
-  for Depth := 1 to 6 do
-  begin
-    if (Pid = 0) or not ProcessInfo(Pid, Name, Path, Command, Parent) then
-      exit;
-    Image := Lowercase(Name);
-    if Image = 'claude.exe' then
-    begin
-      // Claude Desktop lives in AnthropicClaude (or the Store's WindowsApps); the claude command anywhere else,
-      // and one whose path cannot be read: run as administrator, which is Claude Code in such a terminal.
-      if (Pos('\anthropicclaude\', Path) > 0) or (Pos('\windowsapps\', Path) > 0) then
-        Result := 'Claude'
-      else
-        Result := 'Claude Code';
-    end
-    else if (Image = 'node.exe') and (Pos('claude-code', Command) > 0) then
-      Result := 'Claude Code'
-    else if (Image = 'node.exe') and (Pos('gemini', Command) > 0) then
-      Result := 'Gemini CLI'
-    else if (Image = 'code.exe') or (Image = 'code - insiders.exe') then
-      Result := 'VS Code'
-    else if Image = 'cursor.exe' then
-      Result := 'Cursor'
-    else if Image = 'windsurf.exe' then
-      Result := 'Windsurf'
-    else if (Image = 'explorer.exe') or (Image = 'svchost.exe') or (Image = 'services.exe') then
-      exit
-    else if (Image <> 'cmd.exe') and (Image <> 'conhost.exe') and (Image <> 'powershell.exe') and
-            (Image <> 'pwsh.exe') and (Image <> 'node.exe') and (Image <> 'uv.exe') and (Image <> 'uvx.exe') and
-            (Image <> 'bun.exe') and (Image <> 'deno.exe') and (Image <> 'windowsterminal.exe') and
-            (Image <> 'openconsole.exe') then
-      Result := ChangeFileExt(Name, ''); // another tool, by its program's name
-    if Result <> '' then
-      exit;
-    Pid := Parent;
-  end;
-end;
-
 // The ids of the processes running Image from this {app} (GitHub #97): not
 // those of a portable copy elsewhere, or of another user's install, which a
 // per-user Setup has no business asking about or ending, nor an all-users
 // Setup ending in every session. Found by name, then compared by path (no
 // WQL escaping of a path with an apostrophe in it); a process whose path
-// cannot be read (another user's, elevated) is not this install's. A running
-// file renamed by MoveRelayAside is reported under its new name (.old).
+// cannot be read (another user's, elevated) is not this install's.
 // Without WMI nothing is found: the files' holders are named by FilesInUse
 // (Restart Manager) all the same, and the user asked to close them.
 function OurProcesses(Image: String): TStringList;
@@ -479,73 +385,6 @@ begin
   end;
 end;
 
-// The AI tools using Win顺 now, each named once ("Claude Code、Cursor"); ''
-// when no relay of this install runs.
-function AiTools(): String;
-var
-  Pids, Names: TStringList;
-  I: Integer;
-  Name: String;
-begin
-  Result := '';
-  Names := TStringList.Create;
-  Pids := OurProcesses('WinShunMcp.exe');
-  try
-    for I := 0 to Pids.Count - 1 do
-    begin
-      Name := AiToolOf(StrToInt(Pids[I]));
-      Log(Format('MCP relay %s, started by %s', [Pids[I], Name]));
-      if Name = '' then
-        Name := CustomMessage('AiTool');
-      if Names.IndexOf(Name) < 0 then
-        Names.Add(Name);
-    end;
-    for I := 0 to Names.Count - 1 do
-    begin
-      if (I > 0) and (ActiveLanguage = 'chinesesimplified') then
-        Result := Result + '、'
-      else if I > 0 then
-        Result := Result + ', ';
-      Result := Result + Names[I];
-    end;
-  finally
-    Names.Free;
-    Pids.Free;
-  end;
-end;
-
-var
-  RelayMoved: String; // where MoveRelayAside put {app}\WinShunMcp.exe, '' when it did not
-
-// The relay's file goes out of the way before the relays are ended (Windows
-// lets a running program be renamed): an AI client that starts its relay
-// again when it ends (VS Code on its next tool call) would have it hold those
-// files again at once, and with --start-winshun start Win顺 again as well. The
-// new relay is installed last ([Files]), under the old name, where the client
-// finds it.
-procedure MoveRelayAside();
-var
-  Relay: String;
-begin
-  Relay := ExpandConstant('{app}\WinShunMcp.exe');
-  if RelayMoved <> '' then
-    exit;
-  // An earlier Setup ended (killed, power cut) between the rename and the
-  // new relay: the .old is the only relay there is, put it back first (GitHub #97).
-  if not FileExists(Relay) and FileExists(Relay + '.old') then
-    if RenameFile(Relay + '.old', Relay) then
-      Log('The MCP relay an earlier Setup left aside was put back')
-    else
-      Log('The MCP relay an earlier Setup left aside could not be put back');
-  if not FileExists(Relay) then
-    exit;
-  DeleteFile(Relay + '.old'); // an earlier Setup's, if it could not go then
-  if RenameFile(Relay, Relay + '.old') then
-    RelayMoved := Relay + '.old'
-  else
-    Log('The MCP relay could not be moved aside');
-end;
-
 var
   ClosedWinShun: Boolean; // CloseWinShun found Win顺 running
 
@@ -553,13 +392,7 @@ var
 // --quit through the installed copy, or WM_CLOSE to its message window (a
 // portable copy elsewhere; WinShun 0.2.1 and later). One still running after
 // a while is ended.
-// First the MCP relays (WinShunMcp.exe): an AI client (Claude, Cursor, VS
-// Code) keeps one running for as long as it is open, with Qt6Core.dll and
-// msvcp140.dll from the install folder loaded, so those could not be
-// replaced (DeleteFile, code 5). Ended before WinShun, too: one would start
-// WinShun again through its autostart task when a tool is called. Moved
-// aside first, so that it cannot be started again (MoveRelayAside).
-// Then the taskbar button's WinShunSearch.exe, which may be waiting to start
+// The taskbar button's WinShunSearch.exe, which may be waiting to start
 // WinShun for a click: it would, and it keeps its own file open meanwhile.
 // False when one is still running: as administrator, from a Setup without
 // those rights (GitHub #68), neither --quit nor taskkill can end it, and its
@@ -570,10 +403,7 @@ var
   ResultCode, Waited: Integer;
 begin
   Result := True;
-  MoveRelayAside();
   // Only this {app}'s own, by id (GitHub #97): not another user's, a portable copy's.
-  if EndOurProcesses('WinShunMcp.exe') then
-    Sleep(500); // for the files to be let go
   EndOurProcesses('WinShunSearch.exe');
   if not WinShunRunning() then
     exit;
@@ -713,271 +543,8 @@ begin
     DeleteAtRestart(Folder);
 end;
 
-// Setup stopped before the new files: the relay goes back under its name.
-procedure PutRelayBack();
-var
-  Relay: String;
-begin
-  if RelayMoved = '' then
-    exit;
-  Relay := Copy(RelayMoved, 1, Length(RelayMoved) - Length('.old'));
-  if not FileExists(Relay) and RenameFile(RelayMoved, Relay) then
-    RelayMoved := '';
-end;
-
-// The relay MoveRelayAside put aside, once the new one is in (or uninstalled).
-// Installing, it goes only when the new relay is there (it may have been
-// skipped, "Skip this file" after an error): otherwise the AI tools would be
-// left with none, and the old one goes back (GitHub #97). One that an AI tool
-// still runs (as administrator, from a Setup without those rights) stays
-// until it ends: it goes at the next restart (an all-users Setup; deleting at
-// the restart takes administrator rights), or with the next Setup or the
-// uninstall ([UninstallDelete]).
-procedure RemoveMovedRelay(Installing: Boolean);
-begin
-  if RelayMoved = '' then
-    exit;
-  if Installing and not FileExists(Copy(RelayMoved, 1, Length(RelayMoved) - Length('.old'))) then
-  begin
-    Log('The new MCP relay is not there, the old one stays');
-    PutRelayBack();
-    exit;
-  end;
-  if FileExists(RelayMoved) and not DeleteFile(RelayMoved) then
-  begin
-    if IsAdminInstallMode then
-      MoveFileEx(RelayMoved, 0, MOVEFILE_DELAY_UNTIL_REBOOT)
-    else
-      Log('The old MCP relay is still in use; the next Setup or the uninstall removes it');
-  end;
-  RelayMoved := '';
-end;
-
 var
   FilesInstalled: Boolean; // the new files are in (ssPostInstall)
-
-// ---- The command line ws: {app}\bin on the PATH ----------------------------
-
-const
-  SystemEnvironmentKey = 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment';
-  UserEnvironmentKey = 'Environment';
-  // Where WinShun's settings page notes the folder it put on the user's PATH.
-  CliRecordKey = 'Software\WinShun';
-  CliRecordName = 'CliPathEntry';
-
-var
-  WsOnPath: Boolean; // the folder is on the PATH now (put there, or there already)
-
-// ws.exe lives alone in {app}\bin, and only that folder goes on the PATH: the
-// install folder holds Qt's DLLs, which other programs would find through the
-// PATH and use.
-function WsFolder(): String;
-begin
-  Result := ExpandConstant('{app}\bin');
-end;
-
-// The PATH of the install mode: the system's for all users, the user's own
-// for "only me" (HKA is HKLM or HKCU by the same mode).
-function PathKey(): String;
-begin
-  if IsAdminInstallMode then
-    Result := SystemEnvironmentKey
-  else
-    Result := UserEnvironmentKey;
-end;
-
-// Whether a PATH entry names Folder: compared without quotes, a closing
-// backslash and case. A %VAR% entry is not expanded: not recognised, it stays.
-function EntryIsFolder(Entry, Folder: String): Boolean;
-begin
-  Entry := Trim(Entry);
-  if (Length(Entry) >= 2) and (Entry[1] = '"') and (Entry[Length(Entry)] = '"') then
-    Entry := Trim(Copy(Entry, 2, Length(Entry) - 2));
-  StringChangeEx(Entry, '/', '\', True);
-  while (Length(Entry) > 3) and (Entry[Length(Entry)] = '\') do
-    Delete(Entry, Length(Entry), 1);
-  Result := CompareText(Entry, Folder) = 0;
-end;
-
-// Takes the first entry off Path: up to the first ";" outside double quotes, as
-// Windows reads a PATH, where a folder with a ";" in its name is one entry
-// ("C:\a;b\bin"). Entry is that text without the ";", Path what follows it.
-// False when it was the last entry (Path is then empty).
-function NextPathEntry(var Path, Entry: String): Boolean;
-var
-  I: Integer;
-  InQuotes: Boolean;
-begin
-  InQuotes := False;
-  for I := 1 to Length(Path) do
-  begin
-    if Path[I] = '"' then
-      InQuotes := not InQuotes
-    else if (Path[I] = ';') and not InQuotes then
-    begin
-      Entry := Copy(Path, 1, I - 1);
-      Delete(Path, 1, I);
-      Result := True;
-      exit;
-    end;
-  end;
-  Entry := Path;
-  Path := '';
-  Result := False;
-end;
-
-function PathHasFolder(Path, Folder: String): Boolean;
-var
-  Entry: String;
-  More: Boolean;
-begin
-  Result := False;
-  repeat
-    More := NextPathEntry(Path, Entry);
-    Result := Result or EntryIsFolder(Entry, Folder);
-  until not More;
-end;
-
-// Path without the entries that name Folder, each with one ";"; every other
-// character as it was (quotes, %VAR%, empty entries).
-function PathWithoutFolder(Path, Folder: String; var Found: Boolean): String;
-var
-  Part: String;
-  First, More: Boolean;
-begin
-  Result := '';
-  Found := False;
-  First := True;
-  repeat
-    More := NextPathEntry(Path, Part);
-    if EntryIsFolder(Part, Folder) then
-      Found := True
-    else
-    begin
-      if not First then
-        Result := Result + ';';
-      Result := Result + Part;
-      First := False;
-    end;
-  until not More;
-end;
-
-// How Folder is written on a PATH: in quotes when its name holds a ";", which
-// would otherwise cut it in two.
-function PathEntryOf(Folder: String): String;
-begin
-  if Pos(';', Folder) > 0 then
-    Result := '"' + Folder + '"'
-  else
-    Result := Folder;
-end;
-
-// The PATH value of Key, to change it. False: leave it alone. A value that is
-// there but that RegQueryStringValue cannot read (REG_BINARY, say, or no access
-// to it) is not an absent one, and writing it anew would replace everything on
-// the PATH by one folder. Exists says whether the value is there at all; it
-// is not, Path is empty.
-function ReadPathToChange(Root: Integer; Key: String; var Path: String; var Exists: Boolean): Boolean;
-begin
-  Path := '';
-  Result := True;
-  Exists := RegValueExists(Root, Key, 'Path');
-  if Exists and not RegQueryStringValue(Root, Key, 'Path', Path) then
-  begin
-    Log('The PATH value in ' + Key + ' exists but cannot be read as text (a type other than REG_SZ or REG_EXPAND_SZ, or no access): left as it is.');
-    Path := '';
-    Result := False;
-  end;
-end;
-
-// Appended to the PATH of the install mode (RegQueryStringValue does not expand
-// it, so %VAR% entries go back as they were); not twice, which an update would
-// otherwise do. Not when ws.exe is not in the folder: no entry for a folder
-// that holds nothing. A PATH value that cannot be read as text is left alone
-// (ReadPathToChange), and WsOnPath says "yes" only when the folder is on the
-// PATH for sure, so that the last page does not promise ws where it is not.
-procedure AddWsToPath();
-var
-  Path, Folder: String;
-  Exists, Written: Boolean;
-begin
-  Folder := WsFolder();
-  if not FileExists(Folder + '\ws.exe') then
-    exit;
-  if not ReadPathToChange(HKA, PathKey(), Path, Exists) then
-    exit;
-  if Exists and PathHasFolder(Path, Folder) then
-  begin
-    WsOnPath := True;
-    exit;
-  end;
-  if Path = '' then
-    Path := PathEntryOf(Folder)
-  else if Path[Length(Path)] = ';' then
-    Path := Path + PathEntryOf(Folder)
-  else
-    Path := Path + ';' + PathEntryOf(Folder);
-  // The type stays as it is: RegWriteStringValue keeps a REG_EXPAND_SZ (Windows'
-  // own PATH is one) and a REG_SZ stays what it is; a PATH that is not there yet is made REG_EXPAND_SZ.
-  if Exists then
-    Written := RegWriteStringValue(HKA, PathKey(), 'Path', Path)
-  else
-    Written := RegWriteExpandStringValue(HKA, PathKey(), 'Path', Path);
-  if Written then
-    WsOnPath := True
-  else
-    Log('The PATH value in ' + PathKey() + ' could not be written: ' + Folder + ' is not on the PATH.');
-end;
-
-// Folder out of the PATH of Root\Key, if it is there; nothing is written when
-// the value is absent or cannot be read as text, or has no such entry.
-procedure RemoveFolderFromPath(Root: Integer; Key, Folder: String);
-var
-  Path: String;
-  Exists, Found: Boolean;
-begin
-  if not ReadPathToChange(Root, Key, Path, Exists) or not Exists then
-    exit;
-  Path := PathWithoutFolder(Path, Folder, Found);
-  // The value is there, so RegWriteStringValue keeps its type (REG_EXPAND_SZ or REG_SZ).
-  if Found and not RegWriteStringValue(Root, Key, 'Path', Path) then
-    Log('The PATH value in ' + Key + ' could not be written: ' + Folder + ' is still on it.');
-end;
-
-// Uninstalling takes that entry out and nothing else: from the PATH of the
-// install mode, and, for all users, from the user's own, where the settings
-// page may have put it for whoever runs this. The note it keeps of that goes.
-procedure RemoveWsFromPath();
-var
-  Recorded: String;
-begin
-  RemoveFolderFromPath(HKA, PathKey(), WsFolder());
-  if IsAdminInstallMode then
-    RemoveFolderFromPath(HKCU, UserEnvironmentKey, WsFolder());
-  if RegQueryStringValue(HKCU, CliRecordKey, CliRecordName, Recorded) and EntryIsFolder(Recorded, WsFolder()) then
-  begin
-    RegDeleteValue(HKCU, CliRecordKey, CliRecordName);
-    RegDeleteKeyIfEmpty(HKCU, CliRecordKey);
-  end;
-end;
-
-// The last page says where to try it: terminals that are open now do not see a new PATH.
-procedure CurPageChanged(CurPageID: Integer);
-var
-  Delta: Integer;
-begin
-  if (CurPageID <> wpFinished) or not WsOnPath then
-    exit;
-  WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 + CustomMessage('WsNewTerminal');
-  // A label is as high as it was made, not as its text: Setup's own call sizes it
-  // to the new text and says by how much; what is under it moves down by as much.
-  Delta := WizardForm.AdjustLabelHeight(WizardForm.FinishedLabel);
-  if Delta > 0 then
-  begin
-    WizardForm.RunList.Top := WizardForm.RunList.Top + Delta;
-    WizardForm.RunList.Height := WizardForm.RunList.Height - Delta;
-  end;
-end;
 
 procedure RemoveAsideFiles(Folder: String); forward; // with the files a program will not let go, below
 
@@ -994,18 +561,6 @@ begin
     FilesInstalled := True;
     RemoveAsideFiles(ExpandConstant('{app}')); // the old copies moved out of the way, where let go by now
     RemoveTapCopies();
-    RemoveMovedRelay(True);
-#ifdef TestInstall
-    if False then
-#else
-    if WizardIsTaskSelected('wscommand') then
-#endif
-      AddWsToPath()
-    else
-      // Unticked on an update: the entry an earlier install added goes, from the
-      // PATH of the install mode as at the uninstall (the user's own list of an
-      // all-users install, where the settings page may have put it, is not touched).
-      RemoveFolderFromPath(HKA, PathKey(), WsFolder());
   end;
   // After [Run] re-registered the service from {app}: a portable copy's old
   // service folder is now stale.
@@ -1462,7 +1017,7 @@ var
   Files: TStringList;
   Names: array of String;
   I, Pid, Parent: Integer;
-  Key, Name, Image, Path, Command, Tool, Line: String;
+  Key, Name, Image, Path, Command, Line: String;
 begin
   Result := '';
   HoldersOwn := False;
@@ -1515,13 +1070,6 @@ begin
             Log(Format('In use by process %d (%s), not listed: %s', [Pid, Image, Name]));
             continue;
           end;
-          if CompareText(Image, 'WinShunMcp.exe') = 0 then
-          begin
-            Tool := AiToolOf(Pid);
-            if Tool = '' then
-              Tool := CustomMessage('AiTool');
-            Name := FmtMessage(CustomMessage('FilesInUseAi'), [Tool]);
-          end;
           Log(Format('In use by process %d (%s): %s', [Pid, Image, Name]));
           if Pos('winshun', Lowercase(Image)) = 1 then
             HoldersOwn := True;
@@ -1538,16 +1086,6 @@ begin
   finally
     Files.Free;
   end;
-end;
-
-// An AI tool using Win顺 is cut off when its relay is ended, and cannot start
-// it again until the new one is in (GitHub #97): the user says whether that
-// is all right now. Esc and the close box mean later.
-function InstallDespiteAiTools(Tools: String): Boolean;
-begin
-  Result := TaskDialogMsgBox(CustomMessage('AiInUseTitle'), FmtMessage(CustomMessage('AiInUse'), [Tools]), mbInformation,
-    MB_OKCANCEL, [CustomMessage('AiInstallNow') + #13#10 + CustomMessage('AiInstallNowNote'),
-    CustomMessage('AiInstallLater') + #13#10 + CustomMessage('AiInstallLaterNote')], 0) = IDOK;
 end;
 
 // The programs FilesInUse listed, in one line ("A、B").
@@ -1584,22 +1122,12 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Tools, Holders, Programs: String;
+  Holders, Programs: String;
   Tries, ResultCode: Integer;
   Since, Waited, Allowed: DWORD;
   Held, Left: TStringList;
 begin
   NoteDesktopLink(); // first: before a file of the new version is there
-  // AI tools using Win顺 are asked about before anything is closed (GitHub
-  // #97). A silent Setup (an update run by a script) goes on, as before.
-  Tools := AiTools();
-  if Tools <> '' then
-    Log('Win顺 is in use by AI tools: ' + Tools);
-  if (Tools <> '') and not WizardSilent() and not InstallDespiteAiTools(Tools) then
-  begin
-    Result := CustomMessage('AiLater');
-    exit;
-  end;
   // First, so that --quit through the installed copy can start (GitHub #68).
   RemoveRunAsAdmin(HKCU);
   if IsAdminInstallMode then
@@ -1627,7 +1155,6 @@ begin
       if not CloseWinShun(ExpandConstant('{app}\{#AppExe}')) then
       begin
         PutAsideBack();
-        PutRelayBack();
         StartIndexService(); // stopped by an earlier round of this loop
         Result := CustomMessage('NotClosed');
         exit;
@@ -1676,7 +1203,6 @@ begin
     if Left.Count > 0 then
     begin
       PutAsideBack();
-      PutRelayBack();
       // Nothing was replaced: the old version goes on, with its service (first,
       // for WinShun looks for it when it starts), back in the tray.
       StartIndexService();
@@ -1698,9 +1224,8 @@ begin
   Result := '';
 end;
 
-// Setup ended before the new files were in (cancelled, failed): the relay
-// MoveRelayAside put aside goes back; once they are in, it goes. Kept when
-// neither is there under its name, so that the AI tools are never left with none.
+// Setup ended before the new files were in (cancelled, failed): what was
+// moved aside goes back.
 procedure DeinitializeSetup();
 begin
   // The index service Setup stopped, when the new version did not come in
@@ -1713,10 +1238,6 @@ begin
   // Nothing put aside, nothing to do. Also the only case where {app} may not
   // be set yet (Cancel on the folder page of a first install, or a refusal in
   // InitializeSetup): expanding it then raises an internal error.
-  if RelayMoved = '' then
-    exit;
-  PutRelayBack();
-  RemoveMovedRelay(True);
 end;
 
 // Win+V back to Windows' clipboard history, and Win+S (with Win+Shift+S) to
@@ -1904,7 +1425,6 @@ begin
     RemoveExplorerMenu();
     RemoveUriProtocol();
     RemoveSendToEntry();
-    RemoveWsFromPath(); // ChangesEnvironment tells the other programs when the uninstall ends
     // Directory Opus's double click on blank space, if Win顺 set it to run this copy.
     Exec(ExpandConstant('{app}\WinShunSearch.exe'), '--opus-menu-off', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     GaveV := GiveBackKey('Clipboard', 'WinV', 'V');
@@ -1922,12 +1442,6 @@ begin
   // itself only when nothing else is in it (the index service's log).
   if CurUninstallStep = usPostUninstall then
   begin
-    // The relay CloseWinShun moved aside, and the folder it kept, now empty.
-    if RelayMoved <> '' then
-    begin
-      RemoveMovedRelay(False);
-      RemoveDir(ExpandConstant('{app}'));
-    end;
     RemoveTapCopies();
     if IsAdminInstallMode then
       RemoveDir(ExpandConstant('{commonappdata}\WinShun'));
