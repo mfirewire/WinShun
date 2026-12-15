@@ -41,9 +41,9 @@
 
 ## 三、口径与产物
 
-- 产物 exe：v0.87.0 + 初始精简 42,252,800 B → 当前 **42,113,024 B**；外层 zip 59,722,040 B；payload 200 文件。
+- 产物 exe：v0.87.0 + 初始精简 42,252,800 B → 当前 **42,153,472 B**（run 49507939684，f98fc331）；外层 zip 59,746,215 B；payload 201 文件。
 - 随包插件四个：`winshun.archive 1.0.3`、`winshun.capture 1.1.77`、`winshun.localsend 1.0.11`、`winshun.tools 1.2.0`。
-- 随包预设 `packaging/portable/WinShun.ini` 按本机设置刷新（292 键），不含 NAS 地址与个人路径。
+- 随包预设 `packaging/portable/WinShun.ini` 按本机设置刷新（279 键），不含 NAS 地址与个人路径。
 - 本机不跑 ctest；新增的 #698/#711 用例只做静态核对，等下次有 Qt/MSVC 的机器执行。
 
 ## 四、已知限制（如实写进发布说明）

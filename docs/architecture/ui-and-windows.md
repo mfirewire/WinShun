@@ -115,5 +115,5 @@
 
 ## 6. 相关测试与预览入口
 
-- **单元测试**：`tst_displaygeometry`、`tst_filedialog`、`tst_dialogrules`、`tst_pathbox`、`tst_dialognav`、`tst_piegeometry`、`tst_pielabels`、`tst_pastefile`、`tst_foldermenu`、`tst_core`（打字搜索、网页搜索与建议）、`tst_taskbarroom`、`tst_favorites`、`tst_explorerview`、`tst_siteicon`（含 `SvgIcon`）、`tst_contentdetails`、`tst_shelllaunch`、`tst_settings`、`tst_spacepreview`、`tst_previewplacement`。
+- **单元测试**：`tst_displaygeometry`、`tst_filedialog`、`tst_dialogrules`、`tst_pathbox`、`tst_dialognav`、`tst_piegeometry`、`tst_pielabels`、`tst_pastefile`、`tst_foldermenu`、`tst_core`（打字搜索、网页搜索与建议）、`tst_favorites`、`tst_explorerview`、`tst_siteicon`（含 `SvgIcon`）、`tst_contentdetails`、`tst_shelllaunch`、`tst_settings`、`tst_spacepreview`、`tst_previewplacement`。
 - **离屏预览与探针**：`WinShun.exe --preview-settings`、`--preview-results`（含 `--file-gallery`、`--content-pane`、`--drop-pie-pages`、`--style-buttons`、`--search-logo`、`--dialog-rule-settings`、`--home-apps`）、`--probe-runtime`（含 `--onboarding-probe`、`--settings-motion-check`），均应带 `--renderer d3d11`。

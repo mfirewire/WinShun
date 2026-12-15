@@ -81,8 +81,8 @@ struct PluginConfig {
     // Confirmed=: the permissions the user said yes to when turning it on;
     // a version asking for more is asked about again.
     QStringList confirmed;
-    // Ai=: the card's "给 AI 用" switch (its commands as MCP tools, with
-    // [Mcp] Plugins on); on unless turned off.
+    // Ai=: legacy per-plugin field (MCP tool exposure). Kept for old ini
+    // compatibility; AI/MCP is removed in this branch.
     bool ai = true;
 
     bool operator==(const PluginConfig&) const = default;

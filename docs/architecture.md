@@ -8,14 +8,11 @@ Win顺 采用多进程、最小权限设计：日常界面保持普通用户权�
 
 | 可执行文件 | 运行权限 / 依赖 | 职责与隔离边界 |
 |---|---|---|
-| `WinShun.exe` | 普通用户 / Qt 6 Quick | 主程序：文件与内容搜索 UI、剪贴板历史、文件对话框集成、设置、插件宿主与内置 MCP 服务。含专用入口 `--clipboard-display`（由服务以非管理员 UIAccess 拉起，仅在原生 Start/Search 上方做剪贴板独立显示）。 |
+| `WinShun.exe` | 普通用户 / Qt 6 Quick | 主程序：文件与内容搜索 UI、剪贴板历史、文件对话框集成、设置、插件宿主。含专用入口 `--clipboard-display`（由服务以非管理员 UIAccess 拉起，仅在原生 Start/Search 上方做剪贴板独立显示）。 |
 | `WinShunService.exe` | Windows 服务（SYSTEM）/ 无 Qt | 可选后台服务：以只读方式打开 NTFS 卷句柄供主程序读取 MFT/USN；按白名单与租约以同会话非管理员 UIAccess 令牌启动受限助手（管理员窗口双击监听、提权对话框导航、管理员代按粘贴、剪贴板 UIAccess 显示）。 |
 | `WinShunPluginHost.exe` | 低完整性 / Job / 无 Qt 依赖 UI | 插件 runner：负责拉起与托管脚本/进程插件、限额管道 JSON 通信、超时清理与沙箱隔离。 |
 | `WinShunExtract.exe` | 受限工作进程 | 文档正文提取：隔离 PDFium、OOXML、旧版 Office 等解析，崩溃或超时不影响主程序。 |
-| `WinShunMcp.exe` | 普通用户 / 无 Qt | MCP stdio ↔ 主程序本地管道中继，供外部 AI 客户端接入。 |
-| `bin/ws.exe` | 普通用户 / 无 Qt | 命令行客户端，通过本地命名管道调用主程序搜索、剪贴板、插件与设置。 |
 | `WinShunSearch.exe` | 普通用户 / 无 Qt | 可固定到任务栏的轻量搜索入口存根，通知主程序显隐。 |
-| `WinShunUpdate.exe` | 普通用户 / 无 Qt | 后台增量更新器：流式下载、校验与差分重建，避免拖慢主界面。 |
 | `WinShun*.exe`（插件） | 普通用户（部分共享 Qt） | 本分支随包的 4 个插件，按清单声明权限独立运行，不注入主进程。 |
 
 ## 2. 仓库目录地图
@@ -30,10 +27,8 @@ Win顺 采用多进程、最小权限设计：日常界面保持普通用户权�
 | `src/plugins-sdk/` | 官方插件开发 SDK 与示例（见 [DEVELOPMENT.md](../src/plugins-sdk/DEVELOPMENT.md)）。 |
 | `src/capture/` | 截图、标注、智能打码、长截图、录屏与演示共享库（供 `capture-plugin` 使用）。 |
 | `src/*-plugin/` | 官方 C++ 插件源码（目录仍在，本分支只构建 `plugins/` 下的 4 个随包插件）。 |
-| `src/mcp/`、`src/cli/` | 内置 MCP 服务、`WinShunMcp.exe` 中继与 `bin/ws.exe` 命令行工具。 |
-| `src/stub/`、`src/updater/` | `WinShunSearch.exe` 任务栏存根与 `WinShunUpdate.exe` 增量更新器。 |
 | `integrations/`、`plugins/` | 外部程序集成扩展（如 Blender 文件对话框扩展）与内置脚本插件清单。 |
-| `skills/` | Agent 技能包：`winshun`（嵌入 `ws.exe`）、`winshun-dev`（本体开发）、`winshun-plugin-dev`（插件开发）。 |
+| `skills/` | Agent 技能包：`winshun`（Agent 技能）、`winshun-dev`（本体开发）、`winshun-plugin-dev`（插件开发）。 |
 | `tests/`、`tools/` | Qt Test 套件（手工登记于 `tests/CMakeLists.txt`）、探针/压测、安装升级验真与截图生成工具（`tools/screenshots/`）。 |
 | `scripts/`、`installer/`、`cmake/` | 构建/发布脚本（`build.ps1`、`release.ps1`、`devshell.ps1`）、Inno Setup 安装脚本与依赖下载规则。 |
 | `docs/` | 架构与踩坑路由、专题规范、用户文档、发版说明（`release-notes/`）与验证证据（`validation/`）。 |
