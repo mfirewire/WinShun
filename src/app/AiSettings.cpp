@@ -383,7 +383,7 @@ std::vector<Entry> buildCatalog()
     add(boolean({"Launcher/FolderMenuFiles", QT_TRANSLATE_NOOP("AiSettings", "文件夹菜单的子列也列出文件"), "files_and_dialogs", 2,
                     "A folder's column in the folder menu lists the files in it after its folders; a click or Enter opens one. Not in Open or Save dialogs. Off by default."},
         &Settings::folderMenuFiles));
-    add(boolean({"Favorites/DropPie", QT_TRANSLATE_NOOP("AiSettings", "拖文件时按 ` 键，弹出收藏圆盘"), "favorites", -1,
+    add(boolean({"Favorites/DropPie", QT_TRANSLATE_NOOP("AiSettings", "拖文件时按 ` 键，弹出收藏圆盘"), "results", 1,
                     "While dragging files or folders (File Explorer, the desktop, file managers), pressing the key left of 1 (` and ~ on most keyboards, · in a Chinese input method; it is the key's place that counts, not what is printed on it) with them held (no need to move) brings up the favorite folders round the pointer, eight to a page (Tab turns to the next page, Shift+Tab to the one before). Moving toward one and letting go drops the files there: moved within a drive, copied to another, Ctrl copies and Shift moves. Does nothing while Win顺 runs as administrator."},
         &Settings::dropPie));
     add(hotkey({"Launcher/FolderMenuHotkey", QT_TRANSLATE_NOOP("AiSettings", "用快捷键弹出文件夹菜单"), "files_and_dialogs", 2,
@@ -547,12 +547,6 @@ std::vector<Entry> buildCatalog()
         &Settings::corners,
         {{u"round"_s, u"round corners"_s, QT_TRANSLATE_NOOP("AiSettings", "圆角")},
             {u"square"_s, u"square corners"_s, QT_TRANSLATE_NOOP("AiSettings", "直角")}}));
-    add(integer({"Appearance/GlassTransparency", QT_TRANSLATE_NOOP("AiSettings", "透明程度"), "appearance", -1,
-                    "Liquid glass background transparency. 50 is the theme default; higher reveals more background. Requires transparency on."},
-        &Settings::glassTransparency, 0, 100));
-    add(integer({"Appearance/GlassClarity", QT_TRANSLATE_NOOP("AiSettings", "卡片清晰度"), "appearance", -1,
-                    "Liquid glass reading surface opacity. 50 is the theme default; higher makes cards more opaque."},
-        &Settings::glassClarity, 0, 100));
     add(choice({"Appearance/UiSize", QT_TRANSLATE_NOOP("AiSettings", "界面大小"), "appearance", -1,
                    "Type and row heights of the search box, search panel, settings, clipboard and dialog bar (also Ctrl++/Ctrl+-/Ctrl+0). Dense: one small line per result."},
         &Settings::uiSize,
@@ -1312,7 +1306,6 @@ const std::vector<Section>& otherPages()
 {
     static const std::vector<Section> all {
         {u"plugins"_s, QT_TRANSLATE_NOOP("AiSettings", "插件"), u"plugins"_s},
-        {u"ai"_s, QT_TRANSLATE_NOOP("AiSettings", "AI 助手"), u"ai"_s},
         {u"health"_s, QT_TRANSLATE_NOOP("AiSettings", "运行状况"), u"health"_s},
     };
     return all;
@@ -1324,25 +1317,22 @@ const std::vector<Entry>& catalog()
     return all;
 }
 
-PlaceList settingsPlaces(const QString& settings, const QString& icon)
+PlaceList settingsPlaces(const QString& settings, const QString& icon, bool webInstalled)
 {
     // What else people call a page: the headings on it that are no option
-    // (更新, 备份), so that "备份设置" leads there. By the section's or page's id.
+    // (备份), so that "备份设置" leads there. By the section's or page's id.
     static constexpr std::pair<QStringView, QStringView> kWords[] {
-        {u"general", u"通用 更新 升级 开机启动 自启动 备份 恢复 还原 网络 代理 存储 诊断 日志 update startup backup restore proxy diagnostics"},
+        {u"general", u"通用 开机启动 自启动 备份 恢复 还原 网络 代理 存储 诊断 日志 startup backup restore proxy diagnostics"},
         {u"shortcuts", u"快捷键 热键 双击 组合键 呼出 hotkey keyboard"},
         {u"appearance", u"主题 皮肤 颜色 质感 尺寸 布局 字体 图标 语言 theme color font language"},
         {u"scope", u"索引 文件夹 排除 磁盘 网络共享 WSL index folders drives"},
         {u"content", u"全文搜索 内容索引 文件内容 content"},
         {u"results", u"搜索结果 排序 预览 使用记录 历史 文件类型 筛选 sort preview history"},
-        {u"taskbar", u"任务栏 托盘 系统搜索 tray"},
         {u"files_and_dialogs", u"资源管理器 文件夹菜单 对话框 explorer dialogs"},
-        {u"favorites", u"收藏 快捷访问 favorites"},
         {u"clipboard", u"剪切板 粘贴板 复制 粘贴 clipboard"},
         {u"web", u"搜索引擎 网址 web"},
         {u"paste_file", u"粘贴成文件 paste"},
-        {u"plugins", u"扩展 插件库 plugins extensions"},
-        {u"ai", u"MCP 人工智能 命令行 ai"},
+        {u"plugins", u"扩展 plugins extensions"},
         {u"health", u"性能 内存 资源 占用 health performance memory"},
     };
     // What asks for the settings at all (SearchEngine's pluginSettingsQuery).
@@ -1371,11 +1361,16 @@ PlaceList settingsPlaces(const QString& settings, const QString& icon)
         add(s.id, u"%1 › %2"_s.arg(settings, s.titleText()), translated(QT_TRANSLATE_NOOP("AiSettings", "设置页")), std::move(words),
             kSettingsPlaceCommand.toString() + s.id);
     };
-    for (const Section& s : sections())
+    for (const Section& s : sections()) {
+        if (!webInstalled && s.id == u"web")
+            continue; // no web plugin: no page of its rows to open
         area(s);
+    }
     for (const Section& s : otherPages())
         area(s);
     for (const Entry& e : catalog()) {
+        if (!webInstalled && e.section == u"web")
+            continue;
         const Section* of = sectionOf(e.section);
         if (!of || !visible(e) || !e.title || e.rowTitleText().isEmpty())
             continue;

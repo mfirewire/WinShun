@@ -165,7 +165,17 @@ Window {
     }
     Connections {
         target: window.editor.plugins
-        function onWebSettingsRequested() { window.showWebPage() }
+        // Only an installed web plugin (PluginSettings.webInstalled) has a
+        // web page to open; without one this lands on the 插件 page saying so,
+        // never straight on the web card.
+        function onWebSettingsRequested() {
+            if (window.editor.plugins.webInstalled)
+                window.showWebPage()
+            else {
+                window.editor.plugins.noteWebNotInstalled()
+                window.showPlugins()
+            }
+        }
     }
     property int currentPage: 0
     // A category chosen in the list whose page is not made yet: the list

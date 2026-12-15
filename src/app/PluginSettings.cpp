@@ -1,6 +1,6 @@
 #include "PluginSettings.h"
 #include "PluginReadme.h"
-#include "WebSearchConfig.h"
+#include "WebSearchProvider.h"
 
 #include "Catalog.h"
 #include "FileIconProvider.h"
@@ -1419,13 +1419,28 @@ void PluginSettings::statusAction(const QString& id, const QString& action)
         m_host->statusAction(id, action);
 }
 
+bool PluginSettings::webInstalled() const
+{
+    return m_host && webplugin::installed(m_host->catalog());
+}
+
+void PluginSettings::noteWebNotInstalled()
+{
+    setMessage(tr("网页搜索插件未安装：本地安装 winshun.web 后，它的设置会出现在这里。"));
+}
+
 void PluginSettings::showSettings(const QString& id)
 {
     if (!m_host)
         return;
-    const auto* entry = m_host->catalog().find(id);
-    if (entry && entry->manifest && entry->manifest->webSearch) {
-        emit webSettingsRequested();
+    if (id == webplugin::kId) {
+        // Only an installed web plugin opens its settings (its card's web
+        // options); a bundled-only or broken copy is said so here, and does
+        // not fall through to requestSettings.
+        if (webInstalled())
+            emit webSettingsRequested();
+        else
+            noteWebNotInstalled();
         return;
     }
     QPointer<PluginSettings> self(this);

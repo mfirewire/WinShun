@@ -188,6 +188,9 @@ class PluginSettings : public QObject {
     // File Explorer (Runner::TokenSource::Restricted); empty when they do.
     Q_PROPERTY(QString restrictedNote READ restrictedNote NOTIFY stateChanged FINAL)
     Q_PROPERTY(QString message READ message NOTIFY messageChanged FINAL) // how the last install or removal went
+    // webplugin::installed: a user-installed winshun.web is there (switched
+    // on or not). Read live; listChanged when the cards come and go.
+    Q_PROPERTY(bool webInstalled READ webInstalled NOTIFY listChanged FINAL)
     Q_PROPERTY(QString userDir READ userDir NOTIFY stateChanged FINAL)
     Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged FINAL) // the page is on show: memory figures are read
     // A card's hotkey recorder has the keyboard (SettingsWindow suspends the global hotkeys).
@@ -232,6 +235,10 @@ public:
     void setResidentLimit(int limit);
     QString restrictedNote() const { return m_restrictedNote; }
     QString message() const { return m_message; }
+    bool webInstalled() const;
+    // Said on the 插件 page when the web settings are asked for and the web
+    // plugin is not installed (App::showWebSettings, showSettings below).
+    Q_INVOKABLE void noteWebNotInstalled();
     QString userDir() const { return m_userDir; }
     bool active() const { return m_active; }
     bool preview() const { return m_preview != nullptr; }

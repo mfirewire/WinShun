@@ -14875,6 +14875,10 @@ Content index: %5</translation>
 <context>
     <name>ws::PluginSettings</name>
     <message>
+        <source>网页搜索插件未安装：本地安装 winshun.web 后，它的设置会出现在这里。</source>
+        <translation>The web search plugin is not installed: install winshun.web locally and its settings will appear here.</translation>
+    </message>
+    <message>
         <source>正在建立语义索引：312 / 926 个文件 · 约剩 14 分钟</source>
         <translation>Building the semantic index: 312 / 926 files · about 14 min left</translation>
     </message>

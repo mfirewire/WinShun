@@ -556,6 +556,7 @@ private slots:
         QVERIFY(catalog.find(u"winshun.web"));
         QVERIFY(catalog.find(u"winshun.web")->manifest->webSearch);
         QVERIFY(!catalog.find(u"winshun.web")->manifest->runtime);
+        QVERIFY(webplugin::installed(catalog)); // user-installed: there, switched off or not
         QVERIFY(!webplugin::available(catalog));
         catalog.setEnabled(u"winshun.web"_s, true);
         QVERIFY(webplugin::available(catalog));
@@ -565,7 +566,18 @@ private slots:
         catalog.setEnabled(u"winshun.web"_s, true);
         QVERIFY(QFile::remove(folder + u"/plugin.json"_s));
         catalog.scan();
+        QVERIFY(!webplugin::installed(catalog));
         QVERIFY(!webplugin::available(catalog)); // Enabled configuration cannot resurrect an absent provider.
+        // The same package only in the bundled folder is not installed (B5.1):
+        // the lean build ships no web plugin, a leftover bundled copy is not
+        // a local install, even switched on.
+        QVERIFY(writeFile(dir.filePath(u"bundled/winshun.web/plugin.json"_s), toJson(manifest)));
+        Catalog bundledOnly(dir.filePath(u"no-user-plugins"_s), dir.filePath(u"bundled"_s));
+        bundledOnly.scan();
+        QVERIFY(bundledOnly.find(u"winshun.web"));
+        bundledOnly.setEnabled(u"winshun.web"_s, true);
+        QVERIFY(!webplugin::installed(bundledOnly));
+        QVERIFY(!webplugin::available(bundledOnly));
         manifest.insert(u"webSearch"_s, u"true"_s);
         QVERIFY(!Manifest::parse(toJson(manifest), nullptr));
         manifest.insert(u"webSearch"_s, true);

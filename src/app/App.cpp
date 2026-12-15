@@ -5631,7 +5631,18 @@ void App::showShortcutSettings()
 
 void App::showWebSettings()
 {
-    showSettings([](QQuickWindow* window) { QMetaObject::invokeMethod(window, "showWebPage"); });
+    // Without an installed web plugin (webplugin::installed) there is no web
+    // page to open: the 插件 page, saying so in the page itself (a flash
+    // would be under the settings window, on the hidden launcher).
+    if (m_pluginHost && webplugin::installed(m_pluginHost->catalog())) {
+        showSettings([](QQuickWindow* window) { QMetaObject::invokeMethod(window, "showWebPage"); });
+        return;
+    }
+    showSettings([this](QQuickWindow* window) {
+        if (m_settingsEditor)
+            m_settingsEditor->plugins()->noteWebNotInstalled();
+        QMetaObject::invokeMethod(window, "showPlugins");
+    });
 }
 
 void App::showFileTypeSettings()
@@ -10684,7 +10695,9 @@ void App::applyOwnPlaces()
     const QString logo = QCoreApplication::applicationFilePath();
     PlaceList own {settingsPlace(tr("Win顺 设置"), logo)};
     // Its pages and options (GitHub #601), found as a plugin's settings are: with a word for settings.
-    std::ranges::move(aisettings::settingsPlaces(tr("Win顺 设置"), logo), std::back_inserter(own));
+    std::ranges::move(
+        aisettings::settingsPlaces(tr("Win顺 设置"), logo, m_pluginHost && webplugin::installed(m_pluginHost->catalog())),
+        std::back_inserter(own));
     static const std::vector<plugin::Entry> kNone;
     for (const plugin::Entry& e : m_pluginHost ? m_pluginHost->catalog().entries() : kNone) {
         if (!e.usable())
@@ -10838,6 +10851,12 @@ toolkit::ToolResult App::openAiSettings(const QString& key, const QString& secti
         }
         page = of->page;
         where = of->titleText();
+        if (of->id == u"web" && !(m_pluginHost && webplugin::installed(m_pluginHost->catalog()))) {
+            showWebSettings(); // lands on the 插件 page, saying the plugin is not installed
+            if (!m_settingsWindow && !m_pendingSettings)
+                return {{}, true, u"The settings window could not be opened."_s};
+            return {{{u"opened"_s, true}, {u"where"_s, where}}};
+        }
         // A section that is one tab of its page (系统整合 › 任务栏, 搜索范围 › 文件内容)
         // opens on that tab; one spread over several, on the tab the page was left on.
         std::optional<int> shared;

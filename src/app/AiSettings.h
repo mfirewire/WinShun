@@ -155,6 +155,8 @@ inline bool visible(const Entry& e) noexcept { return e.access != Access::Hidden
 // "winshun:settings/option/Update/Automatic"), named in Win顺's language and
 // found by the Chinese name in any, always with a word for settings.
 // `settings`: what the settings are called ("Win顺 设置", translated).
-PlaceList settingsPlaces(const QString& settings, const QString& icon);
+// `webInstalled` (webplugin::installed): without the web plugin its section
+// and options are left out, as their rows are not there to open.
+PlaceList settingsPlaces(const QString& settings, const QString& icon, bool webInstalled);
 
 } // namespace ws::aisettings

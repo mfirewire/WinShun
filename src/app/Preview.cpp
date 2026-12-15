@@ -5482,7 +5482,23 @@ void checkSearchMenuKeys(Launcher& launcher, SystemCatalog& places, QQuickWindow
     // word for settings, never without one, and opened by Win顺 itself, at the page or the row.
     {
         PlaceList own {settingsPlace(u"Win顺 设置"_s, {})};
-        std::ranges::move(aisettings::settingsPlaces(u"Win顺 设置"_s, {}), std::back_inserter(own));
+        // The probe passes webInstalled=true: its made-up places are as App
+        // gives them with the web plugin installed (there is no catalog here).
+        std::ranges::move(aisettings::settingsPlaces(u"Win顺 设置"_s, {}, true), std::back_inserter(own));
+        { // Without it, no web section or web option place; and no ai/glass places either way.
+            const PlaceList withoutWeb = aisettings::settingsPlaces(u"Win顺 设置"_s, {}, false);
+            const auto hasCommand = [](const PlaceList& places, const QString& command) {
+                return std::ranges::any_of(places, [&](const PlaceInfo& p) { return p.command == command; });
+            };
+            check(hasCommand(own, u"winshun:settings/web"_s) && !hasCommand(withoutWeb, u"winshun:settings/web"_s)
+                    && !std::ranges::any_of(withoutWeb, [](const PlaceInfo& p) {
+                           return p.command.startsWith(u"winshun:settings/option/WebSearch/"_s);
+                       })
+                    && !hasCommand(own, u"winshun:settings/ai"_s)
+                    && !hasCommand(own, u"winshun:settings/option/Appearance/GlassTransparency"_s)
+                    && !hasCommand(own, u"winshun:settings/option/Appearance/GlassClarity"_s),
+                u"settings places: web only when installed, no ai or glass places"_s);
+        }
         places.setOwnPlaces(std::move(own));
         QStringList opened;
         const auto placeConnection = QObject::connect(&launcher, &Launcher::settingsPlaceRequested,
