@@ -3327,7 +3327,7 @@ bool checkNavigationSettings(QQuickWindow* window, SettingsEditor* editor, const
         editor->setTrayLeftAction(u"launcher"_s);
         editor->setTrayMiddleAction(u"settings"_s);
     }
-    reveal(u"integration"_s, "收藏夹显示方式", 1); // 系统整合 › 文件管理器 (文件夹快捷菜单)
+    reveal(u"integration"_s, "收藏夹显示方式", 1); // 系统整合 › 文件夹菜单
     // All directly (-1), first N (3), first N (20).
     QMetaObject::invokeMethod(favoritesMode, "activated", Q_ARG(int, 2));
     QMetaObject::invokeMethod(recentMode, "activated", Q_ARG(int, 1));

@@ -1,5 +1,6 @@
 ## 修复轮次（2026-12-16 起，lean-fix-20261216）
 
+- B5.2：系统整合页 tab 编号修正——AiSettings 目录 files_and_dialogs 条目 tab 1/2/3 改为与实际页一致的 0/1/2（文件管理器/文件夹菜单/对话框），Shortcuts 去设置目标与 Preview 探针同步。
 - B5.1：设置搜索目录对齐实际行（删 AI 助手页与死词、玻璃参数条目）；web 在场单源定义（用户本地安装的 winshun.web 才算，随包残留不算），不在场时设置搜索、深链与网页设置入口落插件页并在页内说明；圆盘开关条目改指结果列表 tab 1（开关行随 B5.4 恢复）。
 - B4：死模块整删/瘦身（收藏后端瘦身、AI 面、插件库/更新管道、拾穗残留、首启引导）。
 - B3：安装器组件整删（installer/、verify-installer、release.ps1、--setup-page/--take-autostart 入口）；只出便携包，升级靠覆盖解压。`setupInstalled()` 保留以识别共存的上游安装版。

@@ -2458,13 +2458,13 @@ bool checkSettingsSearch(QQuickWindow* window, QQuickItem* input, QObject* setti
         {PluginSettings::tr("API 密钥"), pluginsPage, 0}, // a plugin's own setting
         {QCoreApplication::translate("PasteFileCard", "粘贴为文件"), pluginsPage, 0}, // a built-in card
         // Shown as 内置功能 cards too, the rows of their own page first (showSetting searches them by title).
-        {QCoreApplication::translate("SettingsWindow", "在资源管理器或桌面弹出文件夹快捷菜单"), integrationPage, 2}, // 文件夹菜单
-        {QCoreApplication::translate("SettingsWindow", "菜单里列出的内容"), integrationPage, 2},
-        {QCoreApplication::translate("SettingsWindow", "收藏夹里显示的类型"), integrationPage, 2},
-        {QCoreApplication::translate("SettingsWindow", "收藏夹显示方式"), integrationPage, 2},
-        {QCoreApplication::translate("SettingsWindow", "文件夹的子列也列出文件"), integrationPage, 2}, // GitHub #384
-        {QCoreApplication::translate("SettingsWindow", "对话框旁的搜索框"), integrationPage, 3}, // 对话框
-        {QCoreApplication::translate("SettingsWindow", "在 Directory Opus 里直接打字搜索"), integrationPage, 1},
+        {QCoreApplication::translate("SettingsWindow", "在资源管理器或桌面弹出文件夹快捷菜单"), integrationPage, 1}, // 文件夹菜单
+        {QCoreApplication::translate("SettingsWindow", "菜单里列出的内容"), integrationPage, 1},
+        {QCoreApplication::translate("SettingsWindow", "收藏夹里显示的类型"), integrationPage, 1},
+        {QCoreApplication::translate("SettingsWindow", "收藏夹显示方式"), integrationPage, 1},
+        {QCoreApplication::translate("SettingsWindow", "文件夹的子列也列出文件"), integrationPage, 1}, // GitHub #384
+        {QCoreApplication::translate("SettingsWindow", "对话框旁的搜索框"), integrationPage, 2}, // 对话框
+        {QCoreApplication::translate("SettingsWindow", "在 Directory Opus 里直接打字搜索"), integrationPage, 0},
         {QCoreApplication::translate("SettingsWindow", "结果行按钮"), resultsPage, 1}, // its keys, with their icons
         {u"AI"_s, aiPage, 0},
         {u"命令行"_s, aiPage, 0},
@@ -4703,7 +4703,7 @@ int runSettings(const QStringList& args)
                 QCoreApplication::sendEvent(window, &away);
                 pump(400);
             }
-            if (page == window->property("integrationPage").toInt() && tab == 1) { // 系统整合 › 文件管理器
+            if (page == window->property("integrationPage").toInt() && tab == 0) { // 系统整合 › 文件管理器
                 QObject* toggle = visualNamed(window->contentItem(), u"opusTypingToggle"_s);
                 const bool explorerBefore = editor->explorerTyping();
                 if (!toggle) {
@@ -4858,7 +4858,7 @@ int runSettings(const QStringList& args)
         };
         const LinkCheck links[] = {
             {keysPage, 0, "keysClipboardLink", "trigger", clipboardPage, 1},
-            {keysPage, 0, "keysFolderMenuLink", "trigger", integrationPage, 2},
+            {keysPage, 0, "keysFolderMenuLink", "trigger", integrationPage, 1},
             {keysPage, 0, "keysWinSLink", "trigger", integrationPage, 0},
             {appearancePage, 0, "appearanceClipboardSizeLink", "trigger", clipboardPage, 0},
             {scopePage, 2, "scopeIndexFolderLink", "trigger", generalPage, 0},
