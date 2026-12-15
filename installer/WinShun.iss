@@ -261,6 +261,8 @@ Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""WinShun LAN transfer"""; Flags: runhidden waituntilterminated; Check: IsAdminInstallMode; RunOnceId: "DelLanTransferRules"
 
 [UninstallDelete]
+; A Setup before this release (MCP relay) could leave this behind.
+Type: files; Name: "{app}\WinShunMcp.exe.old"
 ; The copies plugins with the permission `elevated` run from when Win顺 runs
 ; as administrator (src/plugin/Elevation: %ProgramFiles%\WinShun Elevated
 ; Plugins\<SID>, only administrators may open it). After CloseWinShun, so no
@@ -1408,6 +1410,124 @@ begin
   DeleteFile(ExpandConstant('{usersendto}\LAN transfer (WinShun).lnk'));
 end;
 
+// ---- Legacy cleanup: the ws command an earlier Setup put on PATH -----
+const
+  SystemEnvironmentKey = 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment';
+  UserEnvironmentKey = 'Environment';
+
+function WsFolder(): String;
+begin
+  Result := ExpandConstant('{app}\bin');
+end;
+
+function PathKey(): String;
+begin
+  if IsAdminInstallMode then
+    Result := SystemEnvironmentKey
+  else
+    Result := UserEnvironmentKey;
+end;
+
+function EntryIsFolder(Entry, Folder: String): Boolean;
+begin
+  Entry := Trim(Entry);
+  if (Length(Entry) >= 2) and (Entry[1] = '"') and (Entry[Length(Entry)] = '"') then
+    Entry := Trim(Copy(Entry, 2, Length(Entry) - 2));
+  StringChangeEx(Entry, '/', '\', True);
+  while (Length(Entry) > 3) and (Entry[Length(Entry)] = '\') do
+    Delete(Entry, Length(Entry), 1);
+  Result := CompareText(Entry, Folder) = 0;
+end;
+
+// Takes the first entry off Path: up to the first ";" outside double quotes, as
+// Windows reads a PATH, where a folder with a ";" in its name is one entry
+// ("C:\a;b\bin"). Entry is that text without the ";", Path what follows it.
+// False when it was the last entry (Path is then empty).
+function NextPathEntry(var Path, Entry: String): Boolean;
+var
+  I: Integer;
+  InQuotes: Boolean;
+begin
+  InQuotes := False;
+  for I := 1 to Length(Path) do
+  begin
+    if Path[I] = '"' then
+      InQuotes := not InQuotes
+    else if (Path[I] = ';') and not InQuotes then
+    begin
+      Entry := Copy(Path, 1, I - 1);
+      Delete(Path, 1, I);
+      Result := True;
+      exit;
+    end;
+  end;
+  Entry := Path;
+  Path := '';
+  Result := False;
+end;
+
+// Path without the entries that name Folder, each with one ";"; every other
+// character as it was (quotes, %VAR%, empty entries).
+function PathWithoutFolder(Path, Folder: String; var Found: Boolean): String;
+var
+  Part: String;
+  First, More: Boolean;
+begin
+  Result := '';
+  Found := False;
+  First := True;
+  repeat
+    More := NextPathEntry(Path, Part);
+    if EntryIsFolder(Part, Folder) then
+      Found := True
+    else
+    begin
+      if not First then
+        Result := Result + ';';
+      Result := Result + Part;
+      First := False;
+    end;
+  until not More;
+end;
+
+// The PATH value of Key, to change it. False: leave it alone. A value that is
+// there but that RegQueryStringValue cannot read (REG_BINARY, say, or no access
+// to it) is not an absent one, and writing it anew would replace everything on
+// the PATH by one folder. Exists says whether the value is there at all; it
+// is not, Path is empty.
+function ReadPathToChange(Root: Integer; Key: String; var Path: String; var Exists: Boolean): Boolean;
+begin
+  Path := '';
+  Result := True;
+  Exists := RegValueExists(Root, Key, 'Path');
+  if Exists and not RegQueryStringValue(Root, Key, 'Path', Path) then
+  begin
+    Log('The PATH value in ' + Key + ' exists but cannot be read as text (a type other than REG_SZ or REG_EXPAND_SZ, or no access): left as it is.');
+    Path := '';
+    Result := False;
+  end;
+end;
+
+procedure RemoveFolderFromPath(Root: Integer; Key, Folder: String);
+var
+  Path: String;
+  Exists, Found: Boolean;
+begin
+  if not ReadPathToChange(Root, Key, Path, Exists) or not Exists then
+    exit;
+  Path := PathWithoutFolder(Path, Folder, Found);
+  // The value is there, so RegWriteStringValue keeps its type (REG_EXPAND_SZ or REG_SZ).
+  if Found and not RegWriteStringValue(Root, Key, 'Path', Path) then
+    Log('The PATH value in ' + Key + ' could not be written: ' + Folder + ' is still on it.');
+end;
+
+procedure RemoveLegacyWsFromPath();
+begin
+  RemoveFolderFromPath(HKA, PathKey(), WsFolder());
+  if IsAdminInstallMode then
+    RemoveFolderFromPath(HKCU, UserEnvironmentKey, WsFolder());
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   ResultCode: Integer;
@@ -1416,6 +1536,7 @@ begin
   // Once the user has confirmed, before the files go.
   if CurUninstallStep = usUninstall then
   begin
+    RemoveLegacyWsFromPath();
     CloseWinShun(ExpandConstant('{app}\{#AppExe}'));
     RemoveAsideFiles(ExpandConstant('{app}')); // old copies an update moved out of the way
     // The index service: stopped and removed (while its file is still there).
