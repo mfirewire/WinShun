@@ -4859,7 +4859,7 @@ int runSettings(const QStringList& args)
         const LinkCheck links[] = {
             {keysPage, 0, "keysClipboardLink", "trigger", clipboardPage, 1},
             {keysPage, 0, "keysFolderMenuLink", "trigger", integrationPage, 1},
-            {keysPage, 0, "keysWinSLink", "trigger", integrationPage, 0},
+            {keysPage, 0, "keysWinSLink", "trigger", integrationPage, 3},
             {appearancePage, 0, "appearanceClipboardSizeLink", "trigger", clipboardPage, 0},
             {scopePage, 2, "scopeIndexFolderLink", "trigger", generalPage, 0},
             {clipboardPage, 1, "clipboardLetterJumpLink", "trigger", resultsPage, 2},

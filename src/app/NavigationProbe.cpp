@@ -3280,7 +3280,7 @@ bool checkNavigationSettings(QQuickWindow* window, SettingsEditor* editor, const
     saved.load();
     check(editor->settingsHotkey().isEmpty() && saved.settingsHotkey.isEmpty() && saved.hotkey == u"Alt+Space",
         u"clearing the settings chord preserves the launcher shortcut"_s);
-    reveal(u"integration"_s, "中键单击托盘图标", 0); // 系统整合 › 任务栏 (托盘图标)
+    reveal(u"integration"_s, "中键单击托盘图标", 3); // 系统整合 › 任务栏 (托盘图标)
     auto* trayLeft = item(window->contentItem(), u"trayLeftActionPicker"_s);
     auto* trayMiddle = item(window->contentItem(), u"trayMiddleActionPicker"_s);
     check(trayLeft && trayMiddle, u"tray click action pickers render under System integration › Taskbar"_s);

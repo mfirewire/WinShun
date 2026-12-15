@@ -218,6 +218,30 @@ std::vector<Entry> buildCatalog()
         {{u"close"_s, u"closes the window"_s, QT_TRANSLATE_NOOP("AiSettings", "关闭 Win顺")},
             {u"panel"_s, u"expands the window to the search panel"_s, QT_TRANSLATE_NOOP("AiSettings", "展开为搜索面板")}}));
 
+    // ---- 系统整合 › 任务栏: Win+S、开始菜单打字、托盘点击 ----
+    add(boolean({"Taskbar/WinS", QT_TRANSLATE_NOOP("AiSettings", "用 Win+S 打开 Win顺"), "taskbar", 3,
+                    "Win+S opens Win顺 over the taskbar instead of Windows' search. Takes effect when File Explorer restarts."},
+        &Settings::taskbarWinS, Effect::ExplorerRestart));
+    add(boolean({"Taskbar/StartMenuTyping", QT_TRANSLATE_NOOP("AiSettings", "在开始菜单里打字，也用 Win顺 搜索"), "taskbar", 3,
+                    "Typing in the Start menu searches with Win顺 instead of Windows."},
+        &Settings::taskbarStartTyping));
+    const std::vector<Choice> trayChoices {
+        {u"launcher"_s, u"opens or toggles the search box"_s, QT_TRANSLATE_NOOP("AiSettings", "打开搜索框")},
+        {u"panel"_s, u"opens or toggles the full search panel"_s, QT_TRANSLATE_NOOP("AiSettings", "打开完整搜索面板")},
+        {u"clipboard"_s, u"opens or toggles the clipboard history"_s, QT_TRANSLATE_NOOP("AiSettings", "打开剪贴板")},
+        {u"settings"_s, u"opens Win顺's settings window"_s, QT_TRANSLATE_NOOP("AiSettings", "打开设置")},
+        {u"screenshots"_s, u"opens screenshot history in the launcher (requires the screenshot plugin)"_s,
+            QT_TRANSLATE_NOOP("AiSettings", "打开截图历史")},
+        {u"pause_clipboard"_s, u"pauses or resumes clipboard history recording"_s,
+            QT_TRANSLATE_NOOP("AiSettings", "暂停 / 恢复记录剪贴板")},
+        {u"none"_s, u"does nothing"_s, QT_TRANSLATE_NOOP("AiSettings", "无操作")}};
+    add(choice({"Taskbar/TrayLeftAction", QT_TRANSLATE_NOOP("AiSettings", "左键单击托盘图标"), "taskbar", 3,
+                   "What a left click on Win顺's notification-area icon does."},
+        &Settings::trayLeftAction, trayChoices));
+    add(choice({"Taskbar/TrayMiddleAction", QT_TRANSLATE_NOOP("AiSettings", "中键单击托盘图标"), "taskbar", 3,
+                   "What a middle click on Win顺's notification-area icon does."},
+        &Settings::trayMiddleAction, trayChoices));
+
     // ---- 系统整合: 文件管理器、资源管理器、对话框 ----
     {
         Entry& e = add(choice({"Launcher/FileManager", QT_TRANSLATE_NOOP("AiSettings", "用哪个文件管理器打开文件夹"), "files_and_dialogs", 0,
@@ -1278,6 +1302,7 @@ const std::vector<Section>& sections()
         {u"content"_s, QT_TRANSLATE_NOOP("AiSettings", "文件内容搜索"), u"scope"_s},
         {u"results"_s, QT_TRANSLATE_NOOP("AiSettings", "结果列表"), u"results"_s},
         {u"files_and_dialogs"_s, QT_TRANSLATE_NOOP("AiSettings", "文件管理器与对话框"), u"integration"_s},
+        {u"taskbar"_s, QT_TRANSLATE_NOOP("AiSettings", "任务栏"), u"integration"_s},
         {u"clipboard"_s, QT_TRANSLATE_NOOP("AiSettings", "剪贴板"), u"clipboard"_s},
         {u"web"_s, QT_TRANSLATE_NOOP("AiSettings", "网页搜索"), u"plugins"_s},
         {u"paste_file"_s, QT_TRANSLATE_NOOP("AiSettings", "粘贴为文件"), u"plugins"_s},
@@ -1329,6 +1354,7 @@ PlaceList settingsPlaces(const QString& settings, const QString& icon, bool webI
         {u"content", u"全文搜索 内容索引 文件内容 content"},
         {u"results", u"搜索结果 排序 预览 使用记录 历史 文件类型 筛选 sort preview history"},
         {u"files_and_dialogs", u"资源管理器 文件夹菜单 对话框 explorer dialogs"},
+        {u"taskbar", u"任务栏 托盘 系统搜索 tray"},
         {u"clipboard", u"剪切板 粘贴板 复制 粘贴 clipboard"},
         {u"web", u"搜索引擎 网址 web"},
         {u"paste_file", u"粘贴成文件 paste"},

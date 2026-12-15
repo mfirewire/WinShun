@@ -55,6 +55,50 @@
 <context>
     <name>AiSettings</name>
     <message>
+        <source>中键单击托盘图标</source>
+        <translation>Middle-click tray icon</translation>
+    </message>
+    <message>
+        <source>任务栏</source>
+        <translation>Taskbar</translation>
+    </message>
+    <message>
+        <source>在开始菜单里打字，也用 Win顺 搜索</source>
+        <translation>Typing in the Start menu searches with WinShun</translation>
+    </message>
+    <message>
+        <source>左键单击托盘图标</source>
+        <translation>Left-click tray icon</translation>
+    </message>
+    <message>
+        <source>打开剪贴板</source>
+        <translation>Open clipboard</translation>
+    </message>
+    <message>
+        <source>打开完整搜索面板</source>
+        <translation>Open full search panel</translation>
+    </message>
+    <message>
+        <source>打开截图历史</source>
+        <translation>Open screenshot history</translation>
+    </message>
+    <message>
+        <source>打开搜索框</source>
+        <translation>Open search box</translation>
+    </message>
+    <message>
+        <source>无操作</source>
+        <translation>Do nothing</translation>
+    </message>
+    <message>
+        <source>暂停 / 恢复记录剪贴板</source>
+        <translation>Pause / resume clipboard recording</translation>
+    </message>
+    <message>
+        <source>用 Win+S 打开 Win顺</source>
+        <translation>Open WinShun with Win+S</translation>
+    </message>
+    <message>
         <source>按空格预览文件</source>
         <translation>Preview a file with Space</translation>
     </message>
@@ -4950,6 +4994,98 @@ Double-click grip: expand/collapse search panel</translation>
 </context>
 <context>
     <name>SettingsWindow</name>
+    <message>
+        <source>Win+S;Windows 搜索;截图;Win+Shift+S</source>
+        <translation>Win+S;Windows Search;screenshot;Win+Shift+S</translation>
+    </message>
+    <message>
+        <source>Windows 的 Win+S 和 Win+Shift+S 仍被禁用（可能是旧版 Win顺 或其他软件设置的）</source>
+        <translation>Windows’ Win+S and Win+Shift+S are still switched off (maybe by an older WinShun or another program)</translation>
+    </message>
+    <message>
+        <source>中键单击托盘图标</source>
+        <translation>Middle-click tray icon</translation>
+    </message>
+    <message>
+        <source>任务栏</source>
+        <translation>Taskbar</translation>
+    </message>
+    <message>
+        <source>切换时资源管理器会重启，打开的文件夹窗口会关闭</source>
+        <translation>Switching restarts File Explorer and closes its open folder windows</translation>
+    </message>
+    <message>
+        <source>右键托盘图标始终打开托盘菜单；可为左键和中键分别指定快捷动作。</source>
+        <translation>Right-clicking always opens the tray menu; choose quick actions for left and middle clicks.</translation>
+    </message>
+    <message>
+        <source>在开始菜单里打字，也用 Win顺 搜索</source>
+        <translation>Typing in the Start menu searches with WinShun</translation>
+    </message>
+    <message>
+        <source>左键单击托盘图标</source>
+        <translation>Left-click tray icon</translation>
+    </message>
+    <message>
+        <source>已开启 · 用 Win+S 代替 Windows 自带搜索</source>
+        <translation>On · Replaces Windows Search on Win+S</translation>
+    </message>
+    <message>
+        <source>开始菜单;打字;Win;start menu</source>
+        <translation>Start menu;typing;Win key</translation>
+    </message>
+    <message>
+        <source>想用 Windows 自带的搜索时，先按一下左 Alt 再打字</source>
+        <translation>For Windows’ own search, press Left Alt once before typing</translation>
+    </message>
+    <message>
+        <source>托盘;通知区域;中键;滚轮;单击;点击;设置;截图历史;tray;middle click</source>
+        <translation>tray;notification area;middle click;settings;screenshot history</translation>
+    </message>
+    <message>
+        <source>托盘;通知区域;左键;单击;点击;图标;tray;left click</source>
+        <translation>tray;notification area;left click;icon</translation>
+    </message>
+    <message>
+        <source>托盘图标</source>
+        <translation>Tray icon</translation>
+    </message>
+    <message>
+        <source>未开启 · 也可在开始菜单里直接打字搜索</source>
+        <translation>Off · Start menu type-to-search is also available there</translation>
+    </message>
+    <message>
+        <source>没能修改 Windows 的设置，Win+S 仍是 Windows 搜索</source>
+        <translation>Could not change the Windows setting: Win+S still opens Windows search</translation>
+    </message>
+    <message>
+        <source>没能修改 Windows 的设置，Win+S 和 Win+Shift+S 仍被禁用</source>
+        <translation>Could not change the Windows setting: Win+S and Win+Shift+S are still switched off</translation>
+    </message>
+    <message>
+        <source>用 Win+S 打开 Win顺</source>
+        <translation>Open WinShun with Win+S</translation>
+    </message>
+    <message>
+        <source>系统搜索接管</source>
+        <translation>Windows Search takeover</translation>
+    </message>
+    <message>
+        <source>系统整合 › 任务栏</source>
+        <translation>Integration › Taskbar</translation>
+    </message>
+    <message>
+        <source>资源管理器重启后，Win+S 和 Win+Shift+S 回到 Windows 自带的</source>
+        <translation>Once File Explorer restarts, Win+S and Win+Shift+S are Windows’ own again</translation>
+    </message>
+    <message>
+        <source>默认打开搜索框；也可设为完整搜索面板、剪贴板、设置或已启用插件的动作</source>
+        <translation>Opens the search box by default; can also open the full panel, clipboard, Settings, or an enabled plugin action.</translation>
+    </message>
+    <message>
+        <source>默认直接打开设置；安装截图插件后也可选打开截图历史或触发插件动作</source>
+        <translation>Opens Settings by default; with the screenshot plugin enabled, can also open screenshot history or trigger a plugin action.</translation>
+    </message>
     <message>
         <source>空格</source>
         <translation>Space</translation>
