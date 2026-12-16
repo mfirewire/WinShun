@@ -1,6 +1,6 @@
 # 配色规则
 
-Win顺 所有颜色令牌定义在 `src/app/qml/Theme.qml` 及各风格 `themes/<style>/Look.qml`（强调色实心底由 `SystemTheme::accentFill()` 计算）。新增界面一律引用令牌，不写死颜色值。
+Win顺 所有颜色令牌定义在 `src/app/qml/Theme.qml` 及唯一风格 `themes/fluent/Look.qml`（强调色实心底由 `SystemTheme::accentFill()` 计算）。新增界面一律引用令牌，不写死颜色值。
 
 ## 规则
 
@@ -16,8 +16,8 @@ Win顺 所有颜色令牌定义在 `src/app/qml/Theme.qml` 及各风格 `themes/
    - 边框用中性灰 1 逻辑像素（`cardBorder`、`controlBorder`、`windowEdge`），不用蓝边或 2 px；选中态靠底色与强调色竖条表达。
    - 键帽不描边，靠中性灰底（`Theme.keycap`，浅色 `rgba(0,0,0,0.06)`，深色 `rgba(255,255,255,0.07)`）显形，底色不能退回窗口背景色。
    - 选中的芯片与钉住图钉保留 1 px `chipBorder`，确保浅色主题下白底选中块清晰可见。
-8. **纯图标分段按钮**（如列表 / 大图）：选中时改变图标颜色并配中性底面，不沿用文字分页下划线；文字分页保留各风格自身选中标识。预览 / 菜单入口在打开期间持续标记，不随鼠标移走消失；键盘焦点独立保留。
-9. **选中要一眼看出，且明显强于悬停**（GitHub #474）：键盘所在的行（`rowHighlight`）、磁贴和选中的芯片、卡片（`Theme.selection`）与所在底色的 CIELAB ΔE 浅色 ≥ 6.5、深色 ≥ 9，与悬停（`Theme.hover`）浅色 ≥ 4.5、深色 ≥ 6。底色按纯色、Mica 和偏色 Mica 都算；深色要得更多，因为暗处同样的差距在暗屏、差屏上最先看不见。白色浮起面（brand 浅色、tactile）靠 1 px 描边或托盘衬出，取面和描边里更显眼的一个。改 `rowSelected`、`selection`、`hover`、托盘或灰字时跑 `ctest -R ^tst_appearance$`：`rowStates` 量各风格真实高亮部件画出的像素，`selectionTokens` 量令牌叠在底色上的结果，同时核对上面的文字对比度。
+8. **纯图标分段按钮**（如列表 / 大图）：选中时改变图标颜色并配中性底面，不沿用文字分页下划线；文字分页保留 fluent 的选中标识。预览 / 菜单入口在打开期间持续标记，不随鼠标移走消失；键盘焦点独立保留。
+9. **选中要一眼看出，且明显强于悬停**（GitHub #474）：键盘所在的行（`rowHighlight`）、磁贴和选中的芯片、卡片（`Theme.selection`）与所在底色的 CIELAB ΔE 浅色 ≥ 6.5、深色 ≥ 9，与悬停（`Theme.hover`）浅色 ≥ 4.5、深色 ≥ 6。底色按纯色、Mica 和偏色 Mica 都算；深色要得更多，因为暗处同样的差距在暗屏、差屏上最先看不见。白色浮起面靠 1 px 描边或托盘衬出，取面和描边里更显眼的一个。改 `rowSelected`、`selection`、`hover`、托盘或灰字时在设备上核对选中/悬停的实际像素与文字对比度（`tst_appearance` 已删，无自动量测）。
 
 ## 对比度参考（默认蓝 `#0067C0`；深色卡片 `#2B2B2B`，浅色卡片 `#FBFBFB`）
 

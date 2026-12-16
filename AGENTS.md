@@ -8,7 +8,7 @@
 |---|---|
 | 系统拓扑、模块边界与专题架构 | [docs/architecture.md](docs/architecture.md)（路由至 `docs/architecture/` 下 6 份专题） |
 | 高频红线与按领域拆分的踩坑指南 | [docs/pitfalls.md](docs/pitfalls.md)（路由至 `docs/pitfalls/` 下 6 份专题） |
-| 色彩规范与 4 套主题开发 | [docs/colors.md](docs/colors.md)、[src/app/qml/themes/README.md](src/app/qml/themes/README.md) |
+| 色彩规范与主题开发（本分支只有 fluent） | [docs/colors.md](docs/colors.md)、[src/app/qml/themes/README.md](src/app/qml/themes/README.md) |
 | 插件协议与官方 SDK | [docs/plugins.md](docs/plugins.md)、[src/plugins-sdk/DEVELOPMENT.md](src/plugins-sdk/DEVELOPMENT.md) |
 | 对话框兼容 | [docs/dialog-compatibility.md](docs/dialog-compatibility.md) |
 | 完整发版流程 | [docs/releasing.md](docs/releasing.md) |
@@ -91,7 +91,7 @@
 
 ## 界面与图标
 
-- 界面保持紧凑、现代化、简洁，与 Win顺 现有 4 套主题（浅/深）风格一致；颜色统一取自 `Theme.qml`，按 100%–175% 缩放检查实际像素。
+- 界面保持紧凑、现代化、简洁，与 Win顺 现有 fluent 主题（浅/深）风格一致；颜色统一取自 `Theme.qml`，按 100%–175% 缩放检查实际像素。
 - 自有功能图标统一优先复用 Phosphor（PH）图标库（主程序、官方插件与各主题通用）；“复制完整路径”保留现有自定义设计。
 - PH 无合适图标时，按 PH 的网格、线宽、端点、转角、留白与视觉重心在统一图标入口补绘，保持 Regular/Fill 一致，不在不同页面或主题中各画一套。品牌 Logo、系统文件/应用图标和用户图片保留原来源；历史自绘或标题栏字形不构成新增例外，涉及时按本规则收敛（源码中 Segoe 编号可保留兼容别名，以映射后渲染的 PH 图标为准）。
 
@@ -100,7 +100,7 @@
 用户说“发布新版本”“发新版”等即执行完整发版流程，**文档与新版截图更新均为必做项**（明确的范围限制优先）。完整步骤见 [docs/releasing.md](docs/releasing.md)，核心门禁如下：
 
 - **提交与代码核对**：先查未提交修改、近期提交与最新 Release；按功能拆分有意义的 commit，只提交已授权改动，保护无关编辑与用户数据。
-- **文档与截图**：按实际实现与验证结果同步中英文 README、[docs/使用说明.md](docs/使用说明.md)、[docs/features.en.md](docs/features.en.md)、发布说明及涉及的插件协议/SDK 文档。用 [tools/screenshots/README.md](tools/screenshots/README.md) 实拍受影响界面，保留品牌封面规范（Logo、LingCore 署名、标题、副标题、背景及底部文字；1440×1440 JPEG 质量 96 关闭色度抽样；README 只放含“关注我”的 `cover.jpg`，其余放 [docs/截图.md](docs/截图.md) 分组 `width="49%"` 两列排列）。
+- **文档与截图**：按实际实现与验证结果同步中英文 README、[docs/使用说明.md](docs/使用说明.md)、[docs/features.en.md](docs/features.en.md)、发布说明及涉及的插件协议/SDK 文档。界面有可见变化时用 [tools/screenshots/README.md](tools/screenshots/README.md) 实拍受影响界面并更新 [docs/截图.md](docs/截图.md)；纯文档/口径发版不强制重拍。README 不放封面图（cover.jpg 只是品牌素材）。
 - **构建与实测**：执行相关构建、按需测试及新功能实测。本分支只出便携包（CI zip），无安装器、无应用内更新；未跑项在验证记录如实说明。验证失败或存在阻塞时不发布。
-- **同步官方插件（本分支不做，保留给上游）**：逐个比对官方可选插件源码（含编译进去的 `src/app`、`src/capture`、`src/core` 共享文件）与插件库已发布版本；有变化就升版、从干净提交构建并发布到 `LingCore/WinShun-plugins`，更新 `plugins/<id>.json` 并核对线上 index（新增权限须注明需用户确认）。
-- **主仓发版核验**：发布到 `LingCore/WinShun`，核对附件、SHA256、版本与标签提交一致；用户单次要求只发布一次。
+- **官方插件（本分支）**：只随包 tools/capture/localsend/archive 四个，版本取各 `plugin.json` 写进发布说明；不向 `LingCore/WinShun-plugins` 发布、不核对线上 index（那是上游流程）。
+- **发版核验**：tag 与 Release 发在本仓（mfirewire/WinShun），附件为 CI 的便携 zip 与 SHA256SUMS.txt，核对附件、SHA256、版本与标签提交一致；用户单次要求只发布一次。

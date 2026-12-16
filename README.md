@@ -67,7 +67,7 @@
 | ⭐ | [收藏夹](docs/使用说明.md#收藏夹) | 给常用的文件、文件夹、应用起个关键词，一打就开；收藏管理可改名、改关键词、分组（新建命令/快捷键、导入导出、排序不恢复） |
 | 🎨 | [外观和备份](docs/使用说明.md#外观设置和备份) | 精修原生一种风格，自选字体与界面大小；设置自动备份，换电脑一键迁移 |
 
-¹ 在设置里打开。　² 默认关着，用的话在设置里打开。
+¹ 默认打开（剪贴板历史），可在设置里关。　² 默认关着，用的话在设置里打开。
 
 每个功能的截图见 **[截图](docs/截图.md)**，详细用法见 **[使用说明](docs/使用说明.md)**。
 
@@ -273,7 +273,7 @@ WinShun (Win顺, "Windows made smooth"): press `Ctrl` twice and a search box pop
 | ⭐ | [Favorites](docs/features.en.md#favorites) | Give files, folders and apps a keyword to open them; rename, re-keyword and group them in Favorites management (new commands/hotkeys, import/export and sorting are not restored) |
 | 🎨 | [Looks and backup](docs/features.en.md#looks-and-settings) | One look, Refined native (精修原生), your font and interface size; settings backups and migration |
 
-¹ Turn it on in the settings.　² Off by default; turn it on in the settings.
+¹ On by default (clipboard history); turn it off in the settings.　² Off by default; turn it on in the settings.
 
 Every feature in detail: **[docs/features.en.md](docs/features.en.md)**. Screenshots: **[docs/截图.md](docs/截图.md)**.
 
@@ -465,7 +465,7 @@ WinShun is released under the [MIT License](LICENSE). Copyright © 2026 LingCore
 - 图标 · Icons — [Phosphor Icons](https://phosphoricons.com) 2.1.2（MIT），见 · see `third_party/phosphor/LICENSE`；安装后在 · installed in `licenses\`。
 - `resources/fonts/` 阿里巴巴普惠体 3.0 · Alibaba PuHuiTi 3.0 — © Alibaba Group，按其免费商用授权随程序附带 · redistributed unmodified under its free commercial-use terms; only the full Regular font is shipped, with heavier UI weights synthesized by Qt. See `resources/fonts/LICENSE.txt`.
 - 图片文字识别 · Text recognition — [ONNX Runtime](https://github.com/microsoft/onnxruntime)（MIT）和 · and [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) 的 PP-OCRv6 模型 · models（Apache-2.0），见 · see `third_party/ppocr/LICENSE`；安装后在 · installed in `licenses\`。
-- 二维码识别 · QR code reading — [zxing-cpp](https://github.com/zxing-cpp/zxing-cpp) 3.1.1（Apache-2.0），见 · see `third_party/zxing-cpp/LICENSE`；安装后在 · installed in `licenses\`。
+- 二维码识别 · QR code reading — [zxing-cpp](https://github.com/zxing-cpp/zxing-cpp) 3.1.1（Apache-2.0），见 · see `third_party/zxing-cpp/LICENSE`；安装后在截图插件的 · installed in the screenshot plugin's `licenses\`。
 - 公式显示 · Formula drawing — [MicroTeX](https://github.com/NanoMichael/MicroTeX)（MIT）和 · and Latin Modern Math 1.959 字体 · font（GUST Font License），见 · see `third_party/microtex/`；安装后在截图插件的 · installed in the screenshot plugin's `licenses\`。公式识别模型 · The formula recognition model — [Pix2Text MFR 1.5](https://huggingface.co/breezedeus/pix2text-mfr-1.5)（MIT）不随程序附带，用户点“下载模型”后才下载 · is not bundled; it is downloaded only when the user clicks Download model。
 - Qt 6.12.1（LGPL-3.0-only；动态链接，dll 可替换）· Qt 6.12.1 under LGPL-3.0-only, dynamically linked so its dlls can be replaced; texts in `licenses\qt\` in the zip, source from [download.qt.io](https://download.qt.io). Qt 的第三方 notices 不在官方 binary archive 里（已核对 archive 内容），随包只有 LGPL/GPL 文本与声明 · Qt third-party notices are not in the official binary archives (checked); the zip carries the LGPL/GPL texts and a notice.
 - 拼音读音数据 · Pinyin data — [pinyin-data](https://github.com/mozillazg/pinyin-data)，MIT，见 · see `tools/data/pinyin-data-LICENSE.txt`。常用字的读音以其中的《通用规范汉字字典》（2013）数据为准。

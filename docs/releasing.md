@@ -8,7 +8,8 @@
 1. 确认工作树干净、目标提交已在 `lean-fix-*`（或后续 lean 分支）上，CI 全绿
    （构建 + 最小测试集 + README 口径断言 + Package 断言：空 `data/`、payload 无预设残留、licenses 齐、版本资源带 lean 后缀、单层 zip、SHA256SUMS 含 zip hash）。Qt 版本/archive/hash 的 allowlist 在 `.github/workflows/build.yml`，换 Qt 时按该处注释重新探针交叉核对后整表替换。
 2. 更新 `CMakeLists.txt` 的 `WINSHUN_LEAN_DATE` 与 `docs/lean-release-notes.md`，
-   提交并等 CI 绿。
+   提交并等 CI 绿。该变量是普通变量不是 CACHE，复用 binary dir（含 CI 缓存）
+   不会吞掉新日期，无需清缓存；显示版本、ProductVersion 与 zip 名同源跟随。
 3. 下载 CI artifact 的 zip，核对：单层结构、含 `WinShun/data/` 空目录条目、
    exe 版本字符串带 lean 后缀、SHA256 与 `SHA256SUMS.txt` 一致。
 4. 设备验收：全新解压首启（直达主界面、四随包插件默认启用）、覆盖解压升级

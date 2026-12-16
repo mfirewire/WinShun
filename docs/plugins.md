@@ -127,7 +127,7 @@ effects 的辅助：Python `winshun.hide() / keep() / notify(text) / copy(text) 
 | `name` | 是 | 显示名；字符串，或 `{"zh": …, "en": …}` 按界面语言取（下同"文字"） |
 | `version` | 是 | 如 `1.2.0`；同 id 装更低版本时会问 |
 | `description` | 否 | 一句话（文字） |
-| `author`、`homepage`、`license` | 否 | 卡片上显示；`homepage` 是链接：要是 `http://` 或 `https://` 开头的完整网址，卡片“…”菜单和插件库条目上才会有「主页」（别的写法不当链接，也不会被打开）；不是从插件库装的插件，“向作者反馈问题”也按它找地方 |
+| `author`、`homepage`、`license` | 否 | 卡片上显示；`homepage` 是链接：要是 `http://` 或 `https://` 开头的完整网址，卡片“…”菜单上才会有「主页」（别的写法不当链接，也不会被打开）；“向作者反馈问题”也按它找地方 |
 | `icon` | 否 | 插件文件夹里的 PNG / JPG / ICO（深色主题有 `名字.dark.png` 就用它；**不支持 SVG**）；没有就用第一个命令的图标 |
 | `minWinShun` | 否 | 低于它不启用 |
 | `runtime` | 脚本 / 常驻必需 | 见下 |
@@ -210,7 +210,6 @@ effects 的辅助：Python `winshun.hide() / keep() / notify(text) / copy(text) 
 - runner 在 `CreateProcess` 前为这个子进程配置 `PATH`、Qt 插件路径和 QML 导入路径，提供 `WS_QT_DIR`、`WS_QT_QML_DIR`，默认 Controls 样式为 Basic。普通静态导入 Qt 的 exe 也可直接启动，无需 `/DELAYLOAD`。不会修改系统、用户或 Win顺 主进程的环境变量。
 - 不要在包内混入另一版 Qt DLL、平台插件、QML 模块或覆盖共享路径的 `qt.conf`；Windows 优先搜索 exe 自身目录。自有的非 Qt 依赖照常放入插件目录。
 - 启动前检查版本及宿主部署是否完整；不兼容时显示具体原因和更新/重装建议，不尝试启动后再等待崩溃。
-- 用源码编译的 wsbench 测这类插件时，构建目录里没有部署 Qt，加 `--app-dir <装好的 Win顺 文件夹>` 借用它的 Qt（`--plugin`、`--launcher-sim`、`--mcp-host` 都支持）；不加时用 wsbench 所在文件夹。
 - 带 `elevated` 的插件也能用共享 Qt（0.23.0 起，GitHub #255；清单写 `"minWinShun": "0.23.0"`，更早的 Win顺 会拒绝这种清单）。以管理员身份运行时用的也是 Win顺 自己加载 Qt 的那个文件夹。
 - 社区 exe/dll 包自动按“未审核的原生插件”收录（安装时认出包里的 exe/dll 就标上，不再拒收）。插件包标明审核状态，安装时需确认一次，之后的更新和别的插件一样；签名或 SHA256 校验只证明分发完整性，不代表代码已审核。
 
@@ -248,7 +247,7 @@ Win顺 → 插件：
 {"jsonrpc":"2.0","id":5,"method":"shutdown"}  ← {"jsonrpc":"2.0","id":5,"result":{}} 然后退出
 ```
 
-`query` 的 `params` 里带 `"source": "command"` 时，这次查询不是用户在搜索框里打的，而是 AI 助手或 `ws` 命令行调用的（0.31.0 起）。只该给用户自己看的内容（比如使用记录）不要放进这种回答里。
+`query` 的 `params` 里带 `"source": "command"` 时，这次查询不是用户在搜索框里打的，而是宿主内部按命令调用的（比如截图插件的翻译、插件链接；本分支没有 AI 助手与 `ws` 命令行）。只该给用户自己看的内容（比如使用记录）不要放进这种回答里。
 
 插件 → Win顺：
 
@@ -275,13 +274,13 @@ Win顺 → 插件：
 
 C++ SDK 的 `initialized()` 在回答完 `initialize` 后调一次：`eager` 插件在这里开始干活（监听、扫描），不必等第一次查询。`shuttingDown()` 在回答 `shutdown` 之前调：Win顺 一收到回答就结束进程，所以没写完的文件要在这里删掉、对方要在这里告诉；动作要快（Win顺 最多等 2 秒左右）。
 
-`winshun/tool` 和 Win顺 给 AI 的 MCP 工具同名同参数：`search_files`、`search_content`、`recent_files`、`list_folder`、`get_file_info`、`open_item`、`show_in_folder`、`clipboard_history`、`clipboard_get`、`read_file_text`、`index_status`，另有只给插件的 `list_documents`（内容索引里有文字的文件，分页，带一个文件变了就变的 `stamp`）和 `list_files`（0.47.0 起：名称索引里某几种扩展名的全部文件，`{"extensions": ["zip", "7z"], "folders": […], "include_system": false, "cursor": 0, "limit": 1000}`，每项是 `path` 和索引里记着的 `size`、`modified`（1970 年起的秒数），没列完时带 `next_cursor`，下一页把它当 `cursor` 传回来；只列本机磁盘上的，系统和程序文件夹默认不列；`search_files` 按名字找、最多 200 条，要“全部列出来自己建索引”时用它）；按 manifest 的权限放行（`winshun:search`、`winshun:open`、`clipboard:read`；`list_files` 要 `winshun:search`，`read_file_text` 和 `list_documents` 要 `winshun:content`；`index_status` 总可以）。结果和 MCP 的 `structuredContent` 一样。
+`winshun/tool` 的工具名与参数如下：`search_files`、`search_content`、`recent_files`、`list_folder`、`get_file_info`、`open_item`、`show_in_folder`、`clipboard_history`、`clipboard_get`、`read_file_text`、`index_status`，另有只给插件的 `list_documents`（内容索引里有文字的文件，分页，带一个文件变了就变的 `stamp`）和 `list_files`（0.47.0 起：名称索引里某几种扩展名的全部文件，`{"extensions": ["zip", "7z"], "folders": […], "include_system": false, "cursor": 0, "limit": 1000}`，每项是 `path` 和索引里记着的 `size`、`modified`（1970 年起的秒数），没列完时带 `next_cursor`，下一页把它当 `cursor` 传回来；只列本机磁盘上的，系统和程序文件夹默认不列；`search_files` 按名字找、最多 200 条，要“全部列出来自己建索引”时用它）；按 manifest 的权限放行（`winshun:search`、`winshun:open`、`clipboard:read`；`list_files` 要 `winshun:search`，`read_file_text` 和 `list_documents` 要 `winshun:content`；`index_status` 总可以）。结果是结构化 JSON 对象。
 
 超时：每次查询一个计时器（`timeoutMs`），到点这次的结果作废；常驻插件连续 3 次超时当挂死，结束后退避重启（1 → 5 → 30 秒）；5 分钟内崩 3 次就停用，卡片上红字说明。空闲 `idleExitSec` 后收到 `shutdown`。每条响应最多 200 条结果，一行最多 16 MB。
 
 ### 使用主程序原生界面（零 UI SDK，`hostUi`）
 
-需要独立设置窗、工具窗或双栏浏览器的常驻插件，**不必再自带 Qt / Electron / Tkinter / WinUI 等任何界面 SDK**。只要清单声明 `ui` 权限，并在 `initialize.capabilities.hostUi == true` 时通过 `winshun/tool` 调用 `ui_open` / `ui_update` / `ui_close`，Win顺 主程序就会用自身原生 QML 控件直接渲染窗口：自动跟随全部 4 套视觉风格（`fluent` / `brand` / `tactile` / `liquid`）、浅/深色、圆角/直角、界面缩放、Mica/Acrylic 窗口框架、阿里巴巴普惠体与 Phosphor 图标，而插件代码继续以独立进程运行，支持 Python / PowerShell / Node / C++ / Go / Rust 等任意语言，安装包体积仅几 KB。
+需要独立设置窗、工具窗或双栏浏览器的常驻插件，**不必再自带 Qt / Electron / Tkinter / WinUI 等任何界面 SDK**。只要清单声明 `ui` 权限，并在 `initialize.capabilities.hostUi == true` 时通过 `winshun/tool` 调用 `ui_open` / `ui_update` / `ui_close`，Win顺 主程序就会用自身原生 QML 控件直接渲染窗口：自动跟随本分支唯一的视觉风格（精修原生 `fluent`）、浅/深色、圆角/直角、界面缩放、Mica/Acrylic 窗口框架、阿里巴巴普惠体与 Phosphor 图标，而插件代码继续以独立进程运行，支持 Python / PowerShell / Node / C++ / Go / Rust 等任意语言，插件包体积仅几 KB。
 
 在 **设置 → 插件 → 开发者 → 新建插件…** 中选择 **Python 界面** 模板即可生成带完整交互窗口的可运行示例。
 
@@ -375,7 +374,7 @@ def on_ui_event(ev, plugin):
 | `clipboard_copy_entry` | `clipboard:write` | `id` | 剪贴板历史里的一条重新放到剪贴板，并移到最前 |
 | `show_launcher` | `ui` | `text`，或 `toggle: true` | 打开搜索框并填上这段文字。`toggle: true`（0.74.0 起）不填文字，像托盘图标那样开关搜索框：没开就在平常的位置打开，开着且在最前就收起；更早的版本不认这个参数，只会打开 |
 | `web_search` | `winshun:open` | `text` | 用 Win顺 的默认网页搜索搜这段文字 |
-| `translate_text` | `ui` | `text`，或 `setup: true` | 用翻译插件翻译这段文字（保留换行，最多 4000 字），结果交回给调用的插件自己显示：`state` 为 `ok`（译文在 `text`）、`service`（翻译插件还没设服务，或服务不认密钥；`message` 是它 `setup` 行的标题，说要设什么）、`plugin`（没装翻译插件；装了但关着时还带 `off: true`）、`failed`（原因在 `message`）。清单声明了 `translate` 的插件都算翻译插件（0.32.0 起），官方“翻译”在前；一个没设好或失败就换下一个，都不行时回第一个的结果。`setup: true` 不翻译，打开设置里第一个翻译插件的卡片（一个都没装就打开插件库里官方“翻译”那一项）。0.30.0 起 |
+| `translate_text` | `ui` | `text`，或 `setup: true` | 用翻译插件翻译这段文字（保留换行，最多 4000 字），结果交回给调用的插件自己显示：`state` 为 `ok`（译文在 `text`）、`service`（翻译插件还没设服务，或服务不认密钥；`message` 是它 `setup` 行的标题，说要设什么）、`plugin`（没装翻译插件；装了但关着时还带 `off: true`）、`failed`（原因在 `message`）。清单声明了 `translate` 的插件都算翻译插件（0.32.0 起），官方“翻译”在前；一个没设好或失败就换下一个，都不行时回第一个的结果。`setup: true` 不翻译，打开设置里第一个翻译插件的卡片（一个都没装就打开设置 › 插件页）。0.30.0 起 |
 | `open_url` | `winshun:open` | `url` | 用默认浏览器（或邮件程序）以用户的普通权限打开一个 `http`、`https` 或 `mailto` 链接；`open_item` 只开文件和文件夹。0.21.0 起 |
 | `backup_export` | `winshun:backup` | `file`、`unless`（可选） | 把现在的设置做成一份备份（和“导出备份”一样，不含这台电脑的备份位置、索引位置），写到 `file`（要在插件的数据文件夹里）。回 `{hash, when, written}`：`hash` 只跟内容有关，和 `unless` 一样时不写文件、`written` 是 false。0.54.0 起，用户设了备份密码时，备份里还有插件的密码和密钥，用这个密码加密（AES-256-GCM），插件拿到的只是密文；同样的内容、同一个密码做出的备份一样，`hash` 照样不变。0.26.0 起 |
 | `backup_restore` | `winshun:backup` | `file` | 把 `file`（插件数据文件夹里的一份备份）交给 Win顺 恢复，和“从备份恢复”一样：先校验，再打开 **设置 › 常规 › 备份**，由用户选恢复哪些内容（设置、搜索的位置、收藏、插件、密码和密钥）、点“恢复并重启”，Win顺 先把现在的设置在本机 `backups` 里存一份再重启换上。回 `{pending: true}` 时 Win顺 已经留了一份自己的副本，`file` 可以删；用户取消也不另行通知。校验不过或另一个备份正在进行时回错误，什么都不换。0.54.0 起这样；0.26.0～0.53.0 调了就直接恢复并重启，所以插件要让用户先确认，或者清单写 `"minWinShun": "0.54.0"` |
@@ -384,9 +383,9 @@ def on_ui_event(ev, plugin):
 
 ### 系统开关提供者
 
-随包的 `winshun.switches` 是可关闭的 C++ 常驻插件，新配置默认关闭，旧配置按原有“搜索系统设置”选择迁移一次。它复用主程序的 Qt，只在插件进程中创建硬件监听、COM 工作线程和电源请求。停用或崩溃会释放保持唤醒，重启不恢复；“保持唤醒时合盖也不睡眠”改过的合盖动作在停用时改回，崩溃后下次启动时按插件数据目录里的记录改回。主程序只保留异步界面缓存；关闭时，系统设置搜索仍能打开对应页面。
+本分支不随包 `winshun.switches`（插件侧已删，随包残留不会加载）；本地装回的 switches 或任何声明了 `systemSwitches` 的常驻插件都可以做提供者。停用或崩溃会释放保持唤醒，重启不恢复；主程序只保留异步界面缓存。没有提供者时，系统设置搜索仍能打开对应页面。
 
-清单声明 `"systemSwitches": true`，必须是 resident、`start: "eager"`、`idleExitSec: 0`，且包含 `ui` 和 `system:settings` 权限。主程序优先选择已启用的 `winshun.switches`，否则选择目录中第一个已启用的提供者。此能力只使用以下七个 id：`theme`、`hidden-files`、`file-extensions`、`bluetooth`、`wlan`、`volume`、`keep-awake`。
+清单声明 `"systemSwitches": true`，必须是 resident、`start: "eager"`、`idleExitSec: 0`，且包含 `ui` 和 `system:settings` 权限。主程序优先选择已启用的 `winshun.switches`（本地装回时），否则选择目录中第一个已启用的提供者。此能力只使用以下七个 id：`theme`、`hidden-files`、`file-extensions`、`bluetooth`、`wlan`、`volume`、`keep-awake`。
 
 - 请求 `systemSwitches/read`：`{"id":"volume"}`，返回状态对象。
 - 请求 `systemSwitches/write`：`{"id":"volume","intent":{"kind":"set-level","value":30}}`，返回 `{"ok":true,"wrote":true,"error":"","after":状态对象}`。`kind` 为 `on`、`off`、`set-level`、`level-only`、`step-level`、`awake-for` 或 `awake-until`；宿主先按显示的状态解析切换，不发送 `toggle` 或 `open-settings`。音量是 0–100，时长是分钟，时刻是午夜起的分钟数。
@@ -406,7 +405,7 @@ def on_ui_event(ev, plugin):
   "score": 80,                       // 0–100；推送混排时和应用同一个尺度，没给按 50
   "match": "notepad 记事本",          // 零代码 items 用它筛选；别的插件自己筛
   "autocomplete": "kill notepad",    // Tab 填进输入框
-  "open": {"path": "C:\\…", "args": "…", "cwd": "…"} 或 {"url": "https://…"},   // 声明式默认动作：Win顺 自己打开（普通权限），不往返；url 写 "winshun:settings" 则打开 Win顺 的设置、定位到这个插件的卡片（"还没有填密钥"这类行用），写 "winshun:settings/plugin/<另一个插件的 id>" 则定位到那个插件的卡片、没装时打开插件库里的它（0.49.0 起；`capabilities.settingsLinks` 为 true 时才发，旧版 Win顺 不认识）。写 "winshun:plugin/<另一个插件的 id>/<它的命令 id>/<那一行的 id>" 则由那个插件去做，和用户在它那一行上按 Enter 一样（“翻译”的 `tr` 里的“截图翻译”就是截图插件的 `winshun.capture/capture/translate`）；那个插件没装或关着时，打开它的卡片或插件库里的它（`capabilities.commandLinks` 为 true 时才发）。
+  "open": {"path": "C:\\…", "args": "…", "cwd": "…"} 或 {"url": "https://…"},   // 声明式默认动作：Win顺 自己打开（普通权限），不往返；url 写 "winshun:settings" 则打开 Win顺 的设置、定位到这个插件的卡片（"还没有填密钥"这类行用），写 "winshun:settings/plugin/<另一个插件的 id>" 则定位到那个插件的卡片、没装时打开插件页（0.49.0 起；`capabilities.settingsLinks` 为 true 时才发，旧版 Win顺 不认识）。写 "winshun:plugin/<另一个插件的 id>/<它的命令 id>/<那一行的 id>" 则由那个插件去做，和用户在它那一行上按 Enter 一样（“翻译”的 `tr` 里的“截图翻译”就是截图插件的 `winshun.capture/capture/translate`）；那个插件没装或关着时，打开它的卡片或插件页（`capabilities.commandLinks` 为 true 时才发）。
   "copy": "1234",                    // Ctrl+C 复制什么；没有就 title。open 是一个文件（盘符或 \\服务器\共享 开头的 path，不带 args、cwd，也没有 "details": true）的行，就当那个文件本身：Ctrl+C 复制文件、Ctrl+Shift+C 复制完整路径、能拖出去，动作不到两个时 Ctrl+Enter 打开所在位置；copy 的字（和路径不同时）放进右键菜单的“复制文字”（#448）
   "preview": {"text": "…"},          // 悬停提示
   "actions": [{"id": "kill", "title": "结束", "key": "Enter"}],   // 覆盖命令级的
@@ -507,18 +506,18 @@ manifest 的 `permissions` 是数组：`["processes", "clipboard:read", {"files:
 | `files:write` | 写你的文件 | 只在 `strict` 下 | `strict` 写不了用户目录，只能写 `<id>.data`；`normal` 和你自己一样能写，**只是声明** |
 | `files:read` | 读哪些文件 | **否** | 只是告诉用户它读什么（中完整性本来就能读） |
 | `network` | 联网 | **否** | Win顺 挡不住；卡片上写"Win顺 不能阻止它联网" |
-| `network:listen` | 在局域网上开端口，让别的设备连进来：`{"network:listen": ["TCP 53317-53320", "UDP 53317"]}` | **否** | 只是告诉用户它开哪些端口；卡片上写"Win顺 不能阻止它开端口"。防火墙规则 Win顺 不替它加（随包的局域网传输由安装程序加） |
+| `network:listen` | 在局域网上开端口，让别的设备连进来：`{"network:listen": ["TCP 53317-53320", "UDP 53317"]}` | **否** | 只是告诉用户它开哪些端口；卡片上写"Win顺 不能阻止它开端口"。防火墙规则 Win顺 不替它加（随包的局域网传输也不加，Windows 首次监听时会问） |
 | `notifications` | 已移除；旧插件的 `toast` 请求落到启动器底栏 | **否** | 不再弹系统通知，也不限速 |
 
-**`elevated`：跟着 Win顺 走。** Win顺 以管理员身份运行时，带 `elevated` 的插件直接从插件文件夹（随 Win顺 安装的在 `<安装目录>\plugins\<id>`，其余在 `%LOCALAPPDATA%\WinShun\plugins\<id>`）以管理员身份运行，环境变量就是你自己的，不用确认，也不做副本；AI 和命令行照常能用它。和 Everything、PowerToys Run、Flow Launcher 等一样，装了插件就是信任它，装之前看清来源。
+**`elevated`：跟着 Win顺 走。** Win顺 以管理员身份运行时，带 `elevated` 的插件直接从插件文件夹（随包插件在程序文件夹的 `plugins\\<id>`，其余在你的插件文件夹（便携版 `data\\plugins\\<id>`））以管理员身份运行，环境变量就是你自己的，不用确认，也不做副本。和 Everything、PowerToys Run、Flow Launcher 等一样，装了插件就是信任它，装之前看清来源。
 
 - 插件自己要小心的：`WS_DATA_DIR`、`WS_SETTINGS` 和插件设置都是普通权限能改的，当作不可信的输入；不要从数据文件夹加载代码；找不到的 DLL 会按系统的 PATH 去找，需要的 DLL 都放在插件包里（Qt 可以用 Win顺 的，见“原生插件的共享 Qt 契约”）。
 
 清单这样写：`"permissions": ["elevated", "ui"]`，`"runtime": {"mode": "resident", "program": "bin\\tool.exe"}`。老版本的 Win顺 不认识 `elevated`，会整个拒绝这个插件，所以同时写上 `"minWinShun"`。
 
-**新版本要更多权限，要再同意一次。** 你打开过的插件换了新版本（从插件页更新、装压缩包或文件夹，或者直接改了 `plugin.json`），只要它要的权限比你当初同意的多，就先停用：不启动，不回答查询，AI 用不了，也不发通知。卡片上会写明新版本多要了哪些权限。打开它的开关，会照常列出全部权限，并标出新增的几条；同意后照常使用，不同意就一直停着。权限没变或变少了，什么都不用做。随 Win顺 安装的插件跟着 Win顺 一起升级，照旧可信；Win顺 自己的插件（`winshun.` 开头，插件库里的官方插件）也一样：打开时不列权限让你同意，新版本多要权限也照常更新、照常运行。只比较权限名：`files:read` 列的路径、`network:listen` 的端口变了，不会再问。
+**新版本要更多权限，要再同意一次。** 你打开过的插件换了新版本（从插件页更新、装压缩包或文件夹，或者直接改了 `plugin.json`），只要它要的权限比你当初同意的多，就先停用：不启动，不回答查询，也不发通知。卡片上会写明新版本多要了哪些权限。打开它的开关，会照常列出全部权限，并标出新增的几条；同意后照常使用，不同意就一直停着。权限没变或变少了，什么都不用做。随包插件跟着 Win顺 一起升级，照旧可信：打开时不列权限让你同意（出厂预授权），新版本多要权限也照常运行。本地装的 `winshun.` 官方插件不在此列，照常走权限确认。只比较权限名：`files:read` 列的路径、`network:listen` 的端口变了，不会再问。
 
-**插件更新。** 本分支不检查插件更新，也没有“自动更新插件”开关：插件版本的更新靠安装新的安装包或覆盖便携包时一起换代。
+**插件更新。** 本分支不检查插件更新，也没有“自动更新插件”开关：随包插件靠覆盖便携包一起换代，本地装的插件靠重新用“添加插件”装新版（或覆盖其文件夹）。
 
 只安装你信得过来源的插件。
 
@@ -556,16 +555,14 @@ manifest 的 `permissions` 是数组：`["processes", "clipboard:read", {"files:
 
 插件看到的是合并后的 JSON（声明的默认值 + 用户的值）：一次性在 `WS_SETTINGS`，常驻在 `initialize` 的 `settings`，改了再发 `settingsChanged`。`files` 触发可以用 `"if"` 指向一个 `bool` 设置项：设置开着，这项才出现在右键菜单里（0.33.0 起；更早的宿主忽略这个字段，项常显）。
 
-## 给 AI 用
+## 给 AI 用（本分支不含）
 
-manifest 写 `"ai": {"expose": true}`，并在设置 → AI 助手 打开"AI 可以使用插件"后，每个命令成为 MCP 工具 `plugin_<id>_<command>`（id 里的点换成下划线：`plugin_winshun_tools_calc`）。AI 调用 = 一次 `query`（没运行就起它，等它 `initialize`），返回 `{items: [{id, title, subtitle, url?, path?, copy?}], returned}`，不含 `data`；`readOnlyHint` 为真。命令的 `ai.description`（英文，给模型看）和 `ai.parameters` 可以改描述和参数，默认是 `{query, limit}`。
-
-动作默认**不**暴露；"允许 AI 执行插件动作"打开后再多一个 `plugin_<id>_<command>_run`（`destructiveHint`）：AI 先用查询工具拿到行的 `id`，再把同样的 `query` 和 `item_id`（可选 `action`）交给它，Win顺 重新查一次、找到那行、发 `action`，回 `{done, message, effects}`。每个插件卡片上还有"给 AI 用"开关；插件停用时 AI 调用会被告知"插件 X 已停用"。工具列表变了会通知已连接的 AI 客户端。
+本分支没有 AI 助手页、MCP 服务与 `ws` 命令行：manifest 里的 `"ai": {"expose": true}` 与命令的 `ai.description`/`ai.parameters` 会被读入但不产生任何工具，插件配置里的 `Ai=` 只读不写（兼容旧配置）。为完整版写的插件在本分支照常按关键字工作，只是没有 AI 调用这一路。
 
 ## 调试
 
 - **开发者模式**（设置 → 插件 → 已安装里的开关，打开后多一个“开发者”标签）：改了脚本自动重启常驻插件（底栏"已重新加载 X"）；"消息记录"记下每一条往来（时间、插件、方向 → ← stderr ·、方法、请求到响应的毫秒），点一条看整个消息；"打开 plugins.log"（`%LOCALAPPDATA%\WinShun\plugins.log`，插件的 stderr、协议错误、崩溃都在那）。
-- **`ws plugin`**（Win顺 自带的命令行，先在 设置 → AI 助手 里启用命令行）：`ws plugin install <插件文件夹或 .wsplugin>` 把它装上（新装的先关着；盖在开着的版本上直接换成新的，改完再装一次就行），`ws plugin enable <id>` 打开（第一次要你在 Win顺 的窗口里确认权限），`ws plugin list --json` 看它的状态（`state`、进程的 `status`、`error`：manifest 的错、缺程序、上次崩溃）。AI 助手也这样装上试。
+- **装上试**：设置 → 插件 → 添加插件装文件夹或 `.wsplugin`（新装的先关着，打开时确认权限）；改完再装一次即覆盖。本分支没有 `ws` 命令行。
 - **让 AI 写**：`npx skills add LingCore/WinShun --skill winshun-plugin-dev` 给 Claude Code、Codex、Cursor 等装上写插件的 Skill（协议要点、上面这个循环、发布步骤），不用再手动复制开发提示。
 - **wsbench**（源码编译出的 `build\release\wsbench.exe`，不用开界面）：
 
@@ -574,8 +571,6 @@ wsbench --plugin D:\my.plugin --query "hi 你好" --runs 20                 # �
 wsbench --plugin D:\my.plugin --query "hi 你好" --setting greeting=嗨    # 给声明的设置项一个值
 wsbench --plugin D:\my.plugin --query "kill note" --action kill          # 对第一条结果执行动作，打印 effects
 wsbench --launcher-sim --plugins D:\plugins "hi 你好" "#ff8800"          # 按启动器的合并逻辑逐键输入，看行怎么混进列表
-wsbench --mcp-host --plugins D:\plugins                                 # 把插件当 AI 工具提供在测试管道上（WinShunMcp.exe --pipe …）
-wsbench --mcp-host --plugins D:\plugins --app-dir "C:\Program Files\WinShun"  # 声明 "qt": "host" 的插件借用装好的 Win顺 的 Qt
 ```
 
 - 卡片上的状态行：就绪 / 运行中 · 内存 / 超时 n 次 / 崩溃，稍后重启 / 连续崩溃，已停用 / 无法使用：manifest 的错误。

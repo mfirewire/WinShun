@@ -90,7 +90,7 @@
 
 ---
 
-An official optional plugin for WinShun 0.23.0 or later (a few features need a newer WinShun, as noted). New WinShun setups carry it, so the welcome guide installs it; it can also be installed from Settings → Plugins → Plugin library and enabled after reviewing its permissions. Record hotkeys under Shortcuts in the capture settings and change the keys used while capturing under Keys; `cap` finds every capture command, and the tray menu's Screenshot has them too.
+Bundled with the lean build of WinShun and on by default (on by default is a factory pre-authorization of its `elevated` and other permissions; turn it off under Settings → Plugins if you do not want it). There is no setup guide and no preset screenshot hotkey: record one under Shortcuts in the capture settings, and change the keys used while capturing under Keys; `cap` finds every capture command, and the tray menu's Screenshot keeps the common ones.
 
 - **Screenshots**: drag over an area, or click a window, button or box; `Tab` before selecting outlines whole windows only (#360). The wheel widens the selection to the window and the monitor, then across all monitors (#409). `F` takes an exact size or a preset (#308), `Shift+R` reuses the last selection, `,` `.` bring back earlier screenshots to work on; `C` copies the colour under the magnifier. Delayed capture: `Ctrl+Shift+D` (3, 5 or 10 seconds).
 - **Annotations**: rectangle, ellipse, arrow, line, pen, highlighter, text, numbers (1 2 3, A B C, Ⅰ Ⅱ Ⅲ, ① ② ③ and more), mosaic (a click covers a line of text) and Spotlight `G` (several areas lit, the rest dimmed). The wheel or `[` `]` set width, text size and mosaic cells finely.
