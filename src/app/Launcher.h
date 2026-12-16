@@ -491,9 +491,9 @@ public:
     void setQuery(const QString& query);
     // A plugin favorite chosen outside the list (the folder menu), its row as
     // plugin::fillFavoriteRow made it: done as Enter on that row, what goes
-    // wrong told by a notification (unseenNotice: the window is away). One
-    // that puts words in the box (a command kept): not done, the words
-    // returned for the window to be shown with.
+    // wrong queued as a pending notice (queueFailure). One that puts words
+    // in the box (a command kept): not done, the words returned for the
+    // window to be shown with.
     QString performPluginFavorite(const SearchResult& row);
     // A plugin row's "winshun:plugin/<id>/<command>/<item>" (kPluginCommandLink):
     // that row of another plugin's command done as its Enter is. The plugin
@@ -554,6 +554,10 @@ public:
     // Queue a failure to be told in the footer (PendingNotices.h). Opening
     // the launcher shows it without consuming it; the footer's click does.
     void enqueuePendingNotice(PendingNotice notice);
+    // A failure of the launcher's own, queued under a stable key (lean B6):
+    // told in the footer whether the window is up or away, never flashed
+    // past unseen and never split by visibility.
+    void queueFailure(const QString& key, const QString& title, const QString& text);
     // Taken back (the thing works again): gone silently, no callback.
     void cancelPendingNotice(const QString& key);
     // The footer's status was clicked: the head notice is told.
@@ -1147,12 +1151,6 @@ signals:
     void typingAwaitedChanged();
     void dismissRequested();
     void escaped(); // Esc closed it (dismiss), before dismissRequested: nothing opened
-    // Not started: it would have needed administrator rights to start at all
-    // (see shell::open). The launcher is closed by then.
-    void openFailed(const QString& name);
-    // What the footer would say, the window being away (a plugin favorite
-    // chosen in the folder menu): for a notification, the plugin's name its title.
-    void unseenNotice(const QString& title, const QString& text);
     // A favorite shortcut chosen (Favorite::pressesKeys): `command` is its
     // "winshun:keys/…", to press where its user was before this window came.
     void keysRequested(const QString& command, const QString& name);

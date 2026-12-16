@@ -929,6 +929,8 @@ private:
     // footer, once ever -- Favorites/DropPieKeyTakenTold is written only
     // when the user clicks it away, never on queueing or expiry (lean B6).
     void queueKeyTakenNotice(const QString& title, const QString& text);
+    // A failure queued to be told in the launcher's footer (lean B6).
+    void queueNotice(const QString& key, const QString& title, const QString& text);
     QStringList m_doubleCtrlIgnoredLogged; // "program reason", logged once each: a game gets many
     std::unique_ptr<DialogJump> m_dialogJump; // file dialogs: Ctrl+G, the bar; after m_messages, which has the hotkey
     std::unique_ptr<DialogBar> m_dialogBar; // the search bar under file dialogs

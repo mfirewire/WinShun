@@ -877,8 +877,6 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         m_backup->soon();
     });
     connect(m_launcher.get(), &Launcher::panelToggleRequested, this, &App::togglePanel);
-    connect(m_launcher.get(), &Launcher::openFailed, this, [this](const QString& name) {
-    });
     // Every opening takes in the capture plugin's notice files (lean B6);
     // the watcher hurries it while the folder exists.
     connect(m_launcher.get(), &Launcher::shown, this, &App::importCaptureNotices);
@@ -887,8 +885,6 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         [this](const QString&) { importCaptureNotices(); });
     connect(m_launcher.get(), &Launcher::keysRequested, this, [this](const QString& command, const QString& name) {
         pressFavoriteKeys(command, name, m_launcherTarget); // asked for before the launcher goes: it has the front to give
-    });
-    connect(m_launcher.get(), &Launcher::unseenNotice, this, [this](const QString& title, const QString& text) {
     });
     connect(m_launcher.get(), &Launcher::contextFolderNeeded, this, &App::resolveRunContextFolder);
     connect(m_launcher.get(), &Launcher::namesShown, this, [this] {
@@ -2745,6 +2741,8 @@ void App::runMenuCommand(const QString& id, const QString& path)
             if (ok)
                 return;
             QMetaObject::invokeMethod(qApp, [guard, name] {
+                if (guard)
+                    guard->queueNotice(u"open-failed:"_s + name, App::tr("没能执行"), name);
             }, Qt::QueuedConnection);
         },
         {found->silent, found->runAsAdmin});
@@ -2755,6 +2753,7 @@ void App::pressFavoriteKeys(const QString& command, const QString& name, HWND ta
     if (!m_keyPresser) {
         m_keyPresser = std::make_unique<KeyPresser>();
         connect(m_keyPresser.get(), &KeyPresser::failed, this, [this](const QString& title, const QString& why) {
+            queueNotice(u"key-presser-failed:"_s + title, title, why);
         });
     }
     if (const std::optional<keychord::Chord> chord = keychord::ofCommand(command))
@@ -6255,6 +6254,7 @@ void App::applyFolderMenu()
         connect(menu.get(), &FolderMenu::settingsPlaceRequested, this,
             [this](const QString& command) { showSettingsAt(winshunuri::parse(command)); });
         connect(menu.get(), &FolderMenu::notice, this, [this](const QString& text) {
+            queueNotice(u"folder-menu-notice"_s, tr("文件夹菜单"), text);
         });
         connect(menu.get(), &FolderMenu::keysRequested, this, [this](const QString& command, const QString& name, quintptr window) {
             pressFavoriteKeys(command, name, reinterpret_cast<HWND>(window));
@@ -6317,6 +6317,12 @@ void App::queueKeyTakenNotice(const QString& title, const QString& text)
             self->m_settingsEditor->setSettings(self->m_settings); // its copy must not forget it with its next change
     };
     m_launcher->enqueuePendingNotice(std::move(notice));
+}
+
+void App::queueNotice(const QString& key, const QString& title, const QString& text)
+{
+    if (m_launcher)
+        m_launcher->queueFailure(key, title, text);
 }
 
 // The capture plugin's failures, handed over as notice files in its data

@@ -5530,6 +5530,16 @@ void Launcher::enqueuePendingNotice(PendingNotice notice)
     emit statusChanged();
 }
 
+void Launcher::queueFailure(const QString& key, const QString& title, const QString& text)
+{
+    PendingNotice notice;
+    notice.key = key;
+    notice.title = title;
+    notice.text = text;
+    notice.severity = u"error"_s;
+    enqueuePendingNotice(std::move(notice));
+}
+
 void Launcher::cancelPendingNotice(const QString& key)
 {
     if (m_pendingNotices.cancel(key))
@@ -7472,7 +7482,7 @@ void Launcher::performPlace(const SearchResult& place, Action action, bool fromS
             emit dismissRequested();
             power::execute(*powerAction, [self = QPointer(this), name = place.name](const QString& error) {
                 if (!error.isEmpty() && self)
-                    emit self->openFailed(u"%1（%2）"_s.arg(name, error));
+                    self->queueFailure(u"open-failed:"_s + name, Launcher::tr("没能执行"), u"%1（%2）"_s.arg(name, error));
             });
             return;
         }
@@ -8132,7 +8142,7 @@ std::function<void(bool)> Launcher::reportFailure(const QString& name)
             if (!self)
                 return;
             self->m_apps->checkPrograms(); // an app whose program is gone goes from the list (#207)
-            emit self->openFailed(name);
+            self->queueFailure(u"open-failed:"_s + name, Launcher::tr("没能打开"), name);
         }, Qt::QueuedConnection);
     };
 }
@@ -9677,10 +9687,8 @@ void Launcher::performPlugin(const SearchResult& result, Action action)
     const PluginRow& p = *result.plugin;
     if (result.missing && result.favorite && (action == Open || action == Reveal || action == Alternate || action >= PluginAction)) {
         const QString why = pluginFavoriteMissing(result);
-        if (m_window && m_window->isVisible())
-            flash(why);
-        else
-            emit unseenNotice(m_plugins && m_plugins->catalog().find(p.pluginId) ? pluginName(p.pluginId) : tr("收藏夹"), why);
+        queueFailure(u"plugin-favorite-missing:"_s + p.pluginId,
+            m_plugins && m_plugins->catalog().find(p.pluginId) ? pluginName(p.pluginId) : tr("收藏夹"), why);
         return;
     }
     const QString text = p.copy.isEmpty() ? result.name : p.copy;
@@ -9742,7 +9750,7 @@ void Launcher::performPlugin(const SearchResult& result, Action action)
             if (p.openArgs.isEmpty() && p.openCwd.isEmpty())
                 shell::open(p.openTarget, false, reportFailure(result.name));
             else if (!shell::startUnelevated(p.openTarget.toStdWString(), p.openArgs.toStdWString(), p.openCwd.toStdWString()).valid())
-                emit openFailed(result.name);
+                queueFailure(u"open-failed:"_s + result.name, tr("没能打开"), result.name);
             emit dismissRequested();
             return;
         }
@@ -9791,10 +9799,7 @@ void Launcher::onPluginActionDone(std::uint64_t requestId, const QString& plugin
     (void)requestId;
     if (!ok) {
         const QString why = error.isEmpty() ? tr("插件没有完成这个操作") : error;
-        if (m_window && m_window->isVisible())
-            flash(why);
-        else
-            emit unseenNotice(pluginName(pluginId), why); // a favorite chosen in the folder menu, or the window closed meanwhile
+        queueFailure(u"plugin-action-failed:"_s + pluginId, pluginName(pluginId), why);
         return;
     }
     applyEffects(pluginId, effects);
@@ -9883,10 +9888,9 @@ void Launcher::applyEffects(const QString& pluginId, const QList<ws::plugin::Eff
             setQuery(e.text);
             break;
         case plugin::Effect::Kind::Notify:
-            if (m_window && m_window->isVisible())
+            // A plugin's word, not a failure: a flash, as a success is told.
+            if (!e.text.isEmpty())
                 flash(e.text);
-            else if (!e.text.isEmpty())
-                emit unseenNotice(pluginName(pluginId), e.text); // a favorite chosen in the folder menu
             break;
         case plugin::Effect::Kind::Copy:
             copyText(e.text);
