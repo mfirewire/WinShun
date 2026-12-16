@@ -58,7 +58,8 @@ target_link_libraries(wsextract INTERFACE delayimp)
 target_link_options(wsextract INTERFACE /DELAYLOAD:pdfium.dll)
 
 # The manifest only adds the segment heap (merged with the linker's own).
-add_executable(WinShunExtract WIN32 main.cpp Thumbnails.cpp Thumbnails.h ThumbnailProtocol.h WinShunExtract.manifest)
+add_executable(WinShunExtract WIN32 main.cpp Thumbnails.cpp Thumbnails.h ThumbnailProtocol.h WinShunExtract.manifest
+    ${PROJECT_SOURCE_DIR}/resources/WinShunExtract.rc)
 target_link_libraries(WinShunExtract PRIVATE wsextract ole32 shell32)
 
 install(TARGETS WinShunExtract RUNTIME DESTINATION .)

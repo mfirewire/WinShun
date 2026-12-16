@@ -26,7 +26,7 @@ BEGIN
             VALUE "InternalName", "WinShunCapture"
             VALUE "OriginalFilename", "WinShunCapture.exe"
             VALUE "ProductName", "Win顺 · WinShun"
-            VALUE "ProductVersion", WINSHUN_VERSION
+            VALUE "ProductVersion", WINSHUN_DISPLAY_VERSION
         END
     END
     BLOCK "VarFileInfo"

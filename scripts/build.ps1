@@ -100,7 +100,7 @@ try {
         # The index service (src/service): reads the MFT and change journals for a Win顺 with normal rights.
         Copy-Item "$binary\WinShunService.exe" $dist
         # The plugins that come with Win顺 (plugins\, staged by the build with
-        # their SDK files and WinShunTools.exe): installed off by default.
+        # their SDK files and WinShunTools.exe): on by default (lean Q5).
         Copy-Item "$binary\plugins" "$dist\plugins" -Recurse
         # No library-plugins folder in this branch: archive, localsend and
         # capture are staged into plugins\ with the rest of the bundle
@@ -132,6 +132,15 @@ try {
         Copy-Item "$($ort.FullName)\ThirdPartyNotices.txt" "$dist\licenses\onnxruntime"
         Copy-Item "$root\third_party\ppocr\LICENSE" "$dist\licenses\paddleocr.txt"
         Copy-Item "$root\resources\fonts\LICENSE.txt" "$dist\licenses\alibaba-font.txt"
+        # The project's own MIT license, and Qt's LGPLv3 texts with a notice
+        # (lean B9): the official Qt binary archives carry no LICENSES/, so
+        # the canonical texts are vendored in packaging\licenses\.
+        Copy-Item "$root\LICENSE" "$dist\LICENSE.txt"
+        New-Item -ItemType Directory -Force "$dist\licenses\qt" | Out-Null
+        Copy-Item "$root\packaging\licenses\LGPL-3.0.txt", "$root\packaging\licenses\GPL-3.0.txt", "$root\packaging\licenses\Qt-NOTICE.txt" "$dist\licenses\qt"
+        # onnxruntime.dll itself is a runtime download (see the notice);
+        # its license texts above ship regardless.
+        Copy-Item "$root\packaging\licenses\onnxruntime-NOTICE.txt" "$dist\licenses\onnxruntime\NOTICE.txt"
         # Only what the app uses: no shader compilers (software renderer), no
         # QML debugger, network, TLS or SVG icon engines, and of the database
         # drivers only SQLite (the clipboard history).

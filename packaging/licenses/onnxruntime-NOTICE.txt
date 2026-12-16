@@ -1,0 +1,13 @@
+ONNX Runtime notice (WinShun lean)
+==================================
+
+onnxruntime.dll is NOT in this zip. It is downloaded at runtime, only
+when the user asks for enhanced OCR, as part of the OCR package
+(WinShun-ocr-ppocr-v6-ort1.30.0-x64.zip from upstream LingCore/WinShun's
+v0.87.0 release, per-file SHA-256 pinned in resources/ocr/package.json),
+or installed from a local copy of that package. That package carries
+its own licenses/onnxruntime/ texts.
+
+The LICENSE.txt and ThirdPartyNotices.txt beside this file are copied
+at build time from the ONNX Runtime the build itself downloaded, so the
+license is present even before the runtime download happens.

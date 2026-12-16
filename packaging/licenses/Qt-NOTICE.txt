@@ -1,0 +1,28 @@
+Qt notice (WinShun lean)
+========================
+
+This package contains Qt 6.12.1 libraries (Qt6*.dll and Qt plugins/QML
+modules), Copyright (C) The Qt Company Ltd and other Qt contributors,
+used under the GNU Lesser General Public License version 3
+(LGPL-3.0-only). The LGPL-3.0 text is in LGPL-3.0.txt beside this file;
+the GNU General Public License version 3 it incorporates is in
+GPL-3.0.txt.
+
+Qt is dynamically linked: the Qt dlls beside WinShun.exe can be replaced
+with another build of Qt 6.12.1. Qt source is available from
+https://download.qt.io (official archives; the build pins the exact
+archive names, sizes and SHA-256 in .github/workflows/build.yml).
+
+Checked 2026-12-16 (lean B9, CI runs 49713994582 / 49714961843): the
+official Qt binary archives used by this build (qtbase, qtsvg,
+qtdeclarative, qttools for MSVC 2022 64-bit) contain no LICENSES/
+directory and no Qt third-party notices file; the only license texts
+inside them are the Wayland protocol licenses under
+share/qt6/wayland/protocols/. The LGPL/GPL texts shipped here are the
+canonical FSF texts vendored in packaging/licenses/ of the source
+repository, not copied from a Qt archive, because the archives do not
+carry them.
+
+WinShun itself is MIT-licensed; see LICENSE.txt in the package root.
+Third-party components bundled in the package keep their own licenses,
+in licenses/ (and in each plugin's licenses/ folder).

@@ -57,6 +57,7 @@ foreach(file IN LISTS theme_images)
 endforeach()
 
 qt_add_library(WinShunCaptureApp SHARED
+    ${PROJECT_SOURCE_DIR}/resources/WinShunCaptureApp.rc
     PluginMain.cpp
     CaptureApp.cpp CaptureApp.h
     OcrBubbleWatch.cpp OcrBubbleWatch.h

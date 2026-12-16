@@ -23,7 +23,7 @@ BEGIN
             VALUE "InternalName", "WinShunSearch"
             VALUE "OriginalFilename", "WinShunSearch.exe"
             VALUE "ProductName", "Win顺 · WinShun"
-            VALUE "ProductVersion", WINSHUN_VERSION
+            VALUE "ProductVersion", WINSHUN_DISPLAY_VERSION
         END
     END
     BLOCK "VarFileInfo"
