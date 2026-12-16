@@ -145,6 +145,22 @@ jobs:
             exit 1
           }
 
+      - name: B10 lupdate (temporary)
+        shell: pwsh
+        run: |
+          . ./scripts/devshell.ps1
+          cmake --build build/release --config Release --target update_translations capture_lupdate
+          if ($LASTEXITCODE) { throw 'lupdate failed' }
+          Copy-Item src/app/i18n/winshun_en.ts winshun_en-lupdated.ts
+          Copy-Item src/capture-plugin/i18n/capture_en.ts capture_en-lupdated.ts
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: b10-lupdated-ts
+          path: |
+            winshun_en-lupdated.ts
+            capture_en-lupdated.ts
+
       - name: Test (minimal set)
         shell: pwsh
         run: |
