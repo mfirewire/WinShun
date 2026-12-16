@@ -5,15 +5,6 @@ namespace ws {
 MarkdownDocument::MarkdownDocument(QObject* parent)
     : QObject(parent)
 {
-    m_document.setUndoRedoEnabled(false); // read only: nothing to undo
-}
-
-MarkdownDocument::~MarkdownDocument()
-{
-    // Detach before the guarded document goes: the TextEdit must not be
-    // left holding it.
-    if (m_quick && m_quick->textDocument() == &m_document)
-        m_quick->setTextDocument(nullptr);
 }
 
 void MarkdownDocument::setTextDocument(QQuickTextDocument* document)
@@ -24,17 +15,28 @@ void MarkdownDocument::setTextDocument(QQuickTextDocument* document)
     emit textDocumentChanged();
 }
 
+markdownpreview::GuardedDocument* MarkdownDocument::guarded()
+{
+    if (!m_document) {
+        m_document = new markdownpreview::GuardedDocument(m_quick ? static_cast<QObject*>(m_quick.data()) : this);
+        m_document->setUndoRedoEnabled(false); // read only: nothing to undo
+    } else if (m_quick && m_document->parent() != m_quick) {
+        m_document->setParent(m_quick);
+    }
+    return m_document;
+}
+
 void MarkdownDocument::install()
 {
-    if (m_quick && m_quick->textDocument() != &m_document)
-        m_quick->setTextDocument(&m_document);
+    if (m_quick && m_quick->textDocument() != guarded())
+        m_quick->setTextDocument(m_document);
 }
 
 void MarkdownDocument::setContent(const QUrl& base, const QString& markdown)
 {
     install();
-    m_document.setBaseUrl(base);
-    m_document.setMarkdown(markdown);
+    guarded()->setBaseUrl(base);
+    guarded()->setMarkdown(markdown);
 }
 
 } // namespace ws

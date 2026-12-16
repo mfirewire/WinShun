@@ -16,6 +16,14 @@ namespace ws {
 // as its text (that would lay it out in the TextEdit's own document, which
 // loads whatever the file names); this installs the guarded document first
 // and only then gives it the source, so the first layout is guarded too.
+//
+// The guarded document is owned by the QQuickTextDocument it is installed
+// in, the way that object's own document is, and this helper never detaches
+// it on the way out: a whole PreviewBody goes together, and detaching from
+// the destructor emits into a TextEdit that may already be destructing
+// (tst_previewinteractions segfaulted there). If the installed document is
+// replaced behind this helper's back, the next setContent makes and installs
+// a fresh guarded one.
 class MarkdownDocument : public QObject {
     Q_OBJECT
     QML_ELEMENT
@@ -23,7 +31,6 @@ class MarkdownDocument : public QObject {
 
 public:
     explicit MarkdownDocument(QObject* parent = nullptr);
-    ~MarkdownDocument() override;
 
     QQuickTextDocument* textDocument() const { return m_quick; }
     void setTextDocument(QQuickTextDocument* document);
@@ -39,8 +46,10 @@ signals:
     void textDocumentChanged();
 
 private:
+    markdownpreview::GuardedDocument* guarded();
+
     QPointer<QQuickTextDocument> m_quick;
-    markdownpreview::GuardedDocument m_document;
+    QPointer<markdownpreview::GuardedDocument> m_document;
 };
 
 } // namespace ws

@@ -2,12 +2,12 @@
 // picture fetched from anywhere but the file's own folder, and the view's
 // document styled.
 #include "MarkdownPreview.h"
+#include "TestJunction.h"
 
 #include <QAbstractTextDocumentLayout>
 #include <QColor>
 #include <QDir>
 #include <QImage>
-#include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextBlock>
@@ -41,6 +41,7 @@ private slots:
     {
         QTemporaryDir folder;
         QTemporaryDir outside;
+        MadeLinks made; // the junction below, taken away as a link before the dirs go
         QVERIFY(folder.isValid() && outside.isValid());
         QVERIFY(QDir(folder.path()).mkpath(u"pics"_s));
         QImage picture(8, 8, QImage::Format_RGB32);
@@ -72,15 +73,10 @@ private slots:
         QVERIFY(!allowed(QString()));
         // A junction inside the folder pointing out of it: canonical form
         // leaves the folder, so it is refused, there or not.
-        const QString link = folder.filePath(u"link"_s);
-        const int made = QProcess::execute(u"cmd"_s,
-            {u"/c"_s, u"mklink"_s, u"/J"_s, QDir::toNativeSeparators(link), QDir::toNativeSeparators(outside.path())});
-        if (made == 0) {
-            QVERIFY(!allowed(u"link/there.png"_s));
-            QVERIFY(!allowed(u"link/missing.png"_s));
-        } else {
-            qWarning("no junction could be made here (exit %d): that sample did not run", made);
-        }
+        const QString link = made << folder.filePath(u"link"_s);
+        QVERIFY2(makeJunction(link, outside.path()), qPrintable(QString::number(::GetLastError())));
+        QVERIFY(!allowed(u"link/there.png"_s));
+        QVERIFY(!allowed(u"link/missing.png"_s));
     }
 
     // The guarded document itself: laying the source out asks for each

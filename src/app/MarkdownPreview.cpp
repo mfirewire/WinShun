@@ -157,7 +157,7 @@ QString withoutRemoteImages(const QString& source)
         QRegularExpression::CaseInsensitiveOption);
     QString out = source;
     out.replace(inlineImage, u"\\[\\1\\]"_s);
-    out.replace(referenceImage, u"[\\1]"_s);
+    out.replace(referenceImage, u"\\[\\1\\]"_s);
     out.remove(htmlImage);
     return out;
 }
