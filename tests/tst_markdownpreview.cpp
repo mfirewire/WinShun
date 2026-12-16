@@ -94,9 +94,13 @@ private slots:
 
         ws::markdownpreview::GuardedDocument document;
         document.setBaseUrl(base);
+        // The spellings Qt's importer hands the document as they are. A
+        // backslash UNC it resolves into this folder (nothing is fetched)
+        // and an entity-encoded <img> makes no picture at all, so those
+        // spellings are asserted at loadResource directly below.
         document.setMarkdown(u"![web](https://example.com/a.png)\n\n"
-                             "![share](\\\\\\\\evil\\\\share\\\\b.png)\n\n"
-                             "<img src=\"&#92;&#92;evil/share/c.png\">\n\n"
+                             "![share](//evil/share/b.png)\n\n"
+                             "![host](file://evil/share/c.png)\n\n"
                              "![nested [words]](<https://example.com/a(1).png>)\n\n"
                              "![up](../up.png)\n\n"
                              "![here](pics/here.png)\n"_s);
