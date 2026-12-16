@@ -256,7 +256,7 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    bool startRuntime(const StartOptions& options, bool firstRun, bool clipboardIsNew);
+    bool startRuntime(const StartOptions& options, bool firstRun);
     void showSettingsNow(const std::function<void(QQuickWindow*)>& at = {});
     void unloadClosedSettings();
     bool settingsShown() const; // the settings window on show (it is kept, hidden, once made)
@@ -931,6 +931,10 @@ private:
     void queueKeyTakenNotice(const QString& title, const QString& text);
     // A failure queued to be told in the launcher's footer (lean B6).
     void queueNotice(const QString& key, const QString& title, const QString& text);
+    // A hotkey that did not register: queued once per distinct error under
+    // hotkey:<settingKey> (the settings row says it too); cleared when the
+    // error goes, re-queued after an untold expiry at the next apply.
+    void queueHotkeyNotice(const QString& settingKey, const QString& error);
     QStringList m_doubleCtrlIgnoredLogged; // "program reason", logged once each: a game gets many
     std::unique_ptr<DialogJump> m_dialogJump; // file dialogs: Ctrl+G, the bar; after m_messages, which has the hotkey
     std::unique_ptr<DialogBar> m_dialogBar; // the search bar under file dialogs
@@ -1035,6 +1039,7 @@ private:
     QHash<QString, QString> m_settingHotkeyErrors;
     void setPluginHotkeyErrors(const QString& owner, const QJsonObject& errors);
     QHash<qint64, QString> m_entryHotkeyErrors; // an entry -> why its keys do not work
+    QHash<QString, QString> m_hotkeyNoticeTold; // setting key -> the error already queued (queueHotkeyNotice)
     // Keys refused as they were recorded (another entry's, Win顺's own): the
     // entry and why, shown beside it until the next keys.
     std::pair<qint64, QString> m_entryHotkeyRefused;

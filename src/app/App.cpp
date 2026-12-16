@@ -634,8 +634,6 @@ bool App::start(const StartOptions& options)
     m_settingsProbe = options.settingsProbe;
     ocr::setComponentsRoot(Settings::dataDir() + u"/components"_s);
     const bool firstRun = !Settings::exists();
-    // Updated from a version without the clipboard history: tell about it once.
-    const bool clipboardIsNew = !firstRun && !Settings::hasClipboardSettings();
     m_settings.load();
     filemanager::setProgramMemory(statePath()); // a portable file manager seen running is known when closed too
     filemanager::setRustyfilesOff([app = QPointer(this)] { // on the file-manager workers
@@ -670,10 +668,10 @@ bool App::start(const StartOptions& options)
     if (options.elevateAfterUpdate)
         elevateOnceUpdated();
     ntfs::ServiceVolumeAccess::start(); // it stopped with the last Win顺
-    return startRuntime(options, firstRun, clipboardIsNew);
+    return startRuntime(options, firstRun);
 }
 
-bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboardIsNew)
+bool App::startRuntime(const StartOptions& options, bool firstRun)
 {
     const QString dataDir = Settings::dataDir();
     QDir().mkpath(dataDir);
@@ -1428,23 +1426,15 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         const bool otherProfile = !Settings::profile().isEmpty() && Settings::portableFolder().isEmpty();
         if (!otherProfile && !autostart::isSetUp())
             autostart::setEnabled(true);
-        // A portable copy walks the folders (no UAC, like Everything's): the
-        // settings offer the index service and running as administrator.
-        const bool walking = !Settings::portableFolder().isEmpty()
-            && m_index->volumeAccessKind() == ntfs::VolumeAccess::Kind::None;
-        // An account that cannot install the service (GitHub #52) is not told
-        // to; with no service, the known folders are indexed, not the disks.
-        const bool cannotInstall = m_index->volumeAccessKind() == ntfs::VolumeAccess::Kind::None
-            && m_serviceState == ntfs::ServiceState::NotInstalled && !userIsAdministrator();
         // None of the known folders on this PC's disks (all on a server, say:
-        // GitHub #52 review): nothing is indexed until some are added.
-        const bool noFolders = m_foldersInEffect && m_settings.indexFolderPaths().empty();
-        std::function<void()> onClick;
-        if (noFolders)
-            onClick = [this] { showSettingsFor(u"Index/Folders"_s); };
-    } else if (clipboardIsNew) {
-    } else if (!m_indexFolderProblem.isEmpty()) {
+        // GitHub #52 review): nothing is indexed until some are added, and
+        // that is queued to be told rather than left silent (lean B6).
+        if (m_foldersInEffect && m_settings.indexFolderPaths().empty())
+            queueNotice(u"index-no-folders"_s, tr("还没有可索引的文件夹"),
+                tr("这台电脑上没有可索引的文件夹，搜索不到文件。请在设置的“索引”里添加文件夹。"));
     }
+    if (!m_indexFolderProblem.isEmpty())
+        queueNotice(u"index-folder-problem"_s, tr("索引位置"), m_indexFolderProblem);
     if (options.settings) {
         showSettings([settingsAt = options.settingsAt](QQuickWindow* window) {
             if (!settingsAt.isEmpty())
@@ -2475,7 +2465,7 @@ void App::applyHotkey()
                 ? tr("“%1” 已被其他程序或系统占用，请换一个。").arg(chord)
                 : tr("无法识别“%1”，请重新设置。").arg(chord);
         }
-        (void)(!settingsShown() && !error.isEmpty() && !m_aiApplying);
+        queueHotkeyNotice(settingKey, error);
         return error;
     };
     const QString hotkey = m_settings.hotkey.trimmed();
@@ -2540,7 +2530,7 @@ void App::applyFolderMenuHotkey()
     }
     if (m_settingsEditor)
         m_settingsEditor->setFolderMenuHotkeyError(hotkeyError); // shown next to the shortcut
-    (void)(!settingsShown() && !hotkeyError.isEmpty() && !m_aiApplying);
+    queueHotkeyNotice(u"Launcher/FolderMenuHotkey"_s, hotkeyError);
 }
 
 // 粘贴为纯文本 anywhere (GitHub #408), with the history on or off.
@@ -2560,7 +2550,7 @@ void App::applyPastePlainHotkey()
     }
     if (m_settingsEditor)
         m_settingsEditor->setPastePlainHotkeyError(hotkeyError); // shown next to the shortcut
-    (void)(!settingsShown() && !hotkeyError.isEmpty() && !m_aiApplying);
+    queueHotkeyNotice(u"Clipboard/PastePlainHotkey"_s, hotkeyError);
 }
 
 // ---- 截图历史 (jt): screenshots in the clipboard history, while the screenshot plugin is on ----
@@ -2823,6 +2813,7 @@ void App::pictureAction(const QString& verb, qint64 clipId, const QString& path,
         }
         const QString file = m_clipStore->imagePath(clipId);
         if (file.isEmpty() || !QFileInfo::exists(file)) {
+            queueNotice(u"picture-action-failed"_s, tr("图片操作未完成"), tr("这张图片的文件已不在。"));
             return;
         }
         params.insert(u"clipId"_s, clipId);
@@ -2834,7 +2825,8 @@ void App::pictureAction(const QString& verb, qint64 clipId, const QString& path,
     } else {
         params.insert(u"file"_s, QDir::toNativeSeparators(path));
     }
-    (void)(!m_pluginHost->request(plugin, u"picture"_s, params, {}, true));
+    if (!m_pluginHost->request(plugin, u"picture"_s, params, {}, true))
+        queueNotice(u"picture-action-failed"_s, tr("图片操作未完成"), tr("截图插件没有响应，请稍后再试。"));
 }
 
 void App::pictureEdited(const QString& session, const pictureedit::Session& edit, QJsonObject result)
@@ -2854,9 +2846,12 @@ void App::pinText(const QString& text)
         return;
     const QJsonObject params {{u"action"_s, u"pinText"_s}, {u"text"_s, text}};
     const auto answered = [this](bool ok, const QJsonValue& result) {
-        (void)(ok && !result.toObject().value(u"pinned"_s).toBool());
+        if (ok && !result.toObject().value(u"pinned"_s).toBool())
+            queueNotice(u"picture-plugin-old"_s, tr("贴图未完成"),
+                tr("截图插件版本太旧，不支持把文字贴到屏幕，请更新插件。"));
     };
-    (void)(!m_pluginHost->request(plugin, u"picture"_s, params, answered, true));
+    if (!m_pluginHost->request(plugin, u"picture"_s, params, answered, true))
+        queueNotice(u"picture-action-failed"_s, tr("图片操作未完成"), tr("截图插件没有响应，请稍后再试。"));
 }
 
 // Explorer's 挂到晾衣绳（Win顺）on a picture file: onto the 晾衣绳 of the
@@ -2870,9 +2865,12 @@ void App::hangPicture(const QString& file)
         return;
     const QJsonObject params {{u"action"_s, u"hang"_s}, {u"file"_s, QDir::toNativeSeparators(file)}};
     const auto answered = [this](bool ok, const QJsonValue& result) {
-        (void)(ok && !result.toObject().value(u"hung"_s).toBool());
+        if (ok && !result.toObject().value(u"hung"_s).toBool())
+            queueNotice(u"picture-plugin-old"_s, tr("挂到晾衣绳未完成"),
+                tr("截图插件版本太旧，不支持挂到晾衣绳，请更新插件。"));
     };
-    (void)(!m_pluginHost->request(plugin, u"picture"_s, params, answered, true));
+    if (!m_pluginHost->request(plugin, u"picture"_s, params, answered, true))
+        queueNotice(u"picture-action-failed"_s, tr("图片操作未完成"), tr("截图插件没有响应，请稍后再试。"));
 }
 
 // The tray icon is pressed: each plugin's submenu is asked for, and is here
@@ -3591,8 +3589,7 @@ void App::applyClipboardHotkeys()
         m_settingsEditor->setWinVState(state, winv::canRestartExplorer());
         m_settingsEditor->setClipboardHotkeyError(hotkeyError);
     }
-    if (!settingsShown() && !hotkeyError.isEmpty() && !m_aiApplying) {
-    }
+    queueHotkeyNotice(u"Clipboard/Hotkey"_s, hotkeyError);
 }
 
 void App::applyQuickPasteHotkeys()
@@ -3690,6 +3687,7 @@ void App::applyQuickPasteHotkeys()
         if (QGuiApplication::focusWindow())
             m_settingsEditor->refreshNumberKeys();
     }
+    queueHotkeyNotice(u"Clipboard/QuickPaste"_s, error);
 }
 
 namespace {
@@ -3794,20 +3792,17 @@ void App::applyEntryHotkeys()
         }
         m_entryHotkeys.push_back({id, clip, keys});
     }
-    // Told once: what did not work before is not news.
-    QStringList fresh;
-    for (auto it = errors.cbegin(); it != errors.cend(); ++it) {
-        if (m_entryHotkeyErrors.value(it.key()) != it.value())
-            fresh.append(it.value());
+    // Queued once per distinct error (queueHotkeyNotice); one that works
+    // again is taken back.
+    for (auto it = m_entryHotkeyErrors.cbegin(); it != m_entryHotkeyErrors.cend(); ++it) {
+        if (!errors.contains(it.key()))
+            queueHotkeyNotice(u"clipboard-entry/"_s + QString::number(it.key()), {});
     }
+    for (auto it = errors.cbegin(); it != errors.cend(); ++it)
+        queueHotkeyNotice(u"clipboard-entry/"_s + QString::number(it.key()), it.value());
     m_entryHotkeyErrors = std::move(errors);
-    QStringList all;
-    for (const QString& error : std::as_const(m_entryHotkeyErrors))
-        all.append(error);
-    all.sort();
     if (m_settingsEditor)
         m_settingsEditor->setClipboardEntryHotkeys(entryHotkeyRows());
-    (void)(!settingsShown() && !fresh.isEmpty() && !m_aiApplying);
 }
 
 void App::applyPluginHotkeysSuspended()
@@ -3890,30 +3885,43 @@ void App::applyCommandHotkeys()
     if (recording)
         return; // let go of for the recording: what was said of them stands
     updateScreenshotPlugin(); // the screenshot's shortcuts the settings name
-    // Told once: what did not work before is not news.
-    QStringList fresh;
-    QStringList all;
-    for (auto it = errors.cbegin(); it != errors.cend(); ++it) {
-        if (m_commandHotkeyErrors.value(it.key()) != it.value())
-            fresh.append(it.value());
-        all.append(it.value());
+    // Queued once per distinct error (queueHotkeyNotice); one that works
+    // again is taken back.
+    for (auto it = m_commandHotkeyErrors.cbegin(); it != m_commandHotkeyErrors.cend(); ++it) {
+        if (!errors.contains(it.key()))
+            queueHotkeyNotice(u"command/"_s + it.key(), {});
     }
-    all.sort();
+    for (auto it = errors.cbegin(); it != errors.cend(); ++it)
+        queueHotkeyNotice(u"command/"_s + it.key(), it.value());
     m_commandHotkeyErrors = std::move(errors);
     if (m_settingsEditor)
         m_settingsEditor->plugins()->setCommandHotkeyErrors(m_commandHotkeyErrors);
-    (void)(!settingsShown() && !fresh.isEmpty() && !m_aiApplying);
 }
 
 void App::setPluginHotkeyErrors(const QString& owner, const QJsonObject& errors)
 {
     const QString prefix = owner + u'/';
+    QStringList before;
+    for (auto it = m_settingHotkeyErrors.cbegin(); it != m_settingHotkeyErrors.cend(); ++it) {
+        if (it.key().startsWith(prefix))
+            before.append(it.key());
+    }
     m_settingHotkeyErrors.removeIf([&](QHash<QString, QString>::iterator it) { return it.key().startsWith(prefix); });
     for (auto it = errors.constBegin(); it != errors.constEnd(); ++it) {
         const QString key = hotkeys::normalized(it.key());
         m_settingHotkeyErrors.insert(prefix + (key.isEmpty() ? it.key().trimmed() : key), it->toInt() == int(ERROR_INVALID_PARAMETER)
                 ? tr("无法识别“%1”，请重新设置。").arg(it.key())
                 : tr("“%1” 已被其他程序或系统占用，请换一个。").arg(it.key()));
+    }
+    // Queued once per distinct error (queueHotkeyNotice); one that works
+    // again is taken back.
+    for (const QString& key : before) {
+        if (!m_settingHotkeyErrors.contains(key))
+            queueHotkeyNotice(u"plugin-setting/"_s + key, {});
+    }
+    for (auto it = m_settingHotkeyErrors.cbegin(); it != m_settingHotkeyErrors.cend(); ++it) {
+        if (it.key().startsWith(prefix))
+            queueHotkeyNotice(u"plugin-setting/"_s + it.key(), it.value());
     }
     if (m_settingsEditor)
         m_settingsEditor->plugins()->setSettingHotkeyErrors(m_settingHotkeyErrors);
@@ -4910,9 +4918,10 @@ void App::applyWinKeyedHotkeys()
 void App::explorerRestarted(bool back)
 {
     m_restartingExplorer = false;
-    if (!back && winv::canRestartExplorer()) {
-    } else if (!back) {
-    }
+    if (!back)
+        queueNotice(u"explorer-restart-failed"_s, tr("资源管理器未重启"),
+            winv::canRestartExplorer() ? tr("没能重启资源管理器，Win+V / Win+S 的设置可能还没生效。可以稍后再试。")
+                                        : tr("没能重启资源管理器。"));
     // Win+V and Win+S are free once the old Explorer is gone; the new one
     // also says when it is up (shellRestarted).
     applyClipboardHotkeys();
@@ -4941,8 +4950,10 @@ void App::setContentIndexPaused(bool paused)
     settingsEdited(settings);
     if (m_settingsEditor)
         m_settingsEditor->setSettings(m_settings);
-    if (paused) {
-    }
+    // The user's own switch (tray or settings): a flash, and the tray menu
+    // keeps showing the state either way.
+    if (m_launcher)
+        m_launcher->flash(paused ? tr("内容索引已暂停") : tr("内容索引已继续"));
 }
 
 void App::reloadSettings()
@@ -5969,8 +5980,8 @@ void App::indexMoved(int error)
         if (!sameFolder(from, Settings::dataDir()))
             QDir().rmdir(from); // a folder of its own, empty now
         refreshIndexFolder(true);
-        if (!m_settingsWindow || !m_settingsWindow->isVisible()) {
-        }
+        // Moved: the settings row shows the new place; no notice for a
+        // success nobody is waiting on (lean B6).
     } else {
         if (m_indexMoveMadeDir)
             QDir().rmdir(m_indexMoveDir); // made for the move (and empty again)
@@ -5983,7 +5994,7 @@ void App::indexMoved(int error)
 
 // The files stay where they are, and so the setting goes back to that
 // (unless it was changed again since `attempted`). Why is shown next to it
-// in the settings window, or in a notification.
+// in the settings window, and queued for the footer when that is not up.
 void App::indexMoveFailed(const QString& attempted, const QString& problem)
 {
     m_indexFolderProblem = problem;
@@ -5996,6 +6007,8 @@ void App::indexMoveFailed(const QString& attempted, const QString& problem)
     }
     if (m_settingsWindow && m_settingsWindow->isVisible())
         refreshIndexFolder();
+    else
+        queueNotice(u"index-folder-problem"_s, tr("索引位置"), problem);
 }
 
 void App::refreshIndexFolder(bool measure)
@@ -6323,6 +6336,31 @@ void App::queueNotice(const QString& key, const QString& title, const QString& t
 {
     if (m_launcher)
         m_launcher->queueFailure(key, title, text);
+}
+
+void App::queueHotkeyNotice(const QString& settingKey, const QString& error)
+{
+    const QString key = u"hotkey:"_s + settingKey;
+    if (error.isEmpty()) {
+        m_hotkeyNoticeTold.remove(settingKey);
+        if (m_launcher)
+            m_launcher->cancelPendingNotice(key); // it works now: taken back untold
+        return;
+    }
+    if (!m_launcher || m_hotkeyNoticeTold.value(settingKey) == error)
+        return; // already queued, or already told by a click this run
+    m_hotkeyNoticeTold.insert(settingKey, error);
+    PendingNotice notice;
+    notice.key = key;
+    notice.title = tr("快捷键未生效");
+    notice.text = error;
+    notice.severity = u"error"_s;
+    notice.onExpire = [self = QPointer(this), settingKey, error] {
+        // Untold after its week: the next apply queues it again.
+        if (self && self->m_hotkeyNoticeTold.value(settingKey) == error)
+            self->m_hotkeyNoticeTold.remove(settingKey);
+    };
+    m_launcher->enqueuePendingNotice(std::move(notice));
 }
 
 // The capture plugin's failures, handed over as notice files in its data
@@ -9828,12 +9866,13 @@ void App::elevateOnceUpdated()
     timer->start();
 }
 
-// The windows were still in use a minute after the update: one click from
-// the notification, which also says why the plugins' cards show normal rights.
+// The windows were still in use a minute after the update: queued to be
+// told in the footer, which also says why the plugins' cards show normal
+// rights (lean B6; no notification to click any more).
 void App::askToElevateAfterUpdate()
 {
-    if (!m_messages)
-        return;
+    queueNotice(u"elevate-after-update"_s, tr("Win顺 还没有以管理员身份运行"),
+        tr("更新前 Win顺 以管理员身份运行，现在按普通权限运行，插件等功能也按普通权限。可以在设置里以管理员身份重启。"));
 }
 
 // ---- 索引方式: how the volumes are read (GitHub #21) --------------------------
@@ -9882,9 +9921,11 @@ void App::setAutostart(bool on)
             QMetaObject::invokeMethod(
                 this,
                 [this, ran] {
+                    Q_UNUSED(ran);
                     showAutostart();
-                    if (autostart::isEnabled()) {
-                    }
+                    if (autostart::isEnabled())
+                        queueNotice(u"autostart-remove-failed"_s, tr("开机自动启动未关闭"),
+                            tr("没能移除开机自动启动，Win顺 下次登录时还会自动启动。"));
                 },
                 Qt::QueuedConnection);
         });
@@ -10121,6 +10162,7 @@ void App::addFolderFromLauncher(const QString& path)
     if (added) {
         m_launcher->flash(tr("已加入索引，几秒后就能直接搜到"));
     } else if (!problem.isEmpty()) {
+        queueNotice(u"index-add-folder-failed"_s, tr("文件夹未加入索引"), problem);
     }
 }
 

@@ -974,7 +974,6 @@ struct Settings {
     static void setRemovedByDeleting(bool on);
     static bool removedByDeleting();
     static bool windowsClipboardHistory();// Windows' own clipboard history is on (Settings > System > Clipboard)
-    static bool hasClipboardSettings(); // the file has a [Clipboard] section: written by a version with the clipboard history
     static QString resolveLanguage(const QString& language); // "system" -> zh with a Chinese Windows, else en
     // What is typed or written for a share, as it is kept: "\\host" (all SMB
     // shares on that server) or "\\host\share[\folder]" (a mapped drive's share

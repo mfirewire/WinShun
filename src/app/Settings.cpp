@@ -1019,12 +1019,6 @@ Settings Settings::defaults()
     return d;
 }
 
-bool Settings::hasClipboardSettings()
-{
-    QSettings s(QSettings::IniFormat, QSettings::UserScope, u"WinShun"_s, u"WinShun"_s);
-    return s.contains(u"Clipboard/Enabled"_s);
-}
-
 bool Settings::windowsClipboardHistory()
 {
     DWORD on = 0;
