@@ -192,10 +192,14 @@ int importInto(const QString& dir, PendingNoticeQueue& queue, qint64 nowMs,
             log(words);
     };
     // Claimed leftovers of an import that died halfway are taken in too.
-    QList<QFileInfo> files = folder.entryInfoList({u"*.json"_s, u"*.claimed-*"_s}, QDir::Files);
-    std::ranges::sort(files, {}, [](const QFileInfo& file) { return file.lastModified(); });
-    int imported = 0;
-    for (const QFileInfo& file : std::as_const(files)) {
+    const QList<QFileInfo> files = folder.entryInfoList({u"*.json"_s, u"*.claimed-*"_s}, QDir::Files);
+    struct Claimed {
+        PendingNotice notice;
+        QString path; // the claimed file, deleted once queued
+        QString name; // as found, for the log and to break createdMs ties
+    };
+    QList<Claimed> claimedNotices;
+    for (const QFileInfo& file : files) {
         // Claim by renaming first: a notice written meanwhile is a new file
         // and untouched, and another importer loses the rename and skips.
         const QString claimed = file.absoluteFilePath() + u".claimed-%1-%2"_s.arg(QCoreApplication::applicationPid())
@@ -229,10 +233,22 @@ int importInto(const QString& dir, PendingNoticeQueue& queue, qint64 nowMs,
             QFile::remove(claimed);
             continue;
         }
-        queue.enqueue(std::move(notice), nowMs);
+        claimedNotices.append({std::move(notice), claimed, file.fileName()});
+    }
+    // Oldest first by the time the notice itself carries, not the file's:
+    // notices written in the same filesystem tick share an mtime, and the
+    // folder's order for them is their random names', so mtime order made
+    // the queue's head a coin toss.
+    std::ranges::sort(claimedNotices, [](const Claimed& a, const Claimed& b) {
+        return a.notice.createdMs != b.notice.createdMs ? a.notice.createdMs < b.notice.createdMs
+                                                        : a.name < b.name;
+    });
+    int imported = 0;
+    for (Claimed& entry : claimedNotices) {
+        queue.enqueue(std::move(entry.notice), nowMs);
         ++imported;
-        if (!QFile::remove(claimed))
-            say(u"pending notice %1 queued but its file stays; the key dedups it next time"_s.arg(file.fileName()));
+        if (!QFile::remove(entry.path))
+            say(u"pending notice %1 queued but its file stays; the key dedups it next time"_s.arg(entry.name));
     }
     return imported;
 }

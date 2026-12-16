@@ -3,6 +3,7 @@
 // These pin the queue's arithmetic and the capture notice files.
 #include "PendingNotices.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
@@ -152,6 +153,13 @@ private slots:
         QVERIFY(pendingnoticefile::write(dir, u"capture-save-failed"_s, u"截图保存失败"_s, u"磁盘满了"_s, u"error"_s, kNow));
         QVERIFY(pendingnoticefile::write(dir, u"capture-save-failed"_s, u"截图保存失败"_s, u"还是满的"_s, u"error"_s, kNow + 1000));
         QVERIFY(pendingnoticefile::write(dir, u"capture-pin-group"_s, u"贴图已移入分组"_s, u"已移至分组「甲」"_s, u"info"_s, kNow + 2000));
+        // One mtime for all three, as one filesystem tick writes them: the
+        // import order is the notices' own createdMs, never the files'.
+        for (const QString& name : QDir(dir).entryList({u"*.json"_s}, QDir::Files)) {
+            QFile file(QDir(dir).filePath(name));
+            QVERIFY(file.open(QIODevice::ReadWrite));
+            QVERIFY(file.setFileTime(QDateTime::fromMSecsSinceEpoch(kNow), QFileDevice::FileModificationTime));
+        }
         PendingNoticeQueue queue;
         QCOMPARE(pendingnoticefile::importInto(dir, queue, kNow + 3000), 3);
         QCOMPARE(queue.count(), 2); // the same key deduped
