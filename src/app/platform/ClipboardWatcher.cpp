@@ -559,8 +559,9 @@ QString blockWords(const QTextBlock& block)
 }
 
 // The words of `frame`, a line a paragraph; a table's rows a line each, its
-// cells tab-separated, as Excel copies them.
-void appendWords(const QTextFrame* frame, QStringList& lines, bool& table)
+// cells tab-separated, as Excel copies them. `rowLines`: which of `lines`
+// are a table's rows, told apart from blank paragraphs round the table.
+void appendWords(const QTextFrame* frame, QStringList& lines, bool& table, QList<qsizetype>& rowLines)
 {
     for (auto it = frame->begin(); !it.atEnd(); ++it) {
         const QTextFrame* child = it.currentFrame();
@@ -583,10 +584,11 @@ void appendWords(const QTextFrame* frame, QStringList& lines, bool& table)
                     }
                     cells.append(paragraphs.join(u' '));
                 }
+                rowLines.append(lines.size());
                 lines.append(cells.join(u'\t'));
             }
         } else {
-            appendWords(child, lines, table);
+            appendWords(child, lines, table, rowLines);
         }
     }
 }
@@ -628,16 +630,21 @@ QString htmlWords(const QByteArray& copied, bool& table)
     } document;
     document.setHtml(html);
     QStringList lines;
-    appendWords(document.rootFrame(), lines, table);
+    QList<qsizetype> rowLines;
+    appendWords(document.rootFrame(), lines, table, rowLines);
     // Blank lines at either end are not the words. With nothing but blanks, an
     // empty table's rows (their cells' tabs) are kept.
     const bool anyWords = std::ranges::any_of(lines, [](const QString& line) { return !line.trimmed().isEmpty(); });
     // A single column's empty rows are empty strings, with no tabs to keep
     // them: a space a row, so 1x1, 2x1 and 3x1 stay three entries and none
-    // of them is the 2x2 one's. Only when every line is empty, so a wider
-    // empty table keeps its tabs and its blank neighbours are still trimmed.
-    if (table && !anyWords && std::ranges::all_of(lines, [](const QString& line) { return line.isEmpty(); }))
-        lines = QStringList(lines.size(), u" "_s);
+    // of them is the 2x2 one's. The rows only: blank paragraphs round the
+    // table are still trimmed below, as a wider table's are.
+    if (table && !anyWords) {
+        for (const qsizetype row : rowLines) {
+            if (lines.at(row).isEmpty())
+                lines[row] = u" "_s;
+        }
+    }
     const auto edge = [anyWords](const QString& line) { return anyWords ? line.trimmed().isEmpty() : line.isEmpty(); };
     while (!lines.isEmpty() && edge(lines.constFirst()))
         lines.removeFirst();
