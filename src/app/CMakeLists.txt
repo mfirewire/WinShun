@@ -403,6 +403,7 @@ qt_add_qml_module(WinShun
         KeyPresser.cpp KeyPresser.h
         FilePreview.cpp FilePreview.h
         MarkdownPreview.cpp MarkdownPreview.h
+        MarkdownDocument.cpp MarkdownDocument.h # the guarded document a Markdown preview lays out in
         QuickLook.cpp QuickLook.h # 空格预览 over File Explorer and the desktop
         VideoView.cpp VideoView.h # a video in the preview, by Windows' media engine
         LineHighlighter.cpp LineHighlighter.h

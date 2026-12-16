@@ -345,9 +345,9 @@ Item {
             objectName: "previewMarkdownText"
             x: body.padding
             width: markdown.width - 2 * body.padding
-            textFormat: TextEdit.MarkdownText
-            text: body.preview.markdownText
-            baseUrl: body.preview.markdownBase
+            // No text:/baseUrl:/textFormat: the source goes only into the
+            // guarded document below, which loads no picture from outside
+            // the file's folder (MarkdownDocument).
             wrapMode: TextEdit.Wrap
             readOnly: true
             activeFocusOnPress: false
@@ -363,7 +363,26 @@ Item {
                 if (markdown.shown)
                     body.preview.styleMarkdown(textDocument, width, Theme.accent, Theme.tagFill, Qt.alpha(Theme.subtext, 0.35))
             }
-            onTextChanged: Qt.callLater(restyle)
+            MarkdownDocument {
+                id: guarded
+                textDocument: page.textDocument
+                // Guarded first, then the source: the first layout is in
+                // the guarded document too.
+                Component.onCompleted: {
+                    guarded.install()
+                    guarded.setContent(body.preview.markdownBase, body.preview.markdownText)
+                    page.restyle()
+                }
+            }
+            Connections {
+                target: body.preview
+                // The guarded document's contents change without the
+                // TextEdit's textChanged: update and restyle explicitly.
+                function onContentChanged() {
+                    guarded.setContent(body.preview.markdownBase, body.preview.markdownText)
+                    page.restyle()
+                }
+            }
             onWidthChanged: Qt.callLater(restyle)
             onColorChanged: Qt.callLater(restyle)
             onSelectedTextChanged: body.preview.setPickedText(selectedText)

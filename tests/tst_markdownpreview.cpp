@@ -1,9 +1,13 @@
 // A Markdown file's preview (src/app/MarkdownPreview, GitHub #691): no
-// picture fetched from the internet, and the view's document styled.
+// picture fetched from anywhere but the file's own folder, and the view's
+// document styled.
 #include "MarkdownPreview.h"
 
+#include <QAbstractTextDocumentLayout>
 #include <QColor>
+#include <QDir>
 #include <QImage>
+#include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextBlock>
@@ -31,6 +35,96 @@ private slots:
             qPrintable(out));
     }
 
+    // The one judgement the document, the styler and the source filter share:
+    // this folder's pictures, and nothing else however it is spelled.
+    void onlyThisFoldersPicturesAreAllowed()
+    {
+        QTemporaryDir folder;
+        QTemporaryDir outside;
+        QVERIFY(folder.isValid() && outside.isValid());
+        QVERIFY(QDir(folder.path()).mkpath(u"pics"_s));
+        QImage picture(8, 8, QImage::Format_RGB32);
+        picture.fill(Qt::red);
+        QVERIFY(picture.save(folder.filePath(u"pics/here.png"_s)));
+        QVERIFY(picture.save(outside.filePath(u"there.png"_s)));
+        const QUrl base = QUrl::fromLocalFile(folder.path() + u'/');
+        const auto allowed = [&](const QString& url) {
+            return ws::markdownpreview::localImageAllowed(base, QUrl(url));
+        };
+        QVERIFY(allowed(u"pics/here.png"_s)); // a subfolder of the file's own
+        QVERIFY(allowed(u"here.png"_s));
+        QVERIFY(allowed(QUrl::fromLocalFile(folder.filePath(u"pics/here.png"_s)).toString())); // file: inside
+        QVERIFY(!allowed(u"../up.png"_s)); // the parent: refused on purpose
+        QVERIFY(!allowed(u"pics/../../up.png"_s));
+        QVERIFY(!allowed(u"%2e%2e/up.png"_s));
+        QVERIFY(!allowed(QUrl::fromLocalFile(outside.filePath(u"there.png"_s)).toString())); // file: outside
+        QVERIFY(!allowed(u"https://example.com/a.png"_s));
+        QVERIFY(!allowed(u"//example.com/a.png"_s));
+        QVERIFY(!allowed(u"\\\\evil\\share\\b.png"_s)); // a UNC share
+        QVERIFY(!allowed(u"//evil/share/b.png"_s));
+        QVERIFY(!allowed(u"file://evil/share/b.png"_s));
+        QVERIFY(!allowed(u"&#92;&#92;evil/share/b.png"_s)); // the share, entity-encoded
+        QVERIFY(!allowed(u"&bsol;&bsol;evil/share/b.png"_s));
+        QVERIFY(!allowed(u"&#104;ttps://example.com/a.png"_s));
+        QVERIFY(!allowed(u"/absolute/a.png"_s));
+        QVERIFY(!allowed(folder.filePath(u"pics/here.png"_s))); // an absolute path, even inside
+        QVERIFY(!allowed(u"data:image/png;base64,iVBORw0KGgo="_s));
+        QVERIFY(!allowed(QString()));
+        // A junction inside the folder pointing out of it: canonical form
+        // leaves the folder, so it is refused, there or not.
+        const QString link = folder.filePath(u"link"_s);
+        const int made = QProcess::execute(u"cmd"_s,
+            {u"/c"_s, u"mklink"_s, u"/J"_s, QDir::toNativeSeparators(link), QDir::toNativeSeparators(outside.path())});
+        if (made == 0) {
+            QVERIFY(!allowed(u"link/there.png"_s));
+            QVERIFY(!allowed(u"link/missing.png"_s));
+        } else {
+            qWarning("no junction could be made here (exit %d): that sample did not run", made);
+        }
+    }
+
+    // The guarded document itself: laying the source out asks for each
+    // picture, and only the folder's own is given.
+    void theGuardedDocumentLoadsOnlyThisFoldersPictures()
+    {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        QVERIFY(QDir(folder.path()).mkpath(u"pics"_s));
+        QImage picture(8, 8, QImage::Format_RGB32);
+        picture.fill(Qt::red);
+        QVERIFY(picture.save(folder.filePath(u"pics/here.png"_s)));
+        const QUrl base = QUrl::fromLocalFile(folder.path() + u'/');
+
+        ws::markdownpreview::GuardedDocument document;
+        document.setBaseUrl(base);
+        document.setMarkdown(u"![web](https://example.com/a.png)\n\n"
+                             "![share](\\\\\\\\evil\\\\share\\\\b.png)\n\n"
+                             "<img src=\"&#92;&#92;evil/share/c.png\">\n\n"
+                             "![nested [words]](https://example.com/a(1).png)\n\n"
+                             "![up](../up.png)\n\n"
+                             "![here](pics/here.png)\n"_s);
+        QVERIFY(document.documentLayout()->documentSize().height() > 0); // laid out: pictures asked for
+        QVERIFY2(document.blocked() >= 5, qPrintable(QString::number(document.blocked())));
+        // The folder's own picture is given, and nothing else is a resource.
+        QVERIFY(!document.loadResource(QTextDocument::ImageResource, QUrl(u"pics/here.png"_s)).value<QImage>().isNull());
+        const int blocked = document.blocked();
+        QVERIFY(document.loadResource(QTextDocument::ImageResource, QUrl(u"https://example.com/a.png"_s)).isNull());
+        QCOMPARE(document.blocked(), blocked + 1);
+        QVERIFY(document.loadResource(QTextDocument::StyleSheetResource, QUrl(u"pics/here.png"_s)).isNull());
+    }
+
+    // The source filter, display only: the spellings the guard refuses are
+    // left out of what is shown, this folder's pictures stay.
+    void remoteSpellingsAreLeftOutOfTheSource()
+    {
+        const QString source = u"![share](\\\\\\\\evil\\\\share\\\\b.png) ![nested [words]](https://example.com/a(1).png)\n"
+                               "<img src=\"\\\\\\\\evil\\\\share\\\\c.png\"> <img src=\"pics/here.png\" srcset=\"https://example.com/d.png 1x\">\n"
+                               "<img src=\"&#92;&#92;evil/share/e.png\"> ![here](pics/here.png) <img src=\"pics/too.png\">\n"_s;
+        const QString out = ws::markdownpreview::withoutRemoteImages(source);
+        QVERIFY2(!out.contains(u"evil") && !out.contains(u"example.com"), qPrintable(out));
+        QVERIFY2(out.contains(u"![here](pics/here.png)") && out.contains(u"<img src=\"pics/too.png\">"), qPrintable(out));
+    }
+
     void theDocumentIsStyled()
     {
         QTemporaryDir folder;
@@ -38,7 +132,7 @@ private slots:
         wide.fill(Qt::red);
         QVERIFY(wide.save(folder.filePath(u"wide.png"_s)));
         QTextDocument document;
-        document.setMarkdown(u"# T\n\n[link](https://example.com) and `code`\n\n```\nblock\n```\n\n|a|b|\n|-|-|\n|1|2|\n\n![w](wide.png)\n"_s);
+        document.setMarkdown(u"# T\n\n[link](https://example.com) and `code`\n\n```\nblock\n```\n\n|a|b|\n|-|-|\n|1|2|\n\n![w](wide.png)\n\n![s](\\\\evil\\share\\b.png)\n"_s);
         ws::markdownpreview::style(document, QUrl::fromLocalFile(folder.path() + u'/'), 400, Qt::green, Qt::yellow, Qt::blue);
 
         bool link = false, inlineCode = false, block = false, picture = false;
@@ -52,8 +146,10 @@ private slots:
                     link = format.foreground().color() == QColor(Qt::green);
                 if (it.fragment().text() == u"code")
                     inlineCode = format.background().color() == QColor(Qt::yellow);
-                if (format.isImageFormat())
+                if (format.isImageFormat() && format.toImageFormat().name().contains(u"wide"_s))
                     picture = format.toImageFormat().width() == 400 && format.toImageFormat().height() == 100;
+                if (format.isImageFormat() && format.toImageFormat().name().contains(u"evil"_s))
+                    QVERIFY2(format.toImageFormat().width() <= 0, "a share picture was sized: it was opened");
             }
         }
         QVERIFY(link);
