@@ -1012,9 +1012,6 @@ private:
     pictureedit::Sessions m_pictureEdits;
     std::map<QString, QStringList> m_pluginHotkeys; // the shortcuts plugins register themselves (winshun/hotkeys)
     std::map<QString, QStringList> m_pluginTapActions; // register_hotkeys: plugins that accept host notifications
-    std::unique_ptr<WindowFrame> m_noticeFrame; // the notice after an AI changed settings: made once, kept
-    QPointer<QQuickWindow> m_noticeWindow;
-    bool m_aiApplying = false; // an AI's change is being applied: what goes wrong is in its answer, not in a balloon
     QString m_winVState; // as applyClipboardHotkeys last found it: off, on, waiting, releasing, failed, blocked
     unsigned m_quickPasteKeys = 0; // registered digits that paste now, 1 << n
     // Registered as hotkeys (1 << n), for m_quickPasteChord ("ctrl", "alt"):

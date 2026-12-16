@@ -2244,7 +2244,7 @@ Window {
                         if ((sync.problem ?? "").length > 0)
                             return qsTr("没有同步成功：%1").arg(sync.problem)
                         if (!sync.place)
-                            return qsTr("还没有能同步的地方：打开“自动备份设置”选一个同步盘里的文件夹，或在“云备份”插件里填 GitHub / WebDAV")
+                            return qsTr("还没有能同步的地方：打开“自动备份设置”选一个同步盘里的文件夹")
                         if (others.length === 0)
                             return qsTr("已开启。在另一台电脑上连到同一个文件夹或云端，打开这个开关")
                         const names = others.join(qsTr("、"))

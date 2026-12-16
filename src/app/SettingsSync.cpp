@@ -300,7 +300,7 @@ QVariantMap SettingsSync::state() const
     QString problem = !m_problem.isEmpty() ? m_problem : m_cloudProblem;
     if (problem.isEmpty() && m_on && m_cloud && m_folder.isEmpty() && !m_pluginAsked.isValid()
         && m_since.secsTo(QDateTime::currentDateTime()) > kPluginSilentSecs)
-        problem = tr("云备份插件还不支持同步，请到插件库把它更新到 1.3.0 或更新版");
+        problem = tr("云备份插件还不支持同步，请把它更新到 1.3.0 或更新版");
     return {
         {u"on"_s, m_on},
         {u"place"_s, !m_folder.isEmpty() || m_cloud},

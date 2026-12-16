@@ -1320,7 +1320,6 @@ public:
     Q_INVOKABLE void cleanUpAndQuit();
 
     // Links and text the settings page hands out
-    Q_INVOKABLE void openUrl(const QString& url);
     Q_INVOKABLE void copyText(const QString& text);
 
     // The window is kept while hidden (App::showSettings): what may change

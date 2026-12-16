@@ -604,10 +604,6 @@ App::~App()
     // and its hooks reach the bar: it goes while both are here (joined), the
     // bar and then the navigator at the end, as applyDialogs does.
     m_dialogJump.reset();
-    // The AI's host asks the app (to close that card) while it goes: it goes
-    // before the members the app's own order would take first.
-    delete m_noticeWindow.data();
-    m_noticeFrame.reset();
     delete m_folderMenuWindow; // before its view-model and the QML engine
     m_folderMenu.reset();
     delete m_dropPieWindow; // likewise
@@ -5756,7 +5752,7 @@ void App::giveMemoryBack()
     QPixmapCache::clear();
     win::trimD3d11Device(m_window);
     win::trimD3d11Device(m_clipWindow);
-    for (QQuickWindow* secondary : {m_barWindow.data(), m_folderMenuWindow.data(), m_dropPieWindow.data(), m_noticeWindow.data()})
+    for (QQuickWindow* secondary : {m_barWindow.data(), m_folderMenuWindow.data(), m_dropPieWindow.data()})
         win::releaseWindowGraphics(secondary);
     if (m_qml) {
         m_qml->collectGarbage();
@@ -11009,15 +11005,6 @@ toolkit::ToolResult App::openAiSettings(const QString& key, const QString& secti
 void App::showSettingsFor(const QString& key)
 {
     openAiSettings(key, {});
-}
-
-// ---- the screens: the confirmation card and the notice ---------------------------------
-
-// The screen with the mouse, or the main one.
-static QScreen* screenWithMouse()
-{
-    QScreen* screen = QGuiApplication::screenAt(QCursor::pos());
-    return screen ? screen : QGuiApplication::primaryScreen();
 }
 
 } // namespace ws

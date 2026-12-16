@@ -862,13 +862,6 @@ public:
     // An explicit selection from another Win顺 view; no system clipboard write.
     void runPluginCommand(const QString& pluginId, const QString& commandId, const QString& actionId,
         const QString& text, const QStringList& files);
-    // Its list is opening from a click on that plugin's notification: for a
-    // moment (kToastOpenMs) a row coming in on top under the keyboard's first
-    // row keeps the keyboard there, once (followCurrentRow): it is what the
-    // notification was about. Otherwise the keyboard follows its row.
-    void openedFromToast(const QString& pluginId);
-    static constexpr int kToastOpenMs = 3000;
-
     // An action on a row; on a row of a selection of several, on all of it.
     Q_INVOKABLE void trigger(int row, int action);
     Q_INVOKABLE void triggerSelection(int action); // the keyboard's, with rows selected
@@ -2039,8 +2032,6 @@ private:
     QList<qint64> m_rowChangedAt;
     QElapsedTimer m_currentGone;
     bool m_following = false;
-    QString m_toastPlugin; // openedFromToast: whose notification, and when
-    QElapsedTimer m_toastOpened;
     QTimer m_pluginWait; // 150 ms: only then does the status say who is being waited for
     bool m_pluginSlow = false;
     QString m_pluginProgress; // winshun/progress: what the keyword's plugin says it is doing

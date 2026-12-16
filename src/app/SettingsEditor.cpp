@@ -5135,11 +5135,6 @@ void SettingsEditor::openIndexFolder()
     shell::open(m_indexFolderState.folder);
 }
 
-void SettingsEditor::openUrl(const QString& url)
-{
-    shell::openUrl(url);
-}
-
 void SettingsEditor::copyText(const QString& text)
 {
     shell::copyText(text);

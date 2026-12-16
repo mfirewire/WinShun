@@ -9524,10 +9524,7 @@ void Launcher::onPluginResults(std::uint64_t queryId, const QString& pluginId, c
 // follows its row, the first row's too (GitHub #113: a request coming in on
 // top never takes an Enter meant for the row below; the user moves onto it).
 // A row that went, or a row clicked that changed, does nothing for a moment
-// (trigger, clickRow). Only right after the list opened from that plugin's
-// notification (openedFromToast) does the first row stay first, once: the
-// list opens as it was when hidden, and the request the notification was
-// about comes in on top a moment later. Enter waits a moment there too.
+// (trigger, clickRow).
 void Launcher::followCurrentRow(const QStringList& before, const QString& currentPath)
 {
     const int count = m_results.count();
@@ -9542,29 +9539,19 @@ void Launcher::followCurrentRow(const QStringList& before, const QString& curren
             m_rowChangedAt[i] = m_rowClock.elapsed() + 1;
     }
     const bool standIn = m_currentGone.isValid() && m_currentGone.elapsed() < 800;
-    const bool openedForIt = m_toastOpened.isValid() && m_toastOpened.elapsed() < kToastOpenMs && m_keyword
-                             && m_keyword->pluginId == m_toastPlugin;
-    const navigation::RowFollow follow = navigation::followRow(before, after, m_currentRow, currentPath, standIn, openedForIt);
+    const navigation::RowFollow follow = navigation::followRow(before, after, m_currentRow, currentPath, standIn);
     if (follow.kind == navigation::RowFollow::Kind::Stay)
         return;
     const QScopedValueRollback following(m_following, true);
     if (follow.kind == navigation::RowFollow::Kind::Wait) {
         // Past the end of a shorter list it goes to the last row, still
         // waiting (the list would move it there later, as if chosen).
-        if (m_currentRow == 0 && openedForIt)
-            m_toastOpened.invalidate(); // once: what the notification was about came
         m_currentGone.start();
         if (m_currentRow != 0)
             emit currentRowMoved(m_currentRow < count ? -1 : count - 1); // -1: only closes a menu opened on it
         return;
     }
     emit currentRowMoved(follow.row);
-}
-
-void Launcher::openedFromToast(const QString& pluginId)
-{
-    m_toastPlugin = pluginId;
-    m_toastOpened.start();
 }
 
 bool Launcher::rowJustChanged(int row) const
