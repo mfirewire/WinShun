@@ -1,5 +1,7 @@
 #include "Install.h"
 
+#include "SafeRemove.h"
+
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
@@ -311,7 +313,7 @@ QString place(const Candidate& candidate, const QString& userDir, QString* error
     else
         why = copyTree(candidate.dir, target);
     if (!why.isEmpty()) {
-        QDir(target).removeRecursively();
+        (void)saferemove::removeTree(target); // the half put in; never through a link in it
         if (had && !QDir().rename(aside, target)) {
             backup.setAutoRemove(false); // retain the old version if rollback fails
             return fail(why + u"；原来的插件保留在 %1"_s.arg(QDir::toNativeSeparators(aside)));
@@ -323,8 +325,8 @@ QString place(const Candidate& candidate, const QString& userDir, QString* error
 
 void discard(Candidate& candidate)
 {
-    if (candidate.archive && !candidate.dir.isEmpty() && QFileInfo::exists(candidate.dir))
-        QDir(candidate.dir).removeRecursively();
+    if (candidate.archive && !candidate.dir.isEmpty())
+        (void)saferemove::removeTree(candidate.dir);
     candidate.dir.clear();
 }
 
@@ -336,25 +338,14 @@ QString remove(const QString& userDir, const QString& dataRoot, const QString& i
     if (data && QFileInfo::exists(dataDir + u"/plugin.json"_s))
         return u"数据文件夹 %1 中有另一个插件，为保留它，没有删除"_s.arg(QDir::toNativeSeparators(dataDir));
     const QString folder = QDir(userDir).filePath(id);
-    if (QFileInfo::exists(folder)) {
-        // Renamed out of the way first, then removed. Deleting in place
-        // stopped at a file held open (its program running, a library not
-        // unloaded yet), with plugin.json gone and the rest left: a folder
-        // that was no plugin and could not be installed over (GitHub #253).
-        // The rename fails as a whole instead, the plugin staying installed
-        // to be removed again later.
-        QTemporaryDir holder(QDir(userDir).filePath(u".winshun-remove-XXXXXX"_s));
-        if (!holder.isValid())
-            return u"建不了删插件的临时文件夹"_s;
-        const QString aside = holder.filePath(u"plugin"_s);
-        if (!QDir().rename(folder, aside))
-            return u"删不掉 %1：它的程序可能还在运行"_s.arg(QDir::toNativeSeparators(folder));
-        if (!QDir(aside).removeRecursively())
-            holder.setAutoRemove(false); // out of the way of a reinstall; swept at the next start (updates::prepare)
-    }
+    // Safe removal (SafeRemove.h): renamed aside first, so a folder whose
+    // files are held open stays whole to be removed again later (GitHub
+    // #253), and a link inside it is removed as a link, never followed.
+    if (const QString why = saferemove::removeTree(folder); !why.isEmpty())
+        return why;
     if (data) {
-        if (QFileInfo::exists(dataDir) && !QDir(dataDir).removeRecursively())
-            return u"插件已删除，它的数据 %1 删不掉"_s.arg(QDir::toNativeSeparators(dataDir));
+        if (const QString why = saferemove::removeTree(dataDir); !why.isEmpty())
+            return u"插件已删除，它的数据 %1 删不掉：%2"_s.arg(QDir::toNativeSeparators(dataDir), why);
     }
     return {};
 }

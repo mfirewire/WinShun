@@ -59,7 +59,9 @@ struct Applied {
 // aside, applies what was staged (checking it again against the plugin as it
 // is now), and clears what nothing records out of `stagingRoot`.
 // `switchOf(id)`: whether the plugin is on, and what the user said yes to.
+// `bundledDir`: the folder the bundled plugins came in, for sweeping the
+// removal holders a residue deletion there left; empty: none.
 QList<Applied> prepare(const QString& stagingRoot, const QString& userDir, QSettings& state, QStringView appVersion,
-    const std::function<std::pair<bool, QStringList>(const QString& id)>& switchOf);
+    const std::function<std::pair<bool, QStringList>(const QString& id)>& switchOf, const QString& bundledDir = {});
 
 } // namespace ws::plugin::updates

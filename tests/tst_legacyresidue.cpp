@@ -1,0 +1,148 @@
+// Legacy residue (lean B7): what an older Win顺 left in the folders --
+// removed official plugins in the bundled folder, a user copy shadowed
+// by the bundled one, bin/ws.exe and WinShunMcp.exe -- and the safe
+// deletion all of it goes through: a link is removed as a link alone,
+// never followed into what it points to. The sentinels outside the
+// deleted trees are the point: they must still be there afterwards.
+#include "SafeRemove.h"
+#include "TestJunction.h"
+
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include <windows.h>
+
+using namespace ws::plugin;
+using namespace Qt::StringLiterals;
+
+namespace {
+
+bool writeFile(const QString& path, const QByteArray& bytes)
+{
+    if (!QDir().mkpath(QFileInfo(path).absolutePath()))
+        return false;
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(bytes) == bytes.size();
+}
+
+QByteArray readFile(const QString& path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+} // namespace
+
+class TestLegacyResidue : public QObject {
+    Q_OBJECT
+private slots:
+    // A folder with a junction and a file symlink inside, both pointing
+    // at sentinels outside it: the folder goes, the sentinels stay.
+    void nestedLinksAreNotFollowed()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        MadeLinks links;
+        const QString outside = dir.path() + u"/outside"_s;
+        QVERIFY(writeFile(outside + u"/sentinel.txt"_s, "keep me"));
+        QVERIFY(writeFile(outside + u"/sub/deep.txt"_s, "keep me too"));
+        const QString tree = dir.path() + u"/tree"_s;
+        QVERIFY(writeFile(tree + u"/plugin.json"_s, "{}"));
+        QVERIFY(writeFile(tree + u"/bin/x.exe"_s, "x"));
+        QVERIFY2(makeJunction(links << (tree + u"/linked"_s), outside), "makeJunction");
+        const bool symlinked = ::CreateSymbolicLinkW(QDir::toNativeSeparators(tree + u"/file-link.txt"_s).toStdWString().c_str(),
+                                    QDir::toNativeSeparators(outside + u"/sentinel.txt"_s).toStdWString().c_str(), 0)
+            != 0;
+        QVERIFY2(symlinked, qPrintable(u"CreateSymbolicLinkW failed, error %1"_s.arg(::GetLastError())));
+        // A hidden folder with a junction in it: the scan must not miss it.
+        QVERIFY(writeFile(tree + u"/.hidden/keep.txt"_s, "h"));
+        QVERIFY(::SetFileAttributesW(QDir::toNativeSeparators(tree + u"/.hidden"_s).toStdWString().c_str(),
+            FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM));
+        QVERIFY2(makeJunction(links << (tree + u"/.hidden/deep-link"_s), outside + u"/sub"_s), "makeJunction hidden");
+
+        const QString why = saferemove::removeTree(tree);
+        QVERIFY2(why.isEmpty(), qPrintable(why));
+        QVERIFY(!QFileInfo::exists(tree));
+        QCOMPARE(readFile(outside + u"/sentinel.txt"_s), QByteArray("keep me"));
+        QCOMPARE(readFile(outside + u"/sub/deep.txt"_s), QByteArray("keep me too"));
+        QVERIFY(QDir(dir.path()).entryList({u".winshun-remove-*"_s}, QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot).isEmpty());
+    }
+
+    // The top itself a junction: only the link goes.
+    void topLevelJunctionIsRemovedAlone()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        MadeLinks links;
+        const QString outside = dir.path() + u"/outside"_s;
+        QVERIFY(writeFile(outside + u"/sentinel.txt"_s, "keep me"));
+        const QString link = dir.path() + u"/winshun.web"_s;
+        QVERIFY2(makeJunction(links << link, outside), "makeJunction");
+        const saferemove::LinkInfo info = saferemove::linkInfo(link);
+        QVERIFY(info.link);
+        QVERIFY(info.directory);
+        QCOMPARE(QDir::cleanPath(info.target), QDir::cleanPath(outside));
+        const QString why = saferemove::removeTree(link);
+        QVERIFY2(why.isEmpty(), qPrintable(why));
+        QVERIFY(!QFileInfo::exists(link));
+        QCOMPARE(readFile(outside + u"/sentinel.txt"_s), QByteArray("keep me"));
+    }
+
+    // A file held open inside (its program running): the rename aside
+    // fails whole, the folder stays as it was, no holder is left.
+    void renameFailureKeepsTheFolderWhole()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString tree = dir.path() + u"/tree"_s;
+        QVERIFY(writeFile(tree + u"/plugin.json"_s, "{}"));
+        QVERIFY(writeFile(tree + u"/bin/held.exe"_s, "held"));
+        const std::wstring heldPath = QDir::toNativeSeparators(tree + u"/bin/held.exe"_s).toStdWString();
+        HANDLE held = ::CreateFileW(heldPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        QVERIFY(held != INVALID_HANDLE_VALUE);
+        const QString why = saferemove::removeTree(tree);
+        QVERIFY2(!why.isEmpty(), "removal under a held file must fail");
+        QVERIFY(QFileInfo::exists(tree + u"/plugin.json"_s));
+        QVERIFY(QFileInfo::exists(tree + u"/bin/held.exe"_s));
+        QVERIFY(QDir(dir.path()).entryList({u".winshun-remove-*"_s}, QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot).isEmpty());
+        ::CloseHandle(held);
+        QVERIFY2(saferemove::removeTree(tree).isEmpty(), "removal after the file was let go");
+        QVERIFY(!QFileInfo::exists(tree));
+    }
+
+    // A holder an earlier removal left, with a junction inside it: the
+    // sweep takes the holder and leaves the sentinel.
+    void sweepHoldersKeepsSentinels()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        MadeLinks links;
+        const QString outside = dir.path() + u"/outside"_s;
+        QVERIFY(writeFile(outside + u"/sentinel.txt"_s, "keep me"));
+        const QString holder = dir.path() + u"/plugins/.winshun-remove-00000000-0000-0000-0000-000000000000"_s;
+        QVERIFY(writeFile(holder + u"/plugin.json"_s, "{}"));
+        QVERIFY2(makeJunction(links << (holder + u"/linked"_s), outside), "makeJunction");
+        QVERIFY(writeFile(dir.path() + u"/plugins/winshun.tools/plugin.json"_s, "{}"));
+        saferemove::sweepHolders(dir.path() + u"/plugins"_s);
+        QVERIFY(!QFileInfo::exists(holder));
+        QVERIFY(QFileInfo::exists(dir.path() + u"/plugins/winshun.tools/plugin.json"_s));
+        QCOMPARE(readFile(outside + u"/sentinel.txt"_s), QByteArray("keep me"));
+        saferemove::sweepHolders(QString()); // nothing to do, no crash
+        saferemove::sweepHolders(dir.path() + u"/missing"_s);
+    }
+
+    void removingNothingIsFine()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVERIFY(saferemove::removeTree(dir.path() + u"/missing"_s).isEmpty());
+        QVERIFY(writeFile(dir.path() + u"/plain.txt"_s, "p"));
+        QVERIFY(saferemove::removeTree(dir.path() + u"/plain.txt"_s).isEmpty());
+        QVERIFY(!QFileInfo::exists(dir.path() + u"/plain.txt"_s));
+    }
+};
+
+QTEST_MAIN(TestLegacyResidue)
+#include "tst_legacyresidue.moc"

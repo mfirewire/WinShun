@@ -130,6 +130,15 @@ set_target_properties(tst_pendingnotices PROPERTIES WIN32_EXECUTABLE FALSE QT_QM
 add_test(NAME tst_pendingnotices COMMAND tst_pendingnotices -o -,txt)
 set_tests_properties(tst_pendingnotices PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+# Legacy residue (lean B7): safe deletion that never follows a link,
+# removed official plugins skipped in the bundled folder, the residue
+# enumeration and the settings-sync denylist.
+qt_add_executable(tst_legacyresidue tst_legacyresidue.cpp)
+target_link_libraries(tst_legacyresidue PRIVATE wsplugin Qt6::Test)
+set_target_properties(tst_legacyresidue PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+add_test(NAME tst_legacyresidue COMMAND tst_legacyresidue -o -,txt)
+set_tests_properties(tst_legacyresidue PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 add_test(NAME tst_pendingnoticeprobe COMMAND $<TARGET_FILE:WinShun>
     --preview-results "${CMAKE_CURRENT_BINARY_DIR}/pending-notices" --pending-notices --renderer d3d11)
 set_tests_properties(tst_pendingnoticeprobe PROPERTIES RUN_SERIAL TRUE TIMEOUT 90

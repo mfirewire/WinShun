@@ -43,7 +43,7 @@ public:
 
     // At start, before the Host is made (GUI thread): see plugin::updates::prepare.
     static QList<plugin::updates::Applied> prepare(const QString& dataDir, const QString& userDir, QStringView appVersion,
-        const std::function<std::pair<bool, QStringList>(const QString&)>& switchOf);
+        const std::function<std::pair<bool, QStringList>(const QString&)>& switchOf, const QString& bundledDir = {});
 
     void setPolicy(bool developerMode, const QList<PluginConfig>& plugins); // which are on, and what they were allowed
 

@@ -10597,7 +10597,8 @@ void App::createPluginHost()
             const PluginConfig* c = m_settings.plugin(id);
             const bool bundled = QFileInfo::exists(QDir(bundledDir).filePath(id + u"/plugin.json"_s));
             return std::pair<bool, QStringList>(pluginSwitchOn(bundled, c), c ? c->confirmed : QStringList());
-        });
+        },
+        options.bundledPluginDir);
     m_pluginHost = std::make_unique<plugin::Host>(options);
     m_pluginKeyRelay = std::make_unique<PluginHotkeys>([this](const QString& owner, const QString& key) {
         if (owner == kCommandKeysOwner)

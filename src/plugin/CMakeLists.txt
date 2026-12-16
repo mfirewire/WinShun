@@ -41,6 +41,7 @@ qt_add_library(wsplugin STATIC
     PluginUiSpec.cpp PluginUiSpec.h
     Programs.cpp Programs.h
     Runner.cpp Runner.h
+    SafeRemove.cpp SafeRemove.h
     Secrets.cpp Secrets.h
     Session.cpp Session.h
     ToastPolicy.cpp ToastPolicy.h

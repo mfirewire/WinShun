@@ -1,6 +1,7 @@
 #include "Updates.h"
 
 #include "Host.h"
+#include "SafeRemove.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -43,11 +44,15 @@ void removeStage(QSettings& state, const QString& id)
         state.remove(key(what, id));
 }
 
-// A folder of ours to remove. Never a link: that would reach what it points to.
+// A folder of ours to remove, by safe removal (SafeRemove.h): a link is
+// removed as a link alone, links inside are never followed, and a failure
+// keeps what is left (a `.winshun-remove-<uuid>` holder) for the next start.
 void removeFolder(const QString& dir)
 {
-    if (!dir.isEmpty() && QFileInfo::exists(dir) && !isLink(dir))
-        QDir(dir).removeRecursively();
+    if (dir.isEmpty())
+        return;
+    if (const QString why = saferemove::removeTree(dir); !why.isEmpty())
+        qWarning().noquote() << "Plugin updates:" << why;
 }
 
 // What an interrupted install::place() left: <userDir>\.winshun-update-XXXXXX\plugin
@@ -57,10 +62,9 @@ void removeFolder(const QString& dir)
 void repairInterruptedSwaps(const QString& userDir)
 {
     const QDir user(userDir);
-    // What install::remove() could not delete after moving it out of the way
+    // What a removal could not delete after moving it out of the way
     // (a file held open then): its program has had a restart to let go.
-    for (const QString& name : user.entryList({u".winshun-remove-*"_s}, QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot))
-        removeFolder(user.filePath(name));
+    saferemove::sweepHolders(userDir);
     for (const QString& name : user.entryList({u".winshun-update-*"_s}, QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot)) {
         const QString holder = user.filePath(name);
         const QString aside = holder + u"/plugin"_s;
@@ -178,10 +182,13 @@ QString replace(Host& host, install::Candidate& candidate, const QString& userDi
 }
 
 QList<Applied> prepare(const QString& stagingRoot, const QString& userDir, QSettings& state, QStringView appVersion,
-    const std::function<std::pair<bool, QStringList>(const QString& id)>& switchOf)
+    const std::function<std::pair<bool, QStringList>(const QString& id)>& switchOf, const QString& bundledDir)
 {
     QList<Applied> applied;
     repairInterruptedSwaps(userDir);
+    // The bundled folder's removal holders too (a residue deleted from the
+    // settings page, B7.1): same sweep, failures kept for the next start.
+    saferemove::sweepHolders(bundledDir);
 
     state.beginGroup(u"PluginUpdates/Staged"_s);
     const QStringList ids = state.childKeys();

@@ -24,10 +24,10 @@ PluginUpdates::PluginUpdates(plugin::Host* host, Options options, QObject* paren
 PluginUpdates::~PluginUpdates() = default;
 
 QList<plugin::updates::Applied> PluginUpdates::prepare(const QString& dataDir, const QString& userDir, QStringView appVersion,
-    const std::function<std::pair<bool, QStringList>(const QString&)>& switchOf)
+    const std::function<std::pair<bool, QStringList>(const QString&)>& switchOf, const QString& bundledDir)
 {
     QSettings state(dataDir + u"/update.ini"_s, QSettings::IniFormat);
-    return plugin::updates::prepare(dataDir + u"/plugin-updates"_s, userDir, state, appVersion, switchOf);
+    return plugin::updates::prepare(dataDir + u"/plugin-updates"_s, userDir, state, appVersion, switchOf, bundledDir);
 }
 
 plugin::Catalog& PluginUpdates::catalog() const
