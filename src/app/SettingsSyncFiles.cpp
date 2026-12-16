@@ -1,5 +1,6 @@
 #include "SettingsSyncFiles.h"
 
+#include "DeadSettings.h"
 #include "Favorites.h"
 
 #include <QCryptographicHash>
@@ -280,6 +281,11 @@ void settle(Ledger& ledger, const Values& here)
 bool travels(const QString& iniKey)
 {
     const QString section = sectionOf(iniKey);
+    // Removed features (lean B7.4, DeadSettings.h): their keys neither go
+    // to other computers nor come back from one, and a removed plugin's
+    // section stays here too -- winshun.web's sites are the carve-out.
+    if (deadsettings::isDeadKey(iniKey) || deadsettings::isDeadPluginSection(section))
+        return false;
     const auto same = [](const QString& a, const char16_t* b) { return a.compare(QStringView(b), Qt::CaseInsensitive) == 0; };
     if (section.isEmpty() || isList(section)
         || std::ranges::any_of(kLocalSections, [&](const char16_t* name) { return same(section, name); })

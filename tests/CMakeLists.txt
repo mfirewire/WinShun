@@ -133,7 +133,9 @@ set_tests_properties(tst_pendingnotices PROPERTIES
 # Legacy residue (lean B7): safe deletion that never follows a link,
 # removed official plugins skipped in the bundled folder, the residue
 # enumeration and the settings-sync denylist.
-qt_add_executable(tst_legacyresidue tst_legacyresidue.cpp)
+qt_add_executable(tst_legacyresidue tst_legacyresidue.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/SettingsSyncFiles.cpp)
+target_include_directories(tst_legacyresidue PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
 target_link_libraries(tst_legacyresidue PRIVATE wsplugin Qt6::Test)
 set_target_properties(tst_legacyresidue PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
 add_test(NAME tst_legacyresidue COMMAND tst_legacyresidue -o -,txt)

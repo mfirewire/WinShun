@@ -6,6 +6,7 @@
 // deleted trees are the point: they must still be there afterwards.
 #include "Catalog.h"
 #include "LegacyResidue.h"
+#include "SettingsSyncFiles.h"
 #include "RemovedPlugins.h"
 #include "SafeRemove.h"
 #include "Updates.h"
@@ -291,6 +292,28 @@ private slots:
         QVERIFY(!QFileInfo::exists(app + u"/bin/ws.exe"_s));
         QVERIFY2(legacy::removeLegacyFile(app, app + u"/WinShunMcp.exe"_s).isEmpty(), "remove WinShunMcp.exe");
         QVERIFY(legacy::legacyFiles(app).isEmpty());
+    }
+
+    // The sync denylist (lean B7.4): removed features and removed
+    // plugins do not travel; winshun.web's sites do.
+    void travelsDenylist()
+    {
+        using ws::settingssync::travels;
+        for (const QString& key : {u"Mcp/Enabled"_s, u"Mcp/Port"_s, u"Update/Auto"_s, u"Update/Channel"_s,
+                 u"Appearance/UiStyle"_s, u"Favorites/Hotkeys/One"_s, u"Taskbar/SearchBox"_s,
+                 u"Plugins/GalleryOrder"_s, u"Setup/Completed"_s, u"Plugin.winshun.kill/Setting/x"_s,
+                 u"Plugin.winshun.cloudbackup/Setting/repo"_s, u"Plugin.winshun.switches/Setting/x"_s,
+                 u"Plugin.winshun.translate/Setting/key"_s})
+            QVERIFY2(!travels(key), qPrintable(key));
+        // The carve-out: web's own settings travel, its switch does not.
+        QVERIFY(travels(u"Plugin.winshun.web/Setting/sites"_s));
+        QVERIFY(!travels(u"Plugin.winshun.web/Enabled"_s));
+        QVERIFY(!travels(u"Plugin.winshun.web/Confirmed"_s));
+        // Kept plugins and ordinary settings still travel.
+        QVERIFY(travels(u"Plugin.winshun.capture/Setting/keyword"_s));
+        QVERIFY(travels(u"Plugin.winshun.sync/Setting/x"_s));
+        QVERIFY(travels(u"Launcher/DoubleCtrl"_s));
+        QVERIFY(travels(u"Appearance/Theme"_s));
     }
 
     void removingNothingIsFine()

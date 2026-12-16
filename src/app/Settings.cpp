@@ -1,4 +1,5 @@
 #include "Settings.h"
+#include "DeadSettings.h"
 #include "AppCatalog.h"
 #include "DoubleTapAction.h"
 #include "TrayAction.h"
@@ -1054,22 +1055,23 @@ void Settings::load()
     const Settings d = defaults();
     // Before anything below writes to it: nothing in it, a new install.
     const bool firstRun = s.allKeys().isEmpty();
-    // The taskbar search box and the plugin library are gone (2026-12-13):
-    // their keys go, so a settings sync or a backup does not hand them on.
-    for (const char* key : {"Taskbar/SearchBox", "Taskbar/SearchBoxStyle", "Taskbar/SearchBoxSide",
-             "Plugins/GalleryHidden", "Plugins/GalleryOrder", "Plugins/WebSearchMigrated"}) {
-        if (s.contains(QLatin1String(key)))
-            s.remove(QLatin1String(key));
+    // The keys of removed features go (DeadSettings.h, the same table
+    // the settings sync's denylist reads, lean B7.4), after firstRun
+    // above has had its say on the file as found. A removed plugin's
+    // own section is not in the table: its configuration is kept for a
+    // local reinstall.
+    for (const deadsettings::Row& row : deadsettings::kRows) {
+        if (!row.loadCleanup)
+            continue;
+        const QString key = QString::fromUtf16(row.key);
+        if (row.prefix) {
+            s.beginGroup(key);
+            s.remove(QString());
+            s.endGroup();
+        } else if (s.contains(key)) {
+            s.remove(key);
+        }
     }
-    // The MCP server and the cloud backup plugin are gone; their settings go too.
-    s.beginGroup(u"Mcp"_s);
-    s.remove(QString());
-    s.endGroup();
-    // The first-run guide is gone (lean Q1): its [Setup] keys go, after
-    // firstRun above has had its say on the file as found.
-    s.beginGroup(u"Setup"_s);
-    s.remove(QString());
-    s.endGroup();
 
     doubleCtrl = readOrDefault(s, u"Launcher/DoubleCtrl"_s, d.doubleCtrl);
     doubleTapAction = readOrDefault(s, u"Launcher/DoubleTapAction"_s, d.doubleTapAction);
