@@ -113,7 +113,8 @@ private slots:
         QVERIFY2(document.blocked() >= 5,
             qPrintable(QString::number(document.blocked()) + u" blocked, pictures: "_s + pictures.join(u" | "_s)));
         // The folder's own picture is given, and nothing else is a resource.
-        QVERIFY(!document.loadResource(QTextDocument::ImageResource, QUrl(u"pics/here.png"_s)).value<QImage>().isNull());
+        // resource(), as the layout asks: it resolves against the base first.
+        QVERIFY(!document.resource(QTextDocument::ImageResource, QUrl(u"pics/here.png"_s)).value<QImage>().isNull());
         const int blocked = document.blocked();
         QVERIFY(document.loadResource(QTextDocument::ImageResource, QUrl(u"https://example.com/a.png"_s)).isNull());
         QCOMPARE(document.blocked(), blocked + 1);
