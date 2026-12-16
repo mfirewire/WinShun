@@ -429,6 +429,42 @@ private slots:
         QCOMPARE(heard.last.kind, ClipKind::Image);
     }
 
+    // An empty table of one column: its rows have no tabs to keep them
+    // apart, so each row is a space -- 1x1, 2x1 and 3x1 are three entries,
+    // and none of them is the 2x2 one's. A column with words and an empty
+    // row between them keeps its empty line as it was (lean B8.4).
+    void anEmptySingleColumnTableKeepsItsRows()
+    {
+        const QByteArray native = QByteArray("\x01\x02""art", 5);
+        const QString table = u"Art::Table ClipFormat"_s;
+        const auto emptyTable = [](int rows, int columns) {
+            QString html = u"<table>"_s;
+            for (int row = 0; row < rows; ++row) {
+                html += u"<tr>"_s;
+                for (int column = 0; column < columns; ++column)
+                    html += u"<td></td>"_s;
+                html += u"</tr>"_s;
+            }
+            return cfhtml::make((html + u"</table>"_s).toUtf8());
+        };
+        Owner office;
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        office.offerOnly({{u"HTML Format"_s, emptyTable(1, 1)}, {table, native}});
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts(), QStringList {u" "_s}, 5000);
+        office.offerOnly({{u"HTML Format"_s, emptyTable(2, 1)}, {table, native}});
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts(), (QStringList {u" "_s, u" \n "_s}), 5000);
+        office.offerOnly({{u"HTML Format"_s, emptyTable(3, 1)}, {table, native}});
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts(), (QStringList {u" "_s, u" \n "_s, u" \n \n "_s}), 5000);
+        office.offerOnly({{u"HTML Format"_s, emptyTable(2, 2)}, {table, native}});
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts(), (QStringList {u" "_s, u" \n "_s, u" \n \n "_s, u"\t\n\t"_s}), 5000);
+        office.offerOnly({{u"HTML Format"_s,
+            cfhtml::make("<table><tr><td>a</td></tr><tr><td></td></tr><tr><td>b</td></tr></table>")}});
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts(),
+            (QStringList {u" "_s, u" \n "_s, u" \n \n "_s, u"\t\n\t"_s, u"a\n\nb"_s}), 5000);
+    }
+
     // A browser's "copy image" offers HTML around a bitmap: still the picture.
     // HTML alone, with words and no table, is recorded by the words.
     void htmlWithoutTextBesideAPictureStaysThePicture()

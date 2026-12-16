@@ -632,6 +632,12 @@ QString htmlWords(const QByteArray& copied, bool& table)
     // Blank lines at either end are not the words. With nothing but blanks, an
     // empty table's rows (their cells' tabs) are kept.
     const bool anyWords = std::ranges::any_of(lines, [](const QString& line) { return !line.trimmed().isEmpty(); });
+    // A single column's empty rows are empty strings, with no tabs to keep
+    // them: a space a row, so 1x1, 2x1 and 3x1 stay three entries and none
+    // of them is the 2x2 one's. Only when every line is empty, so a wider
+    // empty table keeps its tabs and its blank neighbours are still trimmed.
+    if (table && !anyWords && std::ranges::all_of(lines, [](const QString& line) { return line.isEmpty(); }))
+        lines = QStringList(lines.size(), u" "_s);
     const auto edge = [anyWords](const QString& line) { return anyWords ? line.trimmed().isEmpty() : line.isEmpty(); };
     while (!lines.isEmpty() && edge(lines.constFirst()))
         lines.removeFirst();
