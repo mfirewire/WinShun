@@ -71,30 +71,6 @@
         <translation>Left-click tray icon</translation>
     </message>
     <message>
-        <source>打开剪贴板</source>
-        <translation>Open clipboard</translation>
-    </message>
-    <message>
-        <source>打开完整搜索面板</source>
-        <translation>Open full search panel</translation>
-    </message>
-    <message>
-        <source>打开截图历史</source>
-        <translation>Open screenshot history</translation>
-    </message>
-    <message>
-        <source>打开搜索框</source>
-        <translation>Open search box</translation>
-    </message>
-    <message>
-        <source>无操作</source>
-        <translation>Do nothing</translation>
-    </message>
-    <message>
-        <source>暂停 / 恢复记录剪贴板</source>
-        <translation>Pause / resume clipboard recording</translation>
-    </message>
-    <message>
         <source>用 Win+S 打开 Win顺</source>
         <translation>Open WinShun with Win+S</translation>
     </message>
@@ -121,14 +97,6 @@
     <message>
         <source>模糊匹配（FZF）</source>
         <translation>Fuzzy matching (FZF)</translation>
-    </message>
-    <message>
-        <source>无结果时</source>
-        <translation>On no results</translation>
-    </message>
-    <message>
-        <source>始终开启</source>
-        <translation>Always on</translation>
     </message>
     <message>
         <source>打开结果的备用键</source>
@@ -171,24 +139,8 @@
         <translation>When typing in a folder</translation>
     </message>
     <message>
-        <source>当前文件夹优先</source>
-        <translation>Current folder first</translation>
-    </message>
-    <message>
-        <source>只搜当前文件夹</source>
-        <translation>Current folder only</translation>
-    </message>
-    <message>
-        <source>只搜这一层</source>
-        <translation>This level only</translation>
-    </message>
-    <message>
         <source>Tab 进入收藏文件夹</source>
         <translation>Browse favorite folders with Tab</translation>
-    </message>
-    <message>
-        <source>左右都行</source>
-        <translation>Either</translation>
     </message>
     <message>
         <source>双击 Ctrl、Alt 或 Shift 打开</source>
@@ -205,14 +157,6 @@
     <message>
         <source>再次按下快捷键时</source>
         <translation>When the shortcut is pressed again</translation>
-    </message>
-    <message>
-        <source>关闭 Win顺</source>
-        <translation>Close WinShun</translation>
-    </message>
-    <message>
-        <source>展开为搜索面板</source>
-        <translation>Expand to the search panel</translation>
     </message>
     <message>
         <source>玩游戏时不响应双击 Ctrl、Alt 或 Shift</source>
@@ -241,14 +185,6 @@
     <message>
         <source>用哪个文件管理器打开文件夹</source>
         <translation>File manager for opening folders</translation>
-    </message>
-    <message>
-        <source>资源管理器</source>
-        <translation>File Explorer</translation>
-    </message>
-    <message>
-        <source>其他（自定义）</source>
-        <translation>Other (custom)</translation>
     </message>
     <message>
         <source>其他文件管理器的命令</source>
@@ -281,18 +217,6 @@
     <message>
         <source>双击空白处弹出文件夹菜单</source>
         <translation>Folder menu on a double click</translation>
-    </message>
-    <message>
-        <source>开</source>
-        <translation>On</translation>
-    </message>
-    <message>
-        <source>一直开</source>
-        <translation>Always on</translation>
-    </message>
-    <message>
-        <source>关</source>
-        <translation>Off</translation>
     </message>
     <message>
         <source>在资源管理器的空白处双击</source>
@@ -331,32 +255,8 @@
         <translation>Where the search bar by file dialogs goes</translation>
     </message>
     <message>
-        <source>自动</source>
-        <translation>Auto</translation>
-    </message>
-    <message>
-        <source>下方</source>
-        <translation>Below</translation>
-    </message>
-    <message>
-        <source>左边</source>
-        <translation>Left</translation>
-    </message>
-    <message>
-        <source>右边</source>
-        <translation>Right</translation>
-    </message>
-    <message>
         <source>Directory Opus 里打字搜索的范围</source>
         <translation>Scope for typing to search in Directory Opus</translation>
-    </message>
-    <message>
-        <source>当前文件夹</source>
-        <translation>Current folder</translation>
-    </message>
-    <message>
-        <source>整个电脑</source>
-        <translation>Whole computer</translation>
     </message>
     <message>
         <source>在 Directory Opus 里搜索的范围</source>
@@ -395,14 +295,6 @@
         <translation>When</translation>
     </message>
     <message>
-        <source>打开时</source>
-        <translation>When it opens</translation>
-    </message>
-    <message>
-        <source>切回来时</source>
-        <translation>When you come back</translation>
-    </message>
-    <message>
         <source>在这些程序的对话框里停用</source>
         <translation>Off in these programs’ dialogs</translation>
     </message>
@@ -423,18 +315,6 @@
         <translation>Theme</translation>
     </message>
     <message>
-        <source>跟随系统</source>
-        <translation>System</translation>
-    </message>
-    <message>
-        <source>浅色</source>
-        <translation>Light</translation>
-    </message>
-    <message>
-        <source>深色</source>
-        <translation>Dark</translation>
-    </message>
-    <message>
         <source>透明效果</source>
         <translation>Transparency effects</translation>
     </message>
@@ -453,14 +333,6 @@
     <message>
         <source>搜索框阴影</source>
         <translation>Search bar shadow</translation>
-    </message>
-    <message>
-        <source>浅</source>
-        <translation>Light</translation>
-    </message>
-    <message>
-        <source>无</source>
-        <translation>None</translation>
     </message>
     <message>
         <source>悬停提示</source>
@@ -491,28 +363,8 @@
         <translation>Settings wheel edge paging</translation>
     </message>
     <message>
-        <source>轻快</source>
-        <translation>Light</translation>
-    </message>
-    <message>
-        <source>稳重</source>
-        <translation>Steady</translation>
-    </message>
-    <message>
-        <source>直角</source>
-        <translation>Square</translation>
-    </message>
-    <message>
         <source>界面大小</source>
         <translation>Size</translation>
-    </message>
-    <message>
-        <source>紧凑</source>
-        <translation>Compact</translation>
-    </message>
-    <message>
-        <source>标准</source>
-        <translation>Standard</translation>
     </message>
     <message>
         <source>在 OneCommander 里直接打字搜索</source>
@@ -547,20 +399,8 @@
         <translation>What common places to list</translation>
     </message>
     <message>
-        <source>宽松</source>
-        <translation>Roomy</translation>
-    </message>
-    <message>
         <source>任务栏图标</source>
         <translation>Taskbar icon</translation>
-    </message>
-    <message>
-        <source>彩色</source>
-        <translation>Colour</translation>
-    </message>
-    <message>
-        <source>单色</source>
-        <translation>Monochrome</translation>
     </message>
     <message>
         <source>语言</source>
@@ -595,68 +435,8 @@
         <translation>Index access</translation>
     </message>
     <message>
-        <source>索引服务</source>
-        <translation>Index service</translation>
-    </message>
-    <message>
-        <source>遍历文件夹</source>
-        <translation>Walk the folders</translation>
-    </message>
-    <message>
-        <source>管理员直读</source>
-        <translation>Direct (administrator)</translation>
-    </message>
-    <message>
         <source>排序</source>
         <translation>Sort</translation>
-    </message>
-    <message>
-        <source>最匹配的在前</source>
-        <translation>Best match first</translation>
-    </message>
-    <message>
-        <source>最新的在前</source>
-        <translation>Newest first</translation>
-    </message>
-    <message>
-        <source>最旧的在前</source>
-        <translation>Oldest first</translation>
-    </message>
-    <message>
-        <source>按名称</source>
-        <translation>By name</translation>
-    </message>
-    <message>
-        <source>按所在文件夹</source>
-        <translation>By folder</translation>
-    </message>
-    <message>
-        <source>按类型</source>
-        <translation>By type</translation>
-    </message>
-    <message>
-        <source>大的在前</source>
-        <translation>Largest first</translation>
-    </message>
-    <message>
-        <source>小的在前</source>
-        <translation>Smallest first</translation>
-    </message>
-    <message>
-        <source>打开最多的在前</source>
-        <translation>Most opened first</translation>
-    </message>
-    <message>
-        <source>文件在前</source>
-        <translation>Files first</translation>
-    </message>
-    <message>
-        <source>文件夹在前</source>
-        <translation>Folders first</translation>
-    </message>
-    <message>
-        <source>混合</source>
-        <translation>Mixed</translation>
     </message>
     <message>
         <source>文件和文件夹的顺序</source>
@@ -669,14 +449,6 @@
     <message>
         <source>不输入时显示</source>
         <translation>With nothing typed, show</translation>
-    </message>
-    <message>
-        <source>最近打开</source>
-        <translation>Recently opened</translation>
-    </message>
-    <message>
-        <source>最近修改</source>
-        <translation>Recently modified</translation>
     </message>
     <message>
         <source>收藏显示为图标</source>
@@ -735,10 +507,6 @@
         <translation>Row buttons</translation>
     </message>
     <message>
-        <source>内置预览</source>
-        <translation>Built-in preview</translation>
-    </message>
-    <message>
         <source>每次打开时清空搜索</source>
         <translation>Clear the search each time it opens</translation>
     </message>
@@ -749,10 +517,6 @@
     <message>
         <source>用数字键直接打开</source>
         <translation>Open with number keys</translation>
-    </message>
-    <message>
-        <source>不用</source>
-        <translation>Off</translation>
     </message>
     <message>
         <source>打开时填入刚复制的文字</source>
@@ -767,40 +531,8 @@
         <translation>Letter jump</translation>
     </message>
     <message>
-        <source>按住修饰键时</source>
-        <translation>While a modifier key is held</translation>
-    </message>
-    <message>
         <source>在终端中打开</source>
         <translation>Open in Terminal</translation>
-    </message>
-    <message>
-        <source>命令提示符</source>
-        <translation>Command Prompt</translation>
-    </message>
-    <message>
-        <source>Windows PowerShell</source>
-        <translation>Windows PowerShell</translation>
-    </message>
-    <message>
-        <source>PowerShell 7</source>
-        <translation>PowerShell 7</translation>
-    </message>
-    <message>
-        <source>Windows 终端（默认配置）</source>
-        <translation>Windows Terminal (default profile)</translation>
-    </message>
-    <message>
-        <source>Git Bash</source>
-        <translation>Git Bash</translation>
-    </message>
-    <message>
-        <source>WSL</source>
-        <translation>WSL</translation>
-    </message>
-    <message>
-        <source>自定义命令</source>
-        <translation>Custom command</translation>
     </message>
     <message>
         <source>自定义终端命令</source>
@@ -817,14 +549,6 @@
     <message>
         <source>一直钉住搜索框</source>
         <translation>Keep the search box pinned</translation>
-    </message>
-    <message>
-        <source>一直显示</source>
-        <translation>Always show</translation>
-    </message>
-    <message>
-        <source>不显示</source>
-        <translation>Never</translation>
     </message>
     <message>
         <source>文件内容搜索</source>
@@ -895,28 +619,8 @@
         <translation>Keep screenshots</translation>
     </message>
     <message>
-        <source>仅复制时</source>
-        <translation>Copied only</translation>
-    </message>
-    <message>
-        <source>不记录</source>
-        <translation>Off</translation>
-    </message>
-    <message>
         <source>单击一条时</source>
         <translation>When an entry is clicked</translation>
-    </message>
-    <message>
-        <source>预览</source>
-        <translation>Preview</translation>
-    </message>
-    <message>
-        <source>复制</source>
-        <translation>Copy</translation>
-    </message>
-    <message>
-        <source>粘贴</source>
-        <translation>Paste</translation>
     </message>
     <message>
         <source>默认粘贴为纯文本</source>
@@ -951,24 +655,8 @@
         <translation>Clipboard size</translation>
     </message>
     <message>
-        <source>跟随界面大小</source>
-        <translation>Follow interface size</translation>
-    </message>
-    <message>
-        <source>密集</source>
-        <translation>Dense</translation>
-    </message>
-    <message>
         <source>图片缩略图</source>
         <translation>Picture thumbnails</translation>
-    </message>
-    <message>
-        <source>小</source>
-        <translation>Small</translation>
-    </message>
-    <message>
-        <source>大</source>
-        <translation>Large</translation>
     </message>
     <message>
         <source>开在光标上方时翻转</source>
@@ -977,14 +665,6 @@
     <message>
         <source>搜索框位置</source>
         <translation>Search box position</translation>
-    </message>
-    <message>
-        <source>靠近光标</source>
-        <translation>Near the cursor</translation>
-    </message>
-    <message>
-        <source>远离光标</source>
-        <translation>Away from the cursor</translation>
     </message>
     <message>
         <source>显示搜索框</source>
@@ -1019,10 +699,6 @@
         <translation>Keep at most</translation>
     </message>
     <message>
-        <source>不限</source>
-        <translation>No limit</translation>
-    </message>
-    <message>
         <source>保留时间</source>
         <translation>Keep for</translation>
     </message>
@@ -1031,28 +707,8 @@
         <translation>Records of files that are gone</translation>
     </message>
     <message>
-        <source>不处理</source>
-        <translation>Leave as is</translation>
-    </message>
-    <message>
-        <source>自动隐藏</source>
-        <translation>Hide</translation>
-    </message>
-    <message>
-        <source>自动清理</source>
-        <translation>Clean up</translation>
-    </message>
-    <message>
-        <source>关闭</source>
-        <translation>Off</translation>
-    </message>
-    <message>
         <source>字母直达用的键</source>
         <translation>Key for letter jump</translation>
-    </message>
-    <message>
-        <source>跟数字键一样</source>
-        <translation>Same as number keys</translation>
     </message>
     <message>
         <source>启动器打开即直达</source>
@@ -1069,18 +725,6 @@
     <message>
         <source>简洁样式</source>
         <translation>Simple look</translation>
-    </message>
-    <message>
-        <source>输入光标旁</source>
-        <translation>Beside the caret</translation>
-    </message>
-    <message>
-        <source>鼠标指针旁</source>
-        <translation>Beside the pointer</translation>
-    </message>
-    <message>
-        <source>上次的位置</source>
-        <translation>Where it was last</translation>
     </message>
     <message>
         <source>截图历史的关键词</source>
@@ -1101,14 +745,6 @@
     <message>
         <source>界面绘制方式</source>
         <translation>Rendering</translation>
-    </message>
-    <message>
-        <source>处理器绘制</source>
-        <translation>CPU</translation>
-    </message>
-    <message>
-        <source>显卡加速</source>
-        <translation>GPU</translation>
     </message>
     <message>
         <source>再次打开时恢复预览</source>
@@ -1155,24 +791,12 @@
         <translation>What to index</translation>
     </message>
     <message>
-        <source>整个磁盘</source>
-        <translation>Whole disks</translation>
-    </message>
-    <message>
-        <source>只索引选中的文件夹</source>
-        <translation>Only the chosen folders</translation>
-    </message>
-    <message>
         <source>索引的文件夹</source>
         <translation>Indexed folders</translation>
     </message>
     <message>
         <source>定时核对</source>
         <translation>Regular checks</translation>
-    </message>
-    <message>
-        <source>只在启动时</source>
-        <translation>Only at startup</translation>
     </message>
     <message>
         <source>自动收录指向已索引磁盘的目录链接</source>
@@ -1263,14 +887,6 @@
         <translation>Open folders display</translation>
     </message>
     <message>
-        <source>二级菜单</source>
-        <translation>Submenu</translation>
-    </message>
-    <message>
-        <source>全部</source>
-        <translation>All</translation>
-    </message>
-    <message>
         <source>菜单里的操作</source>
         <translation>Actions in the menu</translation>
     </message>
@@ -1285,22 +901,6 @@
     <message>
         <source>不输入时显示收藏</source>
         <translation>Show favorites before typing</translation>
-    </message>
-    <message>
-        <source>不显示最近项目</source>
-        <translation>Hide recent items</translation>
-    </message>
-    <message>
-        <source>打开最多的</source>
-        <translation>Opened most</translation>
-    </message>
-    <message>
-        <source>收藏的应用</source>
-        <translation>Favorite apps</translation>
-    </message>
-    <message>
-        <source>不显示常用应用</source>
-        <translation>No frequent apps</translation>
     </message>
     <message>
         <source>搜索框显示行数</source>
@@ -1333,30 +933,6 @@
     <message>
         <source>运行状况</source>
         <translation>Health</translation>
-    </message>
-    <message>
-        <source>左 Ctrl</source>
-        <translation>Left Ctrl</translation>
-    </message>
-    <message>
-        <source>左 Alt</source>
-        <translation>Left Alt</translation>
-    </message>
-    <message>
-        <source>左 Shift</source>
-        <translation>Left Shift</translation>
-    </message>
-    <message>
-        <source>右 Ctrl</source>
-        <translation>Right Ctrl</translation>
-    </message>
-    <message>
-        <source>右 Alt</source>
-        <translation>Right Alt</translation>
-    </message>
-    <message>
-        <source>右 Shift</source>
-        <translation>Right Shift</translation>
     </message>
     <message>
         <source>搜索框空着时的常用应用</source>

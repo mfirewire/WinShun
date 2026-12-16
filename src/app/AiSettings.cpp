@@ -26,92 +26,34 @@ struct Head {
     const char* title;
     const char* section;
     int tab;
-    const char* about;
 };
 
-Entry base(const Head& head, Type type)
+Entry entry(const Head& head)
 {
     Entry e;
     e.key = QString::fromLatin1(head.key);
     e.title = head.title;
     e.section = QString::fromLatin1(head.section);
     e.tab = head.tab;
-    e.about = QString::fromUtf8(head.about);
-    e.type = type;
     if (e.section == u"paste_file") // a card of the 插件 page, not a row the search finds
         e.rowTitle = "";
     return e;
 }
 
-Entry boolean(const Head& head, bool Settings::*, Effect effect = Effect::Now, Widens widens = Widens::No)
+// The member pointer is the drift guard: a renamed or deleted Settings
+// member breaks the build here instead of leaving a stale row. It is
+// otherwise unused -- the search reads key/title/section/tab only.
+template <typename T>
+Entry entry(const Head& head, T Settings::*)
 {
-    Entry e = base(head, Type::Bool);
-    e.effect = effect;
-    e.widens = widens;
-    return e;
+    return entry(head);
 }
 
-// A recording switch (Widens::TurnOn in the table data).
-Entry recording(const Head& head, bool Settings::* field)
+// A size limit in MB for one kind of file (ContentSizeLimits::Kind, kept
+// as the same kind of drift guard).
+Entry sizeMB(const Head& head, ContentSizeLimits::Kind)
 {
-    return boolean(head, field, Effect::Now, Widens::TurnOn);
-}
-
-Entry choice(const Head& head, QString Settings::*, std::vector<Choice> choices, Effect effect = Effect::Now,
-    Widens widens = Widens::No)
-{
-    Entry e = base(head, Type::Choice);
-    e.effect = effect;
-    e.widens = widens;
-    e.choices = std::move(choices);
-    return e;
-}
-
-// A whole number as `field` holds it, between `min` and `max`; with a
-// `zeroLabel`, 0 is allowed as well; with an `allLabel`, -1 is allowed too.
-Entry integer(const Head& head, int Settings::*, int min, int max, const char* zeroLabel = nullptr,
-    const char* zeroMeaning = nullptr, const char* allLabel = nullptr, const char* allMeaning = nullptr)
-{
-    Entry e = base(head, Type::Int);
-    e.min = min;
-    e.max = max;
-    e.zeroLabel = zeroLabel;
-    if (zeroMeaning)
-        e.zeroMeaning = QString::fromUtf8(zeroMeaning); // "only when Win顺 starts"
-    e.allLabel = allLabel;
-    if (allMeaning)
-        e.allMeaning = QString::fromUtf8(allMeaning);
-    return e;
-}
-
-// A size limit in MB for one kind of file (ContentSizeLimits::Kind).
-Entry sizeMB(const Head& head, std::size_t)
-{
-    Entry e = base(head, Type::Number);
-    e.min = 1.0 / 1024; // 1 KB
-    e.max = 4096;
-    return e;
-}
-
-Entry hotkey(const Head& head, QString Settings::*)
-{
-    Entry e = base(head, Type::Hotkey);
-    return e;
-}
-
-Entry readOnlyText(const Head& head, QString Settings::*)
-{
-    Entry e = base(head, Type::Text);
-    e.access = Access::ReadOnly;
-    return e;
-}
-
-Entry list(const Head& head, QStringList Settings::*, ListKind kind, Widens widens = Widens::No)
-{
-    Entry e = base(head, Type::List);
-    e.list = kind;
-    e.widens = widens;
-    return e;
+    return entry(head);
 }
 
 // A setting with no row the search finds: kept so the table stays complete.
@@ -119,7 +61,7 @@ Entry hidden(const char* key)
 {
     Entry e;
     e.key = QString::fromLatin1(key);
-    e.access = Access::Hidden;
+    e.hidden = true;
     return e;
 }
 
@@ -129,907 +71,293 @@ std::vector<Entry> buildCatalog()
     const auto add = [&t](Entry e) -> Entry& { return t.emplace_back(std::move(e)); };
 
     // ---- 快捷键 ----
-    add(boolean({"Launcher/DoubleCtrl", QT_TRANSLATE_NOOP("AiSettings", "双击 Ctrl、Alt 或 Shift 打开"), "shortcuts", 0,
-                    "Tapping Ctrl twice quickly (or Alt or Shift, Launcher/DoubleTapKey) opens the search window. Turn off if it fires by accident or clashes with another program."},
-        &Settings::doubleCtrl));
-    add(choice({"Launcher/DoubleTapKey", QT_TRANSLATE_NOOP("AiSettings", "双击哪个键"), "shortcuts", 0,
-                   "Which key is tapped twice to open the search window. Alt when another program already takes double Ctrl (Listary, PowerToys' Find My Mouse); its first tap may light up the menu bar of the program in front for a moment. Shift when the user wants it: a Chinese input method that switches between Chinese and English on a lone Shift switches twice (back where it was); typing a capital letter never counts."},
-        &Settings::doubleTapKey,
-        {{u"ctrl"_s, u"the Ctrl key"_s, "Ctrl"}, {u"alt"_s, u"the Alt key"_s, "Alt"}, {u"shift"_s, u"the Shift key"_s, "Shift"}}));
-    add(choice({"Launcher/DoubleCtrlKey", QT_TRANSLATE_NOOP("AiSettings", "用哪一边"), "shortcuts", 0,
-                   "Which of the two keys (left or right Ctrl, Alt or Shift, as Launcher/DoubleTapKey says) counts for the double tap. Use one side only when another program (PowerToys' Find My Mouse) uses the same double tap."},
-        &Settings::doubleCtrlKey,
-        {{u"both"_s, u"either key (the same one twice)"_s, QT_TRANSLATE_NOOP("AiSettings", "左右都行")},
-            {u"left"_s, u"only the left one"_s, QT_TRANSLATE_NOOP("AiSettings", "左边")},
-            {u"right"_s, u"only the right one"_s, QT_TRANSLATE_NOOP("AiSettings", "右边")}}));
-    add(boolean({"Launcher/DoubleCtrlPauseInGames", QT_TRANSLATE_NOOP("AiSettings", "玩游戏时不响应双击 Ctrl、Alt 或 Shift"), "shortcuts", 0,
-                    "The double tap does nothing while a game has the mouse or runs in exclusive full screen (crouching in a shooter taps Ctrl twice)."},
-        &Settings::doubleCtrlPauseInGames));
-    add(boolean({"Launcher/DoubleCtrlPauseInFullScreen", QT_TRANSLATE_NOOP("AiSettings", "任何程序全屏时都不响应双击 Ctrl、Alt 或 Shift"), "shortcuts", 0,
-                    "The double tap does nothing over any full-screen window (videos, presentations)."},
-        &Settings::doubleCtrlPauseInFullScreen));
-    add(list({"Launcher/DoubleCtrlExcludedApps", QT_TRANSLATE_NOOP("AiSettings", "在这些程序里不响应双击 Ctrl、Alt 或 Shift"), "shortcuts", 0,
-                 "Program files (like TheFinals.exe) in front of which the double tap does nothing."},
-        &Settings::doubleCtrlExcludedApps, ListKind::Programs));
-    add(hotkey({"Launcher/Hotkey", QT_TRANSLATE_NOOP("AiSettings", "快捷键"), "shortcuts", 0,
-                   "A keyboard shortcut that opens the search window, written like Alt+Space or Ctrl+Alt+F. Empty: none. If another program already holds it the change is not kept."},
-        &Settings::hotkey));
-    add(hotkey({"Launcher/PanelHotkey", QT_TRANSLATE_NOOP("AiSettings", "直接打开搜索面板"), "shortcuts", 0,
-                   "A keyboard shortcut that opens the full search panel directly, written like Ctrl+Alt+F. Empty: none."},
-        &Settings::panelHotkey));
-    add(hotkey({"Launcher/SettingsHotkey", QT_TRANSLATE_NOOP("AiSettings", "打开设置"), "shortcuts", 0,
-                   "A keyboard shortcut that opens or toggles Win顺's settings window directly, written like Alt+X. Empty: none."},
-        &Settings::settingsHotkey));
-    add(choice({"Launcher/ShortcutAgain", QT_TRANSLATE_NOOP("AiSettings", "再次按下快捷键时"), "shortcuts", 0,
-                   "What the shortcut that opens the search window (the custom key or the double tap) does when the window is already open and in front. Pressing it once more expands the window to the search panel with the typed words kept, and a third press closes it; or the window closes at once. Behind another window it only comes to the front."},
-        &Settings::shortcutAgain,
-        {{u"close"_s, u"closes the window"_s, QT_TRANSLATE_NOOP("AiSettings", "关闭 Win顺")},
-            {u"panel"_s, u"expands the window to the search panel"_s, QT_TRANSLATE_NOOP("AiSettings", "展开为搜索面板")}}));
+    add(entry({"Launcher/DoubleCtrl", QT_TRANSLATE_NOOP("AiSettings", "双击 Ctrl、Alt 或 Shift 打开"), "shortcuts", 0}, &Settings::doubleCtrl));
+    add(entry({"Launcher/DoubleTapKey", QT_TRANSLATE_NOOP("AiSettings", "双击哪个键"), "shortcuts", 0}, &Settings::doubleTapKey));
+    add(entry({"Launcher/DoubleCtrlKey", QT_TRANSLATE_NOOP("AiSettings", "用哪一边"), "shortcuts", 0}, &Settings::doubleCtrlKey));
+    add(entry({"Launcher/DoubleCtrlPauseInGames", QT_TRANSLATE_NOOP("AiSettings", "玩游戏时不响应双击 Ctrl、Alt 或 Shift"), "shortcuts", 0}, &Settings::doubleCtrlPauseInGames));
+    add(entry({"Launcher/DoubleCtrlPauseInFullScreen", QT_TRANSLATE_NOOP("AiSettings", "任何程序全屏时都不响应双击 Ctrl、Alt 或 Shift"), "shortcuts", 0}, &Settings::doubleCtrlPauseInFullScreen));
+    add(entry({"Launcher/DoubleCtrlExcludedApps", QT_TRANSLATE_NOOP("AiSettings", "在这些程序里不响应双击 Ctrl、Alt 或 Shift"), "shortcuts", 0}, &Settings::doubleCtrlExcludedApps));
+    add(entry({"Launcher/Hotkey", QT_TRANSLATE_NOOP("AiSettings", "快捷键"), "shortcuts", 0}, &Settings::hotkey));
+    add(entry({"Launcher/PanelHotkey", QT_TRANSLATE_NOOP("AiSettings", "直接打开搜索面板"), "shortcuts", 0}, &Settings::panelHotkey));
+    add(entry({"Launcher/SettingsHotkey", QT_TRANSLATE_NOOP("AiSettings", "打开设置"), "shortcuts", 0}, &Settings::settingsHotkey));
+    add(entry({"Launcher/ShortcutAgain", QT_TRANSLATE_NOOP("AiSettings", "再次按下快捷键时"), "shortcuts", 0}, &Settings::shortcutAgain));
 
     // ---- 系统整合 › 任务栏: Win+S、开始菜单打字、托盘点击 ----
-    add(boolean({"Taskbar/WinS", QT_TRANSLATE_NOOP("AiSettings", "用 Win+S 打开 Win顺"), "taskbar", 3,
-                    "Win+S opens Win顺 over the taskbar instead of Windows' search. Takes effect when File Explorer restarts."},
-        &Settings::taskbarWinS, Effect::ExplorerRestart));
-    add(boolean({"Taskbar/StartMenuTyping", QT_TRANSLATE_NOOP("AiSettings", "在开始菜单里打字，也用 Win顺 搜索"), "taskbar", 3,
-                    "Typing in the Start menu searches with Win顺 instead of Windows."},
-        &Settings::taskbarStartTyping));
-    const std::vector<Choice> trayChoices {
-        {u"launcher"_s, u"opens or toggles the search box"_s, QT_TRANSLATE_NOOP("AiSettings", "打开搜索框")},
-        {u"panel"_s, u"opens or toggles the full search panel"_s, QT_TRANSLATE_NOOP("AiSettings", "打开完整搜索面板")},
-        {u"clipboard"_s, u"opens or toggles the clipboard history"_s, QT_TRANSLATE_NOOP("AiSettings", "打开剪贴板")},
-        {u"settings"_s, u"opens Win顺's settings window"_s, QT_TRANSLATE_NOOP("AiSettings", "打开设置")},
-        {u"screenshots"_s, u"opens screenshot history in the launcher (requires the screenshot plugin)"_s,
-            QT_TRANSLATE_NOOP("AiSettings", "打开截图历史")},
-        {u"pause_clipboard"_s, u"pauses or resumes clipboard history recording"_s,
-            QT_TRANSLATE_NOOP("AiSettings", "暂停 / 恢复记录剪贴板")},
-        {u"none"_s, u"does nothing"_s, QT_TRANSLATE_NOOP("AiSettings", "无操作")}};
-    add(choice({"Taskbar/TrayLeftAction", QT_TRANSLATE_NOOP("AiSettings", "左键单击托盘图标"), "taskbar", 3,
-                   "What a left click on Win顺's notification-area icon does."},
-        &Settings::trayLeftAction, trayChoices));
-    add(choice({"Taskbar/TrayMiddleAction", QT_TRANSLATE_NOOP("AiSettings", "中键单击托盘图标"), "taskbar", 3,
-                   "What a middle click on Win顺's notification-area icon does."},
-        &Settings::trayMiddleAction, trayChoices));
+    add(entry({"Taskbar/WinS", QT_TRANSLATE_NOOP("AiSettings", "用 Win+S 打开 Win顺"), "taskbar", 3}, &Settings::taskbarWinS));
+    add(entry({"Taskbar/StartMenuTyping", QT_TRANSLATE_NOOP("AiSettings", "在开始菜单里打字，也用 Win顺 搜索"), "taskbar", 3}, &Settings::taskbarStartTyping));
+    add(entry({"Taskbar/TrayLeftAction", QT_TRANSLATE_NOOP("AiSettings", "左键单击托盘图标"), "taskbar", 3}, &Settings::trayLeftAction));
+    add(entry({"Taskbar/TrayMiddleAction", QT_TRANSLATE_NOOP("AiSettings", "中键单击托盘图标"), "taskbar", 3}, &Settings::trayMiddleAction));
 
     // ---- 系统整合: 文件管理器、资源管理器、对话框 ----
     {
-        add(choice({"Launcher/FileManager", QT_TRANSLATE_NOOP("AiSettings", "用哪个文件管理器打开文件夹"), "files_and_dialogs", 0,
-                                  "The file manager that opens folders and shows a file in its folder. Only one installed on this PC can be chosen (see facts.file_managers); custom needs the user's own command lines, which only the user can set."},
-            &Settings::fileManager,
-            {{u"explorer"_s, u"Windows File Explorer"_s, QT_TRANSLATE_NOOP("AiSettings", "资源管理器")},
-                {u"totalcmd"_s, u"Total Commander"_s, "Total Commander"},
-                {u"dopus"_s, u"Directory Opus"_s, "Directory Opus"},
-                {u"xyplorer"_s, u"XYplorer"_s, "XYplorer"},
-                {u"pulse"_s, u"Pulse, an open-source file manager"_s, "Pulse"},
-                {u"onecommander"_s, u"OneCommander"_s, "OneCommander"},
-                {u"arke"_s, u"Arke, an open-source file manager"_s, "Arke"},
-                {u"custom"_s, u"a program with the user's own command lines"_s, QT_TRANSLATE_NOOP("AiSettings", "其他（自定义）")}}));
+        add(entry({"Launcher/FileManager", QT_TRANSLATE_NOOP("AiSettings", "用哪个文件管理器打开文件夹"), "files_and_dialogs", 0}, &Settings::fileManager));
     }
-    add(readOnlyText({"Launcher/FileManagerOpenCommand", QT_TRANSLATE_NOOP("AiSettings", "其他文件管理器的命令"), "files_and_dialogs", 0,
-                         "The command line that opens a folder with the 'custom' file manager, {path} standing for the folder. A command is a program that runs: AI can read it and not change it."},
-        &Settings::fileManagerOpenCommand));
-    add(readOnlyText({"Launcher/FileManagerRevealCommand", QT_TRANSLATE_NOOP("AiSettings", "其他文件管理器：显示所在位置的命令"), "files_and_dialogs", 0,
-                         "The command line that shows a file selected in its folder with the 'custom' file manager. AI can read it and not change it."},
-        &Settings::fileManagerRevealCommand));
-    add(boolean({"Launcher/ExplorerMenu", QT_TRANSLATE_NOOP("AiSettings", "资源管理器右键“用 Win顺 搜索此处”"), "files_and_dialogs", 0,
-                    "Adds 用 Win顺 搜索此处 to the right-click menu of folders in File Explorer."},
-        &Settings::explorerMenu));
-    add(boolean({"Launcher/ExplorerPinPicture", QT_TRANSLATE_NOOP("AiSettings", "资源管理器右键“贴到屏幕（Win顺）”"), "files_and_dialogs", 0,
-                    "Adds 贴到屏幕（Win顺） to the right-click menu of picture files in File Explorer while the screenshot plugin is on."},
-        &Settings::explorerPinPicture));
-    add(boolean({"Launcher/ExplorerHangPicture", QT_TRANSLATE_NOOP("AiSettings", "资源管理器右键“挂到晾衣绳（Win顺）”"), "files_and_dialogs", 0,
-                    "Adds 挂到晾衣绳（Win顺） under 贴到屏幕 in the right-click menu of picture files in File Explorer while the screenshot plugin is on: "
-                    "the picture hangs on the screenshot clothesline at the top of the screen."},
-        &Settings::explorerHangPicture));
-    add(boolean({"Launcher/UriProtocol", QT_TRANSLATE_NOOP("AiSettings", "winshun:// 链接"), "files_and_dialogs", 0,
-                    "Lets winshun:// links open Win顺: winshun://search/<words> opens the search box with the words typed, "
-                    "winshun://settings opens the settings. Links never open or run files."},
-        &Settings::uriProtocol));
-    add(boolean({"Launcher/ExplorerTyping", QT_TRANSLATE_NOOP("AiSettings", "在资源管理器里直接打字搜索"), "files_and_dialogs", 0,
-                    "Typing in a File Explorer folder window searches that folder with Win顺, instead of Explorer's jump to a name by its first letters."},
-        &Settings::explorerTyping));
-    add(boolean({"Launcher/DesktopTyping", QT_TRANSLATE_NOOP("AiSettings", "在桌面上直接打字搜索"), "files_and_dialogs", 0,
-                    "Typing with the desktop in front (its icons focused) opens Win顺 to search the whole PC, instead of the "
-                    "desktop's jump to an icon by its first letters. Off by default."},
-        &Settings::desktopTyping));
-    add(boolean({"Launcher/SpacePreview", QT_TRANSLATE_NOOP("AiSettings", "按空格预览文件"), "files_and_dialogs", 0,
-                    "Space on a file selected in File Explorer, Directory Opus or on the desktop shows it in a preview window (as macOS Quick Look); "
-                    "Space or Esc closes it, the arrows move through the files. Left to QuickLook or Seer while one runs. On by default."},
-        &Settings::spacePreview));
-    add(boolean({"Launcher/OpusTyping",QT_TRANSLATE_NOOP("AiSettings", "在 Directory Opus 里直接打字搜索"),
-                    "files_and_dialogs", 0,
-                    "In a Directory Opus file display, letters and digits open Win顺 to search that tab's folder. "
-                    "Off by default and independent of Explorer typing. Punctuation, shortcuts, menus and edit fields "
-                    "stay in Opus."},
-        &Settings::opusTyping));
-    add(boolean({"Launcher/OneCommanderTyping", QT_TRANSLATE_NOOP("AiSettings", "在 OneCommander 里直接打字搜索"),
-                    "files_and_dialogs", 0,
-                    "In a OneCommander file list, letters and digits open Win顺 to search the folder of that pane, "
-                    "instead of OneCommander's own filter by the first letters. Off by default and independent of "
-                    "Explorer and Opus typing. Punctuation, shortcuts, menus, the sidebar and edit fields stay in "
-                    "OneCommander."},
-        &Settings::oneCommanderTyping));
-    add(boolean({"Launcher/EverythingCompat", QT_TRANSLATE_NOOP("AiSettings", "让其他软件把 Win顺 当作 Everything 搜索"),
-                    "files_and_dialogs", 0,
-                    "Win顺 answers the queries programs send to Everything (its IPC window): Directory Opus, Total "
-                    "Commander, es.exe and tools built on the Everything SDK then search Win顺's index with Everything not "
-                    "installed. Off by default. While Everything itself runs, it goes on answering. Any program on this "
-                    "PC can then ask for the names of indexed files."},
-        &Settings::everythingCompat));
+    add(entry({"Launcher/FileManagerOpenCommand", QT_TRANSLATE_NOOP("AiSettings", "其他文件管理器的命令"), "files_and_dialogs", 0}, &Settings::fileManagerOpenCommand));
+    add(entry({"Launcher/FileManagerRevealCommand", QT_TRANSLATE_NOOP("AiSettings", "其他文件管理器：显示所在位置的命令"), "files_and_dialogs", 0}, &Settings::fileManagerRevealCommand));
+    add(entry({"Launcher/ExplorerMenu", QT_TRANSLATE_NOOP("AiSettings", "资源管理器右键“用 Win顺 搜索此处”"), "files_and_dialogs", 0}, &Settings::explorerMenu));
+    add(entry({"Launcher/ExplorerPinPicture", QT_TRANSLATE_NOOP("AiSettings", "资源管理器右键“贴到屏幕（Win顺）”"), "files_and_dialogs", 0}, &Settings::explorerPinPicture));
+    add(entry({"Launcher/ExplorerHangPicture", QT_TRANSLATE_NOOP("AiSettings", "资源管理器右键“挂到晾衣绳（Win顺）”"), "files_and_dialogs", 0}, &Settings::explorerHangPicture));
+    add(entry({"Launcher/UriProtocol", QT_TRANSLATE_NOOP("AiSettings", "winshun:// 链接"), "files_and_dialogs", 0}, &Settings::uriProtocol));
+    add(entry({"Launcher/ExplorerTyping", QT_TRANSLATE_NOOP("AiSettings", "在资源管理器里直接打字搜索"), "files_and_dialogs", 0}, &Settings::explorerTyping));
+    add(entry({"Launcher/DesktopTyping", QT_TRANSLATE_NOOP("AiSettings", "在桌面上直接打字搜索"), "files_and_dialogs", 0}, &Settings::desktopTyping));
+    add(entry({"Launcher/SpacePreview", QT_TRANSLATE_NOOP("AiSettings", "按空格预览文件"), "files_and_dialogs", 0}, &Settings::spacePreview));
+    add(entry({"Launcher/OpusTyping", QT_TRANSLATE_NOOP("AiSettings", "在 Directory Opus 里直接打字搜索"), "files_and_dialogs", 0}, &Settings::opusTyping));
+    add(entry({"Launcher/OneCommanderTyping", QT_TRANSLATE_NOOP("AiSettings", "在 OneCommander 里直接打字搜索"), "files_and_dialogs", 0}, &Settings::oneCommanderTyping));
+    add(entry({"Launcher/EverythingCompat", QT_TRANSLATE_NOOP("AiSettings", "让其他软件把 Win顺 当作 Everything 搜索"), "files_and_dialogs", 0}, &Settings::everythingCompat));
     {
-        Entry& e = add(choice({"Launcher/OpusTypingScope", QT_TRANSLATE_NOOP("AiSettings", "Directory Opus 里打字搜索的范围"),
-                                  "files_and_dialogs", 0,
-                                  "What typing in a Directory Opus file display searches: that tab's folder (the words go after its path, the folder's results first), or the whole PC with nothing before the words."},
-            &Settings::opusTypingScope,
-            {{u"folder"_s, u"the tab's folder first"_s, QT_TRANSLATE_NOOP("AiSettings", "当前文件夹")},
-                {u"all"_s, u"the whole PC, no folder before the words"_s, QT_TRANSLATE_NOOP("AiSettings", "整个电脑")}}));
+        Entry& e = add(entry({"Launcher/OpusTypingScope", QT_TRANSLATE_NOOP("AiSettings", "Directory Opus 里打字搜索的范围"), "files_and_dialogs", 0}, &Settings::opusTypingScope));
         e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "在 Directory Opus 里搜索的范围");
     }
-    add(choice({"Launcher/FolderTyping", QT_TRANSLATE_NOOP("AiSettings", "在文件夹里打字时"), "files_and_dialogs", 0,
-                   "What typing in a File Explorer or Directory Opus folder window lists. The folder and its subfolders come first and the rest of the PC under them (like Listary), only that folder with its subfolders, or only what lies directly in that folder (no subfolders). Ctrl+Shift+D goes through the three for one search."},
-        &Settings::folderTyping,
-        {{u"first"_s, u"that folder's results first, then everywhere else"_s, QT_TRANSLATE_NOOP("AiSettings", "当前文件夹优先")},
-            {u"only"_s, u"only that folder and its subfolders"_s, QT_TRANSLATE_NOOP("AiSettings", "只搜当前文件夹")},
-            {u"level"_s, u"only what lies directly in that folder, not its subfolders"_s, QT_TRANSLATE_NOOP("AiSettings", "只搜这一层")}}));
-    add(choice({"Launcher/FolderMenu", QT_TRANSLATE_NOOP("AiSettings", "双击空白处弹出文件夹菜单"), "files_and_dialogs", 1,
-                   "A double click on blank space in a File Explorer folder or on the desktop brings up a menu of favorite and recent folders (like Listary's). 'auto' leaves it to Listary while Listary runs."},
-        &Settings::folderMenu,
-        {{u"auto"_s, u"on (not while Listary runs, which does the same)"_s, QT_TRANSLATE_NOOP("AiSettings", "开")},
-            {u"on"_s, u"on always, also while Listary runs (both menus may come up)"_s, QT_TRANSLATE_NOOP("AiSettings", "一直开")},
-            {u"off"_s, u"off"_s, QT_TRANSLATE_NOOP("AiSettings", "关")}}));
-    add(boolean({"Launcher/FolderMenuExplorer", QT_TRANSLATE_NOOP("AiSettings", "在资源管理器的空白处双击"), "files_and_dialogs", 1,
-                    "The folder menu comes up on a double click in File Explorer's folders."},
-        &Settings::folderMenuExplorer));
-    add(boolean({"Launcher/FolderMenuDesktop", QT_TRANSLATE_NOOP("AiSettings", "在桌面的空白处双击"), "files_and_dialogs", 1,
-                    "The folder menu comes up on a double click on the desktop."},
-        &Settings::folderMenuDesktop));
-    add(boolean({"Launcher/FolderMenuDouble", QT_TRANSLATE_NOOP("AiSettings", "用鼠标左键双击打开文件夹菜单"), "files_and_dialogs", 1,
-                    "Open the enabled blank-space folder menu with a double click of the left mouse button. On by default; with it off the menu can still come from the middle button or the hotkey."},
-        &Settings::folderMenuDouble));
-    add(boolean({"Launcher/FolderMenuMiddle", QT_TRANSLATE_NOOP("AiSettings", "同时用中键打开文件夹菜单"), "files_and_dialogs", 1,
-                    "Also open the enabled blank-space folder menu with the middle mouse button. Off by default."},
-        &Settings::folderMenuMiddle));
-    add(boolean({"Launcher/FolderMenuFavorites", QT_TRANSLATE_NOOP("AiSettings", "菜单里列出收藏的文件夹"), "files_and_dialogs", 1,
-                    "The folder menu lists the favorite folders. At least one of the three groups stays on."},
-        &Settings::folderMenuFavorites));
-    add(boolean({"Launcher/FolderMenuRecent", QT_TRANSLATE_NOOP("AiSettings", "菜单里列出最近的文件夹"), "files_and_dialogs", 1,
-                    "The folder menu lists recently opened folders. At least one of the three groups stays on."},
-        &Settings::folderMenuRecent));
-    add(boolean({"Launcher/FolderMenuWindows", QT_TRANSLATE_NOOP("AiSettings", "菜单里列出别的窗口里的文件夹"), "files_and_dialogs", 1,
-                    "The folder menu lists the folders open in other file manager windows. At least one of the three groups stays on."},
-        &Settings::folderMenuWindows));
-    add(boolean({"Launcher/FolderMenuFavoriteFolders", QT_TRANSLATE_NOOP("AiSettings", "文件夹菜单的收藏夹显示文件夹"), "files_and_dialogs", 1,
-                    "Include favorite folders in the folder menu's Favorites group. At least one of the five favorite kinds stays on."},
-        &Settings::folderMenuFavoriteFolders));
-    add(boolean({"Launcher/FolderMenuFavoriteFiles", QT_TRANSLATE_NOOP("AiSettings", "文件夹菜单的收藏夹显示文件"), "files_and_dialogs", 1,
-                    "Include favorite files in the folder menu's Favorites group. At least one of the five favorite kinds stays on."},
-        &Settings::folderMenuFavoriteFiles));
-    add(boolean({"Launcher/FolderMenuFavoriteApps", QT_TRANSLATE_NOOP("AiSettings", "文件夹菜单的收藏夹显示应用"), "files_and_dialogs", 1,
-                    "Include favorite apps in the folder menu's Favorites group. Turn off to hide favorite apps completely from the folder menu; at least one of the five favorite kinds stays on."},
-        &Settings::folderMenuFavoriteApps));
-    add(boolean({"Launcher/FolderMenuFavoritePlaces", QT_TRANSLATE_NOOP("AiSettings", "文件夹菜单的收藏夹显示系统设置"), "files_and_dialogs", 1,
-                    "Include favorite Windows and Win顺 settings places in the folder menu's Favorites group. At least one of the five favorite kinds stays on."},
-        &Settings::folderMenuFavoritePlaces));
-    add(boolean({"Launcher/FolderMenuFavoriteCommands", QT_TRANSLATE_NOOP("AiSettings", "文件夹菜单的收藏夹显示自定义命令"), "files_and_dialogs", 1,
-                    "Include favorite custom commands in the folder menu's Favorites group. At least one of the five favorite kinds stays on."},
-        &Settings::folderMenuFavoriteCommands));
-    add(boolean({"Launcher/FolderMenuAppsExpanded", QT_TRANSLATE_NOOP("AiSettings", "文件夹菜单里展开收藏的应用"), "files_and_dialogs", 1,
-                    "Whether the collapsible Apps section inside the folder menu's Favorites is expanded. Can also be toggled directly inside the folder menu."},
-        &Settings::folderMenuAppsExpanded));
-    add(integer({"Launcher/FolderMenuFavoritesInline", QT_TRANSLATE_NOOP("AiSettings", "收藏夹显示方式"), "files_and_dialogs", 1,
-                    "How the folder menu displays favorites: 0 keeps them in a submenu, 1..20 lists the first N directly at the top level with the rest under More, and -1 lists all of them directly (Listary-style)."},
-        &Settings::folderMenuFavoritesInline, 1, Settings::kFolderMenuInlineMax,
-        QT_TRANSLATE_NOOP("AiSettings", "二级菜单"), "submenu", QT_TRANSLATE_NOOP("AiSettings", "全部"), "all directly"));
-    add(integer({"Launcher/FolderMenuRecentInline", QT_TRANSLATE_NOOP("AiSettings", "最近的文件夹显示方式"), "files_and_dialogs", 1,
-                    "How the folder menu displays recent folders: 0 keeps them in a submenu, 1..20 lists the first N directly at the top level with the rest under More, and -1 lists all of them directly."},
-        &Settings::folderMenuRecentInline, 1, Settings::kFolderMenuInlineMax,
-        QT_TRANSLATE_NOOP("AiSettings", "二级菜单"), "submenu", QT_TRANSLATE_NOOP("AiSettings", "全部"), "all directly"));
-    add(integer({"Launcher/FolderMenuWindowsInline", QT_TRANSLATE_NOOP("AiSettings", "已打开的文件夹显示方式"), "files_and_dialogs", 1,
-                    "How the folder menu displays folders open in other windows: 0 keeps them in a submenu, 1..20 lists the first N directly at the top level with the rest under More, and -1 lists all of them directly."},
-        &Settings::folderMenuWindowsInline, 1, Settings::kFolderMenuInlineMax,
-        QT_TRANSLATE_NOOP("AiSettings", "二级菜单"), "submenu", QT_TRANSLATE_NOOP("AiSettings", "全部"), "all directly"));
-    add(boolean({"Launcher/FolderMenuItemSearch", QT_TRANSLATE_NOOP("AiSettings", "文件夹菜单里有“在此搜索”"), "files_and_dialogs", 1,
-                    "The folder menu offers this action under its lists. On by default."},
-        &Settings::folderMenuItemSearch));
-    add(boolean({"Launcher/FolderMenuItemCopyPath", QT_TRANSLATE_NOOP("AiSettings", "文件夹菜单里有“复制路径”"), "files_and_dialogs", 1,
-                    "The folder menu offers Copy path under its lists: puts the folder's full path on the clipboard as plain text. Not shown where there is no folder path (This PC). On by default."},
-        &Settings::folderMenuItemCopyPath));
-    add(boolean({"Launcher/FolderMenuItemCmd", QT_TRANSLATE_NOOP("AiSettings", "文件夹菜单里有“在此打开命令提示符”"), "files_and_dialogs", 1,
-                    "The folder menu offers this action under its lists. On by default."},
-        &Settings::folderMenuItemCmd));
-    add(boolean({"Launcher/FolderMenuItemPowerShell", QT_TRANSLATE_NOOP("AiSettings", "文件夹菜单里有“在此打开 PowerShell”"), "files_and_dialogs", 1,
-                    "The folder menu offers this action under its lists. On by default."},
-        &Settings::folderMenuItemPowerShell));
-    add(boolean({"Launcher/FolderMenuItemFavorite", QT_TRANSLATE_NOOP("AiSettings", "文件夹菜单里有“收藏这个文件夹”"), "files_and_dialogs", 1,
-                    "The folder menu offers this action under its lists. On by default."},
-        &Settings::folderMenuItemFavorite));
-    add(boolean({"Launcher/FolderMenuItemSettings", QT_TRANSLATE_NOOP("AiSettings", "文件夹菜单里有“在菜单末尾显示 Win顺 设置”"), "files_and_dialogs", 1,
-                    "The folder menu offers this action under its lists. On by default."},
-        &Settings::folderMenuItemSettings));
-    add(boolean({"Launcher/FolderMenuFiles", QT_TRANSLATE_NOOP("AiSettings", "文件夹菜单的子列也列出文件"), "files_and_dialogs", 1,
-                    "A folder's column in the folder menu lists the files in it after its folders; a click or Enter opens one. Not in Open or Save dialogs. Off by default."},
-        &Settings::folderMenuFiles));
-    add(boolean({"Favorites/DropPie", QT_TRANSLATE_NOOP("AiSettings", "拖文件时按 ` 键，弹出收藏圆盘"), "results", 1,
-                    "While dragging files or folders (File Explorer, the desktop, file managers), pressing the key left of 1 (` and ~ on most keyboards, · in a Chinese input method; it is the key's place that counts, not what is printed on it) with them held (no need to move) brings up the favorite folders round the pointer, eight to a page (Tab turns to the next page, Shift+Tab to the one before). Moving toward one and letting go drops the files there: moved within a drive, copied to another, Ctrl copies and Shift moves. Does nothing while Win顺 runs as administrator."},
-        &Settings::dropPie));
-    add(hotkey({"Launcher/FolderMenuHotkey", QT_TRANSLATE_NOOP("AiSettings", "用快捷键弹出文件夹菜单"), "files_and_dialogs", 1,
-                   "A shortcut that brings up the folder menu in whatever window is in front, like Ctrl+Alt+D. Empty: none."},
-        &Settings::folderMenuHotkey));
-    add(boolean({"Launcher/DialogJump", QT_TRANSLATE_NOOP("AiSettings", "Ctrl+G 转到文件管理器的文件夹"), "files_and_dialogs", 2,
-                    "In an Open or Save dialog, Ctrl+G goes to the folder open in the file manager."},
-        &Settings::dialogJump));
-    add(boolean({"Launcher/DialogBar", QT_TRANSLATE_NOOP("AiSettings", "对话框旁的搜索框"), "files_and_dialogs", 2,
-                    "A search bar beside Open and Save dialogs."},
-        &Settings::dialogBar));
+    add(entry({"Launcher/FolderTyping", QT_TRANSLATE_NOOP("AiSettings", "在文件夹里打字时"), "files_and_dialogs", 0}, &Settings::folderTyping));
+    add(entry({"Launcher/FolderMenu", QT_TRANSLATE_NOOP("AiSettings", "双击空白处弹出文件夹菜单"), "files_and_dialogs", 1}, &Settings::folderMenu));
+    add(entry({"Launcher/FolderMenuExplorer", QT_TRANSLATE_NOOP("AiSettings", "在资源管理器的空白处双击"), "files_and_dialogs", 1}, &Settings::folderMenuExplorer));
+    add(entry({"Launcher/FolderMenuDesktop", QT_TRANSLATE_NOOP("AiSettings", "在桌面的空白处双击"), "files_and_dialogs", 1}, &Settings::folderMenuDesktop));
+    add(entry({"Launcher/FolderMenuDouble", QT_TRANSLATE_NOOP("AiSettings", "用鼠标左键双击打开文件夹菜单"), "files_and_dialogs", 1}, &Settings::folderMenuDouble));
+    add(entry({"Launcher/FolderMenuMiddle", QT_TRANSLATE_NOOP("AiSettings", "同时用中键打开文件夹菜单"), "files_and_dialogs", 1}, &Settings::folderMenuMiddle));
+    add(entry({"Launcher/FolderMenuFavorites", QT_TRANSLATE_NOOP("AiSettings", "菜单里列出收藏的文件夹"), "files_and_dialogs", 1}, &Settings::folderMenuFavorites));
+    add(entry({"Launcher/FolderMenuRecent", QT_TRANSLATE_NOOP("AiSettings", "菜单里列出最近的文件夹"), "files_and_dialogs", 1}, &Settings::folderMenuRecent));
+    add(entry({"Launcher/FolderMenuWindows", QT_TRANSLATE_NOOP("AiSettings", "菜单里列出别的窗口里的文件夹"), "files_and_dialogs", 1}, &Settings::folderMenuWindows));
+    add(entry({"Launcher/FolderMenuFavoriteFolders", QT_TRANSLATE_NOOP("AiSettings", "文件夹菜单的收藏夹显示文件夹"), "files_and_dialogs", 1}, &Settings::folderMenuFavoriteFolders));
+    add(entry({"Launcher/FolderMenuFavoriteFiles", QT_TRANSLATE_NOOP("AiSettings", "文件夹菜单的收藏夹显示文件"), "files_and_dialogs", 1}, &Settings::folderMenuFavoriteFiles));
+    add(entry({"Launcher/FolderMenuFavoriteApps", QT_TRANSLATE_NOOP("AiSettings", "文件夹菜单的收藏夹显示应用"), "files_and_dialogs", 1}, &Settings::folderMenuFavoriteApps));
+    add(entry({"Launcher/FolderMenuFavoritePlaces", QT_TRANSLATE_NOOP("AiSettings", "文件夹菜单的收藏夹显示系统设置"), "files_and_dialogs", 1}, &Settings::folderMenuFavoritePlaces));
+    add(entry({"Launcher/FolderMenuFavoriteCommands", QT_TRANSLATE_NOOP("AiSettings", "文件夹菜单的收藏夹显示自定义命令"), "files_and_dialogs", 1}, &Settings::folderMenuFavoriteCommands));
+    add(entry({"Launcher/FolderMenuAppsExpanded", QT_TRANSLATE_NOOP("AiSettings", "文件夹菜单里展开收藏的应用"), "files_and_dialogs", 1}, &Settings::folderMenuAppsExpanded));
+    add(entry({"Launcher/FolderMenuFavoritesInline", QT_TRANSLATE_NOOP("AiSettings", "收藏夹显示方式"), "files_and_dialogs", 1}, &Settings::folderMenuFavoritesInline));
+    add(entry({"Launcher/FolderMenuRecentInline", QT_TRANSLATE_NOOP("AiSettings", "最近的文件夹显示方式"), "files_and_dialogs", 1}, &Settings::folderMenuRecentInline));
+    add(entry({"Launcher/FolderMenuWindowsInline", QT_TRANSLATE_NOOP("AiSettings", "已打开的文件夹显示方式"), "files_and_dialogs", 1}, &Settings::folderMenuWindowsInline));
+    add(entry({"Launcher/FolderMenuItemSearch", QT_TRANSLATE_NOOP("AiSettings", "文件夹菜单里有“在此搜索”"), "files_and_dialogs", 1}, &Settings::folderMenuItemSearch));
+    add(entry({"Launcher/FolderMenuItemCopyPath", QT_TRANSLATE_NOOP("AiSettings", "文件夹菜单里有“复制路径”"), "files_and_dialogs", 1}, &Settings::folderMenuItemCopyPath));
+    add(entry({"Launcher/FolderMenuItemCmd", QT_TRANSLATE_NOOP("AiSettings", "文件夹菜单里有“在此打开命令提示符”"), "files_and_dialogs", 1}, &Settings::folderMenuItemCmd));
+    add(entry({"Launcher/FolderMenuItemPowerShell", QT_TRANSLATE_NOOP("AiSettings", "文件夹菜单里有“在此打开 PowerShell”"), "files_and_dialogs", 1}, &Settings::folderMenuItemPowerShell));
+    add(entry({"Launcher/FolderMenuItemFavorite", QT_TRANSLATE_NOOP("AiSettings", "文件夹菜单里有“收藏这个文件夹”"), "files_and_dialogs", 1}, &Settings::folderMenuItemFavorite));
+    add(entry({"Launcher/FolderMenuItemSettings", QT_TRANSLATE_NOOP("AiSettings", "文件夹菜单里有“在菜单末尾显示 Win顺 设置”"), "files_and_dialogs", 1}, &Settings::folderMenuItemSettings));
+    add(entry({"Launcher/FolderMenuFiles", QT_TRANSLATE_NOOP("AiSettings", "文件夹菜单的子列也列出文件"), "files_and_dialogs", 1}, &Settings::folderMenuFiles));
+    add(entry({"Favorites/DropPie", QT_TRANSLATE_NOOP("AiSettings", "拖文件时按 ` 键，弹出收藏圆盘"), "results", 1}, &Settings::dropPie));
+    add(entry({"Launcher/FolderMenuHotkey", QT_TRANSLATE_NOOP("AiSettings", "用快捷键弹出文件夹菜单"), "files_and_dialogs", 1}, &Settings::folderMenuHotkey));
+    add(entry({"Launcher/DialogJump", QT_TRANSLATE_NOOP("AiSettings", "Ctrl+G 转到文件管理器的文件夹"), "files_and_dialogs", 2}, &Settings::dialogJump));
+    add(entry({"Launcher/DialogBar", QT_TRANSLATE_NOOP("AiSettings", "对话框旁的搜索框"), "files_and_dialogs", 2}, &Settings::dialogBar));
     {
-        Entry& e = add(choice({"Launcher/DialogBarPlace", QT_TRANSLATE_NOOP("AiSettings", "对话框旁搜索框的位置"), "files_and_dialogs", 2,
-                                  "Where the dialog search bar goes."},
-            &Settings::dialogBarPlace,
-            {{u"auto"_s, u"below the dialog, beside it when there is no room"_s, QT_TRANSLATE_NOOP("AiSettings", "自动")},
-                {u"below"_s, u"below the dialog"_s, QT_TRANSLATE_NOOP("AiSettings", "下方")},
-                {u"left"_s, u"left of the dialog"_s, QT_TRANSLATE_NOOP("AiSettings", "左边")},
-                {u"right"_s, u"right of the dialog"_s, QT_TRANSLATE_NOOP("AiSettings", "右边")}}));
+        Entry& e = add(entry({"Launcher/DialogBarPlace", QT_TRANSLATE_NOOP("AiSettings", "对话框旁搜索框的位置"), "files_and_dialogs", 2}, &Settings::dialogBarPlace));
         e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "搜索框的位置");
     }
     {
-        Entry& e = add(boolean({"Launcher/DialogBarFolderOnly", QT_TRANSLATE_NOOP("AiSettings", "对话框旁的搜索框只搜当前文件夹"), "files_and_dialogs", 2,
-                                   "The dialog search bar searches only the folder the dialog shows and its subfolders. Off: as Launcher/DialogBarFolderFirst says. Ctrl+Shift+D in the bar switches it and keeps the choice."},
-            &Settings::dialogBarFolderOnly));
+        Entry& e = add(entry({"Launcher/DialogBarFolderOnly", QT_TRANSLATE_NOOP("AiSettings", "对话框旁的搜索框只搜当前文件夹"), "files_and_dialogs", 2}, &Settings::dialogBarFolderOnly));
         e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "搜索的范围");
     }
     {
-        Entry& e = add(boolean({"Launcher/DialogBarFolderFirst", QT_TRANSLATE_NOOP("AiSettings", "对话框旁的搜索框当前文件夹优先"), "files_and_dialogs", 2,
-                                   "Unless it searches only the dialog's folder (Launcher/DialogBarFolderOnly): on, what lies in that folder and its subfolders comes first, then everywhere else (favorites stay on top); off (the default), the whole PC in match order, as the search box."},
-            &Settings::dialogBarFolderFirst));
+        Entry& e = add(entry({"Launcher/DialogBarFolderFirst", QT_TRANSLATE_NOOP("AiSettings", "对话框旁的搜索框当前文件夹优先"), "files_and_dialogs", 2}, &Settings::dialogBarFolderFirst));
         e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "搜索的范围");
     }
     {
-        Entry& e = add(boolean({"Launcher/DialogBarSuggestions", QT_TRANSLATE_NOOP("AiSettings", "点进对话框旁的搜索框就列出常用位置"), "files_and_dialogs", 2,
-                                   "Clicked into with nothing typed, the dialog search bar lists the enabled suggestion sources. Off: nothing until typing (or the Down key)."},
-            &Settings::dialogBarSuggestions));
+        Entry& e = add(entry({"Launcher/DialogBarSuggestions", QT_TRANSLATE_NOOP("AiSettings", "点进对话框旁的搜索框就列出常用位置"), "files_and_dialogs", 2}, &Settings::dialogBarSuggestions));
         e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "点进来就列出常用位置");
     }
     {
-        Entry& e = add(boolean({"Launcher/DialogBarSuggestOpen", QT_TRANSLATE_NOOP("AiSettings", "对话框常用位置列出已打开的文件夹"), "files_and_dialogs", 2,
-                                   "Include folders currently open in file managers in the dialog search bar's empty-query list. Off: never listed there, even on Down."},
-            &Settings::dialogBarSuggestOpen));
+        Entry& e = add(entry({"Launcher/DialogBarSuggestOpen", QT_TRANSLATE_NOOP("AiSettings", "对话框常用位置列出已打开的文件夹"), "files_and_dialogs", 2}, &Settings::dialogBarSuggestOpen));
         e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "常用位置里列出的内容");
     }
     {
-        Entry& e = add(boolean({"Launcher/DialogBarSuggestClipboard", QT_TRANSLATE_NOOP("AiSettings", "对话框常用位置列出剪贴板路径"), "files_and_dialogs", 2,
-                                   "Include a file or folder path from the clipboard in the dialog search bar's empty-query list. Off: never listed there, even on Down."},
-            &Settings::dialogBarSuggestClipboard));
+        Entry& e = add(entry({"Launcher/DialogBarSuggestClipboard", QT_TRANSLATE_NOOP("AiSettings", "对话框常用位置列出剪贴板路径"), "files_and_dialogs", 2}, &Settings::dialogBarSuggestClipboard));
         e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "常用位置里列出的内容");
     }
     {
-        Entry& e = add(boolean({"Launcher/DialogBarSuggestFavorites", QT_TRANSLATE_NOOP("AiSettings", "对话框常用位置列出收藏夹"), "files_and_dialogs", 2,
-                                   "Include favorites in the dialog search bar's empty-query list. Off: never listed there, even on Down."},
-            &Settings::dialogBarSuggestFavorites));
+        Entry& e = add(entry({"Launcher/DialogBarSuggestFavorites", QT_TRANSLATE_NOOP("AiSettings", "对话框常用位置列出收藏夹"), "files_and_dialogs", 2}, &Settings::dialogBarSuggestFavorites));
         e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "常用位置里列出的内容");
     }
     {
-        Entry& e = add(boolean({"Launcher/DialogBarSuggestRecent", QT_TRANSLATE_NOOP("AiSettings", "对话框常用位置列出最近使用的文件夹"), "files_and_dialogs", 2,
-                                   "Include recently used folders in the dialog search bar's empty-query list. Off: never listed there, even on Down."},
-            &Settings::dialogBarSuggestRecent));
+        Entry& e = add(entry({"Launcher/DialogBarSuggestRecent", QT_TRANSLATE_NOOP("AiSettings", "对话框常用位置列出最近使用的文件夹"), "files_and_dialogs", 2}, &Settings::dialogBarSuggestRecent));
         e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "常用位置里列出的内容");
     }
     {
-        add(boolean({"Launcher/DialogAutoJump", QT_TRANSLATE_NOOP("AiSettings", "对话框自动转到文件管理器的文件夹"), "files_and_dialogs", 2,
-                                   "Open and Save dialogs go to the folder open in the file manager by themselves, without Ctrl+G."},
-            &Settings::dialogAutoJump));
+        add(entry({"Launcher/DialogAutoJump", QT_TRANSLATE_NOOP("AiSettings", "对话框自动转到文件管理器的文件夹"), "files_and_dialogs", 2}, &Settings::dialogAutoJump));
     }
-    add(choice({"Launcher/DialogAutoJumpWhen", QT_TRANSLATE_NOOP("AiSettings", "什么时候转"), "files_and_dialogs", 2,
-                   "When a dialog goes to the file manager's folder by itself."},
-        &Settings::dialogAutoJumpWhen,
-        {{u"open"_s, u"as soon as the dialog comes up"_s, QT_TRANSLATE_NOOP("AiSettings", "打开时")},
-            {u"back"_s, u"when the user comes back to the dialog from the file manager"_s, QT_TRANSLATE_NOOP("AiSettings", "切回来时")}}));
-    add(list({"Launcher/DialogBarExcludedApps", QT_TRANSLATE_NOOP("AiSettings", "在这些程序的对话框里停用"), "files_and_dialogs", 2,
-                 "Program files (like notepad.exe) whose file dialogs are left alone: no search bar under them, and they do "
-                 "not go to a folder by themselves (Ctrl+G still works)."},
-        &Settings::dialogBarExcludedApps, ListKind::Programs));
+    add(entry({"Launcher/DialogAutoJumpWhen", QT_TRANSLATE_NOOP("AiSettings", "什么时候转"), "files_and_dialogs", 2}, &Settings::dialogAutoJumpWhen));
+    add(entry({"Launcher/DialogBarExcludedApps", QT_TRANSLATE_NOOP("AiSettings", "在这些程序的对话框里停用"), "files_and_dialogs", 2}, &Settings::dialogBarExcludedApps));
 
     // ---- 常规: 开机启动; 结果列表: 使用记录 ----
     {
-        Entry e = base({"Launcher/Autostart", QT_TRANSLATE_NOOP("AiSettings", "开机时自动启动"), "general", -1,
-                           "Starts Win顺 when the user signs in to Windows (a task in the Task Scheduler). Not a line of the settings file."},
-            Type::Bool);
-        e.access = Access::AlwaysAsk;
+        Entry e = entry({"Launcher/Autostart", QT_TRANSLATE_NOOP("AiSettings", "开机时自动启动"), "general", -1});
         add(std::move(e));
     }
-    add(boolean({"Launcher/History", QT_TRANSLATE_NOOP("AiSettings", "记住搜索和打开过的项目"), "results", 2,
-                    "Remembers what was opened: listed when nothing is typed, and ranked first among matches."},
-        &Settings::recordHistory));
-    add(boolean({"Launcher/RememberAdmin", QT_TRANSLATE_NOOP("AiSettings", "记住以管理员身份运行"), "results", 2,
-                    "A program last run as administrator from Win顺 (Ctrl+Shift+Enter) runs so again on Enter, until it is "
-                    "run with normal rights from its menu. Needs Launcher/History."},
-        &Settings::rememberAdmin));
+    add(entry({"Launcher/History", QT_TRANSLATE_NOOP("AiSettings", "记住搜索和打开过的项目"), "results", 2}, &Settings::recordHistory));
+    add(entry({"Launcher/RememberAdmin", QT_TRANSLATE_NOOP("AiSettings", "记住以管理员身份运行"), "results", 2}, &Settings::rememberAdmin));
 
     // ---- 外观 ----
-    add(boolean({"Appearance/ScopeButton", QT_TRANSLATE_NOOP("AiSettings", "范围标签"), "appearance", -1,
-                    "true: the launcher's scopes (全部, 文件, 内容) are one button showing the current one; a click or Tab goes to the next. "
-                    "Off: the tabs side by side."},
-        &Settings::scopeButton));
-    add(boolean({"Appearance/OpenAnimation", QT_TRANSLATE_NOOP("AiSettings", "弹出动画"), "appearance", -1,
-                    "true: the search box fades in rising a little from the taskbar's side, and the clipboard "
-                    "dropping a little from where it opens; both fade out. "
-                    "false: they appear and disappear at once. Never animated while Windows' animation effects are off."},
-        &Settings::openAnimation));
-    add(choice({"Appearance/SearchShadow", QT_TRANSLATE_NOOP("AiSettings", "搜索框阴影"), "appearance", -1,
-                   "The shadow around the search box; the search panel and the other windows keep theirs. light: smaller and paler "
-                   "(Windows 11 with round corners; elsewhere none). none: no shadow, and the search box square: "
-                   "Windows rounds only the windows it shadows."},
-        &Settings::searchShadow,
-        {{u"standard"_s, u"standard shadow"_s, QT_TRANSLATE_NOOP("AiSettings", "标准")},
-            {u"light"_s, u"light shadow"_s, QT_TRANSLATE_NOOP("AiSettings", "浅")},
-            {u"none"_s, u"no shadow"_s, QT_TRANSLATE_NOOP("AiSettings", "无")}}));
-    add(boolean({"Appearance/HoverTips", QT_TRANSLATE_NOOP("AiSettings", "悬停提示"), "appearance", -1,
-                    "true: resting the mouse on an icon or button (subject to the chosen tip categories) shows a line saying what it is. "
-                    "false: no non-essential tips; an \"i\" in the settings still shows its words, and a cut-off name still shows in full."},
-        &Settings::hoverTips));
+    add(entry({"Appearance/ScopeButton", QT_TRANSLATE_NOOP("AiSettings", "范围标签"), "appearance", -1}, &Settings::scopeButton));
+    add(entry({"Appearance/OpenAnimation", QT_TRANSLATE_NOOP("AiSettings", "弹出动画"), "appearance", -1}, &Settings::openAnimation));
+    add(entry({"Appearance/SearchShadow", QT_TRANSLATE_NOOP("AiSettings", "搜索框阴影"), "appearance", -1}, &Settings::searchShadow));
+    add(entry({"Appearance/HoverTips", QT_TRANSLATE_NOOP("AiSettings", "悬停提示"), "appearance", -1}, &Settings::hoverTips));
     {
-        Entry& e = add(boolean({"Appearance/HoverTipsInterface", QT_TRANSLATE_NOOP("AiSettings", "悬停提示：界面与按钮"), "appearance", -1,
-                                   "Show hover tips on UI chrome, toolbar buttons, type strip extensions, and shortcut key hints while Appearance/HoverTips is on. At least one of the three tip categories stays on."},
-            &Settings::hoverTipsInterface));
+        Entry& e = add(entry({"Appearance/HoverTipsInterface", QT_TRANSLATE_NOOP("AiSettings", "悬停提示：界面与按钮"), "appearance", -1}, &Settings::hoverTipsInterface));
         e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "显示哪些悬停提示");
     }
     {
-        Entry& e = add(boolean({"Appearance/HoverTipsActions", QT_TRANSLATE_NOOP("AiSettings", "悬停提示：结果行操作"), "appearance", -1,
-                                   "Show hover tips on search result and clipboard row action buttons and full timestamps while Appearance/HoverTips is on. At least one of the three tip categories stays on."},
-            &Settings::hoverTipsActions));
+        Entry& e = add(entry({"Appearance/HoverTipsActions", QT_TRANSLATE_NOOP("AiSettings", "悬停提示：结果行操作"), "appearance", -1}, &Settings::hoverTipsActions));
         e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "显示哪些悬停提示");
     }
     {
-        Entry& e = add(boolean({"Appearance/HoverTipsPaths", QT_TRANSLATE_NOOP("AiSettings", "悬停提示：路径与详情"), "appearance", -1,
-                                   "Show full-path hover tips on folder menu items, and the path-and-dates tip over favorite and picture tiles, while Appearance/HoverTips is on (cut-off names always show). At least one of the three tip categories stays on."},
-            &Settings::hoverTipsPaths));
+        Entry& e = add(entry({"Appearance/HoverTipsPaths", QT_TRANSLATE_NOOP("AiSettings", "悬停提示：路径与详情"), "appearance", -1}, &Settings::hoverTipsPaths));
         e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "显示哪些悬停提示");
     }
-    add(boolean({"Appearance/RememberWindowSize", QT_TRANSLATE_NOOP("AiSettings", "记住窗口大小"), "appearance", -1,
-                    "true: the settings window, the screenshot plugin's settings and picture text search open at the size their user last "
-                    "dragged them to, maximized if they were left so, the next run too. false: each run they open at their default size "
-                    "(a size dragged out lasts while it runs) and what was saved is forgotten. "
-                    "Either way a double click on such a window's edge gives it its default size."},
-        &Settings::rememberWindowSize));
-    add(choice({"Appearance/SettingsEdgeScroll", QT_TRANSLATE_NOOP("AiSettings", "设置页滚轮触边翻页"), "appearance", -1,
-                   "Whether scrolling past the top or bottom of a Settings page switches to the previous or next tab/page, and how firm the trigger is."},
-        &Settings::settingsEdgeScroll,
-        {{u"off"_s, u"never switch pages by overscrolling"_s, QT_TRANSLATE_NOOP("AiSettings", "关闭")},
-            {u"light"_s, u"switch after about 2 settled notches"_s, QT_TRANSLATE_NOOP("AiSettings", "轻快")},
-            {u"standard"_s, u"switch after about 3 settled notches with a short dwell guard"_s, QT_TRANSLATE_NOOP("AiSettings", "标准")},
-            {u"steady"_s, u"switch after about 5 settled notches with a longer dwell guard"_s, QT_TRANSLATE_NOOP("AiSettings", "稳重")}}));
-    add(choice({"Appearance/Theme", QT_TRANSLATE_NOOP("AiSettings", "主题"), "appearance", -1, "Light or dark windows."},
-        &Settings::theme,
-        {{u"system"_s, u"follow Windows' light or dark mode"_s, QT_TRANSLATE_NOOP("AiSettings", "跟随系统")},
-            {u"light"_s, u"light"_s, QT_TRANSLATE_NOOP("AiSettings", "浅色")},
-            {u"dark"_s, u"dark"_s, QT_TRANSLATE_NOOP("AiSettings", "深色")}}));
-    add(choice({"Appearance/Transparency", QT_TRANSLATE_NOOP("AiSettings", "透明效果"), "appearance", -1,
-                   "Mica: the window background shows the desktop wallpaper's colour (Windows 11, with the drawing mode on graphics card). Machines with little memory start with it off."},
-        &Settings::transparency,
-        {{u"on"_s, u"on"_s, QT_TRANSLATE_NOOP("AiSettings", "开")}, {u"off"_s, u"off"_s, QT_TRANSLATE_NOOP("AiSettings", "关")}}));
-    add(choice({"Appearance/Corners", QT_TRANSLATE_NOOP("AiSettings", "圆角"), "appearance", -1,
-                   "Round corners (Windows 11's look) or square ones (Windows 10's)."},
-        &Settings::corners,
-        {{u"round"_s, u"round corners"_s, QT_TRANSLATE_NOOP("AiSettings", "圆角")},
-            {u"square"_s, u"square corners"_s, QT_TRANSLATE_NOOP("AiSettings", "直角")}}));
-    add(choice({"Appearance/UiSize", QT_TRANSLATE_NOOP("AiSettings", "界面大小"), "appearance", -1,
-                   "Type and row heights of the search box, search panel, settings, clipboard and dialog bar (also Ctrl++/Ctrl+-/Ctrl+0). Dense: one small line per result."},
-        &Settings::uiSize,
-        {{u"dense"_s, u"one small line per result"_s, QT_TRANSLATE_NOOP("AiSettings", "密集")},
-            {u"compact"_s, u"smaller type and rows"_s, QT_TRANSLATE_NOOP("AiSettings", "紧凑")},
-            {u"standard"_s, u"the usual size"_s, QT_TRANSLATE_NOOP("AiSettings", "标准")},
-            {u"roomy"_s, u"larger type and rows"_s, QT_TRANSLATE_NOOP("AiSettings", "宽松")}}));
-    add(choice({"Appearance/TaskbarIcon", QT_TRANSLATE_NOOP("AiSettings", "任务栏图标"), "appearance", -1,
-                   "The icon in the notification area and the taskbar search box: in Win顺's colours, or one colour that follows the taskbar's light or dark."},
-        &Settings::taskbarIcon,
-        {{u"color"_s, u"in colour"_s, QT_TRANSLATE_NOOP("AiSettings", "彩色")},
-            {u"mono"_s, u"one colour, black or white as the taskbar is"_s, QT_TRANSLATE_NOOP("AiSettings", "单色")}}));
-    add(choice({"Appearance/Language", QT_TRANSLATE_NOOP("AiSettings", "语言"), "appearance", -1, "The language Win顺 is shown in."},
-        &Settings::language,
-        {{u"system"_s, u"the language Windows is shown in"_s, QT_TRANSLATE_NOOP("AiSettings", "跟随系统")},
-            {u"zh"_s, u"Simplified Chinese"_s, "简体中文"},
-            {u"en"_s, u"English"_s, "English"}}));
+    add(entry({"Appearance/RememberWindowSize", QT_TRANSLATE_NOOP("AiSettings", "记住窗口大小"), "appearance", -1}, &Settings::rememberWindowSize));
+    add(entry({"Appearance/SettingsEdgeScroll", QT_TRANSLATE_NOOP("AiSettings", "设置页滚轮触边翻页"), "appearance", -1}, &Settings::settingsEdgeScroll));
+    add(entry({"Appearance/Theme", QT_TRANSLATE_NOOP("AiSettings", "主题"), "appearance", -1}, &Settings::theme));
+    add(entry({"Appearance/Transparency", QT_TRANSLATE_NOOP("AiSettings", "透明效果"), "appearance", -1}, &Settings::transparency));
+    add(entry({"Appearance/Corners", QT_TRANSLATE_NOOP("AiSettings", "圆角"), "appearance", -1}, &Settings::corners));
+    add(entry({"Appearance/UiSize", QT_TRANSLATE_NOOP("AiSettings", "界面大小"), "appearance", -1}, &Settings::uiSize));
+    add(entry({"Appearance/TaskbarIcon", QT_TRANSLATE_NOOP("AiSettings", "任务栏图标"), "appearance", -1}, &Settings::taskbarIcon));
+    add(entry({"Appearance/Language", QT_TRANSLATE_NOOP("AiSettings", "语言"), "appearance", -1}, &Settings::language));
 
     // ---- 搜索范围 ----
     {
         // GitHub #52. Changing it prunes the index or reads whole disks again.
-        Entry& e = add(choice({"Index/Scope", QT_TRANSLATE_NOOP("AiSettings", "索引哪些地方"), "scope", 0,
-                                  "How much of the PC's disks the index holds. 'folders' indexes only Index/Folders, while the disks are walked (no index service, not as administrator: with either, the disks are read whole all the same; so too while the index service is installed and not disabled but not running for the moment); 'drives' every fixed disk whole. Changing it drops what is outside or reads the disks again, so every change asks the user."},
-            &Settings::indexScope,
-            {{u"auto"_s, u"only the chosen folders when there is no index service (not installed or disabled) and Win顺 runs without administrator rights, or when Index/Access is walk; else whole disks"_s, QT_TRANSLATE_NOOP("AiSettings", "自动")},
-                {u"drives"_s, u"every fixed disk, whole"_s, QT_TRANSLATE_NOOP("AiSettings", "整个磁盘")},
-                {u"folders"_s, u"only the folders in Index/Folders (whole disks in administrator mode, and while the index service is in use, or installed and not disabled)"_s, QT_TRANSLATE_NOOP("AiSettings", "只索引选中的文件夹")}}));
-        e.access = Access::AlwaysAsk;
+        Entry& e = add(entry({"Index/Scope", QT_TRANSLATE_NOOP("AiSettings", "索引哪些地方"), "scope", 0}, &Settings::indexScope));
     }
-    add(list({"Index/Folders", QT_TRANSLATE_NOOP("AiSettings", "索引的文件夹"), "scope", 0,
-                 "The folders indexed when Index/Scope comes to folders (full paths on this PC's own disks like D:\\Work; a drive's root like E:\\ is that whole drive). Network folders go in 网络共享 instead. Never set, it is the account's known folders (desktop, documents, downloads and the like) as they are at each start, kept for good the first time only the chosen folders are indexed. Putting one in makes its files searchable, so that asks the user every time."},
-        &Settings::indexFolders, ListKind::LocalFolders, Widens::Grow));
-    add(integer({"Index/FolderVerifyHours", QT_TRANSLATE_NOOP("AiSettings", "定时核对"), "scope", 0,
-                    "Hours between two walks of each chosen folder (Index/Folders), done once the user has been away from the PC for a while; a folder whose walk took long waits longer. 0: only when Win顺 starts."},
-        &Settings::folderVerifyHours, 1, 24 * 7, QT_TRANSLATE_NOOP("AiSettings", "只在启动时"), "only when Win顺 starts"));
-    add(boolean({"Index/FollowIndexedLinks", QT_TRANSLATE_NOOP("AiSettings", "自动收录指向已索引磁盘的目录链接"), "scope", 0,
-                    "When on, directory junctions and symbolic links (mklink) pointing to folders on already-indexed disks are also indexed under their link paths (excluding system/hidden links, loops, whole-disk links, and tool folders). Off by default so files appear once at their real path; links to unindexed drives/volumes/shares and folders explicitly added to Index/Folders are still indexed."},
-        &Settings::followIndexedLinks));
-    add(list({"Index/ExcludedPaths", QT_TRANSLATE_NOOP("AiSettings", "不搜索的文件夹"), "scope", 0,
-                 "Folders (full paths like D:\\Games) that are left out of the index: nothing in them is found. Taking one out makes its files searchable again, so that asks the user every time."},
-        &Settings::excludedPaths, ListKind::Folders, Widens::Shrink));
-    add(list({"Index/ExcludedNames", QT_TRANSLATE_NOOP("AiSettings", "跳过的文件夹名称"), "scope", 1,
-                 "Folder names (like node_modules) that are skipped wherever they are. Taking one out makes what it holds searchable again, so that asks the user every time."},
-        &Settings::excludedNames, ListKind::Names, Widens::Shrink));
-    add(list({"Index/ExcludedTypes", QT_TRANSLATE_NOOP("AiSettings", "跳过的文件类型"), "scope", 1,
-                 "File extensions (without dot, like bak) whose files never appear in search results, names or content; the files stay in the index, so it takes effect at once. Taking one out makes those files show again, so that asks the user every time."},
-        &Settings::excludedTypes, ListKind::Extensions, Widens::Shrink));
-    add(list({"Index/ExcludedFileNames", QT_TRANSLATE_NOOP("AiSettings", "跳过的文件名"), "scope", 1,
-                 "File names whose files never appear in search results, names or content, with * and ? as wildcards, any case (like ~$*, the lock files Office and WPS leave next to an open document); folders are not affected, and the files stay in the index, so it takes effect at once. A name typed in the search box that is one of them shows those files all the same. Taking one out makes those files show again, so that asks the user every time."},
-        &Settings::excludedFileNames, ListKind::FileNames, Widens::Shrink));
-    add(recording({"Index/IncludeRemovableDrives", QT_TRANSLATE_NOOP("AiSettings", "包括 U 盘和移动硬盘"), "scope", 2,
-                    "Also indexes USB sticks and external drives while they are plugged in. Turning it on makes their files searchable, so that asks the user."},
-        &Settings::includeRemovableDrives));
-    add(boolean({"Index/RescanOnStartup", QT_TRANSLATE_NOOP("AiSettings", "启动时检查文件变化"), "scope", 2,
-                    "Checks for files changed while Win顺 was not running, each time it starts."},
-        &Settings::rescanOnStartup));
+    add(entry({"Index/Folders", QT_TRANSLATE_NOOP("AiSettings", "索引的文件夹"), "scope", 0}, &Settings::indexFolders));
+    add(entry({"Index/FolderVerifyHours", QT_TRANSLATE_NOOP("AiSettings", "定时核对"), "scope", 0}, &Settings::folderVerifyHours));
+    add(entry({"Index/FollowIndexedLinks", QT_TRANSLATE_NOOP("AiSettings", "自动收录指向已索引磁盘的目录链接"), "scope", 0}, &Settings::followIndexedLinks));
+    add(entry({"Index/ExcludedPaths", QT_TRANSLATE_NOOP("AiSettings", "不搜索的文件夹"), "scope", 0}, &Settings::excludedPaths));
+    add(entry({"Index/ExcludedNames", QT_TRANSLATE_NOOP("AiSettings", "跳过的文件夹名称"), "scope", 1}, &Settings::excludedNames));
+    add(entry({"Index/ExcludedTypes", QT_TRANSLATE_NOOP("AiSettings", "跳过的文件类型"), "scope", 1}, &Settings::excludedTypes));
+    add(entry({"Index/ExcludedFileNames", QT_TRANSLATE_NOOP("AiSettings", "跳过的文件名"), "scope", 1}, &Settings::excludedFileNames));
+    add(entry({"Index/IncludeRemovableDrives", QT_TRANSLATE_NOOP("AiSettings", "包括 U 盘和移动硬盘"), "scope", 2}, &Settings::includeRemovableDrives));
+    add(entry({"Index/RescanOnStartup", QT_TRANSLATE_NOOP("AiSettings", "启动时检查文件变化"), "scope", 2}, &Settings::rescanOnStartup));
     {
-        Entry& e = add(choice({"Index/Access", QT_TRANSLATE_NOOP("AiSettings", "索引方式"), "scope", 2,
-                                  "How the index reads NTFS drives. 'direct' (administrator mode) restarts Win顺 with other rights and so is set by the user in the settings window only."},
-            &Settings::indexAccess,
-            {{u"auto"_s, u"directly when running as administrator, else through the index service, else by walking the folders"_s, QT_TRANSLATE_NOOP("AiSettings", "自动")},
-                {u"service"_s, u"through the index service (WinShunService.exe)"_s, QT_TRANSLATE_NOOP("AiSettings", "索引服务")},
-                {u"walk"_s, u"by walking the folders (slow, no service)"_s, QT_TRANSLATE_NOOP("AiSettings", "遍历文件夹")},
-                {u"direct"_s, u"administrator mode (Win顺 runs as administrator): only the user can switch to or from it"_s, QT_TRANSLATE_NOOP("AiSettings", "管理员直读")}}));
-        e.access = Access::AlwaysAsk;
+        Entry& e = add(entry({"Index/Access", QT_TRANSLATE_NOOP("AiSettings", "索引方式"), "scope", 2}, &Settings::indexAccess));
     }
 
     // ---- 结果列表 ----
-    add(choice({"Results/Sort", QT_TRANSLATE_NOOP("AiSettings", "排序"), "results", 0,
-                   "How 文件 and 文件夹 order what they find."},
-        &Settings::sort,
-        {{u"match"_s, u"best match first"_s, QT_TRANSLATE_NOOP("AiSettings", "最匹配的在前")},
-            {u"newest"_s, u"most recently written first"_s, QT_TRANSLATE_NOOP("AiSettings", "最新的在前")},
-            {u"oldest"_s, u"oldest first"_s, QT_TRANSLATE_NOOP("AiSettings", "最旧的在前")},
-            {u"name"_s, u"by file name, A to Z"_s, QT_TRANSLATE_NOOP("AiSettings", "按名称")},
-            {u"folder"_s, u"by the folder each is in, A to Z"_s, QT_TRANSLATE_NOOP("AiSettings", "按所在文件夹")},
-            {u"type"_s, u"by file type (extension), then name"_s, QT_TRANSLATE_NOOP("AiSettings", "按类型")},
-            {u"largest"_s, u"largest files first"_s, QT_TRANSLATE_NOOP("AiSettings", "大的在前")},
-            {u"smallest"_s, u"smallest files first"_s, QT_TRANSLATE_NOOP("AiSettings", "小的在前")},
-            {u"opened"_s, u"most opened from WinShun first (by count), the rest best match"_s, QT_TRANSLATE_NOOP("AiSettings", "打开最多的在前")}}));
-    add(choice({"Results/KindOrder", QT_TRANSLATE_NOOP("AiSettings", "文件和文件夹的顺序"), "results", 0,
-                   "Which of files and folders 全部 and 文件 list first, or both as one list."},
-        &Settings::kindOrder,
-        {{u"files"_s, u"the files found, then the folders"_s, QT_TRANSLATE_NOOP("AiSettings", "文件在前")},
-            {u"folders"_s, u"the folders found, then the files"_s, QT_TRANSLATE_NOOP("AiSettings", "文件夹在前")},
-            {u"mixed"_s, u"files and folders together, each where the chosen order puts it"_s,
-                QT_TRANSLATE_NOOP("AiSettings", "混合")}}));
-    add(list({"Results/PreferredTypes", QT_TRANSLATE_NOOP("AiSettings", "优先显示的文件类型"), "results", 0,
-                 "File extensions (without dot, like exe) listed before others that match about as well; the first among those named just what was typed."},
-        &Settings::preferredTypes, ListKind::Extensions));
-    add(choice({"Results/StartList", QT_TRANSLATE_NOOP("AiSettings", "不输入时显示"), "results", 1,
-                   "What the search box lists while nothing is typed."},
-        &Settings::startList,
-        {{u"opened"_s, u"what was opened last"_s, QT_TRANSLATE_NOOP("AiSettings", "最近打开")},
-            {u"modified"_s, u"the files written last"_s, QT_TRANSLATE_NOOP("AiSettings", "最近修改")},
-            {u"none"_s, u"no recent items (favorites follow their own setting)"_s,
-                QT_TRANSLATE_NOOP("AiSettings", "不显示最近项目")}}));
-    add(integer({"Results/RecentItems", QT_TRANSLATE_NOOP("AiSettings", "最近打开的数量"), "results", 1,
-                    "How many recently opened items are listed before typing."},
-        &Settings::recentItems, 1, 200));
-    add(choice({"Results/HomeApps", QT_TRANSLATE_NOOP("AiSettings", "搜索框空着时的常用应用"), "results", 1,
-                   "The row of app icons over the recent items in the search box, while nothing is typed."},
-        &Settings::homeApps,
-        {{u"frequent"_s, u"the apps opened most"_s, QT_TRANSLATE_NOOP("AiSettings", "打开最多的")},
-            {u"favorites"_s, u"the user's favorite apps, in the favorites' order"_s, QT_TRANSLATE_NOOP("AiSettings", "收藏的应用")},
-            {u"none"_s, u"no row of apps"_s, QT_TRANSLATE_NOOP("AiSettings", "不显示常用应用")}}));
-    add(boolean({"Results/FavoritesOnStart",QT_TRANSLATE_NOOP("AiSettings", "不输入时显示收藏"), "results", 1,
-                    "Show favorites before typing. Turning this off keeps their names and keywords searchable."},
-        &Settings::favoritesOnStart));
-    add(boolean({"Results/FavoriteTiles", QT_TRANSLATE_NOOP("AiSettings", "收藏显示为图标"), "results", 1,
-                    "With nothing typed, the favorites are a grid of icons with their names under them, over the recent items, instead of rows. Held a moment and dragged, a tile moves to another place in the favorites' order."},
-        &Settings::favoriteTiles));
-    add(integer({"Results/FavoriteTileLines", QT_TRANSLATE_NOOP("AiSettings", "收藏图标最多显示行数"), "results", 1,
-                    "With the favorites as icons, how many lines of them show at once; the rest scroll by the wheel. Fewer where the screen has no room."},
-        &Settings::favoriteTileLines, 1, 10));
-    add(boolean({"Results/DoubleClickToOpen", QT_TRANSLATE_NOOP("AiSettings", "双击打开结果"), "results", 1,
-                    "A click on a result only selects it; a double click (or Enter) opens it. Off: a click opens it."},
-        &Settings::doubleClickToOpen));
-    add(boolean({"Results/ClickPreviews", QT_TRANSLATE_NOOP("AiSettings", "单击预览"), "results", 1,
-                    "With Results/DoubleClickToOpen on: a click on a result also shows its preview (as a middle click does); a double click or Enter still opens it."},
-        &Settings::clickPreviews));
-    add(boolean({"Results/DefaultSystemMenu", QT_TRANSLATE_NOOP("AiSettings", "默认使用系统右键菜单"), "results", 1,
-                    "Right-clicking a file or folder opens the Windows shell context menu directly, and Shift+right-click opens WinShun's menu; rows without a shell menu (apps, plugins) still open WinShun's menu."},
-        &Settings::defaultSystemMenu));
-    add(boolean({"Results/TabEntersFavoriteFolder", QT_TRANSLATE_NOOP("AiSettings", "Tab 进入收藏文件夹"), "results", 1,
-                    "In All, Tab browses a favorite folder the list selected by itself (such as the first row). Off by default: Tab switches search scopes there. A folder the user moved to with the arrow keys or clicked is always browsed by Tab, Ctrl+Backspace goes back. Shift+Tab and plugin/web completion keep their usual behavior."},
-        &Settings::tabEntersFavoriteFolder));
-    add(boolean({"Results/SearchApps", QT_TRANSLATE_NOOP("AiSettings", "搜索应用"), "results", 1,
-                    "All also finds apps (Start menu programs, Store apps). Off: All finds files, folders and content only."},
-        &Settings::searchApps));
-    add(boolean({"Results/SearchWindows", QT_TRANSLATE_NOOP("AiSettings", "列出已打开的窗口"), "results", 1,
-                    "All also lists open windows whose program or title matches (marked Open; Enter switches to the window). A window "
-                    "found by its program's name comes first, one found only by its title after the apps. Off: no window rows. "
-                    "Needs Results/SearchApps."},
-        &Settings::searchWindows));
-    add(boolean({"Results/SearchSystem", QT_TRANSLATE_NOOP("AiSettings", "搜索系统设置"), "results", 1,
-                    "All also finds Windows settings pages, Control Panel items and system switches (\"关蓝牙\", \"音量 30\"). Off: All finds files, folders and content only."},
-        &Settings::searchSystem));
-    add(boolean({"Results/RegexMode", QT_TRANSLATE_NOOP("AiSettings", "正则模式"), "results", 1,
-                    "Every word typed is a regular expression: on names in All and Files, on the text of files in Content (Ctrl+R in the search box toggles it). A single word can be one with regex: before it either way."},
-        &Settings::regexMode));
-    add(choice({"Results/FuzzyMode", QT_TRANSLATE_NOOP("AiSettings", "模糊匹配（FZF）"), "results", 1,
-                    "Independent FZF subsequence matching (e.g. nsrch -> NameSearch.cpp, vcode -> Visual Studio Code). Off: deterministic search only (explicit fz:/fuzzy: still works). Fallback: normal search stays untouched and falls back to FZF (>=3 chars) on 0 hits, plus word-boundary FZF for apps. On: always includes FZF (>=3 chars) ranked strictly below normal hits."},
-        &Settings::fuzzyMode,
-        {{u"off"_s, u"deterministic search only; explicit fz:/fuzzy: prefix still works"_s,
-             QT_TRANSLATE_NOOP("AiSettings", "关闭")},
-            {u"fallback"_s, u"only fall back to FZF when normal search finds nothing (and word-boundary FZF for apps)"_s,
-                QT_TRANSLATE_NOOP("AiSettings", "无结果时")},
-            {u"on"_s, u"always include FZF matches ranked strictly below normal matches"_s,
-                QT_TRANSLATE_NOOP("AiSettings", "始终开启")}}));
-    add(boolean({"Results/ShowModified", QT_TRANSLATE_NOOP("AiSettings", "显示修改日期"), "results", 1,
-                    "Each result says when the file was last written."},
-        &Settings::showModified));
-    add(boolean({"Results/ShowModifiedTime", QT_TRANSLATE_NOOP("AiSettings", "较早的日期也显示时间"), "results", 1,
-                    "Include the local modification time on older dates in result rows."},
-        &Settings::showModifiedTime));
-    add(boolean({"Results/ShowFileSize", QT_TRANSLATE_NOOP("AiSettings", "显示文件大小"), "results", 1,
-                    "Show file sizes in compact search results alongside the modification date when enabled. "
-                    "Off by default; size sorting always shows sizes. Folders and unknown sizes stay blank."},
-        &Settings::showFileSize));
-    add(boolean({"Results/TypeCounts", QT_TRANSLATE_NOOP("AiSettings", "类型标签显示数量"), "results", 3,
-                    "Each file type chip under the search box in Files says how many of the typed query's matches are "
-                    "of that type. On by default."},
-        &Settings::typeCounts));
-    add(boolean({"Results/TypeKeywordSpace", QT_TRANSLATE_NOOP("AiSettings", "搜索前缀后按空格直接筛选"), "results", 3,
-                    "Typing a space right after a file type's or a quick filter's search prefix, as the first word in the "
-                    "search box, puts its colon in (\"doc\" then space becomes \"doc: \") and so narrows the search to it; "
-                    "a second space takes the colon back. Off by default: a word that happens to be a prefix stays a word."},
-        &Settings::typeKeywordSpace));
-    add(boolean({"Results/Thumbnails", QT_TRANSLATE_NOOP("AiSettings", "显示图片缩略图"), "results", 1,
-                    "A picture, video or PDF shows its thumbnail as its icon."},
-        &Settings::thumbnails));
-    add(list({"Results/RowActions", QT_TRANSLATE_NOOP("AiSettings", "结果行按钮"), "results", 1,
-                 "The buttons at the right end of a result's row, in the order they show, left to right: admin (run as "
-                 "administrator), reveal (open location), terminal, copy (the file), copyPath, delete (clicked twice, to "
-                 "the Recycle Bin), preview, copyName, favorite (add to or remove from the favorites). The first six "
-                 "are the default. A button shows only on rows it applies to; one left out is still in the right-click "
-                 "menu. An empty list: no buttons."},
-        &Settings::rowActions, ListKind::RowActions));
-    add(choice({"Results/PreviewWith", QT_TRANSLATE_NOOP("AiSettings", "预览文件"), "results", 1,
-                   "Which viewer the result preview uses."},
-        &Settings::previewWith,
-        {{u"auto"_s, u"QuickLook or Seer when one runs in the background, else Win顺's own preview"_s, QT_TRANSLATE_NOOP("AiSettings", "自动")},
-            {u"builtin"_s, u"always Win顺's own preview"_s, QT_TRANSLATE_NOOP("AiSettings", "内置预览")}}));
+    add(entry({"Results/Sort", QT_TRANSLATE_NOOP("AiSettings", "排序"), "results", 0}, &Settings::sort));
+    add(entry({"Results/KindOrder", QT_TRANSLATE_NOOP("AiSettings", "文件和文件夹的顺序"), "results", 0}, &Settings::kindOrder));
+    add(entry({"Results/PreferredTypes", QT_TRANSLATE_NOOP("AiSettings", "优先显示的文件类型"), "results", 0}, &Settings::preferredTypes));
+    add(entry({"Results/StartList", QT_TRANSLATE_NOOP("AiSettings", "不输入时显示"), "results", 1}, &Settings::startList));
+    add(entry({"Results/RecentItems", QT_TRANSLATE_NOOP("AiSettings", "最近打开的数量"), "results", 1}, &Settings::recentItems));
+    add(entry({"Results/HomeApps", QT_TRANSLATE_NOOP("AiSettings", "搜索框空着时的常用应用"), "results", 1}, &Settings::homeApps));
+    add(entry({"Results/FavoritesOnStart", QT_TRANSLATE_NOOP("AiSettings", "不输入时显示收藏"), "results", 1}, &Settings::favoritesOnStart));
+    add(entry({"Results/FavoriteTiles", QT_TRANSLATE_NOOP("AiSettings", "收藏显示为图标"), "results", 1}, &Settings::favoriteTiles));
+    add(entry({"Results/FavoriteTileLines", QT_TRANSLATE_NOOP("AiSettings", "收藏图标最多显示行数"), "results", 1}, &Settings::favoriteTileLines));
+    add(entry({"Results/DoubleClickToOpen", QT_TRANSLATE_NOOP("AiSettings", "双击打开结果"), "results", 1}, &Settings::doubleClickToOpen));
+    add(entry({"Results/ClickPreviews", QT_TRANSLATE_NOOP("AiSettings", "单击预览"), "results", 1}, &Settings::clickPreviews));
+    add(entry({"Results/DefaultSystemMenu", QT_TRANSLATE_NOOP("AiSettings", "默认使用系统右键菜单"), "results", 1}, &Settings::defaultSystemMenu));
+    add(entry({"Results/TabEntersFavoriteFolder", QT_TRANSLATE_NOOP("AiSettings", "Tab 进入收藏文件夹"), "results", 1}, &Settings::tabEntersFavoriteFolder));
+    add(entry({"Results/SearchApps", QT_TRANSLATE_NOOP("AiSettings", "搜索应用"), "results", 1}, &Settings::searchApps));
+    add(entry({"Results/SearchWindows", QT_TRANSLATE_NOOP("AiSettings", "列出已打开的窗口"), "results", 1}, &Settings::searchWindows));
+    add(entry({"Results/SearchSystem", QT_TRANSLATE_NOOP("AiSettings", "搜索系统设置"), "results", 1}, &Settings::searchSystem));
+    add(entry({"Results/RegexMode", QT_TRANSLATE_NOOP("AiSettings", "正则模式"), "results", 1}, &Settings::regexMode));
+    add(entry({"Results/FuzzyMode", QT_TRANSLATE_NOOP("AiSettings", "模糊匹配（FZF）"), "results", 1}, &Settings::fuzzyMode));
+    add(entry({"Results/ShowModified", QT_TRANSLATE_NOOP("AiSettings", "显示修改日期"), "results", 1}, &Settings::showModified));
+    add(entry({"Results/ShowModifiedTime", QT_TRANSLATE_NOOP("AiSettings", "较早的日期也显示时间"), "results", 1}, &Settings::showModifiedTime));
+    add(entry({"Results/ShowFileSize", QT_TRANSLATE_NOOP("AiSettings", "显示文件大小"), "results", 1}, &Settings::showFileSize));
+    add(entry({"Results/TypeCounts", QT_TRANSLATE_NOOP("AiSettings", "类型标签显示数量"), "results", 3}, &Settings::typeCounts));
+    add(entry({"Results/TypeKeywordSpace", QT_TRANSLATE_NOOP("AiSettings", "搜索前缀后按空格直接筛选"), "results", 3}, &Settings::typeKeywordSpace));
+    add(entry({"Results/Thumbnails", QT_TRANSLATE_NOOP("AiSettings", "显示图片缩略图"), "results", 1}, &Settings::thumbnails));
+    add(entry({"Results/RowActions", QT_TRANSLATE_NOOP("AiSettings", "结果行按钮"), "results", 1}, &Settings::rowActions));
+    add(entry({"Results/PreviewWith", QT_TRANSLATE_NOOP("AiSettings", "预览文件"), "results", 1}, &Settings::previewWith));
     {
-        Entry e = base({"Results/PreviewHotkey", QT_TRANSLATE_NOOP("AiSettings", "预览快捷键"), "results", 1,
-            "Local shortcut to toggle a result's preview. Space, a function key, or an unused Ctrl/Alt chord; empty disables it. Shift+Space still types a space."}, Type::Text);
+        Entry e = entry({"Results/PreviewHotkey", QT_TRANSLATE_NOOP("AiSettings", "预览快捷键"), "results", 1});
         add(std::move(e));
     }
     {
-        Entry e = base({"Results/OpenHotkey", QT_TRANSLATE_NOOP("AiSettings", "打开结果的备用键"), "results", 2,
-            "A second local shortcut that opens the selected result as Enter does. A function key or an unused Ctrl/Alt chord; never Space; empty (the default) for none."}, Type::Text);
+        Entry e = entry({"Results/OpenHotkey", QT_TRANSLATE_NOOP("AiSettings", "打开结果的备用键"), "results", 2});
         add(std::move(e));
     }
-    add(choice({"Results/Terminal", QT_TRANSLATE_NOOP("AiSettings", "在终端中打开"), "results", 2,
-                   "Which terminal a result's 在终端中打开 starts in its folder. One not installed opens the command prompt."},
-        &Settings::terminal,
-        {{u"cmd"_s, u"Command Prompt"_s, QT_TRANSLATE_NOOP("AiSettings", "命令提示符")},
-            {u"powershell"_s, u"Windows PowerShell"_s, QT_TRANSLATE_NOOP("AiSettings", "Windows PowerShell")},
-            {u"pwsh"_s, u"PowerShell 7"_s, QT_TRANSLATE_NOOP("AiSettings", "PowerShell 7")},
-            {u"wt"_s, u"Windows Terminal with its default profile"_s, QT_TRANSLATE_NOOP("AiSettings", "Windows 终端（默认配置）")},
-            {u"gitbash"_s, u"Git Bash"_s, QT_TRANSLATE_NOOP("AiSettings", "Git Bash")},
-            {u"wsl"_s, u"WSL, the default Linux distribution"_s, QT_TRANSLATE_NOOP("AiSettings", "WSL")},
-            {u"custom"_s, u"Results/TerminalCommand, run in the folder; {query} is the folder"_s, QT_TRANSLATE_NOOP("AiSettings", "自定义命令")}}));
+    add(entry({"Results/Terminal", QT_TRANSLATE_NOOP("AiSettings", "在终端中打开"), "results", 2}, &Settings::terminal));
     {
-        Entry e = base({"Results/TerminalCommand", QT_TRANSLATE_NOOP("AiSettings", "自定义终端命令"), "results", 2,
-            "The command line Results/Terminal custom runs in the folder, {query} for the folder (quoted as one argument), e.g. C:\\msys64\\msys2_shell.cmd -ucrt64 -here."}, Type::Text);
+        Entry e = entry({"Results/TerminalCommand", QT_TRANSLATE_NOOP("AiSettings", "自定义终端命令"), "results", 2});
         add(std::move(e));
     }
-    add(boolean({"Launcher/SearchLogo", QT_TRANSLATE_NOOP("AiSettings", "搜索框显示 Logo"), "results", 2,
-                    "The Logo at the left end of the search box, the clipboard's and the bar by file dialogs too. Off: plainer boxes; drag it by the small bar at its top, open the settings with Ctrl+, or the tray icon, and a pinned box shows a pin at its right end."},
-        &Settings::searchLogo));
-    add(boolean({"Launcher/ClearOnOpen", QT_TRANSLATE_NOOP("AiSettings", "每次打开时清空搜索"), "results", 2,
-                    "Each time the search box opens nothing is typed and the scope is 全部, instead of keeping the last words selected."},
-        &Settings::clearOnOpen));
-    add(boolean({"Launcher/ReopenWhereLeft", QT_TRANSLATE_NOOP("AiSettings", "回到上次的位置"), "results", 2,
-                    "When the search box opens again with the same words, the row it was left on is selected and the list is as far down as it was, instead of starting on the first row."},
-        &Settings::reopenWhereLeft));
-    add(boolean({"Launcher/KeepPinned", QT_TRANSLATE_NOOP("AiSettings", "一直钉住搜索框"), "results", 2,
-                    "The search box is pinned from the start, as after Ctrl+T: it stays up when a result is opened or another window is clicked, and closes on Esc. Ctrl+T still unpins it until WinShun starts again."},
-        &Settings::keepPinned));
-    add(boolean({"Launcher/PinnedOnTop", QT_TRANSLATE_NOOP("AiSettings", "钉住时在最前"), "results", 2,
-                    "Pinned (Ctrl+T), the search box stays over every other window, except what is opened from it (a file, a program), which comes up in front. Off: another window clicked covers it like any window, and the shortcut brings it back to the front."},
-        &Settings::pinnedOnTop));
-    add(boolean({"Launcher/EnglishOnOpen", QT_TRANSLATE_NOOP("AiSettings", "打开时切换为英文输入"), "results", 2,
-                    "Each time the search box opens, a Chinese input method there goes into its English mode, so letters and pinyin initials go straight into the search. Switching back in the box is kept for that opening; on closing it is put back as it was."},
-        &Settings::englishOnOpen));
-    add(integer({"Launcher/ClipboardFill", QT_TRANSLATE_NOOP("AiSettings", "打开时填入刚复制的文字"), "results", 2,
-                    "Seconds: one line of text copied in another program at most that long before the search box is opened "
-                    "becomes its words, all selected so typing replaces them. 0: never. The settings window offers 3, 5 and 10."},
-        &Settings::clipboardFillSeconds, 1, 60, QT_TRANSLATE_NOOP("AiSettings", "关闭"), "never"));
-    add(choice({"Results/NumberKeys", QT_TRANSLATE_NOOP("AiSettings", "用数字键直接打开"), "results", 2,
-                   "Which modifier with 1…9 opens the nth result."},
-        &Settings::numberKeys,
-        {{u"ctrl"_s, u"Ctrl+1…9"_s, "Ctrl+1…9"}, {u"alt"_s, u"Alt+1…9"_s, "Alt+1…9"},
-            {u"off"_s, u"none"_s, QT_TRANSLATE_NOOP("AiSettings", "不用")}}));
-    add(choice({"Results/NumberHints", QT_TRANSLATE_NOOP("AiSettings", "序号提示"), "results", 2,
-                   "When the row shortcut hints show in the search box, clipboard, and dialog bar: 1…9 when number keys "
-                   "are on, or passive letter previews when number keys are off and 字母直达 is on."},
-        &Settings::numberHints,
-        {{u"held"_s, u"while the modifier key is held"_s, QT_TRANSLATE_NOOP("AiSettings", "按住修饰键时")},
-            {u"always"_s, u"always"_s, QT_TRANSLATE_NOOP("AiSettings", "一直显示")},
-            {u"off"_s, u"never"_s, QT_TRANSLATE_NOOP("AiSettings", "不显示")}}));
-    add(boolean({"Results/LetterJump", QT_TRANSLATE_NOOP("AiSettings", "字母直达"), "results", 2,
-                    "Tapping a key by itself (Results/LetterJumpKey) puts a letter on every row in view of the search box "
-                    "and the clipboard; the letter opens (pastes) its row. In the search box Shift+letter picks the row and "
-                    "puts letters on its buttons (open location, terminal, copy, copy path, delete twice); in the clipboard "
-                    "it pastes as plain text. The tap again or Esc leaves. The letters and their order are chosen in the "
-                    "settings window."},
-        &Settings::letterJump));
-    add(choice({"Results/LetterJumpKey", QT_TRANSLATE_NOOP("AiSettings", "字母直达用的键"), "results", 2,
-                   "The key tapped by itself for 字母直达: the number keys' modifier (Ctrl when they are off), or Ctrl, Alt or "
-                   "Shift. Shift also switches a Chinese input method in the search box."},
-        &Settings::letterJumpKey,
-        {{u"auto"_s, u"same as the number keys"_s, QT_TRANSLATE_NOOP("AiSettings", "跟数字键一样")},
-            {u"ctrl"_s, u"Ctrl"_s, "Ctrl"}, {u"alt"_s, u"Alt"_s, "Alt"}, {u"shift"_s, u"Shift"_s, "Shift"}}));
-    add(boolean({"Results/LetterJumpLauncherOnOpen", QT_TRANSLATE_NOOP("AiSettings", "启动器打开即直达"), "results", 2,
-                    "With 字母直达 on: the search box, opened with nothing typed, shows the letters at once, as if the key "
-                    "had been tapped; a letter opens its row and Esc closes. To type words, tap the key first."},
-        &Settings::letterJumpLauncherOnOpen));
-    add(boolean({"Results/LetterJumpClipboardOnOpen", QT_TRANSLATE_NOOP("AiSettings", "剪贴板打开即直达"), "results", 2,
-                    "With 字母直达 on: the clipboard opens with the letters showing; a letter pastes its entry and Esc "
-                    "closes. To search, tap the key first."},
-        &Settings::letterJumpClipboardOnOpen));
-    add(boolean({"Results/LetterJumpDialogBarOnOpen", QT_TRANSLATE_NOOP("AiSettings", "对话框搜索栏进入即直达"), "results", 2,
-                    "With 字母直达 on: going into the search bar under an Open or Save dialog with the double tap shows the "
-                    "letters at once; a letter takes the dialog to its row. A click into the bar types as ever."},
-        &Settings::letterJumpDialogBarOnOpen));
-    add(integer({"Results/LetterJumpOnOpenDelayMs", QT_TRANSLATE_NOOP("AiSettings", "自动直达延迟（毫秒）"), "results", 2,
-                    "Milliseconds after the panel becomes visible before entering letter jump automatically. Shared by the "
-                    "launcher, clipboard and dialog bar. 0: immediate; 1000: one second. Range: 0..5000. Typing or "
-                    "clicking during the wait keeps that opening a search."},
-        &Settings::letterJumpOnOpenDelayMs, 0, 5000));
+    add(entry({"Launcher/SearchLogo", QT_TRANSLATE_NOOP("AiSettings", "搜索框显示 Logo"), "results", 2}, &Settings::searchLogo));
+    add(entry({"Launcher/ClearOnOpen", QT_TRANSLATE_NOOP("AiSettings", "每次打开时清空搜索"), "results", 2}, &Settings::clearOnOpen));
+    add(entry({"Launcher/ReopenWhereLeft", QT_TRANSLATE_NOOP("AiSettings", "回到上次的位置"), "results", 2}, &Settings::reopenWhereLeft));
+    add(entry({"Launcher/KeepPinned", QT_TRANSLATE_NOOP("AiSettings", "一直钉住搜索框"), "results", 2}, &Settings::keepPinned));
+    add(entry({"Launcher/PinnedOnTop", QT_TRANSLATE_NOOP("AiSettings", "钉住时在最前"), "results", 2}, &Settings::pinnedOnTop));
+    add(entry({"Launcher/EnglishOnOpen", QT_TRANSLATE_NOOP("AiSettings", "打开时切换为英文输入"), "results", 2}, &Settings::englishOnOpen));
+    add(entry({"Launcher/ClipboardFill", QT_TRANSLATE_NOOP("AiSettings", "打开时填入刚复制的文字"), "results", 2}, &Settings::clipboardFillSeconds));
+    add(entry({"Results/NumberKeys", QT_TRANSLATE_NOOP("AiSettings", "用数字键直接打开"), "results", 2}, &Settings::numberKeys));
+    add(entry({"Results/NumberHints", QT_TRANSLATE_NOOP("AiSettings", "序号提示"), "results", 2}, &Settings::numberHints));
+    add(entry({"Results/LetterJump", QT_TRANSLATE_NOOP("AiSettings", "字母直达"), "results", 2}, &Settings::letterJump));
+    add(entry({"Results/LetterJumpKey", QT_TRANSLATE_NOOP("AiSettings", "字母直达用的键"), "results", 2}, &Settings::letterJumpKey));
+    add(entry({"Results/LetterJumpLauncherOnOpen", QT_TRANSLATE_NOOP("AiSettings", "启动器打开即直达"), "results", 2}, &Settings::letterJumpLauncherOnOpen));
+    add(entry({"Results/LetterJumpClipboardOnOpen", QT_TRANSLATE_NOOP("AiSettings", "剪贴板打开即直达"), "results", 2}, &Settings::letterJumpClipboardOnOpen));
+    add(entry({"Results/LetterJumpDialogBarOnOpen", QT_TRANSLATE_NOOP("AiSettings", "对话框搜索栏进入即直达"), "results", 2}, &Settings::letterJumpDialogBarOnOpen));
+    add(entry({"Results/LetterJumpOnOpenDelayMs", QT_TRANSLATE_NOOP("AiSettings", "自动直达延迟（毫秒）"), "results", 2}, &Settings::letterJumpOnOpenDelayMs));
 
     // ---- 搜索范围 › 文件内容 ----
-    add(recording({"Content/Enabled", QT_TRANSLATE_NOOP("AiSettings", "文件内容搜索"), "content", 4,
-                    "Searching inside files: the 内容 tab. Off: names only, and no file is read for its text. Turning it on lets the contents of files be searched (also by AI), so that asks the user."},
-        &Settings::contentSearch));
-    add(recording({"Content/Documents", QT_TRANSLATE_NOOP("AiSettings", "搜索文档"), "content", 4,
-                    "Content search also looks in Word, Excel, PowerPoint and PDF files. Turning it on makes their texts searchable, so that asks the user."},
-        &Settings::contentDocuments));
-    add(list({"Content/Extensions", QT_TRANSLATE_NOOP("AiSettings", "搜索这些类型的文本文件"), "content", 4,
-                 "Extensions (without dot, like txt) of the text files content search reads."},
-        &Settings::contentExtensions, ListKind::ContentExtensions));
-    add(recording({"Content/IncludeSystemFolders", QT_TRANSLATE_NOOP("AiSettings", "也搜索系统和程序文件夹"), "content", 4,
-                    "Content search also looks in system, program and tool folders (node_modules, .git…): slower and noisier. Turning it on asks the user."},
-        &Settings::contentInLowPriority));
-    add(boolean({"Content/Index", QT_TRANSLATE_NOOP("AiSettings", "建立内容索引"), "content", 4,
-                    "Builds an index of the files' texts for faster content search. Reading every file takes minutes the first time and some disk space."},
-        &Settings::contentIndex));
+    add(entry({"Content/Enabled", QT_TRANSLATE_NOOP("AiSettings", "文件内容搜索"), "content", 4}, &Settings::contentSearch));
+    add(entry({"Content/Documents", QT_TRANSLATE_NOOP("AiSettings", "搜索文档"), "content", 4}, &Settings::contentDocuments));
+    add(entry({"Content/Extensions", QT_TRANSLATE_NOOP("AiSettings", "搜索这些类型的文本文件"), "content", 4}, &Settings::contentExtensions));
+    add(entry({"Content/IncludeSystemFolders", QT_TRANSLATE_NOOP("AiSettings", "也搜索系统和程序文件夹"), "content", 4}, &Settings::contentInLowPriority));
+    add(entry({"Content/Index", QT_TRANSLATE_NOOP("AiSettings", "建立内容索引"), "content", 4}, &Settings::contentIndex));
     {
-        Entry& e = add(boolean({"Content/IndexPaused", QT_TRANSLATE_NOOP("AiSettings", "暂停建立内容索引"), "content", 4,
-                                   "Holds the content index: no file is read for it until this is off again, across restarts too; what it holds is kept and searched, and reading goes on from there. For a laptop running hot. Only while Content/Index is on (off clears it)."},
-            &Settings::contentIndexPaused));
+        Entry& e = add(entry({"Content/IndexPaused", QT_TRANSLATE_NOOP("AiSettings", "暂停建立内容索引"), "content", 4}, &Settings::contentIndexPaused));
         e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "建立内容索引"); // its 暂停 / 继续 under that row
     }
-    add(boolean({"Content/IndexWhenIdle", QT_TRANSLATE_NOOP("AiSettings", "只在电脑空闲时建立索引"), "content", 4,
-                    "The content index reads large batches of files (the first build, a folder copied in) only once nobody has used the computer for 5 minutes, on mains power with nothing full screen, and stops when someone does: what was read stays, the rest waits for the next idle time. A few files saved meanwhile are read at once as ever. For a laptop running hot."},
-        &Settings::contentIndexWhenIdle));
-    add(sizeMB({"Content/MaxFileSizeMB", QT_TRANSLATE_NOOP("AiSettings", "文本和日志的大小上限"), "content", 4,
-                   "Plain text and log files larger than this are not searched, in MB (1 KB is 0.001)."},
-        ContentSizeLimits::Text));
-    add(sizeMB({"Content/MaxCodeFileSizeMB", QT_TRANSLATE_NOOP("AiSettings", "源代码的大小上限"), "content", 4,
-                   "Source code files larger than this are not searched, in MB."},
-        ContentSizeLimits::Code));
-    add(sizeMB({"Content/MaxDataFileSizeMB", QT_TRANSLATE_NOOP("AiSettings", "数据和网页的大小上限"), "content", 4,
-                   "Data files and web pages larger than this are not searched, in MB."},
-        ContentSizeLimits::Data));
-    add(sizeMB({"Content/MaxDocumentFileSizeMB", QT_TRANSLATE_NOOP("AiSettings", "文档的大小上限"), "content", 4,
-                   "Word, Excel, PowerPoint and PDF files larger than this are not searched, in MB."},
-        ContentSizeLimits::Document));
+    add(entry({"Content/IndexWhenIdle", QT_TRANSLATE_NOOP("AiSettings", "只在电脑空闲时建立索引"), "content", 4}, &Settings::contentIndexWhenIdle));
+    add(sizeMB({"Content/MaxFileSizeMB", QT_TRANSLATE_NOOP("AiSettings", "文本和日志的大小上限"), "content", 4}, ContentSizeLimits::Text));
+    add(sizeMB({"Content/MaxCodeFileSizeMB", QT_TRANSLATE_NOOP("AiSettings", "源代码的大小上限"), "content", 4}, ContentSizeLimits::Code));
+    add(sizeMB({"Content/MaxDataFileSizeMB", QT_TRANSLATE_NOOP("AiSettings", "数据和网页的大小上限"), "content", 4}, ContentSizeLimits::Data));
+    add(sizeMB({"Content/MaxDocumentFileSizeMB", QT_TRANSLATE_NOOP("AiSettings", "文档的大小上限"), "content", 4}, ContentSizeLimits::Document));
 
     // ---- 网页搜索 ----
-    add(boolean({"WebSearch/Suggestions", QT_TRANSLATE_NOOP("AiSettings", "网页搜索建议"), "web", -1,
-                    "Shows a site's search suggestions under a keyword's search; only the words typed after the keyword go out, to that site."},
-        &Settings::webSuggestions));
-    add(boolean({"WebSearch/Fallback", QT_TRANSLATE_NOOP("AiSettings", "没有结果时用网页搜索"), "web", -1,
-                    "When nothing on this PC matches what was typed in 全部, lists a row that searches the first site of the web search list for it."},
-        &Settings::webFallback));
+    add(entry({"WebSearch/Suggestions", QT_TRANSLATE_NOOP("AiSettings", "网页搜索建议"), "web", -1}, &Settings::webSuggestions));
+    add(entry({"WebSearch/Fallback", QT_TRANSLATE_NOOP("AiSettings", "没有结果时用网页搜索"), "web", -1}, &Settings::webFallback));
     {
-        Entry e = base({"WebSearch/Shortcuts", QT_TRANSLATE_NOOP("AiSettings", "网页搜索关键词"), "web", -1,
-                           "Keywords that open or search a web page from the search box: 'gh' opens GitHub, 'gh WinShun' searches it. Change with add ({keyword, name?, url, home?}; url is an http(s) address, %s where the searched words go) or remove (keywords). A keyword another shortcut or a favorite has is refused."},
-            Type::WebShortcuts);
-        e.access = Access::AlwaysAsk;
+        Entry e = entry({"WebSearch/Shortcuts", QT_TRANSLATE_NOOP("AiSettings", "网页搜索关键词"), "web", -1});
         add(std::move(e));
     }
 
     // ---- 剪贴板 ----
-    add(recording({"Clipboard/Enabled", QT_TRANSLATE_NOOP("AiSettings", "记录剪贴板历史"), "clipboard", 0,
-                    "Keeps a history of what is copied (the Win+V page). Turning it on starts recording what the user copies, so that asks the user."},
-        &Settings::clipboard));
-    add(recording({"Clipboard/Images", QT_TRANSLATE_NOOP("AiSettings", "记录图片"), "clipboard", 0,
-                    "The clipboard history keeps copied pictures too (independent of Win顺 screenshots when the screenshot plugin is on). Turning it on starts recording them, so that asks the user."},
-        &Settings::clipboardImages));
-    add(choice({"Clipboard/Screenshots", QT_TRANSLATE_NOOP("AiSettings", "记录截图"), "clipboard", 0,
-                   "Which Win顺 screenshots (from the winshun.capture plugin) are recorded in the clipboard history (and screenshot history). Independent of Clipboard/Images. Recording more than before asks the user."},
-        &Settings::clipboardScreenshots,
-        {{u"all"_s, u"copied, pinned and saved screenshots are all recorded"_s, QT_TRANSLATE_NOOP("AiSettings", "全部")},
-            {u"copied"_s, u"only screenshots explicitly copied are recorded; pinning or saving does not record them"_s,
-                QT_TRANSLATE_NOOP("AiSettings", "仅复制时")},
-            {u"off"_s, u"Win顺 screenshots are not recorded in clipboard history (copying still writes the system clipboard)"_s,
-                QT_TRANSLATE_NOOP("AiSettings", "不记录")}},
-        Effect::Now, Widens::More));
-    add(choice({"Clipboard/ClickAction", QT_TRANSLATE_NOOP("AiSettings", "单击一条时"), "clipboard", 0,
-                   "What a click on a row of the clipboard history does."},
-        &Settings::clipboardClickAction,
-        {{u"select"_s, u"picks the row and previews it; a double click or Enter pastes"_s, QT_TRANSLATE_NOOP("AiSettings", "预览")},
-            {u"copy"_s, u"copies it to the clipboard and closes the window, without pasting"_s,
-                QT_TRANSLATE_NOOP("AiSettings", "复制")},
-            {u"paste"_s, u"pastes it at once, as Windows' own clipboard history does"_s,
-                QT_TRANSLATE_NOOP("AiSettings", "粘贴")}}));
-    add(boolean({"Clipboard/PlainByDefault", QT_TRANSLATE_NOOP("AiSettings", "默认粘贴为纯文本"), "clipboard", 0,
-                    "Pasting words from the history (a click, Enter, Alt+1-9, the quick paste keys) drops their formatting; "
-                    "Shift+Enter or the menu's keep-formatting entry keeps it. Files and pictures paste as they are."},
-        &Settings::clipboardPlainByDefault));
-    add(boolean({"Clipboard/TypeTextPaste", QT_TRANSLATE_NOOP("AiSettings", "用模拟键盘逐字输入粘贴文字"), "clipboard", 0,
-                    "Type plain text into the target window keystroke by keystroke via SendInput instead of Ctrl+V "
-                    "(for paste-disabled fields, remote desktops, or VMs; up to 2000 characters)."},
-        &Settings::clipboardTypeTextPaste));
-    add(boolean({"Clipboard/KeepPlace", QT_TRANSLATE_NOOP("AiSettings", "粘贴后保持位置"), "clipboard", 0,
-                    "Pasting an entry from the history leaves it where it is in the list; off: it moves to the top."},
-        &Settings::clipboardKeepPlace));
-    add(boolean({"Clipboard/KeepPinned", QT_TRANSLATE_NOOP("AiSettings", "打开时钉住"), "clipboard", 0,
-                    "The clipboard window opens pinned, as after Ctrl+T: it stays up after a paste, so several entries can be pasted one after another, and closes on Esc. Ctrl+T unpins it for that opening."},
-        &Settings::clipboardKeepPinned));
-    add(boolean({"Clipboard/KeepDuplicates", QT_TRANSLATE_NOOP("AiSettings", "保留重复项"), "clipboard", 0,
-                    "Copying again what was copied before adds a new entry on top and leaves the old one where it is "
-                    "(Ditto's allow duplicates); off: the old entry moves to the top. On, the same thing copied twice in a row is two entries too; "
-                    "only a repeat within half a second is the same copy."},
-        &Settings::clipboardDuplicates));
-    add(boolean({"Clipboard/PreviewRestore", QT_TRANSLATE_NOOP("AiSettings", "剪贴板再次打开时恢复预览"), "clipboard", 0,
-                    "A side preview left open when the clipboard window closes opens again with it next time; off: it closes with the window."},
-        &Settings::clipboardPreviewRestore));
-    add(boolean({"Clipboard/LinkTitles", QT_TRANSLATE_NOOP("AiSettings", "预览链接时读取网页标题"), "clipboard", 0,
-                    "Looking at a copied link's preview in the clipboard history asks that address for its page and shows the page's "
-                    "title and description; the link's row then lists the title. Nothing is asked for when a link is copied. "
-                    "Off: no page is asked for; titles already known stay."},
-        &Settings::clipboardLinkTitles));
-    add(boolean({"Clipboard/MaskSecrets", QT_TRANSLATE_NOOP("AiSettings", "自动遮住密钥和令牌"), "clipboard", 0,
-                    "A text copied that holds an API key or a token (sk-…, ghp_…, AKIA…, a JWT, a private key, NAME_KEY=value) is "
-                    "listed in the clipboard history with the key cut down to its first and last four characters, for a screen that "
-                    "is shared or recorded. It is still pasted whole; Show content on the entry shows it. Applies to what is copied "
-                    "from then on. Off by default."},
-        &Settings::clipboardMaskSecrets));
-    add(integer({"Appearance/MaxRows", QT_TRANSLATE_NOOP("AiSettings", "搜索框显示行数"), "appearance", -1,
-                    "The most result rows the search box shows before its list scrolls; fewer where the screen has no room below it."},
-        &Settings::maxRows, 4, 20));
-    add(choice({"Clipboard/UiSize", QT_TRANSLATE_NOOP("AiSettings", "剪贴板大小"), "clipboard", 0,
-                   "Type and row heights of the clipboard window alone: follows the interface size, or its own (dense: one line per entry)."},
-        &Settings::clipboardUiSize,
-        {{u"follow"_s, u"the same as the interface size"_s, QT_TRANSLATE_NOOP("AiSettings", "跟随界面大小")},
-            {u"dense"_s, u"one small line per entry"_s, QT_TRANSLATE_NOOP("AiSettings", "密集")},
-            {u"compact"_s, u"smaller type and rows"_s, QT_TRANSLATE_NOOP("AiSettings", "紧凑")},
-            {u"standard"_s, u"the usual size"_s, QT_TRANSLATE_NOOP("AiSettings", "标准")},
-            {u"roomy"_s, u"larger type and rows"_s, QT_TRANSLATE_NOOP("AiSettings", "宽松")}}));
-    add(boolean({"Clipboard/Simple", QT_TRANSLATE_NOOP("AiSettings", "简洁样式"), "clipboard", 0,
-                    "As Windows' own clipboard: each entry shows only what was copied (no type sign, source, time, screenshot tag or picture name), "
-                    "the window's buttons and its footer are hidden; their shortcuts still work."},
-        &Settings::clipboardSimple));
-    add(choice({"Clipboard/PictureSize", QT_TRANSLATE_NOOP("AiSettings", "图片缩略图"), "clipboard", 0,
-                   "How large a picture's thumbnail is in the clipboard list, and with it how high its row."},
-        &Settings::clipboardPictureSize,
-        {{u"small"_s, u"on a row as high as any other entry's"_s, QT_TRANSLATE_NOOP("AiSettings", "小")},
-            {u"standard"_s, u"on a taller row"_s, QT_TRANSLATE_NOOP("AiSettings", "标准")},
-            {u"large"_s, u"large enough to make out the details"_s, QT_TRANSLATE_NOOP("AiSettings", "大")}}));
-    add(choice({"Clipboard/OpenAt", QT_TRANSLATE_NOOP("AiSettings", "剪贴板打开位置"), "clipboard", 0,
-                   "Where the clipboard window opens."},
-        &Settings::clipboardOpenAt,
-        {{u"caret"_s, u"by the text caret, or under the focused field of Win顺's"_s, QT_TRANSLATE_NOOP("AiSettings", "输入光标旁")},
-            {u"pointer"_s, u"beside the mouse pointer"_s, QT_TRANSLATE_NOOP("AiSettings", "鼠标指针旁")},
-            {u"last"_s, u"where it was last moved to, on the monitor with the mouse"_s, QT_TRANSLATE_NOOP("AiSettings", "上次的位置")}}));
-    add(boolean({"Clipboard/PauseInFullScreen", QT_TRANSLATE_NOOP("AiSettings", "全屏时不响应剪贴板快捷键"), "clipboard", 0,
-                    "Pause global clipboard opening hotkeys over a full-screen application. Recording and menu actions stay available."},
-        &Settings::clipboardPauseInFullScreen));
-    add(boolean({"Clipboard/FlipAbove", QT_TRANSLATE_NOOP("AiSettings", "开在光标上方时翻转"), "clipboard", 0,
-                    "Opened above the text caret, the window turns upside down: the newest entry next to the caret."},
-        &Settings::clipboardFlipAbove));
-    add(choice({"Clipboard/SearchBoxSide", QT_TRANSLATE_NOOP("AiSettings", "搜索框位置"), "clipboard", 0,
-                   "Which end of the clipboard window the search box is at."},
-        &Settings::clipboardSearchBoxSide,
-        {{u"near"_s, u"by the caret"_s, QT_TRANSLATE_NOOP("AiSettings", "靠近光标")},
-            {u"far"_s, u"away from the caret"_s, QT_TRANSLATE_NOOP("AiSettings", "远离光标")}}));
-    add(boolean({"Clipboard/SearchBox", QT_TRANSLATE_NOOP("AiSettings", "显示搜索框"), "clipboard", 0,
-                    "The clipboard window's search box. Off, typing searches nothing; the row keeps its buttons (pin, show/hide, groups)."},
-        &Settings::clipboardSearchBox));
-    add(list({"Clipboard/ExcludedApps", QT_TRANSLATE_NOOP("AiSettings", "不记录这些程序复制的内容"), "clipboard", 0,
-                 "Program files (like KeePass.exe) whose copies are never kept in the history. Taking one out starts recording its copies, so that asks the user every time."},
-        &Settings::clipboardExcludedApps, ListKind::Programs, Widens::Shrink));
-    add(boolean({"Clipboard/WinV", QT_TRANSLATE_NOOP("AiSettings", "用 Win+V 打开，代替 Windows 自带的剪贴板"), "clipboard", 1,
-                    "Win+V opens Win顺's clipboard instead of Windows' own. Takes effect when File Explorer restarts."},
-        &Settings::clipboardWinV, Effect::ExplorerRestart));
-    add(hotkey({"Clipboard/Hotkey", QT_TRANSLATE_NOOP("AiSettings", "另设快捷键"), "clipboard", 1,
-                   "Another shortcut that opens the clipboard history, written like Ctrl+Alt+V. Empty: none."},
-        &Settings::clipboardHotkey));
-    std::vector<Choice> tapKeys {{u""_s, u"none"_s, QT_TRANSLATE_NOOP("AiSettings", "关闭")},
-        {u"ctrl"_s, u"either Ctrl"_s, "Ctrl"}, {u"alt"_s, u"either Alt"_s, "Alt"}, {u"shift"_s, u"either Shift"_s, "Shift"},
-        {u"lctrl"_s, u"the left Ctrl only"_s, QT_TRANSLATE_NOOP("AiSettings", "左 Ctrl")},
-        {u"rctrl"_s, u"the right Ctrl only"_s, QT_TRANSLATE_NOOP("AiSettings", "右 Ctrl")},
-        {u"lalt"_s, u"the left Alt only"_s, QT_TRANSLATE_NOOP("AiSettings", "左 Alt")},
-        {u"ralt"_s, u"the right Alt only"_s, QT_TRANSLATE_NOOP("AiSettings", "右 Alt")},
-        {u"lshift"_s, u"the left Shift only"_s, QT_TRANSLATE_NOOP("AiSettings", "左 Shift")},
-        {u"rshift"_s, u"the right Shift only"_s, QT_TRANSLATE_NOOP("AiSettings", "右 Shift")},
-        {u"capslock"_s, u"Caps Lock"_s, "Caps Lock"}, {u"insert"_s, u"Insert"_s, "Insert"},
-        {u"scrolllock"_s, u"Scroll Lock"_s, "Scroll Lock"}};
-    for (const char* f : {"F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"})
-        tapKeys.push_back({QString::fromLatin1(f).toLower(), QString::fromLatin1(f), f});
-    add(choice({"Clipboard/DoubleTap", QT_TRANSLATE_NOOP("AiSettings", "双击按键打开"), "clipboard", 1,
-                   "Tapping this key twice quickly opens the clipboard history, beside the double tap that opens the search window (Launcher/DoubleTapKey): while that one is on, its key and side (Launcher/DoubleCtrlKey) stay its own and cannot be used here. An F key that is already a hotkey somewhere will not work. Empty (the default): none."},
-        &Settings::clipboardDoubleTap, std::move(tapKeys)));
-    add(hotkey({"Clipboard/PastePlainHotkey", QT_TRANSLATE_NOOP("AiSettings", "粘贴为纯文本的快捷键"), "clipboard", 1,
-                   "A shortcut that works in any program, as PureText: what the clipboard holds is pasted as plain text "
-                   "(no fonts, colours or links) into the window in front, and the clipboard keeps that plain text. "
-                   "Works with the clipboard history off too. Written like Ctrl+Alt+V; empty (the default): none."},
-        &Settings::pastePlainHotkey));
-    add(boolean({"Clipboard/HoldToStep", QT_TRANSLATE_NOOP("AiSettings", "按住连按快捷键，松开粘贴"), "clipboard", 1,
-                    "As Ditto: with the modifiers of the shortcut that opened the clipboard (Ctrl, Alt, Shift or Win) "
-                    "still held, each further press of its key moves the selection one entry down, and letting go pastes "
-                    "that entry. Held about a second without a further press, letting go pastes the first entry; Esc "
-                    "while holding pastes nothing. On, pressing the shortcut again while holding no longer closes the panel."},
-        &Settings::clipboardHoldToStep));
-    add(boolean({"Clipboard/PasteElevated", QT_TRANSLATE_NOOP("AiSettings", "粘贴到以管理员身份运行的程序"), "clipboard", 1,
-                    "Into a program run as administrator, the index service presses the paste keys (Windows drops the "
-                    "ones Win顺 sends there). Off: the entry is only copied and the user presses Ctrl+V. Needs the index service."},
-        &Settings::clipboardPasteElevated));
-    add(choice({"Clipboard/NumberKeys", QT_TRANSLATE_NOOP("AiSettings", "面板内数字键粘贴"), "clipboard", 1,
-                   "Which modifier with 1…9 pastes the nth row while the clipboard panel is open."},
-        &Settings::clipboardNumberKeys,
-        {{u"alt"_s, u"Alt+1…9"_s, "Alt+1…9"}, {u"ctrl"_s, u"Ctrl+1…9"_s, "Ctrl+1…9"},
-            {u"off"_s, u"none"_s, QT_TRANSLATE_NOOP("AiSettings", "不用")}}));
-    add(choice({"Clipboard/QuickPaste", QT_TRANSLATE_NOOP("AiSettings", "不打开面板直接粘贴"), "clipboard", 1,
-                   "Global 1…9 shortcuts paste the first nine entries of All, respecting pinned-first order, "
-                   "regardless of the last search or category. Overrides these shortcuts in other programs "
-                   "(such as browser tab switching). Suspended while WinShun has focus or its clipboard panel is open."},
-        &Settings::clipboardQuickPaste,
-        {{u"off"_s, u"disabled"_s, QT_TRANSLATE_NOOP("AiSettings", "关闭")},
-            {u"ctrl"_s, u"Ctrl+1…9"_s, "Ctrl+1…9"}, {u"alt"_s, u"Alt+1…9"_s, "Alt+1…9"}}));
-    add(integer({"Clipboard/MaxItems", QT_TRANSLATE_NOOP("AiSettings", "最多保留"), "clipboard", 2,
-                    "How many entries the history keeps (pinned and grouped ones aside); the oldest go first."},
-        &Settings::clipboardMaxItems, 10, 100000, QT_TRANSLATE_NOOP("AiSettings", "不限"), "no limit"));
-    add(integer({"Clipboard/MaxDays", QT_TRANSLATE_NOOP("AiSettings", "保留时间"), "clipboard", 2,
-                    "How many days an entry is kept after it was last copied or pasted."},
-        &Settings::clipboardMaxDays, 1, 3650, QT_TRANSLATE_NOOP("AiSettings", "不限"), "no limit"));
-    add(choice({"Clipboard/MissingFiles", QT_TRANSLATE_NOOP("AiSettings", "已不存在的文件记录"), "clipboard", 2,
-                   "History entries of copied files that were deleted or moved since (never pinned or grouped ones): left "
-                   "as they are, marked as gone; hidden from the list (a search still finds them, and they still count "
-                   "toward the limit); or removed from the history once two checks ten minutes apart find them gone."},
-        &Settings::clipboardMissingFiles,
-        {{u"keep"_s, u"left as they are"_s, QT_TRANSLATE_NOOP("AiSettings", "不处理")},
-            {u"hide"_s, u"hidden"_s, QT_TRANSLATE_NOOP("AiSettings", "自动隐藏")},
-            {u"clean"_s, u"removed"_s, QT_TRANSLATE_NOOP("AiSettings", "自动清理")}}));
+    add(entry({"Clipboard/Enabled", QT_TRANSLATE_NOOP("AiSettings", "记录剪贴板历史"), "clipboard", 0}, &Settings::clipboard));
+    add(entry({"Clipboard/Images", QT_TRANSLATE_NOOP("AiSettings", "记录图片"), "clipboard", 0}, &Settings::clipboardImages));
+    add(entry({"Clipboard/Screenshots", QT_TRANSLATE_NOOP("AiSettings", "记录截图"), "clipboard", 0}, &Settings::clipboardScreenshots));
+    add(entry({"Clipboard/ClickAction", QT_TRANSLATE_NOOP("AiSettings", "单击一条时"), "clipboard", 0}, &Settings::clipboardClickAction));
+    add(entry({"Clipboard/PlainByDefault", QT_TRANSLATE_NOOP("AiSettings", "默认粘贴为纯文本"), "clipboard", 0}, &Settings::clipboardPlainByDefault));
+    add(entry({"Clipboard/TypeTextPaste", QT_TRANSLATE_NOOP("AiSettings", "用模拟键盘逐字输入粘贴文字"), "clipboard", 0}, &Settings::clipboardTypeTextPaste));
+    add(entry({"Clipboard/KeepPlace", QT_TRANSLATE_NOOP("AiSettings", "粘贴后保持位置"), "clipboard", 0}, &Settings::clipboardKeepPlace));
+    add(entry({"Clipboard/KeepPinned", QT_TRANSLATE_NOOP("AiSettings", "打开时钉住"), "clipboard", 0}, &Settings::clipboardKeepPinned));
+    add(entry({"Clipboard/KeepDuplicates", QT_TRANSLATE_NOOP("AiSettings", "保留重复项"), "clipboard", 0}, &Settings::clipboardDuplicates));
+    add(entry({"Clipboard/PreviewRestore", QT_TRANSLATE_NOOP("AiSettings", "剪贴板再次打开时恢复预览"), "clipboard", 0}, &Settings::clipboardPreviewRestore));
+    add(entry({"Clipboard/LinkTitles", QT_TRANSLATE_NOOP("AiSettings", "预览链接时读取网页标题"), "clipboard", 0}, &Settings::clipboardLinkTitles));
+    add(entry({"Clipboard/MaskSecrets", QT_TRANSLATE_NOOP("AiSettings", "自动遮住密钥和令牌"), "clipboard", 0}, &Settings::clipboardMaskSecrets));
+    add(entry({"Appearance/MaxRows", QT_TRANSLATE_NOOP("AiSettings", "搜索框显示行数"), "appearance", -1}, &Settings::maxRows));
+    add(entry({"Clipboard/UiSize", QT_TRANSLATE_NOOP("AiSettings", "剪贴板大小"), "clipboard", 0}, &Settings::clipboardUiSize));
+    add(entry({"Clipboard/Simple", QT_TRANSLATE_NOOP("AiSettings", "简洁样式"), "clipboard", 0}, &Settings::clipboardSimple));
+    add(entry({"Clipboard/PictureSize", QT_TRANSLATE_NOOP("AiSettings", "图片缩略图"), "clipboard", 0}, &Settings::clipboardPictureSize));
+    add(entry({"Clipboard/OpenAt", QT_TRANSLATE_NOOP("AiSettings", "剪贴板打开位置"), "clipboard", 0}, &Settings::clipboardOpenAt));
+    add(entry({"Clipboard/PauseInFullScreen", QT_TRANSLATE_NOOP("AiSettings", "全屏时不响应剪贴板快捷键"), "clipboard", 0}, &Settings::clipboardPauseInFullScreen));
+    add(entry({"Clipboard/FlipAbove", QT_TRANSLATE_NOOP("AiSettings", "开在光标上方时翻转"), "clipboard", 0}, &Settings::clipboardFlipAbove));
+    add(entry({"Clipboard/SearchBoxSide", QT_TRANSLATE_NOOP("AiSettings", "搜索框位置"), "clipboard", 0}, &Settings::clipboardSearchBoxSide));
+    add(entry({"Clipboard/SearchBox", QT_TRANSLATE_NOOP("AiSettings", "显示搜索框"), "clipboard", 0}, &Settings::clipboardSearchBox));
+    add(entry({"Clipboard/ExcludedApps", QT_TRANSLATE_NOOP("AiSettings", "不记录这些程序复制的内容"), "clipboard", 0}, &Settings::clipboardExcludedApps));
+    add(entry({"Clipboard/WinV", QT_TRANSLATE_NOOP("AiSettings", "用 Win+V 打开，代替 Windows 自带的剪贴板"), "clipboard", 1}, &Settings::clipboardWinV));
+    add(entry({"Clipboard/Hotkey", QT_TRANSLATE_NOOP("AiSettings", "另设快捷键"), "clipboard", 1}, &Settings::clipboardHotkey));
+    add(entry({"Clipboard/DoubleTap", QT_TRANSLATE_NOOP("AiSettings", "双击按键打开"), "clipboard", 1}, &Settings::clipboardDoubleTap));
+    add(entry({"Clipboard/PastePlainHotkey", QT_TRANSLATE_NOOP("AiSettings", "粘贴为纯文本的快捷键"), "clipboard", 1}, &Settings::pastePlainHotkey));
+    add(entry({"Clipboard/HoldToStep", QT_TRANSLATE_NOOP("AiSettings", "按住连按快捷键，松开粘贴"), "clipboard", 1}, &Settings::clipboardHoldToStep));
+    add(entry({"Clipboard/PasteElevated", QT_TRANSLATE_NOOP("AiSettings", "粘贴到以管理员身份运行的程序"), "clipboard", 1}, &Settings::clipboardPasteElevated));
+    add(entry({"Clipboard/NumberKeys", QT_TRANSLATE_NOOP("AiSettings", "面板内数字键粘贴"), "clipboard", 1}, &Settings::clipboardNumberKeys));
+    add(entry({"Clipboard/QuickPaste", QT_TRANSLATE_NOOP("AiSettings", "不打开面板直接粘贴"), "clipboard", 1}, &Settings::clipboardQuickPaste));
+    add(entry({"Clipboard/MaxItems", QT_TRANSLATE_NOOP("AiSettings", "最多保留"), "clipboard", 2}, &Settings::clipboardMaxItems));
+    add(entry({"Clipboard/MaxDays", QT_TRANSLATE_NOOP("AiSettings", "保留时间"), "clipboard", 2}, &Settings::clipboardMaxDays));
+    add(entry({"Clipboard/MissingFiles", QT_TRANSLATE_NOOP("AiSettings", "已不存在的文件记录"), "clipboard", 2}, &Settings::clipboardMissingFiles));
 
     // ---- 截图历史 (the screenshot is the plugin winshun.capture's, its settings its own) ----
     {
-        Entry e = base({"Capture/Keyword", QT_TRANSLATE_NOOP("AiSettings", "截图历史的关键词"), "clipboard", 0,
-                           "The word typed first in the search box (with a space after it) that lists the screenshots of the clipboard history, while the screenshot plugin (winshun.capture) is on. One word, no spaces or quotes; not one a web search or a favorite has."},
-            Type::Text);
+        Entry e = entry({"Capture/Keyword", QT_TRANSLATE_NOOP("AiSettings", "截图历史的关键词"), "clipboard", 0});
         add(std::move(e));
     }
 
     // ---- 粘贴为文件 (the 插件 page's card) ----
-    add(boolean({"PasteFile/Enabled", QT_TRANSLATE_NOOP("AiSettings", "粘贴为文件"), "paste_file", 0,
-                    "Pastes the words or the picture on the clipboard into a folder as a new file (.txt, .csv, .json, .html, .png and so on, told from what it holds), named after its first line or the time, ready to be renamed. Off until turned on."},
-        &Settings::pasteFileEnabled));
+    add(entry({"PasteFile/Enabled", QT_TRANSLATE_NOOP("AiSettings", "粘贴为文件"), "paste_file", 0}, &Settings::pasteFileEnabled));
     {
-        add(boolean({"PasteFile/CtrlV", QT_TRANSLATE_NOOP("AiSettings", "在资源管理器和桌面按 Ctrl+V"), "paste_file", 0,
-                                       "Ctrl+V in a File Explorer folder or on the desktop pastes words or a picture as a file. Copied files are left to Explorer's own paste. This or the menu's verb stays on."},
-            &Settings::pasteFileCtrlV));
-        add(boolean({"PasteFile/Menu", QT_TRANSLATE_NOOP("AiSettings", "右键菜单里的“粘贴为文件”"), "paste_file", 0,
-                                      "Adds 粘贴为文件 to the right-click menu of a folder's blank space and the desktop's (on Windows 11 under 显示更多选项). This or Ctrl+V stays on."},
-            &Settings::pasteFileMenu));
+        add(entry({"PasteFile/CtrlV", QT_TRANSLATE_NOOP("AiSettings", "在资源管理器和桌面按 Ctrl+V"), "paste_file", 0}, &Settings::pasteFileCtrlV));
+        add(entry({"PasteFile/Menu", QT_TRANSLATE_NOOP("AiSettings", "右键菜单里的“粘贴为文件”"), "paste_file", 0}, &Settings::pasteFileMenu));
     }
 
     // ---- 常规 ----
     {
-        add(choice({"Launcher/Renderer", QT_TRANSLATE_NOOP("AiSettings", "界面绘制方式"), "general", -1,
-                                  "How the windows are drawn. The graphics card (d3d11) is smoother and costs about 50 MB more memory; software is for machines with little memory. Needs Win顺 to restart."},
-            &Settings::renderer,
-            {{u"software"_s, u"drawn by the processor, less memory"_s, QT_TRANSLATE_NOOP("AiSettings", "处理器绘制")},
-                {u"d3d11"_s, u"drawn by the graphics card, smoother"_s, QT_TRANSLATE_NOOP("AiSettings", "显卡加速")}},
-            Effect::AppRestart));
+        add(entry({"Launcher/Renderer", QT_TRANSLATE_NOOP("AiSettings", "界面绘制方式"), "general", -1}, &Settings::renderer));
     }
 
     // Rows the settings window has merged: found by the merged row's title.

@@ -18,54 +18,13 @@
 
 namespace ws::aisettings {
 
-enum class Type { Bool, Choice, Int, Number, Text, Hotkey, List, WebShortcuts };
-enum class Access {
-    Hidden, // no row the search finds (a key kept so the table stays complete)
-    ReadOnly,
-    Writable,
-    AlwaysAsk,
-};
-// How a change would have widened what AI could see; kept as table data.
-
-enum class Widens {
-    No,
-    Shrink, // a list of what is kept out: taking items out widens
-    TurnOn, // a switch: turning it on widens
-    Grow, // a list of what is let in: putting items in widens
-    More, // a choice ordered broadest-first: picking an earlier choice widens
-};
-// What the user still has to do before the change shows.
-enum class Effect { Now, ExplorerRestart, AppRestart };
-// What the items of a list are, and so how one is written and kept.
-// LocalFolders: folders on this PC's disks, no network paths (网络共享 has those).
-enum class ListKind { Programs, Extensions, ContentExtensions, Names, FileNames, Folders, LocalFolders, RowActions };
-
-struct Choice {
-    QString value; // as kept in the file
-    QString meaning; // English
-    const char* label; // Chinese, translated for the user ("AiSettings")
-};
-
 struct Entry {
     QString key; // the file's own "Section/Key"; "Launcher/Autostart" is no key of the file
     const char* title = nullptr; // what the settings page calls it (Chinese, translated for the user: "AiSettings")
     const char* rowTitle = nullptr; // ... where it differs from the settings page's row, for finding it there
     QString section; // see sections()
     int tab = -1; // of its page, for opening the page there
-    QString about; // English: what it does
-    Type type = Type::Bool;
-    Access access = Access::Writable;
-    Effect effect = Effect::Now;
-
-    std::vector<Choice> choices; // Choice
-    double min = 0; // Int and Number: the range load() takes as it is
-    double max = 0;
-    const char* zeroLabel = nullptr; // Int: 0 is allowed too, shown as this (translated)
-    QString zeroMeaning;
-    const char* allLabel = nullptr; // Int: -1 is allowed too, shown as this (translated)
-    QString allMeaning;
-    ListKind list = ListKind::Names; // List
-    Widens widens = Widens::No;
+    bool hidden = false; // no row the search finds (a key kept so the table stays complete)
 
     QString titleText() const; // translated
     QString rowTitleText() const; // as the settings page has it, translated; empty (rowTitle ""): not findable there
@@ -89,7 +48,7 @@ const std::vector<Entry>& catalog();
 // The entry for a key (any case), hidden ones too; null for a key that is none.
 const Entry* find(const QString& key);
 // Whether the search lists the entry.
-inline bool visible(const Entry& e) noexcept { return e.access != Access::Hidden; }
+inline bool visible(const Entry& e) noexcept { return !e.hidden; }
 
 // The settings window's pages and options as places of Win顺's own (GitHub
 // #601; SystemCatalog::setOwnPlaces), for the search box to find and open:
