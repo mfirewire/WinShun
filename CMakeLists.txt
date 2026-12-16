@@ -52,9 +52,11 @@ if(MSVC)
 endif()
 
 # ---- the plugins this build has ----
-# Upstream builds all twenty. This branch keeps the five that are used; the
-# rest are not configured, built or packaged at all, which also takes most of
-# the build time. Each is still its own option, so bringing one back is a line.
+# Upstream builds all twenty. This branch bundles four (archive, capture,
+# localsend, tools); sync's source is kept but its option is off, and the
+# rest are not configured, built or packaged at all, which also takes most
+# of the build time. Each is still its own option, so bringing one back is
+# a line.
 option(WINSHUN_PLUGIN_ARCHIVE   "Archive search (winshun.archive)" ON)
 option(WINSHUN_PLUGIN_CAPTURE   "Screenshots and recording (winshun.capture)" ON)
 option(WINSHUN_PLUGIN_LOCALSEND "LocalSend transfers (winshun.localsend)" ON)
@@ -93,9 +95,8 @@ add_subdirectory(src/service)
 # wsbench --plugin and the tests use these staged copies; build.ps1 -Deploy
 # takes the folder into dist\.
 #
-# The library plugins (the ones upstream leaves for 设置 › 插件 › 插件库) are
-# not built at all here: the five above come with the build, so archive,
-# localsend and capture are here rather than in library-plugins\.
+# There is no plugin library here: the four bundled plugins come with the
+# build, staged under plugins\ as the portable zip lays them out.
 set(bundled_plugins_dir "${CMAKE_BINARY_DIR}/plugins")
 add_custom_target(bundled_clean
     COMMAND ${CMAKE_COMMAND} -E rm -rf "${bundled_plugins_dir}"

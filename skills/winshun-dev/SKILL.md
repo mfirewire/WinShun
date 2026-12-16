@@ -5,7 +5,7 @@ description: Work on WinShun (Win顺) itself - the Windows launcher and file sea
 
 # Working on WinShun
 
-Run everything from the root of a clone of https://github.com/LingCore/WinShun. Windows only. The repository's own documents are the reference; this skill says where to look and what trips people up. Read `AGENTS.md` first: it holds the project's standing rules.
+Run everything from the root of this lean fork (upstream: https://github.com/LingCore/WinShun; this branch has no MCP/ws CLI, no updater, no plugin library, fluent only -- see `docs/lean-release-notes.md`). Windows only. The repository's own documents are the reference; this skill says where to look and what trips people up. Read `AGENTS.md` first: it holds the project's standing rules.
 
 ## Build
 
@@ -13,20 +13,20 @@ Needs Visual Studio 2022 with the C++ workload (MSVC x64), CMake 3.25+, Ninja, a
 
 ```powershell
 ./scripts/build.ps1                                   # Release into build\release
-./scripts/build.ps1 -Tests 'tst_core|tst_cli'         # build, then only these tests (a ctest -R regex)
+./scripts/build.ps1 -Tests 'tst_core|tst_settings'         # build, then only these tests (a ctest -R regex)
 ./scripts/build.ps1 -BuildDir build\<task> -DeployDir dist\<task>\WinShun   # a copy you can run, with Qt's DLLs
 ./scripts/build.ps1 -QtDir C:\Qt\6.12.0\msvc2022_64   # else %QTDIR%, else the newest under C:\Qt
 ```
 
 - Compile from PowerShell, not through Git Bash. Task builds go in `build/<task>/`, deployments in `dist/<task>/`, a separate checkout in `.worktrees/<task>/`; clean up what you created.
-- Output: `build\<dir>\WinShun.exe`, the other programs beside it, `bin\ws.exe`, and every `tst_*.exe`.
+- Output: `build\<dir>\WinShun.exe`, the other programs beside it, and every `tst_*.exe`. There is no `ws.exe` in this branch.
 - New C++ and QML files are listed by hand in `src/app/CMakeLists.txt` (and the other folders' lists). Nothing is globbed but the themes.
 
 ## Run without disturbing the user's copy
 
 WinShun is single-instance: a second start, and `--quit`, `--toggle` or `--settings`, go to the copy already running. Never quit or replace a running WinShun unasked; it may be the user's, with unsaved work.
 
-- `WinShun.exe --preview-settings <folder>`, `--preview-results <folder>`, `--preview-plugins <file.png>`: render the real UI offscreen into pictures, on a temporary profile, beside any running copy. Add `--dark`, `--scale 1.5`, `--english`, `--style fluent|brand|tactile|liquid`, `--renderer d3d11` (needed to judge exact pixels). The exit code counts QML warnings; `preview.log` is beside the pictures. Many `tst_*` tests are such runs (`tests/CMakeLists.txt`).
+- `WinShun.exe --preview-settings <folder>`, `--preview-results <folder>`, `--preview-plugins <file.png>`: render the real UI offscreen into pictures, on a temporary profile, beside any running copy. Add `--dark`, `--scale 1.5`, `--english`, `--renderer d3d11` (needed to judge exact pixels). The exit code counts QML warnings; `preview.log` is beside the pictures. Many `tst_*` tests are such runs (`tests/CMakeLists.txt`).
 - `--profile <folder>` keeps settings and data in that folder, for a test copy; it still cannot run beside another copy, and it repoints the Explorer menu's registry entries at itself unless its ini has `ExplorerMenu=false` and `UriProtocol=false` (the `winshun://` link handler) under `[Launcher]` (`docs/pitfalls.md`).
 - From a build folder Qt's `bin` must be on `PATH`; a `-DeployDir` copy needs nothing.
 
@@ -42,8 +42,7 @@ WinShun is single-instance: a second start, and `--quit`, `--toggle` or `--setti
 |---|---|
 | `src/core` | search engine, NTFS index, content index, clipboard store (Qt Core only) |
 | `src/app` | the UI and Windows integration; `qml/` (QML, `themes/`), `platform/` (Win32), `i18n/` |
-| `src/service`, `src/stub`, `src/updater` | index service, taskbar button, update helper (no Qt) |
-| `src/mcp`, `src/cli` | the MCP server inside WinShun and its relay; `ws.exe` |
+| `src/service`, `src/stub` | index service, taskbar button (no Qt) |
 | `src/plugin`, `src/plugins-sdk`, `src/*-plugin`, `plugins/` | plugin system, SDK, official plugins |
 | `src/extract`, `src/capture` | document text readers; screenshot and recording |
 | `tests`, `tools`, `scripts`, `docs` | tests, probes and checks, build scripts, documents |
@@ -54,7 +53,7 @@ WinShun is single-instance: a second start, and `--quit`, `--toggle` or `--setti
 | universal traps and domain pitfalls | `docs/pitfalls.md` (routes to 6 domain guides under `docs/pitfalls/`) |
 | colours, styles | `docs/colors.md`, `src/app/qml/themes/README.md` |
 | plugins, protocol, SDK | `docs/plugins.md`, `src/plugins-sdk/DEVELOPMENT.md` |
-| command line, gestures, file dialog compat | `docs/design-cli.md`, `docs/design-gestures.md`, `docs/dialog-compatibility.md` |
+| file dialog compat | `docs/dialog-compatibility.md` |
 | releasing | `docs/releasing.md` |
 | what users are told | `README.md`, `docs/使用说明.md`, `docs/features.en.md` |
 

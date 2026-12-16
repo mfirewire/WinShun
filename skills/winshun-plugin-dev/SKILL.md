@@ -1,6 +1,6 @@
 ---
 name: winshun-plugin-dev
-description: Write, test and publish a plugin for WinShun (Win顺), the Windows launcher and file search app - a keyword command in its search box that lists results and runs actions. Use it when the user wants to make, change, debug, package or publish a WinShun plugin (开发、调试、发布 Win顺 插件), or asks what a plugin can do.
+description: Write, test and package a plugin for WinShun (Win顺), the Windows launcher and file search app - a keyword command in its search box that lists results and runs actions. Use it when the user wants to make, change, debug, package or publish a WinShun plugin (开发、调试、发布 Win顺 插件), or asks what a plugin can do.
 ---
 
 # Developing a WinShun plugin
@@ -47,16 +47,14 @@ The id is `author.name` (lower-case letters, digits, dots, hyphens, underscores)
 
 ## Install and try it: the loop
 
-Work in a folder of its own that holds only the plugin's files (everything in it is copied: no `.git`, virtual environments or build output). WinShun's `ws` command installs it; it needs "Allow AI assistants and the command line to connect" turned on in WinShun's Settings > AI assistants (exit code 4 says so).
+Work in a folder of its own that holds only the plugin's files (everything in it is copied: no `.git`, virtual environments or build output). This lean branch has no `ws` command line and no plugin library: installation is local, from the settings window.
 
-1. `ws plugin install <folder>`: puts the folder in place. A new plugin stays off.
-2. `ws plugin enable <id>`: the first time, WinShun shows the user what the plugin asks for, in its own window, and this command exits 1. Ask the user to confirm there; do not try to answer for them.
+1. The user installs it in Settings > Plugins > Install from a folder (or from a zip). A new plugin stays off.
+2. The user turns it on there; the first time, WinShun shows what the plugin asks for and the user confirms in that window. Do not try to answer for them.
 3. The user types the keyword in WinShun's search box. You cannot type there yourself: say exactly what to type and what should appear.
-4. `ws plugin list --json`: the plugin's `state` (on, off, waiting, unusable), its program's `status` (ready, running, crashed...) and `error` (a bad manifest, a missing program, the last crash).
+4. Settings > Plugins > Installed shows the plugin's state and any error (a bad manifest, a missing program, the last crash). Developer mode (same page) adds a Developer tab with every message between WinShun and the plugin, and restarts a resident plugin when its script changes.
 5. `%LOCALAPPDATA%\WinShun\plugins.log`: the plugin's stderr, protocol errors and crashes. Read it after every failed try.
-6. After a change, run `ws plugin install <folder>` again: it replaces the installed copy, and a plugin that was on stays on. A version that asks for more permissions waits for the user's yes again (`ws plugin enable <id>`).
-
-Without `ws` (an older WinShun): the user picks the folder in Settings > Plugins > Install from a folder. Settings > Plugins > Installed > Developer mode (turning it on adds a Developer tab) shows every message between WinShun and the plugin and restarts a resident plugin when its script changes.
+6. After a change, install from the folder again: it replaces the installed copy, and a plugin that was on stays on. A version that asks for more permissions waits for the user's yes again.
 
 ## Rules that keep a plugin correct
 
@@ -70,9 +68,6 @@ Without `ws` (an older WinShun): the user picks the folder in Settings > Plugins
 
 ## Publish
 
-1. Put the plugin in a public GitHub repository of its own: `plugin.json`, `README.md`, `LICENSE`, the code and the SDK files at its top level.
-2. Bump `version`, tag `v<version>`, and attach `<id>-<version>.wsplugin` (a zip of the folder's files) to that release. The plugin library's `template/release.yml` workflow builds and attaches it for you.
-3. Open a pull request to https://github.com/LingCore/WinShun-plugins that adds one file, `plugins/<id>.json`, generated with its `tools/entry.py <release asset URL> --category <key>` (one or two of `images` `ai` `search` `files` `windows` `system` `developer` `productivity`; the library's category row filters by them). With `"autoUpdate": true` later versions are picked up without another pull request.
-4. A package with an exe or dll is listed as "unreviewed native": WinShun asks the user once, at install; later updates go in like any other. It needs public source and `minWinShun` 0.22.0 or later.
+This branch has no plugin library and no in-app updates: a plugin is shared as its folder or a zip of it (`<id>-<version>.wsplugin`), and the user installs it locally as above. (Upstream WinShun has a library and an install command; publishing there is out of this branch's scope.)
 
 When done, tell the user what changed, what you verified in WinShun, and what is still unverified.

@@ -78,12 +78,17 @@ function Assert-DeploymentTarget {
 if ($Deploy) { Assert-DeploymentTarget }
 Push-Location $root
 try {
-    cmake --preset $preset -B $binary @CMakeArgs
+    # -Tests must actually build tests: the release preset turns them off,
+    # and ctest -R matching nothing exits 0 -- a fake green. Appended last
+    # so it wins over a caller's -DWINSHUN_BUILD_TESTS=OFF.
+    $configureArgs = @($CMakeArgs)
+    if ($Tests) { $configureArgs += '-DWINSHUN_BUILD_TESTS=ON' }
+    cmake --preset $preset -B $binary @configureArgs
     if ($LASTEXITCODE) { throw 'configure failed' }
     cmake --build $binary --config $Config
     if ($LASTEXITCODE) { throw 'build failed' }
     if ($Tests) {
-        ctest --test-dir $binary -C $Config --output-on-failure -R $Tests
+        ctest --test-dir $binary -C $Config --output-on-failure --no-tests=error -R $Tests
         if ($LASTEXITCODE) { throw 'tests failed' }
     }
     if ($Deploy) {
@@ -143,7 +148,9 @@ try {
         Copy-Item "$root\packaging\licenses\onnxruntime-NOTICE.txt" "$dist\licenses\onnxruntime\NOTICE.txt"
         # Only what the app uses: no shader compilers (software renderer), no
         # QML debugger, network, TLS or SVG icon engines, and of the database
-        # drivers only SQLite (the clipboard history).
+        # drivers only SQLite (the clipboard history). Qt6OpenGL.dll stays:
+        # Qt6Quick.dll hard-imports it (checked in the B9 artifact's import
+        # tables, lean B10), so windeployqt is right to bring it.
         # The library plugins share the host's Qt, including their QML imports.
         & "$QtDir\bin\windeployqt.exe" --qmldir "$root\src" --no-translations --no-system-d3d-compiler `
             --no-system-dxc-compiler --no-opengl-sw --no-compiler-runtime `

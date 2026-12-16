@@ -10,7 +10,7 @@
 | 高频红线与按领域拆分的踩坑指南 | [docs/pitfalls.md](docs/pitfalls.md)（路由至 `docs/pitfalls/` 下 6 份专题） |
 | 色彩规范与 4 套主题开发 | [docs/colors.md](docs/colors.md)、[src/app/qml/themes/README.md](src/app/qml/themes/README.md) |
 | 插件协议与官方 SDK | [docs/plugins.md](docs/plugins.md)、[src/plugins-sdk/DEVELOPMENT.md](src/plugins-sdk/DEVELOPMENT.md) |
-| 手势、对话框兼容 | [docs/design-gestures.md](docs/design-gestures.md)、[docs/dialog-compatibility.md](docs/dialog-compatibility.md) |
+| 对话框兼容 | [docs/dialog-compatibility.md](docs/dialog-compatibility.md) |
 | 完整发版流程 | [docs/releasing.md](docs/releasing.md) |
 
 ## 功能边界（#481）
@@ -35,7 +35,7 @@
 | 未构建的插件（bookmarks/break/cloudbackup/devtools/expander/explorer-tabs/gestures/kill/localmodel/modelview/ocr-search/semantic/topmost/translate/web） | 已连源码删除（2026-12-13）：15 个 `src/*-plugin` 目录、`plugins/winshun.kill`、14 个 `resources/WinShun*.rc`、顶层 `option`+`add_subdirectory` 块、17 个测试目标与源码、7 个专属校验脚本 | 本分支决定 |
 | 插件库自动恢复（启动时按索引下载缺失插件） | 已连实现删除（2026-12-14）：`moved::install/missing/Outcome`、`App::installMovedPlugins`、启动调用与 `recoveryRequested` 连接、`App::setPluginRecoveryState` 与两个成员、`PluginUpdates::setBusy`；`moveCaptureSettings` 保留（`moved::name` 随首启引导删除，2026-12-16）。设置页恢复横幅与其 QML、`PluginSettings` recovery API、`Preview` 的 `--plugin-recovery`/`--legacy-capture` 恢复断言、`--legacy-semantic` 种子、`tools/verify-plugin-recovery.ps1`、`SettingsMotionProbe` 的 gallery 缓存拷贝已删（e0108b3d/99a28bec） | 本分支决定 |
 | 首启引导（onboarding） | 已连实现删除（2026-12-16，lean Q1）：Onboarding 类/QML/rail 资源、App 引导分支与成员、Settings [Setup] 字段（load 清除存量键，firstRun 先判）、Preview --onboarding-probe 与 tst_onboarding_*、moved::name；全新 data 直进主界面，截图热键手动录制 | 本分支决定 |
-| 系统开关插件 | 已连插件侧删除（2026-12-13）：`switches-plugin` 只留 `platform/`（app 与 wsbench 编入其 5+1 个文件）和 `package/`，`PluginMain/SwitchProtocol/SwitchService/stub/CMakeLists` 删除；随包规则与 `tst_switchplugin` 一并删除 | 本分支决定 |
+| 系统开关插件 | 已连插件侧删除（2026-12-13）：`switches-plugin` 只留 `platform/`（app 与 wsbench 编入其 5+1 个文件；`package/` 两文件 B10 删除），`PluginMain/SwitchProtocol/SwitchService/stub/CMakeLists` 删除；随包规则与 `tst_switchplugin` 一并删除 | 本分支决定 |
 | 工具条第二排随鼠标方向靠边 | `AnnotateToolbar.atEnd`、`CaptureOverlay.chooseEnd/rowX`（`#586`） | 用户 2026-12-11 明确不要 |
 | 资源管理器选中文档高亮框 | `platform/SelectionMark.*`（`#548`） | 本分支决定 |
 
