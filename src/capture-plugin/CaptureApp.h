@@ -139,6 +139,11 @@ private:
     // `window` (logical size) beside `where` (physical, virtual desktop) on its monitor.
     void placeNear(QQuickWindow* window, const QRect& where);
     void notifySaved(const QString& path, const QString& error, bool toSource = false);
+    // A failure (or a pin hidden by its group) for the launcher's footer:
+    // written as a notice file in this plugin's data, always, whatever
+    // window is up (lean B6, PendingNotices.h). Success queues nothing.
+    void queueNotice(const QString& key, const QString& title, const QString& text,
+        const QString& severity = QStringLiteral("error"));
     void saveToSource(capture::PinWindow* pin, const QImage& image, const QString& path);
     // `slot`: its place among several pinned at once (pinimage::cascaded).
     void pinPicture(const QString& path, bool screenshot, int slot = 0, bool sourceFile = false);
@@ -261,6 +266,11 @@ private:
     std::unique_ptr<RegistryWatch> m_printScreenWatch; // while PrtScn is wanted; gone before the value is put back
     printscreen::RetakeLimit m_retakes;
     bool m_retakesStopped = false; // another program keeps putting the value back: until the next apply()
+    // The last PrtScn / hotkey problem queued as a notice file: queued again
+    // only when it changes, so apply() running often writes no pile (the
+    // queue dedups by key too, but the files would wait for the import).
+    QString m_queuedPrintScreenNote;
+    QString m_queuedHotkeyProblem;
     std::jthread m_pinSaver;
     // The history pictures being edited: what Win顺 handed over for them.
     struct HistoryPicture {

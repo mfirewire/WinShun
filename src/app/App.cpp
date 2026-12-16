@@ -879,6 +879,12 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     connect(m_launcher.get(), &Launcher::panelToggleRequested, this, &App::togglePanel);
     connect(m_launcher.get(), &Launcher::openFailed, this, [this](const QString& name) {
     });
+    // Every opening takes in the capture plugin's notice files (lean B6);
+    // the watcher hurries it while the folder exists.
+    connect(m_launcher.get(), &Launcher::shown, this, &App::importCaptureNotices);
+    connect(m_launcher.get(), &Launcher::broughtForward, this, &App::importCaptureNotices);
+    connect(&m_captureNoticesWatcher, &QFileSystemWatcher::directoryChanged, this,
+        [this](const QString&) { importCaptureNotices(); });
     connect(m_launcher.get(), &Launcher::keysRequested, this, [this](const QString& command, const QString& name) {
         pressFavoriteKeys(command, name, m_launcherTarget); // asked for before the launcher goes: it has the front to give
     });
@@ -992,6 +998,7 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
             m_settingsEditor->setSettings(m_settings);
     });
     createPluginHost();
+    importCaptureNotices(); // the capture plugin's failures from before this start (lean B6)
     moveCapture();
 
     // Clipboard history (Win+V), in clipboard\ next to the index.
@@ -6310,6 +6317,31 @@ void App::queueKeyTakenNotice(const QString& title, const QString& text)
             self->m_settingsEditor->setSettings(self->m_settings); // its copy must not forget it with its next change
     };
     m_launcher->enqueuePendingNotice(std::move(notice));
+}
+
+// The capture plugin's failures, handed over as notice files in its data
+// (PendingNotices.h): claimed by rename, queued by key, expired or corrupt
+// ones deleted and logged. The watcher only hurries this along; a notices
+// folder made later is caught by the next launcher opening.
+void App::importCaptureNotices()
+{
+    if (!m_pluginHost || !m_launcher || m_importingCaptureNotices)
+        return;
+    const QString dir = m_pluginHost->dataDir(u"winshun.capture"_s) + u"/notices"_s;
+    if (QFileInfo::exists(dir) && !m_captureNoticesWatcher.directories().contains(dir))
+        m_captureNoticesWatcher.addPath(dir);
+    m_importingCaptureNotices = true;
+    PendingNoticeQueue queue;
+    pendingnoticefile::importInto(dir, queue, QDateTime::currentMSecsSinceEpoch(),
+        [](const QString& line) { qWarning().noquote() << "Capture notices:" << line; });
+    while (const PendingNotice* head = queue.current()) {
+        PendingNotice notice = *head;
+        queue.cancel(notice.key);
+        m_launcher->enqueuePendingNotice(std::move(notice));
+    }
+    // The claim renames above wake the watcher; its word, queued behind
+    // this, is swallowed by the flag still standing when it arrives.
+    QTimer::singleShot(0, this, [this] { m_importingCaptureNotices = false; });
 }
 
 // 拖放圆盘: on unless switched off, and never while Win顺 runs as

@@ -1065,6 +1065,13 @@ private:
     Elevation m_restartElevation = Elevation::Same;
 
     QFileSystemWatcher m_settingsWatcher;
+    // The capture plugin's notice files (lean B6): imported at start (once
+    // the plugin host exists), at every launcher opening, and by watcher
+    // while its notices folder exists. The flag swallows the watcher's
+    // word of the import's own claim renames.
+    QFileSystemWatcher m_captureNoticesWatcher;
+    bool m_importingCaptureNotices = false;
+    void importCaptureNotices();
     QTimer m_settingsReload;
     QTimer m_indexOptionsApply; // rebuilding the crawler is costly: batch quick edits
     QTimer m_contentStatusTimer; // while the settings window is open

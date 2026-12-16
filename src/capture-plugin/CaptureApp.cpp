@@ -38,6 +38,7 @@
 #include "RawClicks.h"
 #include "RecordingPointer.h"
 #include "platform/RegistryWatch.h"
+#include "PendingNotices.h"
 #include "SavedFile.h"
 #include "SavedWindowSize.h"
 #include "SystemTheme.h"
@@ -506,6 +507,7 @@ void CaptureApp::requested(const QJsonValue& id, const QString& method, const QJ
                 if (const auto created = pins().createGroup(name, nullptr, &err)) {
                     pins().switchGroup(created->id);
                 } else if (!err.isEmpty()) {
+                    queueNotice(u"capture-pin-group-create-failed"_s, tr("新建贴图分组失败"), err);
                 }
             } else if (item == u"pinGroup:*") {
                 pins().showAllGroups();
@@ -703,7 +705,9 @@ void CaptureApp::apply()
             m_stallWatch.reset();
             m_idleTrim->poke();
         };
-        callbacks.cannotShow = [](const QString&) {};
+        callbacks.cannotShow = [this](const QString& why) {
+            queueNotice(u"capture-cannot-show"_s, tr("截图未打开"), why);
+        };
         callbacks.openCaptureSurface = [this](HWND fullScreenHwnd, const QString& pipeName,
                                            std::function<void(capture::CaptureSurfaceBridge::OpenReply)> done) {
             m_protocol.tool(u"capture_surface_open"_s,
@@ -786,7 +790,8 @@ void CaptureApp::apply()
         // 长截图: straight into the editing window (Enter copies, Ctrl+S saves, F3 pins).
         callbacks.longCapture = [this](const QImage& picture) {
             capture::CaptureEditor* editor = this->editor();
-            (void)(!editor || !editor->openImage(picture));
+            if (!editor || !editor->openImage(picture))
+                queueNotice(u"capture-editor-open-failed"_s, tr("编辑窗口未打开"), tr("长截图没能打开编辑窗口。"));
         };
         callbacks.copyText = [this](const QString& text) { copyText(text); };
         callbacks.qr = [this](const QStringList& codes, const QRect& where) { showCaptureOcr(QImage(), 1.0, where, &codes); };
@@ -952,7 +957,13 @@ void CaptureApp::apply()
         QSignalBlocker quiet(&m_settings); // saved, not applied again
         m_settings.update([&](CaptureOptions& next) { next.printScreenBefore = before; });
     }
-    (void)(!note.isEmpty() && !(m_settingsWindow && m_settingsWindow->isVisible()));
+    // The settings row says it (problems.note), and the launcher's footer
+    // queues it once per distinct note: the settings window may never open.
+    if (note != m_queuedPrintScreenNote) {
+        m_queuedPrintScreenNote = note;
+        if (!note.isEmpty())
+            queueNotice(u"capture-printscreen"_s, tr("PrtScn 设置未改成"), note);
+    }
     CaptureSettings::Problems problems;
     problems.note = note;
     m_settings.setProblems(problems); // the hotkeys' come next
@@ -1003,7 +1014,10 @@ void CaptureApp::printScreenChanged()
         CaptureSettings::Problems problems = m_settings.problems();
         problems.note = note;
         m_settings.setProblems(problems);
-        (void)(!(m_settingsWindow && m_settingsWindow->isVisible()));
+        if (note != m_queuedPrintScreenNote) {
+            m_queuedPrintScreenNote = note;
+            queueNotice(u"capture-printscreen"_s, tr("PrtScn 设置未改成"), note);
+        }
         return;
     }
     qInfo().noquote() << u"PrtScn: taken back from the Snipping Tool (value was %1)"_s.arg(printscreen::encode(value));
@@ -1165,14 +1179,22 @@ void CaptureApp::reportHotkeyProblems(const CaptureSettings::Problems& problems)
 {
     if (!m_capture)
         return;
-    if (!(m_settingsWindow && m_settingsWindow->isVisible())) {
-        for (const QString& error : {problems.hotkey, problems.pinsHotkey, problems.pinsRestoreHotkey, problems.lastPinHotkey,
-                 problems.presentHotkey, problems.ocrHotkey, problems.ocrTableHotkey, problems.translateHotkey,
-                 problems.pinCaptureHotkey, problems.pinGroupHotkey, problems.copyCaptureHotkey}) {
-            if (!error.isEmpty()) {
-                break;
-            }
+    // Beside each shortcut in the settings (Problems), and the first of
+    // them queued for the launcher's footer once per distinct problem:
+    // a hotkey that does nothing must not fail silently (lean B6).
+    QString first;
+    for (const QString& error : {problems.hotkey, problems.pinsHotkey, problems.pinsRestoreHotkey, problems.lastPinHotkey,
+             problems.presentHotkey, problems.ocrHotkey, problems.ocrTableHotkey, problems.translateHotkey,
+             problems.pinCaptureHotkey, problems.pinGroupHotkey, problems.copyCaptureHotkey}) {
+        if (!error.isEmpty()) {
+            first = error;
+            break;
         }
+    }
+    if (first != m_queuedHotkeyProblem) {
+        m_queuedHotkeyProblem = first;
+        if (!first.isEmpty())
+            queueNotice(u"capture-hotkey"_s, tr("截图快捷键未生效"), first);
     }
 }
 
@@ -2082,18 +2104,21 @@ void CaptureApp::editOcrText(const QString& text)
     captureOcr().showText(text);
 }
 
+void CaptureApp::queueNotice(const QString& key, const QString& title, const QString& text, const QString& severity)
+{
+    if (!pendingnoticefile::write(m_dataDir + u"/notices"_s, key, title, text, severity,
+            QDateTime::currentMSecsSinceEpoch()))
+        qWarning().noquote() << "Screen capture: pending notice not written:" << key << title << text;
+}
+
 void CaptureApp::notifySaved(const QString& path, const QString& error, bool toSource)
 {
-    if (!error.isEmpty()) {
-        return;
-    }
-    // Not the file's name: a toast stays in the Action Center.
-    const saved::Target target = saved::target(path);
-    const QString folder = target.show == saved::Show::File ? QFileInfo(target.path).absolutePath() : target.path;
-    // A click selects the file in its folder, as in 0.16 (#194).
-    const QString heading = toSource ? tr("已保存到原文件")
-        : capture::isPdfExtension(path) ? tr("已保存为 PDF")
-                                        : tr("截图已保存");
+    Q_UNUSED(path);
+    Q_UNUSED(toSource);
+    // Saved: nothing queued (the picture is where it was put). Failed: the
+    // one outcome the user must not miss, queued for the launcher's footer.
+    if (!error.isEmpty())
+        queueNotice(u"capture-save-failed"_s, tr("截图保存失败"), error);
 }
 
 void CaptureApp::saveToSource(capture::PinWindow* pin, const QImage& image, const QString& path)
@@ -2125,7 +2150,8 @@ capture::PinManager& CaptureApp::pins()
         callbacks.copy = [this](const QImage& image, bool screenshot) { copyImage(image, {}, true, screenshot); };
         callbacks.copyFile = [this](const QImage& image) {
             copyPictureAsFile(this, image, QDir(m_dataDir).filePath(u"copied"_s), [this](const QString& file) {
-                (void)(file.isEmpty());
+                if (file.isEmpty())
+                    queueNotice(u"capture-copy-file-failed"_s, tr("复制失败"), tr("没能把这张贴图复制为文件。"));
             });
         };
         callbacks.save = [this](const QImage& image, const QString& path) {
@@ -2187,7 +2213,11 @@ capture::PinManager& CaptureApp::pins()
             return pinKeyCardLook(m_qml.singletonInstance<QObject*>(u"WinShun"_s, u"Theme"_s), isDarkMode(), win::roundedCorners());
         };
         callbacks.groupsChanged = [this] { persistPinGroups(); };
-        callbacks.groupNotice = [](const QString&) {};
+        // Only a pin hidden by its group says this (PinManager): the pin
+        // vanished from the screen, so where it went is queued to be told.
+        callbacks.groupNotice = [this](const QString& text) {
+            queueNotice(u"capture-pin-group"_s, tr("贴图已移入分组"), text, u"info"_s);
+        };
         callbacks.requestNewGroup = [this](capture::PinWindow* pin) { promptNewPinGroup(pin); };
         m_pins = std::make_unique<capture::PinManager>(std::move(callbacks));
         m_pins->setDoubleClick(capture::pinDoubleClickFromName(m_settings.options().pinDoubleClick));
@@ -2288,7 +2318,8 @@ void CaptureApp::applyLine()
             const qint64 key = -qint64(id);
             m_history[key] = HistoryPicture {file, project};
             capture::CaptureEditor* editor = this->editor();
-            (void)(!editor || !editor->openHistory(key));
+            if (!editor || !editor->openHistory(key))
+                queueNotice(u"capture-editor-open-failed"_s, tr("编辑窗口未打开"), tr("这张图片没能打开编辑窗口。"));
         };
         callbacks.pin = [this](const QImage& image, const QByteArray& project, QPoint at) {
             if (capture::PinWindow* pin = pins().pin(image, at, true, project)) {
@@ -2543,7 +2574,8 @@ void CaptureApp::editPicture(qint64 clipId, const QString& file, const QString& 
     }
     m_history[clipId] = std::move(picture);
     capture::CaptureEditor* editor = this->editor();
-    (void)(editor && !editor->openHistory(clipId));
+    if (!editor || !editor->openHistory(clipId))
+        queueNotice(u"capture-editor-open-failed"_s, tr("编辑窗口未打开"), tr("这张图片没能打开编辑窗口。"));
 }
 
 void CaptureApp::editPin(capture::PinWindow* pin)
@@ -2578,7 +2610,8 @@ void CaptureApp::editPin(capture::PinWindow* pin)
     target.saveSource = [this, alive, pin](const QImage& image, const QString& path) {
         saveToSource(alive() ? pin : nullptr, image, path);
     };
-    (void)(!editor->openPin(std::move(target)));
+    if (!editor->openPin(std::move(target)))
+        queueNotice(u"capture-editor-open-failed"_s, tr("编辑窗口未打开"), tr("这张贴图没能打开编辑窗口。"));
 }
 
 // 贴到屏幕 on a picture file's row (the launcher) or a picture in the
@@ -2665,11 +2698,15 @@ void CaptureApp::editFile(const QString& path)
             if (!self)
                 return;
             if (image.isNull()) {
+                self->queueNotice(u"capture-editor-open-failed"_s, CaptureApp::tr("编辑窗口未打开"),
+                    CaptureApp::tr("没能读出这张图片，编辑窗口未打开。"));
                 return;
             }
             {
                 capture::CaptureEditor* editor = self->editor();
-                (void)(!editor || !editor->openImage(image, source));
+                if (!editor || !editor->openImage(image, source))
+                    self->queueNotice(u"capture-editor-open-failed"_s, CaptureApp::tr("编辑窗口未打开"),
+                        CaptureApp::tr("这张图片没能打开编辑窗口。"));
             }
         }, Qt::QueuedConnection);
     }).detach();
@@ -2709,6 +2746,8 @@ void CaptureApp::editFor(const QString& session, const QString& file, const QStr
             };
             capture::CaptureEditor* editor = self->editor();
             if (!editor || !editor->openOwned(image, project, std::move(owner))) {
+                self->queueNotice(u"capture-editor-open-failed"_s, CaptureApp::tr("编辑窗口未打开"),
+                    CaptureApp::tr("这张图片没能打开编辑窗口。"));
                 self->m_protocol.tool(u"picture_edit_done"_s, {{u"session"_s, session}});
             }
         }, Qt::QueuedConnection);
