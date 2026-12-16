@@ -300,7 +300,8 @@ private slots:
     {
         using ws::settingssync::travels;
         for (const QString& key : {u"Mcp/Enabled"_s, u"Mcp/Port"_s, u"Update/Auto"_s, u"Update/Channel"_s,
-                 u"Appearance/UiStyle"_s, u"Favorites/Hotkeys/One"_s, u"Taskbar/SearchBox"_s,
+                 u"Appearance/UiStyle"_s, u"Appearance/DonateOnGleaningPage"_s,
+                 u"Launcher/ExplorerTypingFrame"_s, u"Favorites/Hotkeys/One"_s, u"Taskbar/SearchBox"_s,
                  u"Plugins/GalleryOrder"_s, u"Setup/Completed"_s, u"Plugin.winshun.kill/Setting/x"_s,
                  u"Plugin.winshun.cloudbackup/Setting/repo"_s, u"Plugin.winshun.switches/Setting/x"_s,
                  u"Plugin.winshun.translate/Setting/key"_s})

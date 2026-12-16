@@ -468,12 +468,16 @@ private slots:
             ini.setValue(u"Plugin.winshun.web/Blank"_s, QVariant());
             ini.setValue(u"Capture/Enabled"_s, true);
             ini.setValue(u"Plugin.winshun.capture/Enabled"_s, false);
+            ini.setValue(u"Plugin.winshun.web/Ai"_s, false); // dead key: read, never written back (B10)
+            ini.setValue(u"Appearance/DonateOnGleaningPage"_s, true); // dead keys: load clears them (B10)
+            ini.setValue(u"Launcher/ExplorerTypingFrame"_s, false);
         }
         ws::Settings settings;
         settings.load();
         QVERIFY(settings.plugin(u"winshun.web") && settings.plugin(u"winshun.web")->enabled);
         QVERIFY(settings.plugin(u"winshun.cloudbackup") && settings.plugin(u"winshun.cloudbackup")->enabled);
         QVERIFY(!settings.captureEnabled); // residual legacy switch cleaned
+        QVERIFY(!settings.plugin(u"winshun.web")->ai); // Ai= still read...
         QVERIFY(settings.saveChecked());
         QSettings ini(settled(ws::Settings::filePath()), QSettings::IniFormat);
         QCOMPARE(ini.value(u"Plugin.winshun.web/Setting.engine"_s).toString(), u"bing"_s);
@@ -483,6 +487,9 @@ private slots:
         QCOMPARE(ini.value(u"Plugin.winshun.web/Nested/Deep"_s).toInt(), 42);
         QVERIFY(ini.contains(u"Plugin.winshun.web/Blank"_s));
         QVERIFY(!ini.contains(u"Capture/Enabled"_s));
+        QVERIFY(!ini.contains(u"Plugin.winshun.web/Ai"_s));
+        QVERIFY(!ini.contains(u"Appearance/DonateOnGleaningPage"_s));
+        QVERIFY(!ini.contains(u"Launcher/ExplorerTypingFrame"_s));
     }
 
     // Lean Q5: bundled plugins on by default, written config rules.

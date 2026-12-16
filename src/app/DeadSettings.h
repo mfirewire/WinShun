@@ -33,6 +33,8 @@ inline constexpr Row kRows[] {
     {u"Update", true, true}, // the in-app updater
     {u"Setup", true, true}, // the first-run guide (lean Q1)
     {u"Appearance/UiStyle", false, true}, // the removed interface styles
+    {u"Appearance/DonateOnGleaningPage", false, true}, // donate / gleaning
+    {u"Launcher/ExplorerTypingFrame", false, true}, // the #548 selection frame
     {u"Favorites/Hotkeys", true, true}, // favorite global hotkeys (#619)
     {u"Taskbar/SearchBox", false, true}, // the taskbar search box
     {u"Taskbar/SearchBoxStyle", false, true},

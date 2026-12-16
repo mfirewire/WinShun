@@ -557,8 +557,9 @@ void writePlugins(QSettings& s, const QList<PluginConfig>& plugins)
         s.setValue(u"Enabled"_s, config.enabled);
         if (!config.confirmed.isEmpty())
             s.setValue(u"Confirmed"_s, config.confirmed);
-        if (!config.ai)
-            s.setValue(u"Ai"_s, false);
+        // Ai= is read (readPlugins) but never written back (lean B10):
+        // the MCP tool exposure it switched is gone, so an old file's
+        // key drops on the first save instead of being carried forever.
         for (const auto& [command, keyword] : config.keywords)
             s.setValue(u"Keyword."_s + command, keyword);
         for (const auto& [command, keys] : config.hotkeys)

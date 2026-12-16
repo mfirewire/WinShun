@@ -82,8 +82,9 @@ struct PluginConfig {
     // Confirmed=: the permissions the user said yes to when turning it on;
     // a version asking for more is asked about again.
     QStringList confirmed;
-    // Ai=: legacy per-plugin field (MCP tool exposure). Kept for old ini
-    // compatibility; AI/MCP is removed in this branch.
+    // Ai=: legacy per-plugin field (MCP tool exposure). Read for old ini
+    // compatibility, never written back (lean B10); AI/MCP is removed
+    // in this branch and nothing reads the field.
     bool ai = true;
     // Unknown keys in the section, kept verbatim (recursive key path ->
     // raw value) so load/save loses nothing.
