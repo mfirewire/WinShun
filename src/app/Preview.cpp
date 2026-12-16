@@ -2889,6 +2889,7 @@ int runSettings(const QStringList& args)
     { // a command favorite, seeded as the store keeps it (no add UI in lean)
         Favorite command;
         command.kind = Favorite::Kind::Command;
+        command.path = u"winshun-command:preview-editor"_s; // as the store keeps it; empty is refused
         command.name = u"用编辑器打开"_s;
         command.keyword = u"code"_s;
         command.command = u"\"C:\\Tools\\Code.exe\" {query}"_s;
