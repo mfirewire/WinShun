@@ -1,3 +1,9 @@
+## 发版摘要（0.87.0-lean-20261216）
+
+- 本版为第三方审计（a3335c05，NOT READY）后的修复轮：B1–B10 全批 + 第⑥步审计返工 RW.1–RW.9，审计复核 READY，设备验收通过。
+- B1 P1 修复与 CI 测试门；B2 随包配置脱敏（空 `data/`、四插件默认启用、直达主界面）；B3 安装器整删；B4 死模块删/瘦身；B5 设置面归位与收藏管理最小恢复（改名/关键词/分组/圆盘开关，RW.8 加删除按钮）；B6 失败 pending 通知队列；B7 存量残留与安全删除；B8 #711/#694 整移植、Markdown 同文件夹图片守卫、单列空表；B9 Qt 哈希 pin、许可证、单层 zip+SHA256SUMS、删 bucket/CNB、README 口径；B10 P3 收尾。
+- 明示：未签名（SmartScreen 可能提示，用 SHA256SUMS 核对）；随包四插件默认启用为官方权限出厂预授权（capture elevated、localsend network:listen、networks private、capture 热键手动录制）；远程 OCR/模型按需下载（来源与 hash pin 见 README）；便携包覆盖解压升级，不冲已有 `data/`。
+
 ## 修复轮次（2026-12-16 起，lean-fix-20261216）
 
 - RW（第⑥步审计返工）：非提权收藏圆盘的失败通知接回 pending 队列（与 helper 路径同键 `drop-pie:`）；web 插件不在场时其关键词不再占用收藏/截图关键词校验；影子副本删除确认时复核仍被遮蔽；收藏编辑保存按路径校验身份、分组已删时报错；使用说明删 Scoop 节改便携口径，plugins.md/en、features.en、capture 插件 README 英文段清现行口径（AI/MCP/ws、插件库、switches 随包、四风格）；CI 测试门加计数断言、wording 断言覆盖使用说明/features.en/plugins 中英与插件 README 英文禁用词及空 lambda 模式，版本/许可证断言补齐；`WINSHUN_LEAN_DATE` 去 CACHE；审计 C 六项全清：AiSettings 目录表只留搜索字段（成员指针防漂移保留）、ToolHost cli/encode/token 死面与 `mcp` 临时路径删、glass 死字段全链删（存量键入 DeadSettings）、文档陈旧与孤儿截图清、tst_settingssearch 中英探针入 CI 门（计数 12）。收藏管理项目行加「删除」按钮（确认框显示收藏名，取消不删；后端只恢复最小 remove，探针覆盖取消与落盘两路）。审计 A 的 P3-3/4/5 接受不修：Markdown 预览超长 base 路径退回拼写判定（>~1000 字符目录 + 预置 junction 才触发）、`PluginConfig.extra` 不保空组/空 Hotkey（无语义空值）、capture notice watcher 事件可被重入标志吞（下次打开启动器时兜底导入）。
