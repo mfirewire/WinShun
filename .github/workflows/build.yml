@@ -18,10 +18,10 @@ permissions:
 
 jobs:
   build:
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 150
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           # Full history: the mtime step below reads per-file commit times.
           fetch-depth: 0
@@ -47,73 +47,51 @@ jobs:
           }
           Write-Host "mtimes restored for $($times.Count) paths"
 
-      # Qt 6.12.1 from the official 7z archives. aqt 3.3.0 cannot read the
-      # per-architecture layout Qt moved to with 6.11 (it looks for
-      # qt6_6121/qt6_6121/Updates.xml, which is a 404), and 6.12 is what the
-      # project recommends: QString + QStringView, which src/core/AppCatalog.cpp
-      # needs under QT_NO_CAST_FROM_ASCII, arrived in 6.9.
+      # Qt 6.12.1 from the official 7z archives, pinned (lean B9): version,
+      # archive list, sizes and SHA-256 are an allowlist written here, URLs
+      # are built directly, and Updates.xml is not consulted at all, so the
+      # server cannot change the version or add an archive; a republished
+      # archive with different bytes fails the hash. The hashes were taken
+      # from CI downloads (runs 49713994582 / 49714961843, identical) and
+      # cross-checked against the per-archive .sha1 sidecars Qt publishes
+      # beside each archive (run 49715587469: all seven listed archives'
+      # sidecars match the downloaded bytes; Updates.xml's own <SHA1> is a
+      # package-level value, not a per-archive hash). aqt 3.3.0 cannot read
+      # the per-architecture layout Qt moved to with 6.11, and 6.12 is what
+      # the project recommends: QString + QStringView, which
+      # src/core/AppCatalog.cpp needs under QT_NO_CAST_FROM_ASCII, arrived
+      # in 6.9. To move Qt: bump the version, re-probe the archives and
+      # their .sha1 sidecars, and replace the allowlist in one commit.
       - name: Install Qt 6.12.1
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
           $ProgressPreference = 'SilentlyContinue'
           try {
-            $base = 'https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64'
-            $pkg = "$base/qt.qt6.6121.win64_msvc2022_64"
+            $qtVersion = '6.12.1-0-202611180427'
+            $suffix = 'Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z'
+            $allowlist = [ordered]@{
+              "qtbase-$suffix" = @{ size = 40457937; sha256 = '7e96dac9569f350c4e328be9f4a53ed18175ebfeec3e997cdd16832582ceb71e' }
+              "qtsvg-$suffix" = @{ size = 690396; sha256 = 'a45551f4e5876ad1b2cd8d969967f78f5040f3c31cf9991892a3da130b8ee739' }
+              "qtdeclarative-$suffix" = @{ size = 199640564; sha256 = '00e0c3b59893fdb19379a50d695a795ba0264c5038c99b6f291f5b42752ebbe1' }
+              "qttools-$suffix" = @{ size = 27361239; sha256 = '38870d9905d612d6801d2b2e0d2a1e48dc84a641f0674ee7106df3a80f820215' }
+            }
+            $pkg = 'https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64'
             $work = Join-Path $env:RUNNER_TEMP 'qt'
             New-Item -ItemType Directory -Force $work, 'C:\Qt' | Out-Null
-            Invoke-WebRequest "$base/Updates.xml" -OutFile "$work/Updates.xml"
-            [xml] $updates = Get-Content "$work/Updates.xml"
-            $package = $updates.Updates.PackageUpdate | Where-Object Name -eq 'qt.qt6.6121.win64_msvc2022_64'
-            if (-not $package) { throw 'no qt.qt6.6121.win64_msvc2022_64 in Updates.xml' }
-            $version = $package.Version
-            # B9.1 probe (temporary): what Updates.xml says, and each
-            # archive's hashes, so the allowlist can be pinned from evidence.
-            Write-Host "PROBE package-version: $version"
-            Write-Host "PROBE downloadable-archives: $($package.DownloadableArchives)"
-            Write-Host "PROBE package-xml: $($package.OuterXml)"
-            $all = $package.DownloadableArchives.Split(',') | ForEach-Object { $_.Trim() }
-            $archives = $all | Where-Object { $_ -match '^(qtbase|qtsvg|qtdeclarative|qttools)-' }
-            $sha1s = @{}
-            foreach ($archive in $all) {
+            foreach ($archive in $allowlist.Keys) {
                 Write-Host "downloading $archive"
                 $file = Join-Path $work $archive
-                Invoke-WebRequest "$pkg/$version$archive" -OutFile $file
-                $sha1s[$archive] = (Get-FileHash $file -Algorithm SHA1).Hash.ToLower()
-                Write-Host "PROBE archive: $archive size=$((Get-Item $file).Length) sha1=$($sha1s[$archive]) sha256=$((Get-FileHash $file -Algorithm SHA256).Hash.ToLower())"
-                try {
-                    $sidecar = (Invoke-WebRequest "$pkg/$version$archive.sha1").Content
-                    if ($sidecar -is [byte[]]) { $sidecar = [Text.Encoding]::UTF8.GetString($sidecar) }
-                    Write-Host "PROBE sidecar-sha1: $archive $($sidecar.Trim())"
-                } catch { Write-Host "PROBE sidecar-sha1: $archive FAILED $($_.Exception.Message)" }
-                & "${env:ProgramFiles}\7-Zip\7z.exe" l $file |
-                    Select-String -Pattern 'licen|LGPL|GPL' |
-                    ForEach-Object { Write-Host "PROBE archive-license-entry: $archive $($_.Line.Trim())" }
-                if ($archive -in $archives) {
-                    & "${env:ProgramFiles}\7-Zip\7z.exe" x -y "-oC:\Qt" $file | Out-Null
-                    if ($LASTEXITCODE -ne 0) { throw "7z failed on $archive" }
+                Invoke-WebRequest "$pkg/$qtVersion$archive" -OutFile $file
+                $want = $allowlist[$archive]
+                if ((Get-Item $file).Length -ne $want.size) {
+                    throw "$archive size $((Get-Item $file).Length), allowlist says $($want.size)"
                 }
+                $got = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+                if ($got -ne $want.sha256) { throw "$archive sha256 $got, allowlist says $($want.sha256)" }
+                & "${env:ProgramFiles}\7-Zip\7z.exe" x -y "-oC:\Qt" $file | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw "7z failed on $archive" }
             }
-            # What is Updates.xml's <SHA1> a hash of? Try the obvious
-            # concatenations over all archives and over the four we extract.
-            $sha1 = [Security.Cryptography.SHA1]::Create()
-            $hex = { param($bytes) ([BitConverter]::ToString($sha1.ComputeHash($bytes))).Replace('-', '').ToLower() }
-            foreach ($set in @($all, $archives)) {
-                $label = if ($set.Count -eq $all.Count) { 'all' } else { 'four' }
-                $stream = [IO.MemoryStream]::new()
-                foreach ($archive in $set) {
-                    $bytes = [IO.File]::ReadAllBytes((Join-Path $work $archive))
-                    $stream.Write($bytes, 0, $bytes.Length)
-                }
-                Write-Host "PROBE sha1-of-concat-contents-$label`: $(& $hex $stream.ToArray())"
-                $stream.Dispose()
-                Write-Host "PROBE sha1-of-concat-hexsha1-$label`: $(& $hex ([Text.Encoding]::ASCII.GetBytes(($set | ForEach-Object { $sha1s[$_] }) -join '')))"
-                Write-Host "PROBE sha1-of-concat-names-$label`: $(& $hex ([Text.Encoding]::UTF8.GetBytes($set -join '')))"
-            }
-            Write-Host "PROBE xml-sha1: $($package.SHA1)"
-            Get-ChildItem 'C:\Qt' -Recurse -File -ErrorAction SilentlyContinue |
-                Where-Object { $_.Name -match 'licen|LGPL|GPL' } |
-                ForEach-Object { Write-Host "PROBE tree-license-file: $($_.FullName) $($_.Length)" }
             # The archives' root has moved between releases (6.12 keeps
             # <version>/msvc2022_64); find qmake instead of assuming it, and
             # leave the tree in the annotation when it is not there at all.
@@ -125,15 +103,16 @@ jobs:
                 throw "no qmake.exe under C:\Qt. First entries:`n$($tree -join "`n")"
             }
             $qtdir = Split-Path (Split-Path $qmake.FullName -Parent) -Parent
-            Write-Host "Qt: $qtdir"
+            $reported = (& $qmake.FullName -query QT_VERSION).Trim()
+            if ($reported -ne '6.12.1') { throw "qmake reports Qt $reported, allowlist is 6.12.1" }
+            Write-Host "Qt: $qtdir ($reported)"
             "QTDIR=$qtdir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           } catch {
             $escaped = ($_ | Out-String).Trim().Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
             Write-Output "::error title=Qt install failed::$escaped"
             exit 1
           }
-
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: build/release
           key: lean-build-${{ github.sha }}
@@ -219,7 +198,7 @@ jobs:
             throw 'tests failed'
           }
 
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         if: always()
         with:
           path: build/release
@@ -261,7 +240,7 @@ jobs:
           $size = [math]::Round((Get-Item $zip).Length / 1MB, 1)
           "portable zip: $zip, $size MB" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: WinShun-lean
           path: WinShun-lean-*.zip
@@ -272,7 +251,7 @@ jobs:
       # not, so a failing step still leaves its reason here.
       - name: Keep the build log when something fails
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: build-log
           path: build.log
