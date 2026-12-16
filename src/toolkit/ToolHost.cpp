@@ -8,7 +8,6 @@
 #include "IndexService.h"
 #include "IsoTime.h"
 #include "PathText.h"
-#include "Pipe.h"
 #include "Query.h"
 #include "SearchEngine.h"
 #include "ShareIndexer.h"
@@ -71,28 +70,21 @@ constexpr int kContentThreads = 8;
 // a hard disk does not take the disk from everything else.
 constexpr int kAsideThreads = 3;
 
-// What one answer may hold, in bytes of JSON. A message holds 16 MB
-// (pipe::kMaxLineBytes); an answer that would not fit is the too_large
-// error instead, which gives nothing of what was found. So a list stops
-// short of this (truncated: true), and a text sooner (next_offset). An AI
-// client's answer goes out twice (the structured result, and the same again
-// as escaped text): a third of it there (Budget).
+// What one answer may hold, in bytes of JSON: a list stops short of a
+// third of this (truncated: true), and a text sooner (next_offset) --
+// the bound the answers have always kept (Budget).
 constexpr qint64 kAnswerBudget = qint64 {15} << 20;
-// Around an answer made aside: the JSON-RPC envelope (jsonrpc::responseWithResult).
-constexpr qint64 kEnvelopeBytes = 4096;
 
-// The most a call may ask for. An AI client's answers go into the model's
-// context, where a few hundred items is already a lot (and the schemas say
-// so); ws's go to a program or a terminal: `ws find -n 0` asks for all there
-// is. Whatever is asked, an answer stays within kAnswerBudget.
+// The most a call may ask for: a few hundred items is already a lot (and
+// the schemas say so). Whatever is asked, an answer stays within the
+// budget above.
 struct Limits {
     int files; // search_files, recent_files
     int content; // search_content
     int folder; // list_folder
     int textChars; // read_file_text
 };
-constexpr Limits kModelLimits {kMaxFiles, kMaxContent, kMaxFolder, kMaxTextChars};
-constexpr Limits kCliLimits {50'000, 2'000, 50'000, 4'000'000};
+constexpr Limits kLimits {kMaxFiles, kMaxContent, kMaxFolder, kMaxTextChars};
 
 // ---- JSON Schema ------------------------------------------------------------
 
@@ -288,7 +280,7 @@ std::optional<qint64> sizeOf(const QString& path)
 
 // What an item of a list holds besides its path, type and time.
 struct ItemShape {
-    bool name = true; // ws's leave it out: the path ends with it
+    bool name = true; // the name the path ends with
     bool size = true; // asked not to (size: false), no read of the disk for each
 };
 
@@ -367,10 +359,10 @@ ToolResult failure(const QString& why)
     return {{}, true, why};
 }
 
-// No such path, or one the caller may not see: the same to it (kErrorNotFound).
+// No such path, or one the caller may not see: the same to it.
 ToolResult notFound(const QString& why)
 {
-    return {{}, true, why, QString::fromLatin1(kErrorNotFound)};
+    return {{}, true, why};
 }
 
 // A full path: "D:\..." or "\\server\share...". Not "D:x" (relative to the
@@ -559,8 +551,8 @@ qsizetype fitText(QStringView text, qsizetype from, qsizetype to, qint64 bytes)
 // one does not fit, the list ends there: truncated.
 class Budget {
 public:
-    explicit Budget(bool cli)
-        : m_left(cli ? kAnswerBudget : kAnswerBudget / 3)
+    Budget()
+        : m_left(kAnswerBudget / 3)
     {
     }
 
@@ -581,26 +573,6 @@ private:
     qint64 m_left;
     bool m_cut = false;
 };
-
-// The answer as it goes out, made where the work was done: the JSON of
-// 50 000 items is megabytes, too much to make on the GUI thread. One larger
-// than a message holds is the too_large error instead. `structured` keeps
-// only what the call's log line reads (logCall).
-void encodeAnswer(ToolResult& result, bool cli)
-{
-    result.encoded = QJsonDocument(callToolResult(result, cli)).toJson(QJsonDocument::Compact);
-    if (result.encoded.size() + kEnvelopeBytes > static_cast<qint64>(pipe::kMaxLineBytes)) {
-        result = tooLargeResult(result.encoded.size());
-        result.encoded = QJsonDocument(callToolResult(result, cli)).toJson(QJsonDocument::Compact);
-        return;
-    }
-    QJsonObject kept;
-    for (const QString& key : {u"returned"_s, u"opened"_s}) {
-        if (const QJsonValue v = result.structured.value(key); !v.isUndefined())
-            kept.insert(key, v);
-    }
-    result.structured = kept;
-}
 
 // ---- what a caller may know of a path it names ---------------------------------------
 
@@ -881,43 +853,6 @@ ToolResult waitedTooLong(const QElapsedTimer& timer)
 
 } // namespace
 
-// ---- results as they go out ------------------------------------------------------
-
-QJsonObject callToolResult(const ToolResult& result, bool cli)
-{
-    if (result.isError) {
-        QJsonObject out {{u"content"_s, QJsonArray {QJsonObject {{u"type"_s, u"text"_s}, {u"text"_s, result.errorText}}}}, {u"isError"_s, true}};
-        // ws acts on the kind (its exit codes); an AI client reads the words,
-        // and might hold a structured error against the tool's outputSchema.
-        if (cli && !result.errorCode.isEmpty()) {
-            QJsonObject kind {{u"error"_s, result.errorCode}};
-            if (!result.errorSetting.isEmpty())
-                kind.insert(u"setting"_s, result.errorSetting);
-            out.insert(u"structuredContent"_s, kind);
-        }
-        return out;
-    }
-    // ws reads the structured result alone: the same again as text would
-    // double the answer (and its 50 000 items).
-    if (cli)
-        return {{u"content"_s, QJsonArray()}, {u"structuredContent"_s, result.structured}, {u"isError"_s, false}};
-    const QString text = QString::fromUtf8(QJsonDocument(result.structured).toJson(QJsonDocument::Compact));
-    return {{u"content"_s, QJsonArray {QJsonObject {{u"type"_s, u"text"_s}, {u"text"_s, text}}}},
-        {u"structuredContent"_s, result.structured}, {u"isError"_s, false}};
-}
-
-ToolResult tooLargeResult(qint64 bytes)
-{
-    const QString size = QString::number(static_cast<double>(bytes) / (1 << 20), 'f', 1);
-    ToolResult result {{}, true,
-        u"The answer is too large to send: %1 MB, where one message holds at most %2 MB. Ask for less: a smaller limit (or max_chars), fewer folders, a more specific query, or size: false."_s
-            .arg(size)
-            .arg(pipe::kMaxLineBytes >> 20),
-        QString::fromLatin1(kErrorTooLarge)};
-    result.tooLargeBytes = bytes;
-    return result;
-}
-
 // ---- the host ---------------------------------------------------------------
 
 struct ToolHost::Tool {
@@ -962,15 +897,12 @@ struct ToolHost::Call {
     Done done;
     QElapsedTimer timer;
     bool cancelled = false;
-    HANDLE token = nullptr; // the caller's, for Visibility; null: the default
-    bool cli = false; // CallOptions::cli
-    bool encode = false; // CallOptions::encode
     std::stop_source stop {std::nostopstate}; // its work aside (aside()), stopped when the call is cancelled
     int checks = 0; // access checks made, and their time, for the log
     qint64 checkUs = 0;
 
-    const Limits& limits() const noexcept { return cli ? kCliLimits : kModelLimits; }
-    ItemShape shape(bool size = true) const noexcept { return {!cli, size}; }
+    const Limits& limits() const noexcept { return kLimits; }
+    ItemShape shape(bool size = true) const noexcept { return {true, size}; }
 };
 
 // The search running on a lane's engine for a call, and what it gathered.
@@ -1139,17 +1071,6 @@ QString ToolHost::offReason(const QString& name) const
     return {};
 }
 
-QString ToolHost::offSetting(const QString& name) const
-{
-    const Tool* tool = find(name);
-    // As Tool::allowed asks: AI's switch first, then the history's.
-    if (tool && tool->gate == Tool::Gate::Clipboard)
-        return !m_policy.allowClipboard ? QString::fromLatin1(kSettingAiClipboard)
-             : !m_policy.clipboardHistory ? QString::fromLatin1(kSettingClipboardHistory)
-                                          : QString();
-    return {};
-}
-
 int ToolHost::pendingCalls() const
 {
     int count = static_cast<int>(m_others.size());
@@ -1166,17 +1087,13 @@ void ToolHost::log(const QString& line) const
         m_services.log(line);
 }
 
-void ToolHost::call(std::uint64_t id, const QString& client, const QString& tool, const QJsonObject& arguments, Done done,
-    CallOptions options)
+void ToolHost::call(std::uint64_t id, const QString& client, const QString& tool, const QJsonObject& arguments, Done done)
 {
     auto call = std::make_shared<Call>();
     call->id = id;
     call->client = client;
     call->arguments = arguments;
     call->done = std::move(done);
-    call->token = options.token;
-    call->cli = options.cli;
-    call->encode = options.encode;
     call->timer.start();
     for (const Tool& t : m_tools) {
         if (t.name == tool)
@@ -1265,43 +1182,26 @@ void ToolHost::next(Lane& lane)
     }
 }
 
-// The caller's token belongs to its session, which closes it when it ends
-// (and Windows may hand the same value to another handle): the thread gets
-// a handle of its own to the same token. One that cannot be had is an error,
-// never the default token, which may see more than the caller.
-//
 // The work runs on m_workers, a few at a time, the rest waiting their turn;
 // cancelled while it waits, it never runs. What it held goes on its thread
-// (a search's results), as does the making of the answer's JSON
-// (encodeAnswer), unless `answer` is false: then `back` goes on with what
-// came of it. Stopped (cancelled, or the host going), nothing comes back.
-void ToolHost::aside(const std::shared_ptr<Call>& call, AsideWork work, std::function<void(ToolResult)> back, bool answer)
+// (a search's results). The viewer is the user's own normal rights
+// (Visibility's default token, never an elevated one). Stopped (cancelled,
+// or the host going), nothing comes back.
+void ToolHost::aside(const std::shared_ptr<Call>& call, AsideWork work, std::function<void(ToolResult)> back)
 {
-    std::shared_ptr<void> token;
-    if (call->token) {
-        HANDLE copy = nullptr;
-        if (!::DuplicateHandle(::GetCurrentProcess(), call->token, ::GetCurrentProcess(), &copy, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
-            back(failure(u"Win顺 could not check what this client may see (error %1). Try again."_s.arg(::GetLastError())));
-            return;
-        }
-        token.reset(copy, ::CloseHandle);
-    }
-    const bool encode = answer && call->encode;
-    call->stop = m_workers->post([this, weak = std::weak_ptr<Call>(call), work = std::move(work), back = std::move(back), token,
-                                     roots = remoteRoots(), encode, cli = call->cli,
+    call->stop = m_workers->post([this, weak = std::weak_ptr<Call>(call), work = std::move(work), back = std::move(back),
+                                     roots = remoteRoots(),
                                      tool = call->tool ? call->tool->name : QString(),
                                      starting = m_services.asideStarting](const std::stop_token& stop) mutable {
         if (starting)
             starting(tool, stop);
         QuietIo quiet;
-        Visibility view(static_cast<HANDLE>(token.get()), std::move(roots)); // null: the default token
+        Visibility view(nullptr, std::move(roots)); // the default token
         AsideContext context {stop, view, quiet, &m_checks};
         ToolResult result = work(context);
         work = nullptr; // what it held goes here, not on the GUI thread
         if (stop.stop_requested())
             return;
-        if (encode)
-            encodeAnswer(result, cli);
         QMetaObject::invokeMethod(this,
             [weak, back = std::move(back), result = std::move(result), checks = view.checks(), us = view.microseconds()]() mutable {
                 if (const std::shared_ptr<Call> call = weak.lock()) {
@@ -1393,7 +1293,7 @@ void ToolHost::onResults(Lane& lane, quint64 requestId, const SearchResults& res
     // access checks and the sizes go to the disk (a share: the network),
     // thousands of them for ws: aside.
     AsideWork work = [results, kind = active->kind, limit = active->limit, requestLimit = active->requestLimit,
-                         folders = active->folders, shape = call.shape(active->sizes), cli = call.cli, excluded = m_excluded,
+                         folders = active->folders, shape = call.shape(active->sizes), excluded = m_excluded,
                          offline = m_services.offline, index = m_services.index, totalMatches, elapsedUs](AsideContext& aside) -> ToolResult {
         // A folder asked for that the caller cannot list is, to it, not
         // there: the same answer as for one the index does not have.
@@ -1402,7 +1302,7 @@ void ToolHost::onResults(Lane& lane, quint64 requestId, const SearchResults& res
         const auto ofKind = [&](const SearchResult& r) {
             return !r.isApp() && !((kind == u"files" && r.isDir) || (kind == u"folders" && !r.isDir));
         };
-        Budget budget(cli);
+        Budget budget;
         LocalTimes times;
         QJsonArray items;
         bool beyond = false; // one more to show than the limit takes
@@ -1471,12 +1371,12 @@ void ToolHost::finishContent(Lane& lane, bool complete)
     // The caller must be able to read the file itself (not only to see it):
     // the snippet is its contents. Checks of the disk: aside.
     AsideWork work = [found = std::move(active->found), limit = active->limit, scanned = active->scanned, total = active->total,
-                         complete, folders = active->folders, shape = call.shape(), cli = call.cli, excluded = m_excluded,
+                         complete, folders = active->folders, shape = call.shape(), excluded = m_excluded,
                          offline = m_services.offline, timer = call.timer](AsideContext& aside) mutable -> ToolResult {
         if (std::optional<ToolResult> problem = checkFolders(aside, folders, offline))
             return *std::move(problem);
         std::ranges::stable_sort(found, std::ranges::greater {}, &SearchResult::relevance);
-        Budget budget(cli);
+        Budget budget;
         LocalTimes times;
         QJsonArray items;
         bool beyond = false; // one more the caller may read, past the limit
@@ -2011,7 +1911,7 @@ void ToolHost::recentFiles(const std::shared_ptr<Call>& call)
     // from the disk: aside.
     AsideWork work = [this, folder, wanted = std::move(wanted), skipped = std::move(skipped),
                          skippedNames = std::move(skippedNames), days, kind, system, hidden, limit,
-                         shape = call->shape(sizes), cli = call->cli, excluded = m_excluded, offline = m_services.offline,
+                         shape = call->shape(sizes), excluded = m_excluded, offline = m_services.offline,
                          service = m_services.index](AsideContext& aside) -> ToolResult {
         QElapsedTimer timer;
         timer.start();
@@ -2163,7 +2063,7 @@ void ToolHost::recentFiles(const std::shared_ptr<Call>& call)
             }
         }
         // The access checks and the sizes go to the disk: not under the index's lock.
-        Budget budget(cli);
+        Budget budget;
         LocalTimes times;
         QJsonArray items;
         bool beyond = false; // one more to show than the limit takes
@@ -2207,7 +2107,7 @@ void ToolHost::listFolder(const std::shared_ptr<Call>& call)
 
     // A large folder holds tens of thousands, each with its size from the
     // disk unless asked not to: aside.
-    AsideWork work = [path, kind, limit, shape = call->shape(sizes), cli = call->cli, excluded = m_excluded,
+    AsideWork work = [path, kind, limit, shape = call->shape(sizes), excluded = m_excluded,
                          offline = m_services.offline, service = m_services.index](AsideContext& aside) -> ToolResult {
         const auto index = service->index();
         // A folder the caller cannot list is, to it, not there: the same
@@ -2249,7 +2149,7 @@ void ToolHost::listFolder(const std::shared_ptr<Call>& call)
             return QString::compare(a.name, b.name, Qt::CaseInsensitive) < 0;
         });
         const QString prefix = folderPath.endsWith(u'\\') ? folderPath : folderPath + u'\\';
-        Budget budget(cli);
+        Budget budget;
         LocalTimes times;
         QJsonArray items;
         qint64 total = 0; // the entries the caller may see: not those in folders AI never sees
@@ -2361,7 +2261,7 @@ void ToolHost::openItem(const std::shared_ptr<Call>& call, bool reveal)
                     finish(call, {{}, true, u"Could not open it: no Explorer to open it with the user's normal rights. The user can try again in a moment."_s});
             }, Qt::QueuedConnection);
         });
-    }, false);
+    });
 }
 
 void ToolHost::clipboardHistory(const std::shared_ptr<Call>& call)
@@ -2413,7 +2313,7 @@ void ToolHost::clipboardGet(const std::shared_ptr<Call>& call)
 
 QString ToolHost::tempFolder() const
 {
-    return !m_services.tempFolder.isEmpty() ? m_services.tempFolder : QDir::tempPath() + u"/WinShun/mcp"_s;
+    return !m_services.tempFolder.isEmpty() ? m_services.tempFolder : QDir::tempPath() + u"/WinShun/screenshots"_s;
 }
 
 // The pictures are copied out of the history's folder, which a client has
@@ -2469,7 +2369,7 @@ void ToolHost::readFileText(const std::shared_ptr<Call>& call)
         m_extractor = std::make_unique<DocExtractor>(1, DocExtractor::Priority::Normal);
     filetext::Sources sources {m_services.index->index(), m_services.index->contentIndex(), m_extractor.get()};
     // The access checks, the disk and the extractor: aside.
-    AsideWork work = [path, sources, sizeLimits = m_policy.contentSizeLimits, offset, maxChars, cli = call->cli, excluded = m_excluded,
+    AsideWork work = [path, sources, sizeLimits = m_policy.contentSizeLimits, offset, maxChars, excluded = m_excluded,
                          offline = m_services.offline](AsideContext& aside) -> ToolResult {
         // Only what the caller could read itself; the rest is, to it, not
         // there. What the path led to is what is checked, and read: through
@@ -2505,7 +2405,7 @@ void ToolHost::readFileText(const std::shared_ptr<Call>& call)
         if (to < chars && to > from && read.text.at(to - 1).isHighSurrogate())
             --to; // not half a character
         // No more than one answer holds (kAnswerBudget): the rest from next_offset.
-        Budget budget(cli);
+        Budget budget;
         budget.takeBytes(stringJsonBytes(path) + 1024); // the rest of the answer
         to = fitText(read.text, from, to, budget.left());
         QJsonObject out {{u"path"_s, path}, {u"kind"_s, read.document ? u"document"_s : u"text"_s},
@@ -2552,7 +2452,7 @@ void ToolHost::listDocuments(const std::shared_ptr<Call>& call)
 
     // The index's lock and the access checks: aside.
     AsideWork work = [content, service = m_services.index, folders = std::move(folders), wanted = std::move(wanted), system, cursor,
-                         limit, cli = call->cli, reading = m_services.index->readingContent(),
+                         limit, reading = m_services.index->readingContent(),
                          excluded = m_excluded](AsideContext& aside) -> ToolResult {
         struct Row {
             QString path;
@@ -2601,7 +2501,7 @@ void ToolHost::listDocuments(const std::shared_ptr<Call>& call)
             }
         }
         // What the caller could not read is, to it, not there.
-        Budget budget(cli);
+        Budget budget;
         QJsonArray items;
         for (const Row& row : rows) {
             if (aside.stopped())
@@ -2659,7 +2559,7 @@ void ToolHost::listFiles(const std::shared_ptr<Call>& call)
 
     // The index's lock and the access checks: aside.
     AsideWork work = [service = m_services.index, folders = std::move(folders), wanted = std::move(wanted), system, cursor, limit,
-                         cli = call->cli, excluded = m_excluded](AsideContext& aside) -> ToolResult {
+                         excluded = m_excluded](AsideContext& aside) -> ToolResult {
         struct Row {
             QString path;
             EntryId entry;
@@ -2704,7 +2604,7 @@ void ToolHost::listFiles(const std::shared_ptr<Call>& call)
             }
         }
         // What the caller could not read is, to it, not there.
-        Budget budget(cli);
+        Budget budget;
         QJsonArray items;
         for (const Row& row : rows) {
             if (aside.stopped())

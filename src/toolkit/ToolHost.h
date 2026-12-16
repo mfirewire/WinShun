@@ -100,47 +100,10 @@ struct ScreenshotSummary {
 };
 
 struct ToolResult {
-    QJsonObject structured; // the result (structuredContent), also serialized as the text
+    QJsonObject structured; // the result, as the plugin gets it
     bool isError = false;
-    QString errorText; // isError: what went wrong, for the model
-    // isError: the kind of failure, for a program that acts on it (ws's exit
-    // codes; its sessions get it as structuredContent.error). One of
-    // kErrorNotFound, kErrorOff, kErrorTooLarge; empty for the others.
-    QString errorCode;
-    // kErrorOff: which switch is off, when the tool has more than one that
-    // can keep it off (kSettingAiClipboard, kSettingClipboardHistory); ws
-    // names the right one (structuredContent.setting). Empty: not said.
-    QString errorSetting;
-    // The MCP result as it goes out (callToolResult as compact JSON), made
-    // where the work was done, off the GUI thread, for a call that asked
-    // for it (CallOptions::encode); `structured` then keeps only what the
-    // call's log line reads. Empty: McpServer makes it.
-    QByteArray encoded;
-    // The answer would have been this many bytes, more than one message
-    // holds: this is the too_large error in its place (tooLargeResult).
-    qint64 tooLargeBytes = 0;
+    QString errorText; // isError: what went wrong
 };
-
-// No such path, or one the caller may not see (not listable, or excluded for
-// AI): to the caller these are the same.
-inline constexpr const char* kErrorNotFound = "not_found";
-// The tool's switch in the settings is off.
-inline constexpr const char* kErrorOff = "off";
-// With kErrorOff, for the clipboard tools: AI's own switch is off (设置 → AI
-// 助手 → 允许 AI 读取剪贴板历史), or Win顺 keeps no history to read (设置 →
-// 剪贴板 → 记录剪贴板历史). AI's is named when both are off.
-inline constexpr const char* kSettingAiClipboard = "ai_clipboard";
-inline constexpr const char* kSettingClipboardHistory = "clipboard_history";
-
-// The answer would not fit in one message (pipe::kMaxLineBytes).
-inline constexpr const char* kErrorTooLarge = "too_large";
-
-// A tool's result as a session gets it (MCP's CallToolResult). An AI client
-// gets the words of an error, and a result also as text; ws (`cli`) gets an
-// error's kind (structuredContent.error) and a result once, without the text.
-QJsonObject callToolResult(const ToolResult& result, bool cli);
-// The error in place of an answer of `bytes`, more than one message holds.
-ToolResult tooLargeResult(qint64 bytes);
 
 // What the host needs from the app. Those left empty take their tools away
 // (wsbench has no shell and no clipboard).
@@ -164,7 +127,7 @@ struct Services {
     // them (pinyin too), at most `limit`.
     std::function<std::vector<ScreenshotSummary>(const QString& query, int limit)> screenshots;
     // Where screenshot_history puts its copies of the pictures; empty:
-    // %TEMP%\WinShun\mcp.
+    // %TEMP%\WinShun\screenshots.
     QString tempFolder;
     std::function<void(const QString& line)> log; // one line per call
     // Whether a path is on a network share that cannot be reached now; any
@@ -173,21 +136,6 @@ struct Services {
     // Tests: called on the thread of each job aside as it begins (the tool's
     // name, and the job's stop token), which may hold it there.
     std::function<void(const QString& tool, const std::stop_token& stop)> asideStarting;
-};
-
-// Who makes a call, as far as the answer depends on it.
-struct CallOptions {
-    // The caller's token, for what it may see (Visibility); null for the
-    // default, the user's normal rights. Not owned: the host copies it for
-    // work it does on other threads, which may outlive the caller's.
-    HANDLE token = nullptr;
-    // ws, the command line (its answers go to a program, not into a model's
-    // context): higher limits (50 000 names), and items without the name the
-    // path ends with. Formats and limits only, never what may be seen.
-    bool cli = false;
-    // The answer goes out as it is (McpServer): made into its JSON where the
-    // work is done aside (ToolResult::encoded), not on this thread.
-    bool encode = false;
 };
 
 class ToolHost : public QObject {
@@ -203,14 +151,11 @@ public:
     const Policy& policy() const noexcept { return m_policy; }
     bool excluded(const QString& path) const; // under a folder AI never sees
 
-    QJsonArray tools() const; // MCP tool objects, the ones on offer
+    QJsonArray tools() const; // tool objects (schema and annotations), the ones on offer
     QStringList toolNames() const; // likewise, the names
     Known known(const QString& name) const;
     // Known::Off: why, when the tool has words of its own; empty otherwise.
     QString offReason(const QString& name) const;
-    // Known::Off: which switch it is, for ws (kSettingAiClipboard,
-    // kSettingClipboardHistory); empty for the tools with one switch.
-    QString offSetting(const QString& name) const;
     // Runs a tool. `done` runs on this object's thread, once, unless the call
     // is cancelled first. Searches of a kind run on their engine one at a
     // time (names on the engine, content on its own, Services::contentEngine,
@@ -218,8 +163,7 @@ public:
     // while the next one searches, so answers may come in another order than
     // the calls. `client`: for the log.
     using Done = std::function<void(ToolResult)>;
-    void call(std::uint64_t id, const QString& client, const QString& tool, const QJsonObject& arguments, Done done,
-        CallOptions options = {});
+    void call(std::uint64_t id, const QString& client, const QString& tool, const QJsonObject& arguments, Done done);
     void cancel(std::uint64_t id); // queued or running: done() is not called
     int pendingCalls() const;
     void log(const QString& line) const; // a line of the server's own in the call log
@@ -243,9 +187,7 @@ private:
     void finish(const std::shared_ptr<Call>& call, ToolResult result);
     void next(Lane& lane); // the next queued search, if any
     // Runs `work` on m_workers, then `back` here with what came of it.
-    // `answer`: that is the call's answer (made into JSON there when the
-    // call asked for it, CallOptions::encode); false: back() goes on with it.
-    void aside(const std::shared_ptr<Call>& call, AsideWork work, std::function<void(ToolResult)> back, bool answer = true);
+    void aside(const std::shared_ptr<Call>& call, AsideWork work, std::function<void(ToolResult)> back);
     void runAside(const std::shared_ptr<Call>& call, AsideWork work); // answered by `work`, among m_others meanwhile
     void finishSearch(Lane& lane, AsideWork work);
     void expireQueued(Lane& lane, const std::weak_ptr<Call>& call); // search_content's timeout ran out while it waited
