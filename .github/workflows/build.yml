@@ -46,6 +46,16 @@ jobs:
             }
           }
           Write-Host "mtimes restored for $($times.Count) paths"
+          # A commit authored while the previous run was still building
+          # predates that run's cached objects, so its changed files
+          # would look unchanged to ninja (stale objects, RW.6 link
+          # failure). Files changed in the last few commits are stamped
+          # now instead; rebuilding them is cheap.
+          foreach ($path in git -c core.quotePath=false diff --name-only HEAD~3..HEAD) {
+            if (Test-Path -LiteralPath $path) {
+              (Get-Item -LiteralPath $path).LastWriteTimeUtc = [DateTime]::UtcNow
+            }
+          }
 
       # Qt 6.12.1 from the official 7z archives, pinned (lean B9): version,
       # archive list, sizes and SHA-256 are an allowlist written here, URLs
@@ -154,13 +164,14 @@ jobs:
           if ($LASTEXITCODE) { throw 'test configure failed' }
           cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview
           if ($LASTEXITCODE) { throw 'test build failed' }
-          # The gate is exactly these 10: a renamed/removed add_test must
-          # fail here, not silently run 9 (--no-tests=error alone only
+          # The gate is exactly these 12 (incl. the settings-search probe,
+          # Chinese and English, audit C P3-6): a renamed/removed add_test
+          # must fail here, not silently run 11 (--no-tests=error alone only
           # catches none matching).
-          $gate = '^(tst_clipremote|tst_settings|tst_clipselect|tst_previewinteractions|tst_capturesettings|tst_favoritesmanage|tst_pendingnotices|tst_pendingnoticeprobe|tst_legacyresidue|tst_markdownpreview)$'
+          $gate = '^(tst_clipremote|tst_settings|tst_clipselect|tst_previewinteractions|tst_capturesettings|tst_favoritesmanage|tst_pendingnotices|tst_pendingnoticeprobe|tst_legacyresidue|tst_markdownpreview|tst_settingssearch|tst_settingssearch_english)$'
           $listed = ctest --test-dir build/release -C Release -N -R $gate | Out-String
-          if ($listed -notmatch 'Total Tests: (\d+)' -or [int]$Matches[1] -ne 10) {
-            throw "test gate lists $($Matches[1]) tests, want 10:`n$listed"
+          if ($listed -notmatch 'Total Tests: (\d+)' -or [int]$Matches[1] -ne 12) {
+            throw "test gate lists $($Matches[1]) tests, want 12:`n$listed"
           }
           ctest --test-dir build/release -C Release -V --output-on-failure --no-tests=error -R $gate
           if ($LASTEXITCODE) {
@@ -191,6 +202,8 @@ jobs:
               tst_previewinteractions = @('--preview-results', 'build/release/tests/preview-interactions', '--preview-interactions')
               tst_favoritesmanage = @('--preview-settings', 'build/release/tests/favorites-manage', '--favorites-manage')
               tst_pendingnoticeprobe = @('--preview-results', 'build/release/tests/pending-notices', '--pending-notices', '--renderer', 'd3d11')
+              tst_settingssearch = @('--preview-settings', 'build/release/tests/settings-search', '--search-probes')
+              tst_settingssearch_english = @('--preview-settings', 'build/release/tests/settings-search-english', '--search-probes', '--english')
             }
             foreach ($name in $probes.Keys) {
               $probeArgs = $probes[$name]
