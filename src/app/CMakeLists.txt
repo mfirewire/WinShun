@@ -289,6 +289,8 @@ set(qml_files
     qml/PageSlot.qml
     qml/FileTypesSection.qml
     qml/QuickFiltersSection.qml
+    qml/FavoritesManageSection.qml
+    qml/FavoriteForm.qml
     qml/RowActionsEditor.qml
     qml/SettingRow.qml
     qml/SettingsLinkRow.qml

@@ -112,13 +112,14 @@ QString FavoritesSettings::ownName(const Favorite& f) const
 
 void FavoritesSettings::setSelectedGroup(const QString& groupId)
 {
+    // 未分组 is a filter of its own: it stays chosen even with no groups
+    // or nothing ungrouped (the UI greys the choice out then, but does not
+    // move the selection). Only a real group that is gone falls back to 全部.
     QString normalized;
-    if (m_store && !m_store->groups().isEmpty()) {
-        if (groupId == kUngroupedFavoriteFilter)
-            normalized = kUngroupedFavoriteFilter.toString();
-        else if (!groupId.isEmpty() && m_store->indexOfGroup(groupId) >= 0)
-            normalized = groupId;
-    }
+    if (groupId == kUngroupedFavoriteFilter)
+        normalized = kUngroupedFavoriteFilter.toString();
+    else if (m_store && !groupId.isEmpty() && m_store->indexOfGroup(groupId) >= 0)
+        normalized = groupId;
     if (normalized == m_selectedGroup)
         return;
     m_selectedGroup = normalized;
@@ -182,14 +183,9 @@ void FavoritesSettings::refresh()
         });
     }
     QString nextSelected = m_selectedGroup;
-    if (storeGroups.isEmpty()) {
-        nextSelected.clear();
-    } else if (!nextSelected.isEmpty() && nextSelected != kUngroupedFavoriteFilter
-        && indexOfFavoriteGroup(storeGroups, nextSelected) < 0) {
-        nextSelected.clear();
-    } else if (nextSelected == kUngroupedFavoriteFilter && ungroupedCount == 0) {
-        nextSelected.clear();
-    }
+    if (!nextSelected.isEmpty() && nextSelected != kUngroupedFavoriteFilter
+        && indexOfFavoriteGroup(storeGroups, nextSelected) < 0)
+        nextSelected.clear(); // its group is gone; 未分组 stays (see setSelectedGroup)
     const bool itemsDiff = items != m_items || ungroupedCount != m_ungroupedCount;
     const bool groupsDiff = groups != m_groups;
     const bool selectedDiff = nextSelected != m_selectedGroup;

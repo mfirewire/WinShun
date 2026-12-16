@@ -151,6 +151,8 @@ Window {
     readonly property string tapKeys: [editor.doubleCtrl ? tapKey : "", editor.clipboardTapInForce].filter(key => key.length > 0).join(" / ")
     property int webEditing: -2
     property Item webReturnFocus: null
+    // 收藏管理's dialog (FavoriteForm): what it is for, null while shut.
+    property var favoriteForm: null
     function editWebShortcut(index, button) {
         webReturnFocus = button
         webEditing = index
@@ -196,7 +198,7 @@ Window {
     }
     readonly property bool searching: settingsSearch.active
     readonly property bool modalOpen: readmeDialog.open
-                                      || pluginDialog.open || webDialog.active
+                                      || pluginDialog.open || webDialog.active || favoriteDialog.active
     readonly property bool pluginDetailActive: !searching && currentPage === pluginsPage
                                                && currentTab === 0 && (pluginsSlot.item?.parts.pluginsSection.detailOpen ?? false)
     readonly property bool canNavigateBack: navHistory.canBack || searching
@@ -281,6 +283,7 @@ Window {
             pluginDialog.reject()
         webEditing = -2
         webReturnFocus = null
+        favoriteForm = null
         closePopups()
         uiSizeToast.dismiss()
         editor.forgetMessages()
@@ -5631,6 +5634,21 @@ Window {
                 }
             }
 
+            FavoritesManageSection {
+                page: window.resultsPage
+                tab: 1
+                width: parent.width
+                editor: window.editor
+                onEditRequested: (item) => window.favoriteForm = {
+                    mode: "edit", storeIndex: item.storeIndex, name: item.name,
+                    ownName: item.ownName, keyword: item.keyword, group: item.group
+                }
+                onCreateGroupRequested: window.favoriteForm = { mode: "createGroup" }
+                onRenameGroupRequested: (group) => window.favoriteForm = {
+                    mode: "renameGroup", groupId: group.id, name: group.name
+                }
+            }
+
             SettingsSection {
                 page: window.resultsPage
                 tab: 1
@@ -9037,6 +9055,22 @@ Window {
                     shortcut = window.editor.webShortcuts[index]
             }
             onFinished: window.closeWebForm()
+        }
+    }
+
+    Loader { // 收藏管理's dialog, as webDialog above
+        id: favoriteDialog
+        z: 1
+        anchors.fill: parent
+        active: window.favoriteForm !== null
+        visible: active
+        Component.onCompleted: window.frame.addPopup(favoriteDialog)
+        sourceComponent: FavoriteForm {
+            editor: window.editor
+            dpr: window.dpr
+            // Copy the request once: saving rebuilds the list and its delegates.
+            Component.onCompleted: request = window.favoriteForm
+            onFinished: window.favoriteForm = null
         }
     }
 

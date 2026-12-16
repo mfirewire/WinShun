@@ -1555,6 +1555,168 @@ bool previewAppVisibility(QQuickWindow* window, const QDir& out)
         "visibility changes lost the persisted alias or left apps hidden");
 }
 
+// 收藏管理 (lean Q2, minimal), driven through the real section and dialog
+// on the seeded favorites: group create/rename, an edit refused for a
+// keyword another favorite has, renaming and regrouping a command
+// favorite (its command untouched), editing from a filtered list by
+// storeIndex, 未分组 staying chosen at zero, the create button at
+// maxGroups, and the drop-pie switch reaching the INI.
+bool previewFavoritesManage(QQuickWindow* window, SettingsEditor* editor, Favorites& favorites, const QDir& out)
+{
+    FavoritesSettings* manage = editor->favorites();
+    QMetaObject::invokeMethod(window, "showPage", Q_ARG(QVariant, QVariant(u"results"_s)), Q_ARG(QVariant, QVariant(1)));
+    settle(window);
+    QObject* loader = named(window, "favoriteDialog");
+    auto* section = visualNamed(window->contentItem(), u"favoritesManageSection"_s);
+    const auto check = [](bool condition, const char* message) {
+        if (!condition)
+            qWarning("favorites manage: %s", message);
+        return condition;
+    };
+    if (!check(loader && section && section->isVisible(), "the section is not on results tab 1"))
+        return false;
+    const auto namedIn = [&](const QString& name) { return visualNamed(section, name); };
+    const auto click = [&](QObject* button) {
+        const bool ok = button && QMetaObject::invokeMethod(button, "clicked");
+        settle(window);
+        return ok;
+    };
+    const auto activate = [&](QObject* pill) {
+        const bool ok = pill && QMetaObject::invokeMethod(pill, "activated");
+        settle(window);
+        return ok;
+    };
+    const auto form = [&] { return qobject_cast<QQuickItem*>(loader->property("item").value<QObject*>()); };
+    const auto field = [&](const char* name) -> QQuickItem* {
+        return form() ? form()->findChild<QQuickItem*>(QString::fromLatin1(name)) : nullptr;
+    };
+    bool ok = true;
+    const auto expect = [&](bool condition, const char* message) { ok = check(condition, message) && ok; };
+
+    // 未分组 with no groups at all: chosen, and everything is ungrouped.
+    manage->setSelectedGroup(manage->ungroupedKey());
+    settle(window);
+    expect(manage->selectedGroup() == manage->ungroupedKey() && manage->visibleItems().size() == 4,
+        "ungrouped was normalised away with no groups");
+    expect(!namedIn(u"favoriteRenameGroup"_s)->property("enabled").toBool(),
+        "rename group enabled without a group chosen");
+    activate(namedIn(u"favoriteGroupTab-all"_s));
+    expect(manage->selectedGroup().isEmpty() && manage->visibleItems().size() == 4, "all does not show everything");
+
+    // Create a group through the dialog; it becomes the chosen filter.
+    click(namedIn(u"favoriteCreateGroup"_s));
+    if (!check(field("favoriteFormName") && field("favoriteFormSave"), "create group form did not load"))
+        return false;
+    field("favoriteFormName")->setProperty("text", u"工作"_s);
+    click(field("favoriteFormSave"));
+    expect(!loader->property("active").toBool() && favorites.groups().size() == 1, "group was not created");
+    const QString groupId = favorites.groups().value(0).id;
+    expect(manage->selectedGroup() == groupId && manage->visibleItems().isEmpty(), "new group not chosen or not empty");
+    expect(namedIn(u"favoriteRenameGroup"_s)->property("enabled").toBool(), "rename group not enabled for its group");
+
+    // Rename it through the dialog, prefilled.
+    click(namedIn(u"favoriteRenameGroup"_s));
+    if (!check(field("favoriteFormName"), "rename group form did not load"))
+        return false;
+    expect(field("favoriteFormName")->property("text").toString() == u"工作"_s, "rename form not prefilled");
+    field("favoriteFormName")->setProperty("text", u"工作区"_s);
+    click(field("favoriteFormSave"));
+    expect(favorites.groups().value(0).name == u"工作区"_s, "group was not renamed");
+
+    // Edit the command favorite (store index 3): a keyword another
+    // favorite has is refused in the dialog, then name, keyword and
+    // group save together and the command itself is untouched.
+    activate(namedIn(u"favoriteGroupTab-all"_s));
+    click(namedIn(u"favoriteManageEdit-3"_s));
+    if (!check(field("favoriteFormName") && field("favoriteFormKeyword") && field("favoriteFormGroup"),
+            "edit form did not load"))
+        return false;
+    expect(field("favoriteFormName")->property("text").toString() == u"用编辑器打开"_s
+            && field("favoriteFormKeyword")->property("text").toString() == u"code"_s,
+        "edit form not prefilled from the favorite");
+    field("favoriteFormKeyword")->setProperty("text", u"tmp"_s);
+    click(field("favoriteFormSave"));
+    expect(loader->property("active").toBool() && !form()->property("error").toString().isEmpty()
+            && favorites.items().value(3).keyword == u"code"_s,
+        "keyword conflict not refused in the dialog");
+    field("favoriteFormName")->setProperty("text", u"编辑器"_s);
+    field("favoriteFormKeyword")->setProperty("text", u"code2"_s);
+    { // the group through the combo's own popup, as a user picks it
+        auto* choice = field("favoriteFormGroup");
+        const QPointF at = choice->mapToScene({choice->width() / 2, choice->height() / 2});
+        systemMouse(window, QEvent::MouseButtonPress, at);
+        systemMouse(window, QEvent::MouseButtonRelease, at);
+        settle(window);
+        auto* popup = choice->property("popup").value<QObject*>();
+        auto* content = popup ? popup->property("contentItem").value<QQuickItem*>() : nullptr;
+        auto* list = content ? content->property("list").value<QQuickItem*>() : nullptr;
+        QQuickItem* option = nullptr;
+        if (list)
+            QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem*, option), Q_ARG(int, 1));
+        if (!check(option && option->isVisible(), "group choice popup did not open"))
+            return false;
+        const QPointF on = option->mapToScene({option->width() / 2, option->height() / 2});
+        systemMouse(window, QEvent::MouseButtonPress, on);
+        systemMouse(window, QEvent::MouseButtonRelease, on);
+        settle(window);
+        expect(form()->property("chosenGroup").toString() == groupId, "combo did not choose the group");
+    }
+    click(field("favoriteFormSave"));
+    const Favorite edited = favorites.items().value(3);
+    expect(!loader->property("active").toBool() && edited.name == u"编辑器"_s && edited.keyword == u"code2"_s
+            && edited.group == groupId && edited.command == u"\"C:\\Tools\\Code.exe\" {query}"_s,
+        "edit did not save name, keyword and group only");
+
+    // Filtered to the group, editing its one row edits that favorite
+    // (storeIndex), not the first of the whole list.
+    activate(namedIn(u"favoriteGroupTab-"_s + groupId));
+    expect(manage->visibleItems().size() == 1 && namedIn(u"favoriteManageRow-3"_s)
+            && !namedIn(u"favoriteManageRow-0"_s),
+        "group filter does not show only its favorite");
+    click(namedIn(u"favoriteManageEdit-3"_s));
+    if (!check(field("favoriteFormName"), "filtered edit form did not load"))
+        return false;
+    field("favoriteFormName")->setProperty("text", u"编辑器二"_s);
+    click(field("favoriteFormSave"));
+    expect(favorites.items().value(3).name == u"编辑器二"_s && favorites.items().value(0).name == u"临时文件"_s,
+        "filtered edit renamed the wrong favorite");
+
+    // 未分组 chosen, then emptied from the backend: the choice stays and
+    // its pill greys out instead of the filter jumping to 全部.
+    activate(namedIn(u"favoriteGroupTab-ungrouped"_s));
+    expect(manage->visibleItems().size() == 3, "ungrouped does not show the rest");
+    for (int i = 0; i < 3; ++i)
+        manage->setItemGroup(i, groupId);
+    settle(window);
+    expect(manage->selectedGroup() == manage->ungroupedKey() && manage->visibleItems().isEmpty()
+            && !namedIn(u"favoriteGroupTab-ungrouped"_s)->property("enabled").toBool(),
+        "ungrouped at zero was normalised away or its pill stayed enabled");
+    activate(namedIn(u"favoriteGroupTab-all"_s));
+
+    // The drop-pie switch reaches the editor and the INI, and back.
+    auto* pieSwitch = namedIn(u"favoriteDropPieSwitch"_s);
+    const bool pieWas = editor->dropPie();
+    expect(pieSwitch && pieSwitch->property("checked").toBool() == pieWas, "drop-pie switch not bound to the editor");
+    QMetaObject::invokeMethod(pieSwitch, "toggled", Q_ARG(bool, !pieWas));
+    settle(window);
+    Settings persisted;
+    persisted.load();
+    expect(editor->dropPie() == !pieWas && persisted.dropPie == !pieWas, "drop-pie switch did not persist");
+    QMetaObject::invokeMethod(pieSwitch, "toggled", Q_ARG(bool, pieWas));
+    settle(window);
+    persisted.load();
+    expect(editor->dropPie() == pieWas && persisted.dropPie == pieWas, "drop-pie switch did not persist back");
+
+    // At maxGroups the create button greys out.
+    while (favorites.groups().size() < manage->maxGroups())
+        manage->createGroup(u"组%1"_s.arg(favorites.groups().size()), false);
+    settle(window);
+    expect(!namedIn(u"favoriteCreateGroup"_s)->property("enabled").toBool(),
+        "create group still enabled at maxGroups");
+    ok = saveGrab(window, out.filePath(u"favorites-manage.png"_s)) && ok;
+    return ok;
+}
+
 // Exercise the real add/edit actions and form on the preview's temporary
 // profile. In particular, a whole-page screenshot cannot detect a form
 // appended below the viewport, or a Loader whose contents failed to appear.
@@ -2791,6 +2953,9 @@ int runSettings(const QStringList& args)
         return finish(window, previewComponentMemory(&engine, window, args, out));
     QMetaObject::invokeMethod(window, "loadAllPages");
     settle(window);
+
+    if (args.contains(u"--favorites-manage"_s))
+        return finish(window, previewFavoritesManage(window, editor, favorites, out));
 
     if (args.contains(u"--inactive-backdrop"_s)) {
         bool passed = true;

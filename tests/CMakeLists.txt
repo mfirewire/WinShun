@@ -114,6 +114,12 @@ set_tests_properties(tst_contentkinds PROPERTIES RUN_SERIAL TRUE TIMEOUT 120
 # The file types and the quick filters: the editor's checks, the rows in the real window.
 add_test(NAME tst_settingsfilters COMMAND $<TARGET_FILE:WinShun>
     --preview-settings "${CMAKE_CURRENT_BINARY_DIR}/settings-filters" --file-types)
+# 收藏管理 minimal (lean Q2): the section and dialog on results tab 1,
+# driven through the real QML against the seeded favorites.
+add_test(NAME tst_favoritesmanage COMMAND $<TARGET_FILE:WinShun>
+    --preview-settings "${CMAKE_CURRENT_BINARY_DIR}/favorites-manage" --favorites-manage)
+set_tests_properties(tst_favoritesmanage PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 # The window at its narrowest: a filter's prefix and sort on a line of their own (#392).
 add_test(NAME tst_settingsfilters_compact COMMAND $<TARGET_FILE:WinShun>
     --preview-settings "${CMAKE_CURRENT_BINARY_DIR}/settings-filters-compact" --file-types --compact)

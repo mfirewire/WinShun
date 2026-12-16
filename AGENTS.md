@@ -27,7 +27,7 @@
 |---|---|---|
 | 应用内更新、匿名统计 | `Updater`、`UpdateDelta`、`src/updater`（`WinShunUpdate.exe`）、`UpdateDialog.qml`、设置"更新"块、`autoUpdate`/`usageReport` | 本分支决定 |
 | 插件库（浏览/安装/更新/创建） | 已连实现删除（2026-12-13）：`PluginGallery.*`、`PluginNotesDialog`、更新徽标/横幅、`Plugins/Gallery*` 设置、向导的库兜底；本地装包（文件夹/`.zip`）保留 | 本分支决定 |
-| 收藏夹设置页（添加/分组/排序/圆盘开关/全局快捷键） | `FavoritesSection`、`FavoriteForm`、`#619` 的 `Favorites/Hotkeys` | 本分支决定 |
+| 收藏夹设置页（添加/排序/全局快捷键） | `FavoritesSection`、`#619` 的 `Favorites/Hotkeys`；Q2 最小恢复（2026-12-16，B5.4）：改名/关键词/分组新建改名/圆盘开关在结果列表 tab 1（`FavoritesManageSection`、`FavoriteForm`），新建命令/快捷键、导入导出、排序、添加应用不恢复 | 本分支决定 |
 | 三种界面风格 | `themes/brand`、`themes/tactile`、`themes/liquid`；`SystemTheme::setUiStyle` 留空壳、恒 `fluent` | 本分支决定 |
 | 捐赠、拾穗计划 | `Donate*`、`Gleaning*`、设置侧栏"拾穗"页 | 本分支决定 |
 | AI 助手页、MCP、`ws` 命令行 | `src/mcp`、`src/cli`、`McpServer`、`AiBridge`、`PluginCommands`、`WindowMcp*` | 本分支决定 |
