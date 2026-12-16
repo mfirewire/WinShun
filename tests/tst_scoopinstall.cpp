@@ -1,17 +1,14 @@
-// A Scoop install (core/ScoopInstall): how it is told, which path is registered
-// for it ("current", not the version folder `scoop cleanup` deletes), and the
-// bucket manifest (bucket/winshun.json) that Scoop reads.
+// A Scoop install (core/ScoopInstall): how it is told, and which path is
+// registered for it ("current", not the version folder `scoop cleanup`
+// deletes). The bucket is gone (lean B9); detection stays for existing
+// Scoop installs.
 
 #include "ScoopInstall.h"
 #include "TestJunction.h"
 
 #include <QDir>
 #include <QFile>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QProcess>
-#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -158,58 +155,6 @@ private slots:
         QCOMPARE(scoop::stablePath({}), QString());
     }
 
-    void bucketManifest()
-    {
-        QFile file(QStringLiteral(WINSHUN_BUCKET_MANIFEST));
-        QVERIFY2(file.open(QIODevice::ReadOnly), "bucket/winshun.json");
-        QJsonParseError error;
-        const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &error);
-        QCOMPARE(error.error, QJsonParseError::NoError);
-        const QJsonObject manifest = document.object();
-
-        const QString version = manifest[u"version"_s].toString();
-        QVERIFY(QRegularExpression(uR"(^\d+\.\d+\.\d+$)"_s).match(version).hasMatch());
-        const QString zip = u"WinShun-%1-x64-portable.zip"_s.arg(version);
-        QCOMPARE(manifest[u"url"_s].toString(), u"https://github.com/LingCore/WinShun/releases/download/v%1/%2"_s.arg(version, zip));
-        QVERIFY(QRegularExpression(u"^[0-9a-f]{64}$"_s).match(manifest[u"hash"_s].toString()).hasMatch());
-        QCOMPARE(manifest[u"license"_s].toString(), u"MIT"_s);
-        QCOMPARE(manifest[u"extract_dir"_s].toString(), u"WinShun"_s);
-        QCOMPARE(manifest[u"persist"_s].toString(), u"data"_s); // portable mode keeps everything in data\
-        QCOMPARE(manifest[u"bin"_s].toString(), u"bin\\ws.exe"_s);
-        QCOMPARE(manifest[u"shortcuts"_s].toArray().first().toArray().first().toString(), u"WinShun.exe"_s);
-        QVERIFY(!manifest[u"homepage"_s].toString().isEmpty());
-        QVERIFY(!manifest[u"description"_s].toString().isEmpty());
-
-        // The uninstall hook runs on `scoop update` too: it must act on an uninstall alone.
-        const QJsonArray hook = manifest[u"pre_uninstall"_s].toArray();
-        QStringList lines;
-        for (const QJsonValue& line : hook)
-            lines << line.toString();
-        const QString script = lines.join(u'\n');
-        QVERIFY(script.contains(u"$cmd -eq 'uninstall'"_s));
-        QVERIFY(script.contains(u"--uninstall-cleanup"_s));
-        QVERIFY(script.contains(u"-Wait"_s)); // WinShun.exe is a GUI program: it is not waited for otherwise
-        QVERIFY(script.indexOf(u"$cmd -eq"_s) < script.indexOf(u"--uninstall-cleanup"_s));
-
-        // checkver / autoupdate: the hash comes from the release's SHA256SUMS.txt,
-        // which lists four files; only the portable zip's line may match.
-        QCOMPARE(manifest[u"checkver"_s].toString(), u"github"_s);
-        const QJsonObject autoupdate = manifest[u"autoupdate"_s].toObject();
-        QCOMPARE(autoupdate[u"url"_s].toString(),
-            u"https://github.com/LingCore/WinShun/releases/download/v$version/WinShun-$version-x64-portable.zip"_s);
-        const QJsonObject hash = autoupdate[u"hash"_s].toObject();
-        QCOMPARE(hash[u"url"_s].toString(), u"$baseurl/SHA256SUMS.txt"_s);
-        // Scoop turns $sha256 into a 64-hex capture and $basename into the file's name.
-        QString pattern = hash[u"regex"_s].toString();
-        pattern.replace(u"$sha256"_s, u"([a-fA-F0-9]{64})"_s).replace(u"$basename"_s, QRegularExpression::escape(u"WinShun-0.19.0-x64-portable.zip"_s));
-        const QString sums = u"97b3ca6fc875831c200be87ea7bdebbc0f5c3f16ae46b68f428daf28c33bb879  WinShun-0.19.0-x64-setup.exe\n"
-                             "0d78597abc35a2da0a28003b2493421220200cb300e62f3f5474b179d47a5768  WinShun-0.19.0-x64-portable.zip\n"
-                             "a426cc9571e0f5e0ce445f187648f80343ef4dbac48330c5d5c29de26251f3cc  WinShun-0.19.0-x64-offline-setup.exe\n"
-                             "ccb82d77a545f183504edc51e6353370742d0423b71fa1cf7800db919494277e  WinShun-ocr-ppocr-v6-ort1.30.0-x64.zip"_s;
-        const QRegularExpressionMatch match = QRegularExpression(pattern).match(sums);
-        QVERIFY(match.hasMatch());
-        QCOMPARE(match.captured(1), u"0d78597abc35a2da0a28003b2493421220200cb300e62f3f5474b179d47a5768"_s);
-    }
 };
 
 QTEST_GUILESS_MAIN(TstScoopInstall)

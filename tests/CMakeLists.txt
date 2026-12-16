@@ -1953,7 +1953,6 @@ set_tests_properties(tst_core tst_service tst_keylistener tst_clipboard tst_favo
 qt_add_executable(tst_scoopinstall tst_scoopinstall.cpp)
 target_include_directories(tst_scoopinstall PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
 target_link_libraries(tst_scoopinstall PRIVATE wscore Qt6::Test)
-target_compile_definitions(tst_scoopinstall PRIVATE WINSHUN_BUCKET_MANIFEST="${PROJECT_SOURCE_DIR}/bucket/winshun.json")
 set_target_properties(tst_scoopinstall PROPERTIES WIN32_EXECUTABLE FALSE)
 add_test(NAME tst_scoopinstall COMMAND tst_scoopinstall)
 set_tests_properties(tst_scoopinstall PROPERTIES
