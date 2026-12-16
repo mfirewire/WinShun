@@ -290,7 +290,7 @@ jobs:
               want = @('no plugin library', 'on by default')
               banned = @('Plugin library', 'from the plugin library', 'in the plugin library',
                 'MCP tool', 'structuredContent', 'ws plugin', 'Install and enable',
-                'all off until', 'Settings → Plugins → Library', 'AI assistants first')
+                'all 4 themes', 'all off until', 'Settings → Plugins → Library', 'AI assistants first')
             }
           }
           foreach ($doc in $docRules.Keys) {

@@ -285,7 +285,7 @@ Timeouts: one timer per query (`timeoutMs`); a late answer is dropped. A residen
 
 ### Host-rendered native UI (zero UI SDK, `hostUi`)
 
-Resident plugins that need a settings window, utility window, or split-pane inspector **do not need to ship Qt, Electron, Tkinter, or any GUI SDK**. Declare the existing `ui` permission and, when `initialize.capabilities.hostUi` is `true`, call `ui_open` / `ui_update` / `ui_close` through `winshun/tool`. `WinShun.exe` renders the declarative tree directly with its native QML controls, all 4 themes (`fluent` / `brand` / `tactile` / `liquid`), light/dark mode, corner style, UI scaling, Mica/Acrylic frame, font, and Phosphor icons, while the plugin stays out-of-process in any language (Python, PowerShell, Node, C++, Go, Rust).
+Resident plugins that need a settings window, utility window, or split-pane inspector **do not need to ship Qt, Electron, Tkinter, or any GUI SDK**. Declare the existing `ui` permission and, when `initialize.capabilities.hostUi` is `true`, call `ui_open` / `ui_update` / `ui_close` through `winshun/tool`. `WinShun.exe` renders the declarative tree directly with its native QML controls, following this branch's only visual style (Refined native, `fluent`), light/dark mode, corner style, UI scaling, Mica/Acrylic frame, font, and Phosphor icons, while the plugin stays out-of-process in any language (Python, PowerShell, Node, C++, Go, Rust).
 
 In **Settings → Plugins → Developer → New plugin…**, choose the **Python UI** (`python-ui`) template for a runnable example.
 
