@@ -101,7 +101,13 @@ private slots:
                              "![up](../up.png)\n\n"
                              "![here](pics/here.png)\n"_s);
         QVERIFY(document.documentLayout()->documentSize().height() > 0); // laid out: pictures asked for
-        QVERIFY2(document.blocked() >= 5, qPrintable(QString::number(document.blocked())));
+        QStringList pictures;
+        for (QTextBlock block = document.begin(); block.isValid(); block = block.next())
+            for (auto it = block.begin(); !it.atEnd(); ++it)
+                if (it.fragment().charFormat().isImageFormat())
+                    pictures.append(it.fragment().charFormat().toImageFormat().name());
+        QVERIFY2(document.blocked() >= 5,
+            qPrintable(QString::number(document.blocked()) + u" blocked, pictures: "_s + pictures.join(u" | "_s)));
         // The folder's own picture is given, and nothing else is a resource.
         QVERIFY(!document.loadResource(QTextDocument::ImageResource, QUrl(u"pics/here.png"_s)).value<QImage>().isNull());
         const int blocked = document.blocked();

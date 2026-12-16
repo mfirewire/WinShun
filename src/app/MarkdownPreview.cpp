@@ -16,6 +16,8 @@
 #include <algorithm>
 #include <utility>
 
+#include <windows.h>
+
 using namespace Qt::StringLiterals;
 
 namespace ws::markdownpreview {
@@ -73,6 +75,29 @@ bool insideFolder(const QString& folder, const QString& path)
     return path.startsWith(prefix, Qt::CaseInsensitive);
 }
 
+// The path `path` really is, junctions and symlinks followed, cleaned and
+// `/`-separated; empty when it is not there. QFileInfo::canonicalFilePath
+// does not follow a junction, so it cannot judge one.
+QString realPath(const QString& path)
+{
+    const HANDLE handle = ::CreateFileW(reinterpret_cast<const wchar_t*>(QDir::toNativeSeparators(path).utf16()), 0,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS,
+        nullptr);
+    if (handle == INVALID_HANDLE_VALUE)
+        return {};
+    wchar_t buffer[MAX_PATH * 4] = {};
+    const DWORD n = ::GetFinalPathNameByHandleW(handle, buffer, static_cast<DWORD>(std::size(buffer)), FILE_NAME_NORMALIZED);
+    ::CloseHandle(handle);
+    if (n == 0 || n >= std::size(buffer))
+        return {};
+    QString real = QString::fromWCharArray(buffer, static_cast<qsizetype>(n));
+    if (real.startsWith(u"\\\\?\\UNC\\"_s))
+        real = u"\\\\"_s + real.mid(8);
+    else if (real.startsWith(u"\\\\?\\"_s))
+        real = real.mid(4);
+    return cleanedPath(QDir::fromNativeSeparators(real));
+}
+
 } // namespace
 
 bool localImageAllowed(const QUrl& base, const QUrl& url)
@@ -115,8 +140,8 @@ bool localImageAllowed(const QUrl& base, const QUrl& url)
     // canonical path of the longest part that is there must stay inside the
     // folder's own canonical path. (The folder of a previewed file is
     // there; a folder that is not leaves the spelling above to judge.)
-    const QString canonicalFolder = QFileInfo(folder).canonicalFilePath();
-    if (canonicalFolder.isEmpty())
+    const QString realFolder = realPath(folder);
+    if (realFolder.isEmpty())
         return true;
     QString existing = path;
     while (!existing.isEmpty() && !QFileInfo::exists(existing)) {
@@ -125,8 +150,8 @@ bool localImageAllowed(const QUrl& base, const QUrl& url)
             break;
         existing = existing.left(slash);
     }
-    const QString canonical = existing.isEmpty() ? QString() : QFileInfo(existing).canonicalFilePath();
-    return !canonical.isEmpty() && insideFolder(cleanedPath(canonicalFolder), cleanedPath(canonical));
+    const QString real = existing.isEmpty() ? QString() : realPath(existing);
+    return !real.isEmpty() && insideFolder(realFolder, real);
 }
 
 QVariant GuardedDocument::loadResource(int type, const QUrl& name)
