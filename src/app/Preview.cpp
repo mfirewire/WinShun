@@ -19751,8 +19751,8 @@ bool probeFolderTyping(App& app, const QDir& out, const QString& folder, QJsonOb
     key(Qt::Key_Up);
     check(launcher->currentRow() == 1 && follows(), "Up selects the one before it again");
     // The mouse moved onto another row: the keys are for that one from then
-    // on (PointerAfterKeys), so its file is the one Explorer selects and the
-    // frame is on; off the rows, or the keyboard moving again, the keyboard's
+    // on (PointerAfterKeys), so its file is the one Explorer selects; off
+    // the rows, or the keyboard moving again, the keyboard's
     // row's. A stand-in pointer: the real mouse is never touched.
     {
         QPoint pointer = QCursor::pos();

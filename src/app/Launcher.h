@@ -519,8 +519,8 @@ public:
     // The row the keys for a row are for when that is the pointer's and not
     // the keyboard's (Main.qml's takePointerRow), -1 when it is the
     // keyboard's: the file a folder typed in shows as chosen is this row's
-    // first (App::followTypingSelection), so what Explorer frames is what
-    // Enter takes.
+    // first (App::followTypingSelection), so what Explorer shows chosen is
+    // what Enter takes.
     Q_INVOKABLE void pointRow(int row);
     int pointedRow() const { return m_pointedRow; }
     QVariantMap keyHints() const { return m_keyHints; }

@@ -2128,11 +2128,12 @@ int runToolbarDrag(const QStringList& args)
     check(session.annotation()->tool() == 0 && session.annotation()->panelVisible(), "the tool did not come back after select");
     grab(u"toolbar-with-style");
     {
-        // The style panel at the same end as the second card (#586).
+        // The style panel at the toolbar's left end, as the second card is:
+        // neither follows the drag's direction (lean leaves #586 out).
         auto* panel = window->findChild<QQuickItem*>(u"captureStylePanel"_s);
         check(panel && panel->isVisible() && panel->width() < toolbar->width()
-                && std::abs(panel->x() + panel->width() - toolbar->width()) < 1 / dpr,
-            "the style panel is not at the toolbar's right end after a drag to the right");
+                && std::abs(panel->x()) < 1 / dpr,
+            "the style panel is not at the toolbar's left end after a drag to the right");
     }
     grip->forceActiveFocus(Qt::TabFocusReason);
     const QPointF beforeKey = toolbar->position();
@@ -2170,8 +2171,8 @@ int runToolbarDrag(const QStringList& args)
     checkRows(true);
     grab(u"toolbar-above");
     {
-        // Dragged to the left, the pointer ends at the selection's left: the shorter rows there (#586);
-        // hiding and showing the toolbar with the pointer elsewhere leaves them.
+        // Dragged to the left, the shorter rows and the style panel stay at the
+        // left end all the same; hiding and showing the toolbar leaves them.
         select(QRect(40, 130, 420, 230), true);
         settle(window);
         checkRows(false);

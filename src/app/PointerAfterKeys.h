@@ -35,7 +35,7 @@ public:
 
 signals:
     // keysMoved was called: whatever followed the pointer's row goes back to
-    // the keyboard's (the file framed in Explorer, Launcher::pointRow).
+    // the keyboard's (the file Explorer shows chosen, Launcher::pointRow).
     void keysTookOver();
 
 private:
