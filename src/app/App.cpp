@@ -10602,14 +10602,8 @@ void App::createPluginHost()
         else
             m_pluginHost->notify(owner, u"hotkey"_s, {{u"key"_s, key}}, true);
     });
-    {
-        PluginUpdates::Options updateOptions;
-        updateOptions.dataDir = dataDir;
-        updateOptions.userDir = options.userPluginDir;
-        updateOptions.bundledDir = options.bundledPluginDir;
-        m_pluginUpdates = std::make_unique<PluginUpdates>(m_pluginHost.get(), updateOptions);
-        m_pluginUpdates->setPolicy(m_settings.pluginDeveloperMode, m_settings.plugins);
-    }
+    m_pluginUpdates = std::make_unique<PluginUpdates>();
+    m_pluginUpdates->setPolicy(m_settings.pluginDeveloperMode, m_settings.plugins);
     connect(&m_pluginHost->catalog(), &plugin::Catalog::changed, this, &App::pluginsChanged);
     {
         PluginUiManager::Options uiOpts;

@@ -1,13 +1,10 @@
 #pragma once
 
-// The tools Win顺 offers AI clients (MCP "tools"): what each takes and
-// gives (JSON Schema), what it may do (annotations), and the switch in the
-// settings that allows it (Gate). ToolHost runs them on the search engine
-// and the index, one search at a time.
-//
-// This is the layer a plugin system can share later: a tool is a name, a
-// schema, a gate and a handler; what carries the call (MCP over the pipe
-// today) is McpServer's business.
+// The tools Win顺 offers plugins (winshun/tool): what each takes and gives
+// (JSON Schema), what it may do (annotations), and the switch that allows
+// it (Gate). ToolHost runs them on the search engine and the index, one
+// search at a time. (It began as the MCP tool layer; the lean build has no
+// AI client, and the external-tool face went with it.)
 
 #include "ContentIndex.h"
 #include "SearchTypes.h"
@@ -178,24 +175,6 @@ struct Services {
     std::function<void(const QString& tool, const std::stop_token& stop)> asideStarting;
 };
 
-// A tool from outside the host: a plugin's command (plugin::AiBridge, the
-// plugin design §6.2). Run by its own handler, not on the engine; listed
-// while `offered`, else known but off with `offReason` for the model.
-struct ExternalTool {
-    QString name; // [a-z0-9_]
-    QString title;
-    QString description;
-    QJsonObject inputSchema;
-    QJsonObject outputSchema; // may be empty
-    bool readOnly = true; // annotations: readOnlyHint; else destructiveHint
-    bool openWorld = false; // annotations: openWorldHint (it may reach the network)
-    bool offered = true;
-    QString offReason; // offered = false: what to tell the model ("the plugin is turned off…")
-    // Runs it; `done` once, on the host's thread, unless cancelled first.
-    std::function<void(std::uint64_t callId, const QJsonObject& arguments, std::function<void(ToolResult)> done)> run;
-    std::function<void(std::uint64_t callId)> cancel; // may be empty
-};
-
 // Who makes a call, as far as the answer depends on it.
 struct CallOptions {
     // The caller's token, for what it may see (Visibility); null for the
@@ -227,17 +206,11 @@ public:
     QJsonArray tools() const; // MCP tool objects, the ones on offer
     QStringList toolNames() const; // likewise, the names
     Known known(const QString& name) const;
-    // Known::Off: the tool's own words on why, when it has any (an external
-    // tool's offReason); empty for the others.
+    // Known::Off: why, when the tool has words of its own; empty otherwise.
     QString offReason(const QString& name) const;
     // Known::Off: which switch it is, for ws (kSettingAiClipboard,
     // kSettingClipboardHistory); empty for the tools with one switch.
     QString offSetting(const QString& name) const;
-    // The external tools, all of them at once (the earlier ones go; a call
-    // under way on one of them finishes). toolsChanged() when what is on
-    // offer differs.
-    void setExternalTools(std::vector<ExternalTool> tools);
-
     // Runs a tool. `done` runs on this object's thread, once, unless the call
     // is cancelled first. Searches of a kind run on their engine one at a
     // time (names on the engine, content on its own, Services::contentEngine,
@@ -298,13 +271,12 @@ private:
     void listDocuments(const std::shared_ptr<Call>& call);
     void listFiles(const std::shared_ptr<Call>& call);
 
-    const Tool* find(const QString& name) const; // among the host's own and the external ones
+    const Tool* find(const QString& name) const;
 
     Services m_services;
     Policy m_policy;
     std::vector<QString> m_excluded; // case-folded, native, with a trailing separator
     std::vector<Tool> m_tools;
-    std::vector<std::shared_ptr<Tool>> m_external; // shared: a call keeps its tool while the list is replaced
     WorkerPool m_pool {WorkerPool::defaultThreadCount()}; // recent_files scans the index
     // The access checks of many folders at once (AsideContext::seeAhead).
     // Not m_pool: a scan waits for that one holding the index's lock.

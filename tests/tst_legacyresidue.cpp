@@ -5,6 +5,7 @@
 // never followed into what it points to. The sentinels outside the
 // deleted trees are the point: they must still be there afterwards.
 #include "Catalog.h"
+#include "CommandLine.h"
 #include "LegacyResidue.h"
 #include "SettingsSyncFiles.h"
 #include "RemovedPlugins.h"
@@ -199,6 +200,13 @@ private slots:
         state.setValue(u"PluginUpdates/Staged/winshun.web"_s, u"2.0.0"_s);
         state.setValue(u"PluginUpdates/StagedFrom/winshun.web"_s, u"1.0.0"_s);
         state.setValue(u"PluginUpdates/StagedDir/winshun.web"_s, stageDir);
+        // Library-era stock records nothing reads, and a stage folder no
+        // record names: prepare clears and sweeps both.
+        state.setValue(u"PluginUpdates/Updated/winshun.web"_s, u"1.0.0"_s);
+        state.setValue(u"PluginUpdates/UpdatedFrom/winshun.web"_s, u"0.9.0"_s);
+        state.setValue(u"PluginUpdates/Dismissed/winshun.web"_s, u"2.0.0"_s);
+        const QString orphan = staging + u"/winshun.kill/9.9.9"_s;
+        QVERIFY(writeFile(orphan + u"/plugin.json"_s, manifest(u"winshun.kill"_s, u"9.9.9"_s)));
         state.sync();
         const auto applied = updates::prepare(staging, user, state, u"0.87.0"_s,
             [](const QString&) { return std::pair<bool, QStringList> {true, {}}; });
@@ -206,6 +214,10 @@ private slots:
         QVERIFY(applied.first().dropped);
         QVERIFY(!QFileInfo::exists(stageDir));
         QVERIFY(!state.contains(u"PluginUpdates/Staged/winshun.web"_s));
+        QVERIFY(!state.contains(u"PluginUpdates/Updated/winshun.web"_s));
+        QVERIFY(!state.contains(u"PluginUpdates/UpdatedFrom/winshun.web"_s));
+        QVERIFY(!state.contains(u"PluginUpdates/Dismissed/winshun.web"_s));
+        QVERIFY(!QFileInfo::exists(orphan));
         // The installed copy is untouched.
         QVERIFY(readFile(user + u"/winshun.web/plugin.json"_s).contains("1.0.0"));
     }
@@ -325,6 +337,24 @@ private slots:
         QVERIFY(writeFile(dir.path() + u"/plain.txt"_s, "p"));
         QVERIFY(saferemove::removeTree(dir.path() + u"/plain.txt"_s).isEmpty());
         QVERIFY(!QFileInfo::exists(dir.path() + u"/plain.txt"_s));
+    }
+    // The PATH text helpers UninstallCleanup still uses to take WinShun's
+    // own entry back out (the ws command line is gone; this is its tail).
+    // Pure text: quoted ';' stays in its entry, exact-entry removal takes
+    // only the spelling WinShun wrote.
+    void commandLinePathText()
+    {
+        using namespace ws::cli;
+        const QString path = uR"(C:\Windows;"C:\a;b\bin";%JAVA_HOME%\bin;)"_s;
+        QCOMPARE(splitPath(path).join(u';'), path);
+        QCOMPARE(splitPath(path).size(), 4);
+        QVERIFY(hasExactEntry(path, uR"("C:\a;b\bin")"_s));
+        QVERIFY(!hasExactEntry(path, uR"(C:\a;b\bin)"_s));
+        QCOMPARE(withoutExactEntry(path, uR"("C:\a;b\bin")"_s), uR"(C:\Windows;%JAVA_HOME%\bin;)"_s);
+        QCOMPARE(withoutExactEntry(path, uR"(C:\elsewhere)"_s), path);
+        QCOMPARE(withEntry(uR"(C:\Windows)"_s, uR"(C:\WinShun\bin)"_s), uR"(C:\Windows;C:\WinShun\bin)"_s);
+        QCOMPARE(withEntry(uR"(C:\WinShun\bin)"_s, uR"(C:\WinShun\bin)"_s), uR"(C:\WinShun\bin)"_s);
+        QCOMPARE(entryOf(uR"(C:\a;b)"_s), uR"("C:\a;b")"_s);
     }
 };
 

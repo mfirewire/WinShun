@@ -1,8 +1,5 @@
 #include "AiSettings.h"
 
-#include "WebShortcut.h"
-#include "PreviewShortcut.h"
-
 #include <QCoreApplication>
 #include <QStringList>
 
@@ -17,48 +14,6 @@ namespace {
 QString translated(const char* source)
 {
     return QCoreApplication::translate("AiSettings", source);
-}
-
-// ---- what AI may write in --------------------------------------------------------
-//
-// Whatever AI sends reaches the user's eyes on the card and the notice, and
-// the settings file: so it is short, one line, and plain.
-
-constexpr qsizetype kMaxNameChars = 260; // a name, a keyword, a program (MAX_PATH)
-constexpr qsizetype kMaxPathChars = 1024; // a folder path, a web address
-constexpr qsizetype kMaxItemsPerChange = 50;
-
-// Control characters (line breaks, tabs), format characters (right-to-left
-// marks that make text read as another), line and paragraph separators,
-// stray surrogates: none of them belongs in a name or an address.
-bool hasHiddenChars(const QString& text)
-{
-    for (qsizetype i = 0; i < text.size(); ++i) {
-        char32_t c = text[i].unicode();
-        if (text[i].isHighSurrogate() && i + 1 < text.size() && text[i + 1].isLowSurrogate())
-            c = QChar::surrogateToUcs4(text[i], text[i + 1]), ++i;
-        switch (QChar::category(c)) {
-        case QChar::Other_Control:
-        case QChar::Other_Format:
-        case QChar::Other_Surrogate:
-        case QChar::Separator_Line:
-        case QChar::Separator_Paragraph:
-            return true;
-        default:
-            break;
-        }
-    }
-    return false;
-}
-
-// An error for text AI wrote (`what` names it), or empty.
-QString textProblem(const QString& text, qsizetype maxChars, const QString& what)
-{
-    if (text.size() > maxChars)
-        return u"%1 is longer than %2 characters."_s.arg(what).arg(maxChars);
-    if (hasHiddenChars(text))
-        return u"%1 has a control, line-break or invisible direction character; write it as plain text."_s.arg(what);
-    return {};
 }
 
 // ---- the table -----------------------------------------------------------------
@@ -88,35 +43,33 @@ Entry base(const Head& head, Type type)
     return e;
 }
 
-Entry boolean(const Head& head, bool Settings::* field, Effect effect = Effect::Now, Widens widens = Widens::No)
+Entry boolean(const Head& head, bool Settings::*, Effect effect = Effect::Now, Widens widens = Widens::No)
 {
     Entry e = base(head, Type::Bool);
     e.effect = effect;
     e.widens = widens;
-    e.field = field;
     return e;
 }
 
-// A switch that shows AI more once it is on: turning it on asks the user.
+// A recording switch (Widens::TurnOn in the table data).
 Entry recording(const Head& head, bool Settings::* field)
 {
     return boolean(head, field, Effect::Now, Widens::TurnOn);
 }
 
-Entry choice(const Head& head, QString Settings::* field, std::vector<Choice> choices, Effect effect = Effect::Now,
+Entry choice(const Head& head, QString Settings::*, std::vector<Choice> choices, Effect effect = Effect::Now,
     Widens widens = Widens::No)
 {
     Entry e = base(head, Type::Choice);
     e.effect = effect;
     e.widens = widens;
     e.choices = std::move(choices);
-    e.field = field;
     return e;
 }
 
 // A whole number as `field` holds it, between `min` and `max`; with a
 // `zeroLabel`, 0 is allowed as well; with an `allLabel`, -1 is allowed too.
-Entry integer(const Head& head, int Settings::* field, int min, int max, const char* zeroLabel = nullptr,
+Entry integer(const Head& head, int Settings::*, int min, int max, const char* zeroLabel = nullptr,
     const char* zeroMeaning = nullptr, const char* allLabel = nullptr, const char* allMeaning = nullptr)
 {
     Entry e = base(head, Type::Int);
@@ -128,45 +81,40 @@ Entry integer(const Head& head, int Settings::* field, int min, int max, const c
     e.allLabel = allLabel;
     if (allMeaning)
         e.allMeaning = QString::fromUtf8(allMeaning);
-    e.field = field;
     return e;
 }
 
 // A size limit in MB for one kind of file (ContentSizeLimits::Kind).
-Entry sizeMB(const Head& head, std::size_t kind)
+Entry sizeMB(const Head& head, std::size_t)
 {
     Entry e = base(head, Type::Number);
     e.min = 1.0 / 1024; // 1 KB
     e.max = 4096;
-    e.field = Entry::SizeLimit {kind};
     return e;
 }
 
-Entry hotkey(const Head& head, QString Settings::* field)
+Entry hotkey(const Head& head, QString Settings::*)
 {
     Entry e = base(head, Type::Hotkey);
-    e.field = field;
     return e;
 }
 
-Entry readOnlyText(const Head& head, QString Settings::* field)
+Entry readOnlyText(const Head& head, QString Settings::*)
 {
     Entry e = base(head, Type::Text);
     e.access = Access::ReadOnly;
-    e.field = field;
     return e;
 }
 
-Entry list(const Head& head, QStringList Settings::* field, ListKind kind, Widens widens = Widens::No)
+Entry list(const Head& head, QStringList Settings::*, ListKind kind, Widens widens = Widens::No)
 {
     Entry e = base(head, Type::List);
     e.list = kind;
     e.widens = widens;
-    e.field = field;
     return e;
 }
 
-// A setting AI never sees: kept here so that the tests can say so.
+// A setting with no row the search finds: kept so the table stays complete.
 Entry hidden(const char* key)
 {
     Entry e;
@@ -244,7 +192,7 @@ std::vector<Entry> buildCatalog()
 
     // ---- 系统整合: 文件管理器、资源管理器、对话框 ----
     {
-        Entry& e = add(choice({"Launcher/FileManager", QT_TRANSLATE_NOOP("AiSettings", "用哪个文件管理器打开文件夹"), "files_and_dialogs", 0,
+        add(choice({"Launcher/FileManager", QT_TRANSLATE_NOOP("AiSettings", "用哪个文件管理器打开文件夹"), "files_and_dialogs", 0,
                                   "The file manager that opens folders and shows a file in its folder. Only one installed on this PC can be chosen (see facts.file_managers); custom needs the user's own command lines, which only the user can set."},
             &Settings::fileManager,
             {{u"explorer"_s, u"Windows File Explorer"_s, QT_TRANSLATE_NOOP("AiSettings", "资源管理器")},
@@ -255,13 +203,6 @@ std::vector<Entry> buildCatalog()
                 {u"onecommander"_s, u"OneCommander"_s, "OneCommander"},
                 {u"arke"_s, u"Arke, an open-source file manager"_s, "Arke"},
                 {u"custom"_s, u"a program with the user's own command lines"_s, QT_TRANSLATE_NOOP("AiSettings", "其他（自定义）")}}));
-        e.check = [](const State& s, const QString& value, const Env& env) -> QString {
-            if (value == u"custom" && s.settings.fileManagerOpenCommand.isEmpty())
-                return u"'custom' needs the command line that opens a folder, which only the user can set: ask them to fill it in under 设置 → 打开 Win顺 → 其他文件管理器的命令."_s;
-            if (env.fileManagerAvailable && !env.fileManagerAvailable(value))
-                return u"%1 is not installed on this PC."_s.arg(value);
-            return {};
-        };
     }
     add(readOnlyText({"Launcher/FileManagerOpenCommand", QT_TRANSLATE_NOOP("AiSettings", "其他文件管理器的命令"), "files_and_dialogs", 0,
                          "The command line that opens a folder with the 'custom' file manager, {path} standing for the folder. A command is a program that runs: AI can read it and not change it."},
@@ -472,10 +413,9 @@ std::vector<Entry> buildCatalog()
         e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "常用位置里列出的内容");
     }
     {
-        Entry& e = add(boolean({"Launcher/DialogAutoJump", QT_TRANSLATE_NOOP("AiSettings", "对话框自动转到文件管理器的文件夹"), "files_and_dialogs", 2,
+        add(boolean({"Launcher/DialogAutoJump", QT_TRANSLATE_NOOP("AiSettings", "对话框自动转到文件管理器的文件夹"), "files_and_dialogs", 2,
                                    "Open and Save dialogs go to the folder open in the file manager by themselves, without Ctrl+G."},
             &Settings::dialogAutoJump));
-        e.after = [](State& s) { s.settings.dialogAutoJumpAsked = true; }; // chosen here (a real change): not asked again under the bar
     }
     add(choice({"Launcher/DialogAutoJumpWhen", QT_TRANSLATE_NOOP("AiSettings", "什么时候转"), "files_and_dialogs", 2,
                    "When a dialog goes to the file manager's folder by itself."},
@@ -493,7 +433,6 @@ std::vector<Entry> buildCatalog()
                            "Starts Win顺 when the user signs in to Windows (a task in the Task Scheduler). Not a line of the settings file."},
             Type::Bool);
         e.access = Access::AlwaysAsk;
-        e.field = &State::autostart;
         add(std::move(e));
     }
     add(boolean({"Launcher/History", QT_TRANSLATE_NOOP("AiSettings", "记住搜索和打开过的项目"), "results", 2,
@@ -636,24 +575,6 @@ std::vector<Entry> buildCatalog()
                 {u"walk"_s, u"by walking the folders (slow, no service)"_s, QT_TRANSLATE_NOOP("AiSettings", "遍历文件夹")},
                 {u"direct"_s, u"administrator mode (Win顺 runs as administrator): only the user can switch to or from it"_s, QT_TRANSLATE_NOOP("AiSettings", "管理员直读")}}));
         e.access = Access::AlwaysAsk;
-        e.check = [](const State& s, const QString& value, const Env& env) -> QString {
-            if (value == s.settings.indexAccess)
-                return {}; // so already
-            // Win顺 started with administrator rights restarts itself without
-            // them when the mode is not direct, and the answer to this call
-            // would never arrive.
-            if (env.isElevated && env.isElevated())
-                return u"Win顺 is running with administrator rights just now, and changing how the index reads the drives would restart it: the user changes it in 设置 → 搜索范围 → 磁盘 → 索引方式."_s;
-            // Crossing the line to or from administrator mode restarts Win顺
-            // (UAC asks), and the answer to this call would never arrive.
-            if (value == u"direct" || s.settings.indexAccess == u"direct") {
-                QString why = u"Changing to or from 'direct' (administrator mode) restarts Win顺 with other rights, which AI cannot do; the user sets it in 设置 → 搜索范围 → 磁盘 → 索引方式."_s;
-                if (value == u"direct" && env.isAdministrator && !env.isAdministrator())
-                    why += u" It also needs an administrator account, which this one is not."_s;
-                return why;
-            }
-            return {};
-        };
     }
 
     // ---- 结果列表 ----
@@ -776,39 +697,11 @@ std::vector<Entry> buildCatalog()
     {
         Entry e = base({"Results/PreviewHotkey", QT_TRANSLATE_NOOP("AiSettings", "预览快捷键"), "results", 1,
             "Local shortcut to toggle a result's preview. Space, a function key, or an unused Ctrl/Alt chord; empty disables it. Shift+Space still types a space."}, Type::Text);
-        e.field = &Settings::previewHotkey;
-        e.check = [](const State& s, const QString& value, const Env&) {
-            if (value.isEmpty())
-                return QString();
-            if (!previewkeys::allowed(value))
-                return u"Use Space, a function key or an unused Ctrl/Alt chord; navigation and editing shortcuts are reserved."_s;
-            if (previewkeys::usedGlobally(value, s.settings.globalHotkeys()))
-                return u"This shortcut is already used by a global action."_s;
-            return QString();
-        };
-        e.after = [](State& s) {
-            if (!s.settings.previewHotkey.isEmpty())
-                s.settings.previewHotkey = previewkeys::normalized(s.settings.previewHotkey);
-        };
         add(std::move(e));
     }
     {
         Entry e = base({"Results/OpenHotkey", QT_TRANSLATE_NOOP("AiSettings", "打开结果的备用键"), "results", 2,
             "A second local shortcut that opens the selected result as Enter does. A function key or an unused Ctrl/Alt chord; never Space; empty (the default) for none."}, Type::Text);
-        e.field = &Settings::openHotkey;
-        e.check = [](const State& s, const QString& value, const Env&) {
-            if (value.isEmpty())
-                return QString();
-            const QString normal = previewkeys::normalizedOpen(value);
-            if (normal.isEmpty())
-                return u"Use a function key or an unused Ctrl/Alt chord; Space, navigation and editing shortcuts are reserved."_s;
-            if (previewkeys::usedGlobally(value, s.settings.globalHotkeys()))
-                return u"This shortcut is already used by a global action."_s;
-            if (normal == s.settings.previewHotkey)
-                return u"This shortcut is the preview's."_s;
-            return QString();
-        };
-        e.after = [](State& s) { s.settings.openHotkey = previewkeys::normalizedOpen(s.settings.openHotkey); };
         add(std::move(e));
     }
     add(choice({"Results/Terminal", QT_TRANSLATE_NOOP("AiSettings", "在终端中打开"), "results", 2,
@@ -824,7 +717,6 @@ std::vector<Entry> buildCatalog()
     {
         Entry e = base({"Results/TerminalCommand", QT_TRANSLATE_NOOP("AiSettings", "自定义终端命令"), "results", 2,
             "The command line Results/Terminal custom runs in the folder, {query} for the folder (quoted as one argument), e.g. C:\\msys64\\msys2_shell.cmd -ucrt64 -here."}, Type::Text);
-        e.field = &Settings::terminalCommand;
         add(std::move(e));
     }
     add(boolean({"Launcher/SearchLogo", QT_TRANSLATE_NOOP("AiSettings", "搜索框显示 Logo"), "results", 2,
@@ -942,7 +834,6 @@ std::vector<Entry> buildCatalog()
                            "Keywords that open or search a web page from the search box: 'gh' opens GitHub, 'gh WinShun' searches it. Change with add ({keyword, name?, url, home?}; url is an http(s) address, %s where the searched words go) or remove (keywords). A keyword another shortcut or a favorite has is refused."},
             Type::WebShortcuts);
         e.access = Access::AlwaysAsk;
-        e.field = &Settings::webShortcuts;
         add(std::move(e));
     }
 
@@ -1115,21 +1006,6 @@ std::vector<Entry> buildCatalog()
         Entry e = base({"Capture/Keyword", QT_TRANSLATE_NOOP("AiSettings", "截图历史的关键词"), "clipboard", 0,
                            "The word typed first in the search box (with a space after it) that lists the screenshots of the clipboard history, while the screenshot plugin (winshun.capture) is on. One word, no spaces or quotes; not one a web search or a favorite has."},
             Type::Text);
-        e.field = &Settings::captureKeyword;
-        e.check = [](const State& s, const QString& value, const Env& env) -> QString {
-            if (value.isEmpty())
-                return u"The keyword must not be empty."_s;
-            if (!isValidWebKeyword(value))
-                return u"The keyword must not have spaces or quotes."_s;
-            if (const QString problem = textProblem(value, kMaxNameChars, u"The keyword"_s); !problem.isEmpty())
-                return problem;
-            const KeywordClaim claim = keywordClaim(value, s.settings.webShortcutsInUse(), -1, {}, env.keywordOwner);
-            if (claim.by == KeywordClaim::By::WebShortcut)
-                return u"The keyword '%1' is already the web search '%2'."_s.arg(value, claim.owner);
-            if (claim.by == KeywordClaim::By::Favorite)
-                return u"The keyword '%1' is already the favorite '%2'."_s.arg(value, claim.owner);
-            return {};
-        };
         add(std::move(e));
     }
 
@@ -1138,22 +1014,12 @@ std::vector<Entry> buildCatalog()
                     "Pastes the words or the picture on the clipboard into a folder as a new file (.txt, .csv, .json, .html, .png and so on, told from what it holds), named after its first line or the time, ready to be renamed. Off until turned on."},
         &Settings::pasteFileEnabled));
     {
-        // One of the two ways to it stays on (SettingsEditor, Settings::load): off is PasteFile/Enabled's.
-        const auto oneStaysOn = [](bool Settings::* other) {
-            return [other](const State& s, const QString& value, const Env&) -> QString {
-                if (value == u"false" && !(s.settings.*other))
-                    return u"Ctrl+V or the menu's verb stays on; to turn 粘贴为文件 off, set PasteFile/Enabled to false."_s;
-                return {};
-            };
-        };
-        Entry& ctrlV = add(boolean({"PasteFile/CtrlV", QT_TRANSLATE_NOOP("AiSettings", "在资源管理器和桌面按 Ctrl+V"), "paste_file", 0,
+        add(boolean({"PasteFile/CtrlV", QT_TRANSLATE_NOOP("AiSettings", "在资源管理器和桌面按 Ctrl+V"), "paste_file", 0,
                                        "Ctrl+V in a File Explorer folder or on the desktop pastes words or a picture as a file. Copied files are left to Explorer's own paste. This or the menu's verb stays on."},
             &Settings::pasteFileCtrlV));
-        ctrlV.check = oneStaysOn(&Settings::pasteFileMenu);
-        Entry& menu = add(boolean({"PasteFile/Menu", QT_TRANSLATE_NOOP("AiSettings", "右键菜单里的“粘贴为文件”"), "paste_file", 0,
+        add(boolean({"PasteFile/Menu", QT_TRANSLATE_NOOP("AiSettings", "右键菜单里的“粘贴为文件”"), "paste_file", 0,
                                       "Adds 粘贴为文件 to the right-click menu of a folder's blank space and the desktop's (on Windows 11 under 显示更多选项). This or Ctrl+V stays on."},
             &Settings::pasteFileMenu));
-        menu.check = oneStaysOn(&Settings::pasteFileCtrlV);
     }
 
     // ---- 常规 ----
@@ -1191,14 +1057,14 @@ std::vector<Entry> buildCatalog()
             e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "在终端中打开");
     }
 
-    // ---- never seen: paths and shares (what leaves the PC), AI's own switches, plugins, bookkeeping ----
+    // ---- no row: paths and shares, plugins, bookkeeping ----
     for (const char* key : {"Backup/Folder", "Index/Folder", "Capture/PrintScreenBefore", "Launcher/DialogAutoJumpAsked", "Index/FolderHintDismissed",
              "Launcher/AdminTapHinted", "Launcher/AdminDialogHinted", "Launcher/TessoaPickerHinted", "Launcher/RustyfilesStateHinted", "Launcher/ServiceUpdateHinted",
              "Launcher/NoGraphicsDriverHinted",
              "Favorites/DropPieKeyTakenTold",
              "Launcher/FolderMenuOpusBefore", "Launcher/FolderMenuOpusMiddleBefore",
              "Launcher/FolderMenuOpusSingleMiddleBefore", "Plugins/DeveloperMode",
-             "Proxy/Mode", "Proxy/Address"}) // where every request goes: not for AI to turn
+             "Proxy/Mode", "Proxy/Address"}) // where every request goes
         add(hidden(key));
     return t;
 }
@@ -1206,74 +1072,6 @@ std::vector<Entry> buildCatalog()
 } // namespace
 
 // ---- the table's public face ---------------------------------------------------------
-
-bool Entry::flag(const State& s) const
-{
-    if (const auto* member = std::get_if<bool Settings::*>(&field))
-        return s.settings.*(*member);
-    return s.*std::get<bool State::*>(field);
-}
-
-const QString& Entry::text(const State& s) const
-{
-    return s.settings.*std::get<QString Settings::*>(field);
-}
-
-int Entry::integer(const State& s) const
-{
-    return s.settings.*std::get<int Settings::*>(field);
-}
-
-double Entry::number(const State& s) const
-{
-    return s.settings.contentMaxSizeMB[std::get<SizeLimit>(field).kind];
-}
-
-const QStringList& Entry::items(const State& s) const
-{
-    return s.settings.*std::get<QStringList Settings::*>(field);
-}
-
-const WebShortcuts& Entry::shortcuts(const State& s) const
-{
-    return s.settings.*std::get<WebShortcuts Settings::*>(field);
-}
-
-void Entry::setFlag(State& s, bool value) const
-{
-    if (const auto* member = std::get_if<bool Settings::*>(&field))
-        s.settings.*(*member) = value;
-    else
-        s.*std::get<bool State::*>(field) = value;
-}
-
-void Entry::setText(State& s, const QString& value) const
-{
-    s.settings.*std::get<QString Settings::*>(field) = value;
-}
-
-void Entry::setInteger(State& s, int value) const
-{
-    s.settings.*std::get<int Settings::*>(field) = value;
-}
-
-void Entry::setNumber(State& s, double value) const
-{
-    s.settings.contentMaxSizeMB[std::get<SizeLimit>(field).kind] = value;
-}
-
-void Entry::setItems(State& s, const QStringList& value) const
-{
-    const auto member = std::get<QStringList Settings::*>(field);
-    if (member == &Settings::indexFolders && s.settings.*member != value)
-        s.settings.indexFoldersChosen = true; // set now, as the file will have it
-    s.settings.*member = value;
-}
-
-void Entry::setShortcuts(State& s, const WebShortcuts& value) const
-{
-    s.settings.*std::get<WebShortcuts Settings::*>(field) = value;
-}
 
 QString Entry::titleText() const
 {

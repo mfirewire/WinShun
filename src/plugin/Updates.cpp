@@ -5,7 +5,6 @@
 #include "SafeRemove.h"
 
 #include <QCoreApplication>
-#include <QDateTime>
 #include <QDebug>
 #include <QDeadlineTimer>
 #include <QDir>
@@ -191,6 +190,12 @@ QList<Applied> prepare(const QString& stagingRoot, const QString& userDir, QSett
     // settings page, B7.1): same sweep, failures kept for the next start.
     saferemove::sweepHolders(bundledDir);
 
+    // Records of the library era nothing reads any more (the applied-update
+    // notice and the dismissed list went with the library, B4.3): stock
+    // from an upstream install is cleared, and nothing writes them again.
+    for (const QString& group : {u"Updated"_s, u"UpdatedFrom"_s, u"UpdatedAt"_s, u"Dismissed"_s})
+        state.remove(u"PluginUpdates/"_s + group);
+
     state.beginGroup(u"PluginUpdates/Staged"_s);
     const QStringList ids = state.childKeys();
     state.endGroup();
@@ -244,9 +249,6 @@ QList<Applied> prepare(const QString& stagingRoot, const QString& userDir, QSett
             } else {
                 install::discard(*candidate);
                 removeStage(state, id);
-                state.setValue(key("Updated", id), a.version);
-                state.setValue(key("UpdatedFrom", id), a.from);
-                state.setValue(key("UpdatedAt", id), QDateTime::currentDateTime());
                 qInfo().noquote() << "Plugin updates: applied the staged" << id << a.from << "->" << a.version;
             }
         }

@@ -933,18 +933,11 @@ struct ToolHost::Tool {
     QJsonObject annotations;
     Gate gate = Gate::None;
     Engine engine = Engine::None;
-    bool offered = true; // the services it needs are there; external: what its owner says
+    bool offered = true; // the services it needs are there
     std::function<void(const std::shared_ptr<Call>&)> run;
-    // External tools (ExternalTool): their own handlers and words.
-    bool external = false;
-    QString offReason;
-    std::function<void(std::uint64_t, const QJsonObject&, std::function<void(ToolResult)>)> runExternal;
-    std::function<void(std::uint64_t)> cancelExternal;
 
     bool allowed(const Policy& policy) const
     {
-        if (external)
-            return offered;
         return offered
             && (gate == Gate::None || (gate == Gate::Open && policy.allowOpen)
                 || (gate == Gate::Clipboard && policy.allowClipboard && policy.clipboardHistory)
@@ -965,7 +958,6 @@ struct ToolHost::Call {
     std::uint64_t id = 0;
     QString client;
     const Tool* tool = nullptr;
-    std::shared_ptr<Tool> keep; // an external tool, held while the list may be replaced
     QJsonObject arguments;
     Done done;
     QElapsedTimer timer;
@@ -1105,10 +1097,6 @@ QJsonArray ToolHost::tools() const
         if (tool.allowed(m_policy))
             out.push_back(tool.json());
     }
-    for (const auto& tool : m_external) {
-        if (tool->allowed(m_policy))
-            out.push_back(tool->json());
-    }
     return out;
 }
 
@@ -1119,10 +1107,6 @@ QStringList ToolHost::toolNames() const
         if (tool.allowed(m_policy))
             out.push_back(tool.name);
     }
-    for (const auto& tool : m_external) {
-        if (tool->allowed(m_policy))
-            out.push_back(tool->name);
-    }
     return out;
 }
 
@@ -1131,10 +1115,6 @@ const ToolHost::Tool* ToolHost::find(const QString& name) const
     for (const Tool& tool : m_tools) {
         if (tool.name == name)
             return &tool;
-    }
-    for (const auto& tool : m_external) {
-        if (tool->name == name)
-            return tool.get();
     }
     return nullptr;
 }
@@ -1156,7 +1136,7 @@ QString ToolHost::offReason(const QString& name) const
         return u"The tool '%1' is off: Win顺 is not keeping a clipboard history, so there is nothing to read. Ask the user to turn on "
                "设置 → 剪贴板 → “记录剪贴板历史”, then call it again (what was copied while it was off is not there)."_s.arg(name);
     }
-    return tool && tool->external ? tool->offReason : QString();
+    return {};
 }
 
 QString ToolHost::offSetting(const QString& name) const
@@ -1168,30 +1148,6 @@ QString ToolHost::offSetting(const QString& name) const
              : !m_policy.clipboardHistory ? QString::fromLatin1(kSettingClipboardHistory)
                                           : QString();
     return {};
-}
-
-void ToolHost::setExternalTools(std::vector<ExternalTool> tools)
-{
-    const QStringList before = toolNames();
-    m_external.clear();
-    for (ExternalTool& t : tools) {
-        auto tool = std::make_shared<Tool>();
-        tool->external = true;
-        tool->name = t.name;
-        tool->title = t.title;
-        tool->description = t.description;
-        tool->inputSchema = t.inputSchema;
-        tool->outputSchema = t.outputSchema;
-        tool->annotations = {{u"readOnlyHint"_s, t.readOnly}, {u"destructiveHint"_s, !t.readOnly}, {u"idempotentHint"_s, false},
-            {u"openWorldHint"_s, t.openWorld}};
-        tool->offered = t.offered;
-        tool->offReason = t.offReason;
-        tool->runExternal = std::move(t.run);
-        tool->cancelExternal = std::move(t.cancel);
-        m_external.push_back(std::move(tool));
-    }
-    if (toolNames() != before)
-        emit toolsChanged();
 }
 
 int ToolHost::pendingCalls() const
@@ -1226,28 +1182,8 @@ void ToolHost::call(std::uint64_t id, const QString& client, const QString& tool
         if (t.name == tool)
             call->tool = &t;
     }
-    for (const auto& t : m_external) {
-        if (t->name == tool) {
-            call->tool = t.get();
-            call->keep = t;
-        }
-    }
     if (!call->tool || !call->tool->allowed(m_policy)) {
         finish(call, {{}, true, u"Unknown tool: "_s + tool});
-        return;
-    }
-    if (call->tool->external) {
-        // Its owner runs it and answers when it will; the call waits among
-        // the others so that cancel() finds it.
-        m_others.push_back(call);
-        std::weak_ptr<Call> weak = call;
-        call->tool->runExternal(call->id, call->arguments, [this, weak](ToolResult result) {
-            const std::shared_ptr<Call> c = weak.lock();
-            if (!c)
-                return;
-            std::erase(m_others, c);
-            finish(c, std::move(result));
-        });
         return;
     }
     if (call->tool->engine != Tool::Engine::None) {
@@ -1307,8 +1243,6 @@ void ToolHost::cancel(std::uint64_t id)
             call->cancelled = true;
             call->stop.request_stop();
             m_others.erase(it);
-            if (call->tool && call->tool->external && call->tool->cancelExternal)
-                call->tool->cancelExternal(id);
             return;
         }
     }

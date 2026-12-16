@@ -18,13 +18,7 @@
 #include <QStringView>
 
 #include <functional>
-#include <memory>
 #include <utility>
-
-namespace ws::plugin {
-class Catalog;
-class Host;
-}
 
 namespace ws {
 
@@ -34,12 +28,7 @@ class PluginUpdates : public QObject {
     Q_OBJECT
 
 public:
-    struct Options {
-        QString dataDir, userDir, bundledDir;
-    };
-    // `host` may be null (tests): the catalog is then read here.
-    PluginUpdates(plugin::Host* host, Options options, QObject* parent = nullptr);
-    ~PluginUpdates() override;
+    explicit PluginUpdates(QObject* parent = nullptr);
 
     // At start, before the Host is made (GUI thread): see plugin::updates::prepare.
     static QList<plugin::updates::Applied> prepare(const QString& dataDir, const QString& userDir, QStringView appVersion,
@@ -55,11 +44,8 @@ signals:
     void changed(); // what a card shows
 
 private:
-    plugin::Catalog& catalog() const;
-
-    plugin::Host* m_host;
-    Options m_options;
-    std::unique_ptr<plugin::Catalog> m_ownCatalog; // without a host
+    // The last policy setPolicy was told: changed() fires only when it
+    // actually differs, so these are the comparison state, not orphans.
     bool m_developerMode = false;
     QHash<QString, std::pair<bool, QStringList>> m_switches; // id -> enabled, confirmed
     QSet<QString> m_claims;
