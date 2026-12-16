@@ -8,6 +8,7 @@
 #include <QUuid>
 
 #include <windows.h>
+#include <winioctl.h> // FSCTL_GET_REPARSE_POINT
 
 #include <cstring>
 #include <vector>
