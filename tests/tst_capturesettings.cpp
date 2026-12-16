@@ -10,7 +10,9 @@
 #include "ToolbarLayout.h"
 #include "platform/IniStore.h"
 
+#include <QDateTime>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -60,6 +62,14 @@ void writeByHand(const QString& file, const QByteArray& key, const QByteArray& v
     text.replace(at, end - at, key + '=' + value);
     QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
     f.write(text);
+    f.close();
+    // Two hand edits can cancel out in size (PinFrame false->true, then
+    // OcrMergeLines true->false) inside one timestamp tick, and QSettings
+    // then serves its cache (seen on the pinned windows-2022 runner, lean
+    // B9). Move the mtime forward so every hand edit is a change it sees.
+    const QDateTime later = QFileInfo(file).lastModified().addSecs(2);
+    QVERIFY(f.open(QIODevice::ReadWrite));
+    QVERIFY(f.setFileTime(later, QFileDevice::FileModificationTime));
 }
 
 } // namespace
