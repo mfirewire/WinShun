@@ -1,6 +1,6 @@
 # 小工具 · Tools
 
-随 Win顺 安装的 C++ 常驻插件（`WinShunTools.exe`，用 `winshun.h` 单头文件 SDK 写的，源码在仓库的 `src/tools-plugin/`）。它跑在**严格沙箱**里：低完整性、不能起子进程、不碰剪贴板——Enter 复制是经由 Win顺 做的。
+随 Win顺 精简版（lean）附带、默认启用的 C++ 常驻插件（`WinShunTools.exe`，用 `winshun.h` 单头文件 SDK 写的，源码在仓库的 `src/tools-plugin/`）。它跑在**严格沙箱**里：低完整性、不能起子进程、不碰剪贴板——Enter 复制是经由 Win顺 做的。
 
 | 输入 | 得到 |
 |---|---|
@@ -20,8 +20,7 @@
 
 每一行按 Enter 复制。单位换算认英文、符号和中文名：mm cm m km inch ft yd mile 里 尺 寸、mg g kg t lb oz 斤 两、°C °F K、B KB MB GB TB（KiB MiB GiB 也认，严格按 1024）、ms s min h day week、m² km² ha 亩 acre、mL L m³ gal cup。KB/MB/GB 按 Windows 习惯算 1024，结果里同时给出按 1000 的那一行。
 
-**给 AI 用**：设置 → AI 助手 → "AI 可以使用插件"打开后，这些命令成为 MCP 工具 `plugin_winshun_tools_calc` 等；AI 只能查询，不会替你复制。
 
 ---
 
-A resident C++ plugin shipped with Win顺 (`WinShunTools.exe`, written on the single-header SDK `winshun.h`; source in `src/tools-plugin/`). It runs in the **strict sandbox** (low integrity, no child processes, no clipboard; Enter copies through Win顺): `=` calculator and unit conversion (also without the keyword; `5!!`, `50%`, `0xff` too), `color` notations (`#ff8800` works on its own), `ts` timestamps (seconds, milliseconds, microseconds, nanoseconds), `uuid`, `b64`, `md5` / `sha1` / `sha256` / `sha384` / `sha512` of text or a file; a file result's right-click menu has **Copy SHA-256**, which puts that file's digest on the clipboard (up to 64 MB); **Copy MD5** and **Copy SHA-1** are switched on, and unwanted items off, on the plugin's card. Sums whose result you took with Enter are listed under a bare `=` (a month's, 200 at most): `Enter` copies the result, `Ctrl+Enter` the sum and its result, `Shift+Enter` removes it, and the last row clears them all. With "AI may use plugins" on, the commands are MCP tools (`plugin_winshun_tools_calc` …).
+A resident C++ plugin bundled with WinShun lean and on by default (`WinShunTools.exe`, written on the single-header SDK `winshun.h`; source in `src/tools-plugin/`). It runs in the **strict sandbox** (low integrity, no child processes, no clipboard; Enter copies through Win顺): `=` calculator and unit conversion (also without the keyword; `5!!`, `50%`, `0xff` too), `color` notations (`#ff8800` works on its own), `ts` timestamps (seconds, milliseconds, microseconds, nanoseconds), `uuid`, `b64`, `md5` / `sha1` / `sha256` / `sha384` / `sha512` of text or a file; a file result's right-click menu has **Copy SHA-256**, which puts that file's digest on the clipboard (up to 64 MB); **Copy MD5** and **Copy SHA-1** are switched on, and unwanted items off, on the plugin's card. Sums whose result you took with Enter are listed under a bare `=` (a month's, 200 at most): `Enter` copies the result, `Ctrl+Enter` the sum and its result, `Shift+Enter` removes it, and the last row clears them all.

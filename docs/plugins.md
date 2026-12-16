@@ -1,10 +1,12 @@
 # Win顺 插件开发
 
-官方原生可选插件的最低宿主版本各自写在清单的 `minWinShun` 里（比如截图 0.18.0、资源管理器标签页 0.19.0），由主仓库发布脚本生成 `.wsplugin`，继续在现有 WinShun-plugins 仓库分发，条目为 `bundled: false`。内容提供者在“全部”里的前几行排在第一屏（前 3 条排在前 5 个名称结果之后），从 Win顺 0.19.0 起。官方原生包继续按该仓库的入口白名单分发；社区 exe/dll 包按本文的未审核原生类别收录（待配套版本发布）。已发布同版本包不得替换内容，改动时升插件版本，详见插件仓库的[维护者说明](https://github.com/LingCore/WinShun-plugins/blob/main/CONTRIBUTING.md#维护者)。
+本分支（lean）没有插件库、不检查插件更新：插件只能用 设置 → 插件 → 添加插件 从本地文件夹、`.zip` 或 `.wsplugin` 装进你的插件文件夹，安装前列权限让你确认，本地装包不自动启用。随包四个官方插件默认启用（官方插件不走权限确认，等于出厂预授权，见 README 的插件一节）；关掉后写配置并尊重你的选择。已移除的官方插件若残留在随包 `plugins\` 里不会加载，设置页会列出并可删除；同一 id 装在你的插件文件夹里是本地安装，正常加载。
+
+插件清单的 `minWinShun` 写最低宿主版本。内容提供者在“全部”里的前几行排在第一屏（前 3 条排在前 5 个名称结果之后）。
 
 Win顺 的插件给搜索框加关键字命令、把结果混进列表。界面和插件一般都以普通用户权限运行（只有带 `elevated` 的插件，在 Win顺 以管理员身份运行时，才跟着以管理员身份运行，见“权限”），读取 NTFS 索引的是独立服务；插件崩了、慢了都不拖累主程序。三种写法，一份协议：
 
-第一次做插件，可以从 `src\tools-plugin`、`src\kill-plugin` 这类现成插件的目录复制一份当模板（本分支的设置窗口里没有“创建插件”）。“复制 AI 开发提示”会复制协议、SDK、验证和投稿要求；创建的目录也带有同一份 [DEVELOPMENT.md](../src/plugins-sdk/DEVELOPMENT.md)。插件库和[社区投稿入口](https://github.com/LingCore/WinShun-plugins)共用现有分发体系。新插件点“安装并启用”，需要权限时先征求同意；拒绝后保留安装、保持关闭。更新保留原来的开关，本地压缩包安装不自动启用。
+第一次做插件，可以从 `src\tools-plugin` 这类现成插件的目录复制一份当模板，或用设置 → 插件 → 开发者模式 → 新建插件。“复制 AI 开发提示”会复制协议、SDK 与验证要求；创建的目录也带有同一份 [DEVELOPMENT.md](../src/plugins-sdk/DEVELOPMENT.md)。上游的[社区插件仓库](https://github.com/LingCore/WinShun-plugins)仍可下载 `.wsplugin` 后本地安装，本分支不从那里拉取列表或更新。
 
 | 写法 | 要写什么 | 适合 |
 |---|---|---|
@@ -12,21 +14,17 @@ Win顺 的插件给搜索框加关键字命令、把结果混进列表。界面�
 | **一次性脚本**（`once`） | 任何语言；查询从环境变量进，结果打印到 stdout | 几十行的小工具，偶尔用 |
 | **常驻**（`resident`） | 任何语言；stdio 上一行一条 JSON-RPC | 每键都查的、要缓存的、PowerShell（它冷启动慢） |
 
-随 Win顺 装好的插件在 `<安装目录>\plugins\`（默认全部关着，设置 → 插件 里打开）：`winshun.tools`（计算器、单位换算、颜色、时间戳、UUID、Base64、哈希；C++）、`winshun.capture`（截图与录屏）、`winshun.localsend`（局域网传输）、`winshun.archive`（压缩包搜索）。
+随包插件在 Win顺 文件夹的 `plugins\` 里（默认启用，设置 → 插件 里关）：`winshun.tools`（计算器、单位换算、颜色、时间戳、UUID、Base64、哈希；C++）、`winshun.capture`（截图与录屏）、`winshun.localsend`（局域网传输）、`winshun.archive`（压缩包搜索）。各自的清单与 README 在其目录的 `package\`（tools 在 `plugins/winshun.tools/`）。上游还有 `winshun.cloudbackup`、`winshun.semantic`、`winshun.sync`、`winshun.break`、`winshun.explorer-tabs`、`winshun.gestures`、`winshun.expander`、`winshun.topmost`、`winshun.translate`、`winshun.web` 等：本分支不构建、也不随包，本地装回走“添加插件”。
 
-本分支随包只有四个插件：`winshun.tools`、`winshun.capture`、`winshun.localsend`、`winshun.archive`（各自的清单与 README 在其目录的 `package\`）。上游还有 `winshun.cloudbackup`、`winshun.semantic`、`winshun.sync`、`winshun.break`、`winshun.explorer-tabs`、`winshun.gestures`、`winshun.expander`、`winshun.topmost`、`winshun.translate`、`winshun.web`：本分支不构建、也不随包。
+**别人写的插件由作者维护。** 用着有问题，在插件卡片的“…”菜单点“向作者反馈问题”：打开作者仓库的 Issues（插件包登记的 `repo`，或按插件的 `homepage`：GitHub 仓库就开它的 Issues，别的网址就开那个网址）。插件没写主页时，“主页”打开登记的仓库。本分支的 Issues 只管本分支本身和随包官方插件。
 
-别人写的插件、以及分享你自己的插件：[WinShun-plugins](https://github.com/LingCore/WinShun-plugins)（用 设置 → 插件 → 添加插件 安装和更新：下载后先核对大小和 sha256，再走和压缩包一样的安装；也可以自己下载 `.wsplugin`，在“已安装”里从压缩包安装；投稿见那里的 CONTRIBUTING）。插件库在打开这一页（十分钟内不重复取）、点“刷新”或安装时联网；开着“自动更新插件”、又装了插件库里的插件时，每天、Win顺 换了版本后以及更新 Win顺 时还会在后台检查一次更新。上次的列表存在数据文件夹的 `plugin-index.json`。
+**网页搜索**是插件 `winshun.web`（不随本分支）。它使用声明式宿主能力，不运行额外进程；展开插件卡片管理网站和搜索建议。本地装回后可用，没有从插件库恢复的流程。
 
-**别人写的插件由作者维护。** 用着有问题，在插件卡片的“…”菜单点“向作者反馈问题”：打开作者仓库的 Issues（插件包登记的 `repo`；不是从插件库装的，按插件的 `homepage`：GitHub 仓库就开它的 Issues，别的网址就开那个网址）。插件没写主页时，“主页”打开插件库登记的仓库。Win顺 的 Issues 只管 Win顺 本身和官方插件（官方插件的“向作者反馈问题”就是 Win顺 的 Issues）。投稿时 `repo` 写你自己的仓库，并开着 Issues。
-
-**网页搜索**现在统一为插件 `winshun.web` 2.0（不随本分支）。它使用声明式宿主能力，不运行额外进程；展开插件卡片管理网站和搜索建议。旧内置网页搜索与已启用零代码示例的配置一次性合并，卸载保留配置。本分支不构建、也不随包，没有从插件库恢复的流程。
-
-English version: [plugins.en.md](plugins.en.md).
+English version: [plugins.en.md](plugins.en.md)（英文版口径以本文为准）。
 
 ## 快速开始
 
-插件 = 一个文件夹，放在 `%LOCALAPPDATA%\WinShun\plugins\<id>\`，里面一个 `plugin.json`。最快的路：设置 → 插件 → 已安装 → 开发者模式（打开后多一个“开发者”标签）→ **新建插件…**，选一种语言，模板连 SDK 文件一起生成好，打开开关就能用；改了脚本会自动重新加载，"消息记录"里能看到每一条往来。
+插件 = 一个文件夹，放在你的插件文件夹的 `<id>\` 里（便携版在 `data\plugins\`，非便携在 `%LOCALAPPDATA%\WinShun\plugins\`），里面一个 `plugin.json`。最快的路：设置 → 插件 → 开发者模式（打开后多一个“开发者”标签）→ **新建插件…**，选一种语言，模板连 SDK 文件一起生成好，打开开关就能用；改了脚本会自动重新加载，"消息记录"里能看到每一条往来。
 
 下面三个例子各自五分钟。
 
