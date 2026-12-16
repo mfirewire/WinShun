@@ -1,4 +1,5 @@
 name: Windows build
+run-name: ${{ github.event.head_commit.message || 'Windows build (manual)' }}
 
 # Builds the lean branch on GitHub's Windows runner: MSVC 2022 and the Windows
 # SDK are part of the image, Qt is unpacked from the official archives, and the
@@ -6,7 +7,7 @@ name: Windows build
 on:
   workflow_dispatch:
   push:
-    branches: [lean]
+    branches: [lean, 'lean-fix-*']
 
 concurrency:
   group: build-${{ github.ref }}
