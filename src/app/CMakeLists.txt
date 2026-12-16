@@ -60,6 +60,7 @@ qt_add_executable(WinShun WIN32
     ForegroundUseProbe.cpp ForegroundUseProbe.h
     main.cpp
     DropPieHelper.cpp DropPieHelper.h
+    PendingNotices.cpp PendingNotices.h
     AiSettings.cpp AiSettings.h
     App.cpp App.h
     platform/PluginHotkeys.cpp platform/PluginHotkeys.h

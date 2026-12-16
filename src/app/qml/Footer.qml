@@ -156,10 +156,22 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         text: footer.shownStatus
         textFormat: Text.PlainText // may name a file
-        color: footer.launcher.statusText.length > 0 ? Theme.subtext : Theme.faint
+        // A pending notice waits here to be told: in the accent, and the
+        // click below is the telling (Launcher.dismissPendingNotice).
+        color: footer.launcher.pendingNotice ? Theme.accent
+             : footer.launcher.statusText.length > 0 ? Theme.subtext : Theme.faint
         font.pixelSize: footer.compact ? 12 : Theme.uiBody
         font.features: footer.launcher.statusText.length > 0 ? ({}) : ({ "tnum": 1 })
         elide: Text.ElideRight
+        Accessible.role: footer.launcher.pendingNotice ? Accessible.Button : Accessible.StaticText
+        Accessible.name: text
+
+        MouseArea {
+            anchors.fill: parent
+            enabled: footer.launcher.pendingNotice
+            cursorShape: Qt.PointingHandCursor
+            onClicked: footer.launcher.dismissPendingNotice()
+        }
     }
 
     // A few choices side by side, on the style's segmented part (role "sort").

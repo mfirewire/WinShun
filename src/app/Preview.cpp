@@ -9713,16 +9713,18 @@ void checkDropPieHelper(const QDir& output)
         favorites.add({Favorite::Kind::Folder, folder, u"Folder %1"_s.arg(i)});
     }
     QStringList notices;
-    std::function<void()> clickRetry; // the last notification's 重试
+    std::function<void()> clickDismiss; // the last queued notice's telling (lean B6)
     // Each helper started says it runs (GitHub #150): its lines reach this
     // process's log, one warning each, counted below.
     const int before = g_warnings;
     qputenv("WINSHUN_LOG_INFO", "1");
-    auto helper = std::make_unique<DropPieHelper>(&favorites,
-        [&](const QString& title, const QString& text, std::function<void()> retry) {
-            notices.push_back(title + u": "_s + text);
-            clickRetry = std::move(retry);
-        });
+    DropPieHelper::Notify notify;
+    notify.queue = [&](const QString& key, const QString& title, const QString& text,
+                       std::function<void()> onDismiss, std::function<void()>) {
+        notices.push_back(key + u" "_s + title + u": "_s + text);
+        clickDismiss = std::move(onDismiss);
+    };
+    auto helper = std::make_unique<DropPieHelper>(&favorites, std::move(notify));
     Settings settings = Settings::defaults();
     helper->update(settings);
     const auto waitFor = [&](const std::function<bool(const QJsonObject&)>& wanted, int ms = 6000) {
@@ -9783,9 +9785,9 @@ void checkDropPieHelper(const QDir& output)
         return state.value(u"pid"_s).toInteger() != first && state.value(u"folders"_s).toInt() == 3;
     }, 12000); // a second after it ended, then a start as slow as the first may be
     const qint64 restartMs = restarting.elapsed();
-    // Ended twice more, the third time in a row: told, with 重试 to click.
-    // The notification outlives the helper (turned off, Win顺 no longer
-    // elevated): clicked then, it does nothing. Three more log lines. Told
+    // Ended twice more, the third time in a row: queued once to be told.
+    // The entry outlives the helper (turned off, Win顺 no longer
+    // elevated): clicked then, its callback does nothing. Three more log lines. Told
     // only with the desktop shell up a minute: not checked right after it started.
     const bool noticeChecked = [] {
         DWORD pid = 0;
@@ -9807,7 +9809,7 @@ void checkDropPieHelper(const QDir& output)
             return state.value(u"pid"_s).toInteger() != pid && state.value(u"folders"_s).toInt() == 3;
         }, 15000) && toldOnce && (!noticeChecked || notices.size() == failures - 2);
     }
-    toldOnce = toldOnce && (!noticeChecked || (notices.size() == 1 && clickRetry));
+    toldOnce = toldOnce && (!noticeChecked || (notices.size() == 1 && clickDismiss));
     // Four started (the first, again after each of three ends): four lines,
     // the last one's a poll after it was ready.
     pump(600);
@@ -9822,8 +9824,8 @@ void checkDropPieHelper(const QDir& output)
     helper.reset();
     const bool stopped = child.valid() && ::WaitForSingleObject(child.get(), 10'000) == WAIT_OBJECT_0;
     state.insert(u"stop_ms"_s, stopping.elapsed());
-    if (clickRetry)
-        clickRetry(); // the helper gone: nothing (it once was a use after free)
+    if (clickDismiss)
+        clickDismiss(); // the helper gone: nothing (it once was a use after free)
     passed = passed && updatedFavorites && updatedAppearance && relayedFavorite && restarted && toldOnce && stopped
         && relayedAll;
     state.insert(u"relayedAll"_s, relayedAll);
@@ -9839,7 +9841,68 @@ void checkDropPieHelper(const QDir& output)
     QFile report(output.filePath(u"drop-pie-helper.json"_s));
     if (report.open(QIODevice::WriteOnly)) report.write(QJsonDocument(state).toJson());
     if (!passed) qWarning().noquote() << "Drop pie helper regression failed:" << notices << state;
-    else say(u"drop pie: real ordinary-user helper, OLE target registration, favorite and appearance refresh, restart after it ends, the notice after three failures (its retry harmless once the helper is gone), 收藏's request taken in, its log lines relayed and shutdown checked"_s);
+    else say(u"drop pie: real ordinary-user helper, OLE target registration, favorite and appearance refresh, restart after it ends, the pending notice after three failures (its dismiss harmless once the helper is gone), 收藏's request taken in, its log lines relayed and shutdown checked"_s);
+}
+
+// --pending-notices: failures queue in the footer's status line (lean B6).
+// A flash does not cover the head entry, searching clears the flash only,
+// opening does not consume, and each click tells one entry (its onDismiss
+// is the only place a "told" flag may be written: keyTaken's rule).
+bool checkPendingNotices(QQuickWindow* window, const QDir& output)
+{
+    QTemporaryDir temporary;
+    IndexService index(temporary.path(), IndexService::Options {});
+    AppCatalog apps;
+    SystemCatalog places;
+    apps.setApps(std::make_shared<const AppList>());
+    places.setPlaces(std::make_shared<const PlaceList>());
+    History history(temporary.filePath(u"history.tsv"_s));
+    SearchEngine engine(&index, &apps, &places);
+    Launcher launcher(&index, &apps, &places, &engine, &history);
+    launcher.setWindow(window);
+    bool passed = true;
+    QStringList failures;
+    const auto check = [&](bool condition, const QString& message) {
+        if (condition)
+            return;
+        passed = false;
+        failures.append(message);
+        qWarning().noquote() << u"pending notices: "_s + message;
+    };
+    bool told = false; // as dropPieKeyTakenTold: written by the click only
+    PendingNotice first;
+    first.key = u"probe-first"_s;
+    first.title = u"第一条失败"_s;
+    first.text = u"还没有告诉用户"_s;
+    first.onDismiss = [&told] { told = true; };
+    launcher.enqueuePendingNotice(first);
+    PendingNotice second;
+    second.key = u"probe-second"_s;
+    second.title = u"第二条失败"_s;
+    second.text = u"排在后面"_s;
+    launcher.enqueuePendingNotice(second);
+    check(launcher.pendingNotice() && launcher.pendingNoticeCount() == 2, u"two queued"_s);
+    check(launcher.statusText().startsWith(u"待确认 2 条"_s) && launcher.statusText().contains(u"第一条失败"_s),
+        u"the head entry with its count first: %1"_s.arg(launcher.statusText()));
+    check(!told, u"queueing tells nothing"_s);
+    launcher.flash(u"已复制"_s);
+    check(launcher.statusText().contains(u"第一条失败"_s), u"a flash does not cover a pending notice"_s);
+    launcher.setQuery(u"probe"_s); // searching clears the flash, not the queue
+    pump(50);
+    check(launcher.pendingNoticeCount() == 2 && launcher.statusText().contains(u"第一条失败"_s),
+        u"searching leaves the queue: %1"_s.arg(launcher.statusText()));
+    launcher.dismissPendingNotice(); // the footer's click
+    check(told && launcher.pendingNoticeCount() == 1 && launcher.statusText().startsWith(u"待确认 1 条"_s)
+            && launcher.statusText().contains(u"第二条失败"_s),
+        u"one click tells one, the next takes the line: %1"_s.arg(launcher.statusText()));
+    launcher.dismissPendingNotice();
+    check(!launcher.pendingNotice() && !launcher.statusText().contains(u"待确认"_s), u"the queue drains by clicks"_s);
+    QFile report(output.filePath(u"pending-notices.json"_s));
+    if (report.open(QIODevice::WriteOnly))
+        report.write(QJsonDocument(QJsonObject {{u"passed"_s, passed}, {u"failures"_s, QJsonArray::fromStringList(failures)}}).toJson());
+    say(passed ? u"pending notices: queued failures hold the footer over flash and search, told one click at a time"_s
+               : u"pending notices: FAILED (%1)"_s.arg(failures.join(u"; "_s)));
+    return passed;
 }
 
 // --scope-memory: the scope the user chose comes back at the next start
@@ -19314,6 +19377,8 @@ int runResults(const QStringList& args)
     key(QEvent::KeyRelease);
     if (args.contains(u"--switch-provider-probe"_s))
         return finish(window, checkSwitchProvider(window, out) && saved);
+    if (args.contains(u"--pending-notices"_s))
+        return finish(window, checkPendingNotices(window, out) && saved);
     if (args.contains(u"--scope-memory"_s))
         return finish(window, checkScopeMemory(window, out) && saved);
     if (args.contains(u"--pin-hint"_s))

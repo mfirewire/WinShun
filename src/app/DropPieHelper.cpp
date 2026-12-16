@@ -41,6 +41,11 @@ using namespace Qt::StringLiterals;
 namespace ws {
 namespace {
 
+// The one pending-notice key of this run of failures, whatever the cause:
+// a new helper queueing the same key updates the entry and takes its
+// callbacks over (PendingNotices.h).
+const QString kFailureKey = u"drop-pie-helper-failed"_s;
+
 // How runDropPieHelper ends: its exit code, for the launcher's log.
 enum HelperExit : int { Refused = 2, NoParent = 3, NoWindow = 4, NoListener = 5, NoDropTarget = 6 };
 
@@ -190,8 +195,8 @@ bool DropPieHelper::snapshot()
 void DropPieHelper::update(const Settings& settings)
 {
     if (!m_profile.isValid()) {
-        if (m_notify && !m_reported) m_notify(tr("收藏圆盘未启动"), tr("无法创建圆盘的临时配置，请检查临时文件夹。"), {});
-        m_reported = true;
+        if (!m_noticeQueued && !m_noticeAcknowledged)
+            queueFailure(tr("收藏圆盘未启动"), tr("无法创建圆盘的临时配置，请检查临时文件夹。"));
         return;
     }
     // Where the helper's Settings::load() reads it (Settings::useProfile).
@@ -223,8 +228,34 @@ void DropPieHelper::update(const Settings& settings)
 
 void DropPieHelper::retry()
 {
-    m_reported = false;
+    // Only start: whether this run's failure is queued or acknowledged is
+    // the queue entry's business, not the shell coming back.
     start();
+}
+
+void DropPieHelper::queueFailure(const QString& title, const QString& text)
+{
+    if (!m_notify.queue)
+        return;
+    m_noticeQueued = true;
+    m_notify.queue(kFailureKey, title, text,
+        [self = QPointer(this)] {
+            if (!self)
+                return; // the entry outlived this helper: told, nothing to settle
+            self->m_noticeQueued = false;
+            self->m_noticeAcknowledged = true; // this run is not queued again
+        },
+        [self = QPointer(this)] {
+            if (!self)
+                return;
+            self->m_noticeQueued = false; // untold: a failure still going on queues again
+            // One retry a minute on, unless one is already coming or the
+            // helper is up and its poll will judge it.
+            const bool running = self->m_process.valid()
+                && ::WaitForSingleObject(self->m_process.get(), 0) == WAIT_TIMEOUT;
+            if (!running && !self->m_retry.isActive())
+                self->m_retry.start(std::chrono::seconds(60));
+        });
 }
 
 void DropPieHelper::start()
@@ -298,13 +329,28 @@ void DropPieHelper::poll()
     const auto notice = QJsonDocument::fromJson(read(noticePath)).object();
     if (!notice.isEmpty()) {
         QFile::remove(noticePath);
-        const bool keyTaken = notice.value(u"kind"_s).toString() == u"key-taken";
-        if (m_notify && (!keyTaken || !m_keyTakenGate || m_keyTakenGate()))
-            m_notify(notice.value(u"title"_s).toString(), notice.value(u"text"_s).toString(), {});
+        const QString title = notice.value(u"title"_s).toString();
+        const QString text = notice.value(u"text"_s).toString();
+        if (notice.value(u"kind"_s).toString() == u"key-taken") {
+            // Told once ever, and only once clicked (App::queueKeyTakenNotice).
+            if (m_notify.keyTaken)
+                m_notify.keyTaken(title, text);
+        } else if (m_notify.queue) {
+            // The pie's own word (a drop it could not take): queued under
+            // its title, the same one again updating rather than piling up.
+            m_notify.queue(u"drop-pie:"_s + title, title, text, {}, {});
+        }
     }
     if (!m_ready && QFile::exists(m_profile.filePath(u"ready"_s))) {
         m_ready = true;
         if (m_failures > 0) qWarning("Drop pie helper: running, after %d failed tries", m_failures);
+        // It works: this run's failure is over, its pending notice (if it
+        // is still waiting untold) is taken back, and the run's state ends.
+        if ((m_noticeQueued || m_noticeAcknowledged) && m_notify.cancel)
+            m_notify.cancel(kFailureKey);
+        m_noticeQueued = false;
+        m_noticeAcknowledged = false;
+        m_failures = 0;
     }
     if (::WaitForSingleObject(m_process.get(), 0) != WAIT_TIMEOUT) {
         DWORD code = 0;
@@ -314,7 +360,9 @@ void DropPieHelper::poll()
         relayLog(); // its last words
         if (m_ready && m_starting.elapsed() > 60'000) { // it worked: a new run of failures, if any
             m_failures = 0;
-            m_reported = false;
+            m_noticeAcknowledged = false;
+            // m_noticeQueued stands: an entry still waiting untold is the
+            // queue's, and this run queues nothing over it.
         }
         failed(Failure::Exit, exitReason(code), code);
     } else if (!m_ready && m_starting.elapsed() > 20'000) {
@@ -338,29 +386,26 @@ void DropPieHelper::failed(Failure kind, const QString& detail, unsigned long co
     // temporary folder is that account's, out of the helper's reach: once
     // told, tried again only at a settings change or a new Explorer.
     const bool otherAccount = !shell::runsAsShellUser();
-    // 1, 2, 4 … 60 s: never given up, never a busy loop.
-    if (!otherAccount || !m_reported)
+    // 1, 2, 4 … 60 s: never given up, never a busy loop. As another
+    // account, once the failure is queued and waiting to be told, trying
+    // again waits for it to be told or expire (or a settings change, or a
+    // new Explorer).
+    if (!otherAccount || !m_noticeQueued)
         m_retry.start(std::chrono::seconds(std::min(60, 1 << std::min(m_failures - 1, 6))));
-    // Shown only when it keeps failing with Explorer up a while: at logon
-    // it usually comes right by itself.
-    if (m_reported || !m_notify || m_failures < 3 || QDateTime::currentMSecsSinceEpoch() - m_shellSince < 60'000)
+    // Queued only when it keeps failing with Explorer up a while: at logon
+    // it usually comes right by itself. Already queued, or this run
+    // acknowledged by a click: not queued again.
+    if (m_noticeQueued || m_noticeAcknowledged || m_failures < 3
+        || QDateTime::currentMSecsSinceEpoch() - m_shellSince < 60'000)
         return;
-    m_reported = true;
-    // Kept by the notification, which outlives this helper (turned off, or Win顺 no longer elevated).
-    const auto again = [self = QPointer(this)] {
-        if (self)
-            self->retry();
-    };
     if (otherAccount)
-        m_notify(tr("收藏圆盘未启动"), tr("Win顺 正以另一个账户的管理员身份运行，收藏圆盘无法使用。请用你自己的账户运行 Win顺。"), {});
+        queueFailure(tr("收藏圆盘未启动"), tr("Win顺 正以另一个账户的管理员身份运行，收藏圆盘无法使用。请用你自己的账户运行 Win顺。"));
     else if (kind == Failure::Start)
-        m_notify(tr("收藏圆盘未启动"),
-            tr("Windows 没有让圆盘以普通权限启动（错误 %1）。Win顺 会自动再试，也可以点此马上重试。").arg(code), again);
+        queueFailure(tr("收藏圆盘未启动"), tr("Windows 没有让圆盘以普通权限启动（错误 %1）。Win顺 会自动再试。").arg(code));
     else if (kind == Failure::Exit)
-        m_notify(tr("收藏圆盘未启动"),
-            tr("圆盘启动后很快就退出了（代码 %1）。Win顺 会自动再试，也可以点此马上重试。").arg(codeText(code)), again);
+        queueFailure(tr("收藏圆盘未启动"), tr("圆盘启动后很快就退出了（代码 %1）。Win顺 会自动再试。").arg(codeText(code)));
     else
-        m_notify(tr("收藏圆盘未启动"), tr("圆盘启动后一直没有响应。Win顺 会自动再试，也可以点此马上重试。"), again);
+        queueFailure(tr("收藏圆盘未启动"), tr("圆盘启动后一直没有响应。Win顺 会自动再试。"));
 }
 
 QJsonObject DropPieHelper::state() const
@@ -370,6 +415,8 @@ QJsonObject DropPieHelper::state() const
     state.insert(u"ready"_s, running && !state.isEmpty());
     state.insert(u"running"_s, running);
     state.insert(u"failures"_s, m_failures);
+    state.insert(u"notice_queued"_s, m_noticeQueued);
+    state.insert(u"notice_acknowledged"_s, m_noticeAcknowledged);
     state.insert(u"relayed_lines"_s, m_relayed);
     if (!m_failure.isEmpty()) state.insert(u"last_failure"_s, m_failure);
     return state;

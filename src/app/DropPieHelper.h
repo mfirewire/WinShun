@@ -24,15 +24,24 @@ struct Settings;
 class DropPieHelper : public QObject {
     Q_DECLARE_TR_FUNCTIONS(DropPieHelper)
 public:
-    // A notification; `retry`, when given, is what clicking it does.
-    using Notify = std::function<void(const QString& title, const QString& text, std::function<void()> retry)>;
+    // How failures are told (lean B6): queued as pending notices in the
+    // launcher's footer under a stable key, told only by the user's click
+    // there. `queue` takes the dismiss/expire callbacks (QPointer captures:
+    // this helper may be gone when they run, and then they do nothing while
+    // the entry stays). `cancel` takes an entry back silently (it works
+    // again). `keyTaken` is the pie's key held by another program, told
+    // once ever (App::queueKeyTakenNotice).
+    struct Notify {
+        std::function<void(const QString& key, const QString& title, const QString& text,
+            std::function<void()> onDismiss, std::function<void()> onExpire)>
+            queue;
+        std::function<void(const QString& key)> cancel;
+        std::function<void(const QString& title, const QString& text)> keyTaken;
+    };
     DropPieHelper(Favorites* favorites, Notify notify, QObject* parent = nullptr);
     ~DropPieHelper() override;
     void update(const Settings& settings);
-    void retry(); // now, not at the next try: the shell is back (TaskbarCreated), or 重试
-    // The helper's word that another program has the pie's key: shown only
-    // when this says so (once ever, App::keyTakenFirstTime).
-    void setKeyTakenGate(std::function<bool()> gate) { m_keyTakenGate = std::move(gate); }
+    void retry(); // now, not at the next try: the shell is back (TaskbarCreated)
     QJsonObject state() const;
     // Where the helper and this hand each other files (its favorites'
     // snapshot, 收藏's request, its log): for the checks (Preview.cpp).
@@ -44,9 +53,11 @@ private:
     void poll();
     void relayLog();
     void failed(Failure kind, const QString& detail, unsigned long code);
+    // Queue this run's failure under its one key, with the callbacks that
+    // settle m_noticeQueued/m_noticeAcknowledged (lean B6).
+    void queueFailure(const QString& title, const QString& text);
     Favorites* m_favorites;
     Notify m_notify;
-    std::function<bool()> m_keyTakenGate;
     QTemporaryDir m_profile;
     win32::UniqueHandle m_process;
     QTimer m_poll; // while it runs
@@ -59,7 +70,12 @@ private:
     int m_noShell = 0; // WINSHUN_TEST_PIE_NO_SHELL: lookups still to fail
     QString m_failure; // the last one, for the log and the diagnostics
     bool m_ready = false;
-    bool m_reported = false; // this run of failures shown
+    // This run of failures and its pending notice: queued (waiting in the
+    // footer, the retry gate and the dedup) and acknowledged (the user
+    // clicked it away: this run is not queued again). Expired untold clears
+    // queued only, so a failure still going on can queue again.
+    bool m_noticeQueued = false;
+    bool m_noticeAcknowledged = false;
 };
 
 int runDropPieHelper(const QStringList& arguments);

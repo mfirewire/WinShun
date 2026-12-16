@@ -668,6 +668,14 @@ Launcher::Launcher(IndexService* index, AppCatalog* apps, SystemCatalog* places,
         emit statusChanged();
     });
 
+    // Pending notices expire a week untold: swept on queueing, on opening,
+    // before a click, and once a minute while the window is up.
+    m_pendingTimer.setInterval(60s);
+    connect(&m_pendingTimer, &QTimer::timeout, this, [this] {
+        if (m_pendingNotices.expire(QDateTime::currentMSecsSinceEpoch()) > 0)
+            emit statusChanged();
+    });
+
     m_armedPowerTimer.setSingleShot(true);
     m_armedPowerTimer.setInterval(5s);
     connect(&m_armedPowerTimer, &QTimer::timeout, this, [this] { disarmPower(); });
@@ -2934,6 +2942,10 @@ void Launcher::startOver()
 
 void Launcher::handleShown(bool deferBackgroundWork)
 {
+    // Shown, not told: pending notices are swept for expiry and stay until
+    // the footer's click tells them one by one.
+    m_pendingNotices.expire(QDateTime::currentMSecsSinceEpoch());
+    m_pendingTimer.start();
     m_queryHistory.resetNavigation();
     m_index->contentIndexer()->setSearchBoxOpen(true); // the files it searches are read before the indexer's
     m_statusPoll.start();
@@ -2981,6 +2993,8 @@ void Launcher::handleBroughtForward()
         handleShown();
         return;
     }
+    m_pendingNotices.expire(QDateTime::currentMSecsSinceEpoch());
+    m_pendingTimer.start();
     m_queryHistory.resetNavigation();
     emit broughtForward();
 }
@@ -3406,6 +3420,7 @@ void Launcher::retranslate()
 
 void Launcher::handleHidden()
 {
+    m_pendingTimer.stop(); // untold notices wait for the next opening, unexpired until their week
     setTypingAwaited(false);
     rememberQuery();
     closePreview(); // the wish to have it stays (m_previewWanted) ...
@@ -5507,6 +5522,28 @@ void Launcher::flash(const QString& message, std::chrono::milliseconds shown)
     m_flash = message;
     m_flashTimer.start(shown); // sets the interval: every flash says how long
     emit statusChanged();
+}
+
+void Launcher::enqueuePendingNotice(PendingNotice notice)
+{
+    m_pendingNotices.enqueue(std::move(notice), QDateTime::currentMSecsSinceEpoch());
+    emit statusChanged();
+}
+
+void Launcher::cancelPendingNotice(const QString& key)
+{
+    if (m_pendingNotices.cancel(key))
+        emit statusChanged();
+}
+
+void Launcher::dismissPendingNotice()
+{
+    // The click is the telling: the head entry goes, its onDismiss runs,
+    // and the next one (if any) takes the footer's line.
+    if (m_pendingNotices.dismissCurrent(QDateTime::currentMSecsSinceEpoch()))
+        emit statusChanged();
+    else if (!m_pendingNotices.isEmpty())
+        emit statusChanged(); // the head had just expired: the next is shown, not consumed
 }
 
 // An action waiting for a slow server is no longer wanted: its answer is

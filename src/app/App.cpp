@@ -2205,7 +2205,8 @@ void App::applyKeyListener(bool force)
                 callbacks.dragKeyRefused = [this](unsigned, unsigned long error) {
                     QMetaObject::invokeMethod(this, [this, error] {
                         m_dropPieKeyRefused = error;
-                        (void)(error == ERROR_HOTKEY_ALREADY_REGISTERED && m_messages && keyTakenFirstTime());
+                        if (error == ERROR_HOTKEY_ALREADY_REGISTERED)
+                            queueKeyTakenNotice(DropPie::keyTakenTitle(), DropPie::keyTakenText());
                     }, Qt::QueuedConnection);
                 };
             }
@@ -6286,18 +6287,29 @@ void App::applyFolderMenu()
     }
 }
 
-// The pie's key held by another program's hotkey: told the first time only,
-// ever; the diagnostics keep it (drop_pie, GitHub #150).
-bool App::keyTakenFirstTime()
+// The pie's key held by another program's hotkey: told once, ever, in the
+// launcher's footer (the diagnostics keep it too: drop_pie, GitHub #150).
+// Queued under one key, so the helper's word and this process's own meet in
+// one entry; told is written only when the user clicks it away -- an entry
+// that expires, or a run that ends with it untold, tells it again next time.
+void App::queueKeyTakenNotice(const QString& title, const QString& text)
 {
-    // No tray icon: nothing would show (MessageWindow), so not told yet.
-    if (m_settings.dropPieKeyTakenTold || !m_messages || !m_messages->trayVisible())
-        return false;
-    m_settings.dropPieKeyTakenTold = true;
-    m_settings.save();
-    if (m_settingsEditor)
-        m_settingsEditor->setSettings(m_settings); // its copy must not forget it with its next change
-    return true;
+    if (m_settings.dropPieKeyTakenTold || !m_launcher)
+        return;
+    PendingNotice notice;
+    notice.key = u"drop-pie-key-taken"_s;
+    notice.title = title;
+    notice.text = text;
+    notice.severity = u"error"_s;
+    notice.onDismiss = [self = QPointer(this)] {
+        if (!self)
+            return;
+        self->m_settings.dropPieKeyTakenTold = true;
+        self->m_settings.save();
+        if (self->m_settingsEditor)
+            self->m_settingsEditor->setSettings(self->m_settings); // its copy must not forget it with its next change
+    };
+    m_launcher->enqueuePendingNotice(std::move(notice));
 }
 
 // 拖放圆盘: on unless switched off, and never while Win顺 runs as
@@ -6306,9 +6318,28 @@ void App::applyDropPie()
 {
     if (m_settings.dropPie && integrity::processElevated()) {
         if (!m_dropPieHelper) {
-            auto notify = [](const QString&, const QString&, std::function<void()>) {};
+            DropPieHelper::Notify notify;
+            notify.queue = [this](const QString& key, const QString& title, const QString& text,
+                               std::function<void()> onDismiss, std::function<void()> onExpire) {
+                if (!m_launcher)
+                    return;
+                PendingNotice notice;
+                notice.key = key;
+                notice.title = title;
+                notice.text = text;
+                notice.severity = u"error"_s;
+                notice.onDismiss = std::move(onDismiss);
+                notice.onExpire = std::move(onExpire);
+                m_launcher->enqueuePendingNotice(std::move(notice));
+            };
+            notify.cancel = [this](const QString& key) {
+                if (m_launcher)
+                    m_launcher->cancelPendingNotice(key);
+            };
+            notify.keyTaken = [this](const QString& title, const QString& text) {
+                queueKeyTakenNotice(title, text);
+            };
             m_dropPieHelper = std::make_unique<DropPieHelper>(m_favorites.get(), std::move(notify));
-            m_dropPieHelper->setKeyTakenGate([this] { return keyTakenFirstTime(); });
         }
         m_dropPieHelper->update(m_settings);
     } else {

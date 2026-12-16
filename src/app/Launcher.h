@@ -10,6 +10,7 @@
 #include "PanelColumns.h"
 #include "ContentPane.h"
 #include "FilePreview.h"
+#include "PendingNotices.h"
 #include "SearchEngine.h"
 #include "SearchTypes.h"
 #include "WebShortcut.h"
@@ -93,6 +94,9 @@ class Launcher : public QObject {
     Q_PROPERTY(ws::PanelColumns* panelColumns READ panelColumns CONSTANT FINAL)
     Q_PROPERTY(ws::ContentPane* contentPane READ contentPane CONSTANT FINAL)
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusChanged FINAL)
+    // A pending notice waits in the footer (PendingNotices.h): the status
+    // line is its, and clicking it tells it (dismissPendingNotice).
+    Q_PROPERTY(bool pendingNotice READ pendingNotice NOTIFY statusChanged FINAL)
     // The sign of a line to run typed alone (">", core/RunLine.h): an empty
     // list then says what to type, not that nothing was found.
     Q_PROPERTY(bool runPrompt READ runPrompt NOTIFY statusChanged FINAL)
@@ -537,7 +541,23 @@ public:
     // A tile held and dropped on another's place: the favorites' order
     // changed so (Favorites::move).
     Q_INVOKABLE void moveFavoriteTile(int from, int to);
-    QString statusText() const { return m_flash.isEmpty() ? m_status : m_flash; }
+    // A pending notice first (it waits to be told), then a flash, then the
+    // ordinary status: a flash never covers a pending notice, and searching
+    // clears the flash only.
+    QString statusText() const
+    {
+        const QString pending = m_pendingNotices.statusLine();
+        return !pending.isEmpty() ? pending : m_flash.isEmpty() ? m_status : m_flash;
+    }
+    bool pendingNotice() const { return !m_pendingNotices.isEmpty(); }
+    int pendingNoticeCount() const { return m_pendingNotices.count(); }
+    // Queue a failure to be told in the footer (PendingNotices.h). Opening
+    // the launcher shows it without consuming it; the footer's click does.
+    void enqueuePendingNotice(PendingNotice notice);
+    // Taken back (the thing works again): gone silently, no callback.
+    void cancelPendingNotice(const QString& key);
+    // The footer's status was clicked: the head notice is told.
+    Q_INVOKABLE void dismissPendingNotice();
     bool runPrompt() const;
     QString runFolder() const;
     bool runTyped() const { return !m_keyword && runLine(); }
@@ -1964,6 +1984,8 @@ private:
 
     QString m_status;
     QString m_flash;
+    PendingNoticeQueue m_pendingNotices;
+    QTimer m_pendingTimer; // while shown: the expiry sweep, once a minute
     QTimer m_contentDebounce;
     bool m_contentAtOnce = false; // search(): the text is the one shown, no pause in typing to wait for
     QTimer m_flashTimer;

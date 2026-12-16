@@ -120,6 +120,20 @@ add_test(NAME tst_favoritesmanage COMMAND $<TARGET_FILE:WinShun>
     --preview-settings "${CMAKE_CURRENT_BINARY_DIR}/favorites-manage" --favorites-manage)
 set_tests_properties(tst_favoritesmanage PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+# Pending notices (lean B6): the queue's arithmetic and the capture notice
+# files, and the real Launcher's footer line over flash and search.
+qt_add_executable(tst_pendingnotices tst_pendingnotices.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/PendingNotices.cpp)
+target_include_directories(tst_pendingnotices PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(tst_pendingnotices PRIVATE winshun_options Qt6::Test)
+set_target_properties(tst_pendingnotices PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+add_test(NAME tst_pendingnotices COMMAND tst_pendingnotices -o -,txt)
+set_tests_properties(tst_pendingnotices PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+add_test(NAME tst_pendingnoticeprobe COMMAND $<TARGET_FILE:WinShun>
+    --preview-results "${CMAKE_CURRENT_BINARY_DIR}/pending-notices" --pending-notices --renderer d3d11)
+set_tests_properties(tst_pendingnoticeprobe PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 # The window at its narrowest: a filter's prefix and sort on a line of their own (#392).
 add_test(NAME tst_settingsfilters_compact COMMAND $<TARGET_FILE:WinShun>
     --preview-settings "${CMAKE_CURRENT_BINARY_DIR}/settings-filters-compact" --file-types --compact)
