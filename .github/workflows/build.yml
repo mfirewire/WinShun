@@ -81,6 +81,11 @@ jobs:
                 Invoke-WebRequest "$pkg/$version$archive" -OutFile $file
                 $sha1s[$archive] = (Get-FileHash $file -Algorithm SHA1).Hash.ToLower()
                 Write-Host "PROBE archive: $archive size=$((Get-Item $file).Length) sha1=$($sha1s[$archive]) sha256=$((Get-FileHash $file -Algorithm SHA256).Hash.ToLower())"
+                try {
+                    $sidecar = (Invoke-WebRequest "$pkg/$version$archive.sha1").Content
+                    if ($sidecar -is [byte[]]) { $sidecar = [Text.Encoding]::UTF8.GetString($sidecar) }
+                    Write-Host "PROBE sidecar-sha1: $archive $($sidecar.Trim())"
+                } catch { Write-Host "PROBE sidecar-sha1: $archive FAILED $($_.Exception.Message)" }
                 & "${env:ProgramFiles}\7-Zip\7z.exe" l $file |
                     Select-String -Pattern 'licen|LGPL|GPL' |
                     ForEach-Object { Write-Host "PROBE archive-license-entry: $archive $($_.Line.Trim())" }
