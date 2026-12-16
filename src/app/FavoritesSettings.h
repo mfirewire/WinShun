@@ -14,9 +14,10 @@ class SettingsEditor;
 class SystemCatalog;
 
 // Settings → 收藏管理 (lean Q2, minimal): the favorites (Favorites, the
-// app's) as a list to rename, give keywords, and put in groups. Adding,
-// removing, ordering, import/export and the rest of the old page are gone;
-// favorites are still added where they are found (the launcher, Explorer).
+// app's) as a list to rename, give keywords, put in groups, and remove
+// (one at a time, confirmed). Adding, ordering, import/export and the
+// rest of the old page are gone; favorites are still added where they
+// are found (the launcher, Explorer).
 class FavoritesSettings : public QObject {
     Q_OBJECT
     QML_ELEMENT
@@ -59,6 +60,9 @@ public:
     Q_INVOKABLE QString createGroup(const QString& name, bool select = true); // empty on success, else error message
     Q_INVOKABLE QString renameGroup(const QString& groupId, const QString& name); // empty on success, else error
     Q_INVOKABLE bool setItemGroup(int index, const QString& groupId);
+    // Remove the favorite at `index`; `expectedPath` as save()'s identity
+    // check. Empty on success, else why not.
+    Q_INVOKABLE QString remove(int index, const QString& expectedPath = {});
     Q_INVOKABLE void clearMessage() { setMessage({}); }
 
     // The favorite whose keyword this is (its name), or empty: for the web

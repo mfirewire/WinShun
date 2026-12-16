@@ -5643,6 +5643,9 @@ Window {
                     mode: "edit", storeIndex: item.storeIndex, name: item.name,
                     ownName: item.ownName, keyword: item.keyword, group: item.group, path: item.path
                 }
+                onRemoveRequested: (item) => window.favoriteForm = {
+                    mode: "remove", storeIndex: item.storeIndex, name: item.name, path: item.path
+                }
                 onCreateGroupRequested: window.favoriteForm = { mode: "createGroup" }
                 onRenameGroupRequested: (group) => window.favoriteForm = {
                     mode: "renameGroup", groupId: group.id, name: group.name

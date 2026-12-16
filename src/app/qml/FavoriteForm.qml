@@ -4,7 +4,8 @@ import WinShun
 
 // Changing one favorite in the settings （收藏管理）: its name, its keyword
 // and its group — for a command or keys favorite only those three, never
-// the command itself — or naming a group, new or renamed. The backend
+// the command itself — removing it (confirmed, its name shown), or naming
+// a group, new or renamed. The backend
 // (FavoritesSettings) checks and saves, or says what is wrong; the words
 // stay in the dialog. Enter saves, Esc puts it away. As WebShortcutForm:
 // the overlay keeps it in view, validation and actions always visible.
@@ -14,9 +15,11 @@ FocusScope {
 
     required property SettingsEditor editor
     // {mode: "edit", storeIndex, name, ownName, keyword, group, path} |
+    // {mode: "remove", storeIndex, name, path} |
     // {mode: "createGroup"} | {mode: "renameGroup", groupId, name}
     property var request: ({ mode: "createGroup" })
     readonly property bool editing: request.mode === "edit"
+    readonly property bool removing: request.mode === "remove"
     readonly property bool renaming: request.mode === "renameGroup"
     property string error
     // The group chosen for the favorite being edited ("" = 未分组）.
@@ -38,6 +41,7 @@ FocusScope {
         form.error = form.editing
                      ? favorites.save(form.request.storeIndex, nameField.text, keywordField.text, form.chosenGroup,
                                       form.request.path || "")
+                     : form.removing ? favorites.remove(form.request.storeIndex, form.request.path || "")
                      : form.renaming ? favorites.renameGroup(form.request.groupId, nameField.text)
                                      : favorites.createGroup(nameField.text, true)
         if (form.error.length === 0)
@@ -46,7 +50,7 @@ FocusScope {
 
     focus: true
     Keys.onEscapePressed: form.close()
-    Component.onCompleted: Qt.callLater(() => nameField.takeFocus())
+    Component.onCompleted: if (!removing) Qt.callLater(() => nameField.takeFocus())
 
     component Field: Column {
         id: field
@@ -123,7 +127,8 @@ FocusScope {
             x: 20
             y: 16
             width: parent.width - 40
-            text: form.editing ? qsTr("编辑收藏") : form.renaming ? qsTr("重命名分组") : qsTr("新建分组")
+            text: form.editing ? qsTr("编辑收藏") : form.removing ? qsTr("删除收藏")
+                  : form.renaming ? qsTr("重命名分组") : qsTr("新建分组")
             color: Theme.text
             font.pixelSize: Theme.fontTitle
             font.weight: Theme.fontStrong
@@ -136,8 +141,19 @@ FocusScope {
             width: parent.width - 40
             spacing: 8
 
+            Text {
+                objectName: "favoriteFormRemoveText"
+                visible: form.removing
+                width: parent.width
+                text: qsTr("确定删除收藏“%1”吗？删了就没了。").arg(form.request.name || "")
+                textFormat: Text.PlainText
+                color: Theme.text
+                font.pixelSize: Theme.fontBody
+                wrapMode: Text.Wrap
+            }
             Field {
                 id: nameField
+                visible: !form.removing
                 objectName: "favoriteFormName"
                 width: parent.width
                 label: form.editing ? qsTr("名称") : qsTr("分组名称")
@@ -216,7 +232,7 @@ FocusScope {
                     dpr: form.dpr
                     objectName: "favoriteFormSave"
                     highlighted: true
-                    text: form.editing || form.renaming ? qsTr("保存") : qsTr("创建")
+                    text: form.removing ? qsTr("删除") : form.editing || form.renaming ? qsTr("保存") : qsTr("创建")
                     onClicked: form.save()
                 }
             }

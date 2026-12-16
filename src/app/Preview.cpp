@@ -1560,8 +1560,10 @@ bool previewAppVisibility(QQuickWindow* window, const QDir& out)
 // keyword another favorite has, renaming and regrouping a command
 // favorite (its command untouched), editing from a filtered list by
 // storeIndex, 未分组 staying chosen at zero, the create button at
-// maxGroups, and the drop-pie switch reaching the INI.
-bool previewFavoritesManage(QQuickWindow* window, SettingsEditor* editor, Favorites& favorites, const QDir& out)
+// maxGroups, the drop-pie switch reaching the INI, and deleting one:
+// cancelling keeps it, confirming removes it from the store and its file.
+bool previewFavoritesManage(QQuickWindow* window, SettingsEditor* editor, Favorites& favorites,
+    const QString& favoritesFile, const QDir& out)
 {
     FavoritesSettings* manage = editor->favorites();
     QMetaObject::invokeMethod(window, "showPage", Q_ARG(QVariant, QVariant(u"results"_s)), Q_ARG(QVariant, QVariant(1)));
@@ -1716,6 +1718,35 @@ bool previewFavoritesManage(QQuickWindow* window, SettingsEditor* editor, Favori
     settle(window);
     persisted.load();
     expect(editor->dropPie() == pieWas && persisted.dropPie == pieWas, "drop-pie switch did not persist back");
+
+    // Deleting: the confirm names the favorite; cancelling keeps it,
+    // confirming removes it and the file it is kept in agrees.
+    const qsizetype beforeDelete = favorites.items().size();
+    const QString doomedPath = favorites.items().value(0).path;
+    const QString doomedName = favorites.items().value(0).name;
+    click(namedIn(u"favoriteManageDelete-0"_s));
+    if (!check(field("favoriteFormRemoveText") && field("favoriteFormCancel") && field("favoriteFormSave"),
+            "delete confirm did not load"))
+        return false;
+    expect(field("favoriteFormRemoveText")->property("text").toString().contains(doomedName),
+        "delete confirm does not name the favorite");
+    click(field("favoriteFormCancel"));
+    expect(!loader->property("active").toBool() && favorites.items().size() == beforeDelete
+            && favorites.contains(doomedPath),
+        "cancelling the delete removed it anyway");
+    click(namedIn(u"favoriteManageDelete-0"_s));
+    if (!check(field("favoriteFormSave"), "delete confirm did not reload"))
+        return false;
+    click(field("favoriteFormSave"));
+    settle(window);
+    Favorites reread(favoritesFile);
+    reread.load();
+    expect(!loader->property("active").toBool() && favorites.items().size() == beforeDelete - 1
+            && !favorites.contains(doomedPath) && manage->items().size() == beforeDelete - 1
+            && reread.items().size() == beforeDelete - 1 && !reread.contains(doomedPath),
+        "confirmed delete did not reach the store and its file");
+    expect(!manage->remove(0, doomedPath).isEmpty() && favorites.items().size() == beforeDelete - 1,
+        "stale-index remove was not refused");
 
     // At maxGroups the create button greys out.
     while (favorites.groups().size() < manage->maxGroups())
@@ -2956,7 +2987,8 @@ int runSettings(const QStringList& args)
     settle(window);
 
     if (args.contains(u"--favorites-manage"_s))
-        return finish(window, previewFavoritesManage(window, editor, favorites, out));
+        return finish(window, previewFavoritesManage(window, editor, favorites,
+            favoritesDir.filePath(u"favorites.json"_s), out));
 
     if (args.contains(u"--inactive-backdrop"_s)) {
         bool passed = true;

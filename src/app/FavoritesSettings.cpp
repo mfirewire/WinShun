@@ -302,6 +302,19 @@ bool FavoritesSettings::setItemGroup(int index, const QString& groupId)
     return m_store->setItemGroupAt(index, groupId);
 }
 
+QString FavoritesSettings::remove(int index, const QString& expectedPath)
+{
+    if (!m_store || index < 0 || index >= m_store->items().size())
+        return tr("这一项已经不在了");
+    if (!expectedPath.isEmpty() && m_store->items()[index].path != expectedPath)
+        return tr("这一项已经变了，关掉重新打开再改");
+    // Favorites::remove saves and emits changed(); refresh() follows it,
+    // so the list, keyword and group counts are as the store now is.
+    if (!m_store->remove(m_store->items()[index].path))
+        return tr("这一项已经不在了");
+    return {};
+}
+
 QString FavoritesSettings::save(int index, const QString& name, const QString& keyword, const QVariant& group,
     const QString& expectedPath)
 {

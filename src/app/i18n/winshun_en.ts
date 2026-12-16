@@ -1993,6 +1993,18 @@
         <source>创建</source>
         <translation>Create</translation>
     </message>
+    <message>
+        <source>删除收藏</source>
+        <translation>Delete favorite</translation>
+    </message>
+    <message>
+        <source>确定删除收藏“%1”吗？删了就没了。</source>
+        <translation>Delete the favorite “%1”? It cannot be undone.</translation>
+    </message>
+    <message>
+        <source>删除</source>
+        <translation>Delete</translation>
+    </message>
 </context>
 <context>
     <name>FavoriteGroupStrip</name>
@@ -2031,8 +2043,8 @@
         <translation>Favorites</translation>
     </message>
     <message>
-        <source>改收藏的名字和关键词，把它们分到组里。添加收藏在搜索结果上右键“加入收藏夹”；新建命令、排序、导入导出不在这里。</source>
-        <translation>Rename favorites, give them keywords and put them in groups. To add one, right-click a search result and choose "Add to favorites"; new commands, sorting and import/export are not here.</translation>
+        <source>改收藏的名字和关键词，把它们分到组里，也可以删除。添加收藏在搜索结果上右键“加入收藏夹”；新建命令、排序、导入导出不在这里。</source>
+        <translation>Rename favorites, give them keywords, put them in groups, or delete them. Add a favorite by right-clicking a search result and choosing “Add to favorites”; new commands, sorting and import/export are not here.</translation>
     </message>
     <message>
         <source>%1，%2 项</source>
@@ -2109,6 +2121,14 @@
     <message>
         <source>拖着文件或文件夹时按 1 左边的 ` 键，收藏的文件夹围着指针弹出，移到一个上面松手就放进去；以管理员身份运行时不生效</source>
         <translation>While dragging files or folders, press the ` key left of 1: your favorite folders pop up around the pointer; move onto one and let go to drop into it. Does not work when running as administrator.</translation>
+    </message>
+    <message>
+        <source>删除</source>
+        <translation>Delete</translation>
+    </message>
+    <message>
+        <source>删除收藏“%1”</source>
+        <translation>Delete favorite “%1”</translation>
     </message>
 </context>
 <context>

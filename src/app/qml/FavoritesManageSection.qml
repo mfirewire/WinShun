@@ -2,9 +2,10 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import WinShun
 
-// 收藏管理 (lean Q2, minimal): the favorites renamed, given keywords and
-// put in groups, and the drop-pie switch. Adding, removing, ordering,
-// import/export and the rest of the old page stay gone; favorites are
+// 收藏管理 (lean Q2, minimal): the favorites renamed, given keywords,
+// put in groups and removed (confirmed), and the drop-pie switch.
+// Adding, ordering, import/export and the rest of the old page stay gone;
+// favorites are
 // still added where they are found. Editing itself is FavoriteForm's,
 // opened by the settings window (the signals below).
 SettingsSection {
@@ -19,12 +20,13 @@ SettingsSection {
     }
 
     signal editRequested(var item)
+    signal removeRequested(var item)
     signal createGroupRequested()
     signal renameGroupRequested(var group)
 
     title: qsTr("收藏管理")
     glyph: "\uE734" // FavoriteStar
-    note: qsTr("改收藏的名字和关键词，把它们分到组里。添加收藏在搜索结果上右键“加入收藏夹”；新建命令、排序、导入导出不在这里。")
+    note: qsTr("改收藏的名字和关键词，把它们分到组里，也可以删除。添加收藏在搜索结果上右键“加入收藏夹”；新建命令、排序、导入导出不在这里。")
 
     // One group to show: 全部, a group, or 未分组 (as the old page's pills).
     component GroupPill: Item {
@@ -210,7 +212,8 @@ SettingsSection {
                             anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
                             width: Math.max(80, parent.width - keywordText.implicitWidth
-                                            - groupText.implicitWidth - editButton.width - 36)
+                                            - groupText.implicitWidth - editButton.width
+                                            - deleteButton.width - 44)
                             text: favoriteRow.modelData.name
                             textFormat: Text.PlainText
                             color: Theme.text
@@ -243,13 +246,26 @@ SettingsSection {
                             id: editButton
                             objectName: "favoriteManageEdit-" + favoriteRow.modelData.storeIndex
                             dpr: section.dpr
-                            anchors.right: parent.right
+                            anchors.right: deleteButton.left
+                            anchors.rightMargin: 4
                             anchors.verticalCenter: parent.verticalCenter
                             implicitHeight: 28
                             flat: true
                             text: qsTr("编辑")
                             Accessible.name: qsTr("编辑收藏“%1”").arg(favoriteRow.modelData.name)
                             onClicked: section.editRequested(favoriteRow.modelData)
+                        }
+                        FlatButton {
+                            id: deleteButton
+                            objectName: "favoriteManageDelete-" + favoriteRow.modelData.storeIndex
+                            dpr: section.dpr
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            implicitHeight: 28
+                            flat: true
+                            text: qsTr("删除")
+                            Accessible.name: qsTr("删除收藏“%1”").arg(favoriteRow.modelData.name)
+                            onClicked: section.removeRequested(favoriteRow.modelData)
                         }
                     }
                 }
