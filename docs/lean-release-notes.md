@@ -1,5 +1,6 @@
 ## 修复轮次（2026-12-16 起，lean-fix-20261216）
 
+- B10：P3 收尾——死设置键 load 清理补齐（`DonateOnGleaningPage`/`ExplorerTypingFrame` 入 DeadSettings 表，`Update/*`/`UiStyle` B7.4 已关；插件 `Ai=` 只读不写）；死状态整删（toast/notice/AI applying、`screenWithMouse`、`SettingsEditor::openUrl`、AiSettings Env/State/check/after 执行面、ToolHost external 面、PluginUpdates 孤儿成员；AiSettings 目录表保留给设置搜索/深链，标题翻译上下文保留）；同步文案去掉云备份/插件库指称；探针与 tst_traymenu 收敛 fluent 单风格（glass-controls 探针整删，glass 设置字段保留未动），#548 长列表滚动跟随检查恢复（选中+reveal+列表滚动，设备探针）；switches `package/` 两文件与 `third_party/zstd` 闲置目录删除，CMake/skills 口径修正，`winshun.go` 示例保留（不随包、测试 fixture），`Qt6OpenGL.dll` 保留（Qt6Quick 硬导入，导入表核实）；updater 尾巴复核：prepare 不再写 `Updated*`、清存量 `Updated*`/`Dismissed`；F-18：`build.ps1 -Tests` 真构建测试（`--no-tests=error`）、设置搜索探针表对齐（aiPage/插件库/API 密钥行删、消息记录 tab 1）、CommandLine PATH 文本最小用例入 tst_legacyresidue（tst_appearance 不存在，fluent 外观覆盖在 tst_traymenu、非 CI 门禁；tst_pluginupdates 不存在，prepare 覆盖在 tst_legacyresidue）；架构文档现行化（design-cli/design-gestures 删除、copyOfCapture 段、onboarding 引用、隐藏参数表按 main.cpp 核实）、截图页删四风格与已删插件图、剪贴板/Markdown 上游同病边界逐项标注接受；i18n lupdate 总清理（winshun 4113 条、capture 1114 条，0 obsolete，123 条新字符串补英文）。
 - B9：构建/发布面——CI 的 Qt 下载改写死 allowlist（版本 6.12.1-0-202611180427、四 archive 的大小与 SHA-256 入仓，URL 直接拼，不再读 Updates.xml，服务器改不了版本也加不了 archive；hash 经 CI 两次下载一致、并与 Qt 随 archive 发布的 .sha1 sidecar 逐个交叉核对，Updates.xml 的 <SHA1> 是包级值不是单 archive hash）；actions pin commit SHA、runner pin windows-2022（缓存键随 runner 走；pin 后暴露 tst_capturesettings 的 QSettings 缓存竞态，已修）。产物补 LICENSE.txt（MIT）与 licenses/qt/（LGPL-3.0/GPL-3.0 文本+Qt 声明；官方 Qt binary archive 内没有 LICENSES/ 与第三方 notices，已核对，文本为仓内 vendored 的规范文本），onnxruntime 许可证注明 dll 为运行时下载。CI 直接产出单层 `WinShun-<版本>-lean-<日期>.zip`（日期单一来源 CMakeLists 的 WINSHUN_LEAN_DATE，发版 bump 该行）与并列的 SHA256SUMS.txt（含 zip 本体 hash），不再套娃；版本资源 numeric FILEVERSION 保持 0.87.0、ProductVersion 字符串带 lean 后缀，WinShunExtract.exe 与 WinShunCaptureApp.dll 补版本资源，Package 步逐项断言（licenses、版本资源、单层、校验和、空 data、无预设残留）。Scoop bucket 删除（存量 Scoop 安装仍识别，不再有 bucket 更新），CNB 镜像脚本与 tools 整删。README（中英）与四随包插件 README、docs/plugins.md 改 lean 口径：未签名+SmartScreen+校验和核对、便携形态与覆盖升级、随包插件默认启用/预授权、三处远程下载（增强 OCR 包/公式模型/精细 OCR）的来源与 hash pin 及镜像元数据提示、LinkTitles 默认开/MaskSecrets 默认关/剪贴板明文历史；CI 加 README grep 断言防回流。workflow 的 push 触发加 lean-fix-*，run 名取提交信息。
 - B8：引入项缺口——#586 探针右端断言改靠左、#586/#548 文档与截图场景清理、空格预览说明书章节恢复；#711/#694 refused/askAgain 整移植（被拒的延迟渲染复制再问一次、本机标记带本机标识，远程桌面另一台的 Win顺 标记不再误认自有条目）；Markdown 预览只加载同文件夹图片（文档守卫、排版与过滤三处同一判定：相对子目录与同目录 file: 放行，UNC/绝对路径/带 scheme/host/`../`/junction 指向外部一律拦，父目录图片为有意行为变更）；单列全空表每行记一个空格（1×1/2×1/3×1 不再合并成一条，与 2×2 也不合并，混合单列空行不变）；剪贴板诊断格式表补 `Art::Table ClipFormat`、`word_plain_text` 按 RTF 是否保留如实置位，说明书 Word 条目改述小选区保留格式。附带：pending notice 文件导入改按通知自身 createdMs 排序（同 tick 写入 mtime 相同曾使队列头随机，B6 修复）；Word RTF 门以伪造 WINWORD.EXE owner 入 tst_clipremote（小选区无图保留 RTF、带图/超限纯文本、全空表保留）。
 - B5.4：收藏管理最小恢复（Q2）——结果列表 tab 1 现有收藏行后加「收藏管理」区：分组选择（全部/未分组/各组）+ 新建/重命名分组，收藏列表逐行编辑名称/关键词/所属分组（命令收藏只改这三项），圆盘开关行恢复；未分组筛选在无分组/未分组为 0 时不再被归一化为全部。新建命令/快捷键、导入导出、排序、添加应用不恢复。
@@ -20,8 +21,8 @@
 - **上游基线**：v0.87.0（合并点 `4e632f25`）；lean 版本号保持上游基线 `0.87.0`，应用启动/关于页显示 `0.87.0-lean-20261215`（`CMakeLists.txt` 的 `WINSHUN_LEAN_DATE`）。本轮另从上游 0.94–0.96 单独挑选引入：#691 Markdown 排版预览（`20103b6`）、#711 PowerPoint 表格剪贴板（`1fdf87f`）、#729 空表格与 Word 表格格式（`760ba5a4` + `ef825df1`）。
 - **剔除功能**：任务栏搜索框、插件库与 15 个未构建插件、托盘更新角标/更新器/增量包、AI 助手设置页与 MCP/ws 命令行、插件库镜像与 CNB 流程、捐赠/拾穗计划、三套附加界面风格、收藏全局快捷键、#586 工具条第二排等（以 `AGENTS.md` 排除清单为准）。
 - **引入的新功能**：Markdown 预览按排版显示并可切源码（记住选择）；PPT/Word 表格复制进历史（含全空表格“空白表格”，PPT 表格可粘回原生表格）；设置侧栏分类文字恢复显示。
-- **已知限制**：随包插件版本未加 lean 后缀；`tst_clipremote` 不在常态 CI 跑；安装器 `ws`/MCP 清理未在 Inno Setup 实编；`Catalog` 同版本 bundled 覆盖用户副本（只升不降）。
-- 产物数值以本轮 CI 成功后的 `WinShun-lean-*.zip` / `WinShun.exe` 为准；payload 四插件 archive 1.0.3 / capture 1.1.77 / localsend 1.0.11 / tools 1.2.0，随包预设 279 键。
+- **已知限制**：随包插件版本未加 lean 后缀；`Catalog` 同版本 bundled 覆盖用户副本（只升不降）。（`tst_clipremote` 已在 CI 最小集；安装器已整删。）
+- 产物数值机制：发版时从该次 CI 的 Package 步摘要与 artifact 回填——zip 名/大小/SHA256 取 `SHA256SUMS.txt` 与摘要，exe 字节数取 zip 内容清单，插件版本取各 `plugin.json`；旧数值不沿用。payload 四插件 archive 1.0.3 / capture 1.1.77 / localsend 1.0.11 / tools 1.2.0（B9 时点，发版复核）；随包无预设，zip 只带空 `data/`。
 
 # WinShun lean 发版说明素材（截至 2026-12-14）
 
@@ -42,7 +43,7 @@
 | AI 助手页、MCP 服务、`ws` 命令行 | `ef5b84de`、`10f72514`、`1ffc4110`、`35d65834`、`94da16ae` | — | — |
 | 任务栏搜索框（连实现） | `13507134` | — | Win+S 的贴任务栏（`taskbar::Spot`）保留 |
 | 15 个未构建插件连源码 | `c09b1545` | — | bookmarks/break/cloudbackup/devtools/expander/explorer-tabs/gestures/kill/localmodel/modelview/ocr-search/semantic/topmost/translate/web |
-| 系统开关插件的插件侧 | `c09b1545` | — | `switches-plugin` 只留 `platform/`（app/wsbench 编入）与 `package/` |
+| 系统开关插件的插件侧 | `c09b1545` | — | `switches-plugin` 只留 `platform/`（app/wsbench 编入；`package/` B10 删除） |
 | 工具条第二排随鼠标方向靠边 | `7f46c29a`、`853e10e2` | #586 | 用户明确不要 |
 | 资源管理器选中文档高亮框 | `9fe8c30a` | #548 | 对应探测 `5a304fdb` |
 | 通知提示留下的占位与死回调 | `1948ce33`、`15495c6f`、`de0893e0` | — | `(void)0` 90 处清零；空 connect 与空 lambda |
@@ -66,15 +67,15 @@
 
 ## 三、口径与产物
 
-- 产物 exe：v0.87.0 + 初始精简 42,252,800 B → 当前 **42,153,472 B**（run 49507939684，f98fc331）；外层 zip 59,746,215 B；payload 201 文件。
-- 随包插件四个：`winshun.archive 1.0.3`、`winshun.capture 1.1.77`、`winshun.localsend 1.0.11`、`winshun.tools 1.2.0`。
-- 随包预设 `packaging/portable/WinShun.ini` 按本机设置刷新（279 键），不含 NAS 地址与个人路径。
-- 本机不跑 ctest；新增的 #698/#711 用例只做静态核对，等下次有 Qt/MSVC 的机器执行。
+- 数值回填机制（B10 注明）：本节数值是历史快照，发版时一律从该次 CI 回填，不沿用旧数——zip 名/大小/SHA256 取 Package 步摘要与 `SHA256SUMS.txt`，exe 字节数与 payload 文件数取 zip 内容清单，插件版本取各 `plugin.json`。历史快照：exe 42,153,472 B（run 49507939684，f98fc331）；外层 zip 59,746,215 B；payload 201 文件。
+- 随包插件四个：`winshun.archive 1.0.3`、`winshun.capture 1.1.77`、`winshun.localsend 1.0.11`、`winshun.tools 1.2.0`（发版时按 plugin.json 复核）。
+- 随包无预设：zip 只带空 `data/`（B2 脱敏），全新解压直达主界面。
+- CI 跑最小测试集（build.yml Test 步）；全套件本地跑。
 
 ## 四、已知限制（如实写进发布说明）
 
 1. lean 版本后缀目前只作用于应用显示版本（`0.87.0-lean-20261215`，`WINSHUN_LEAN_DATE`）；插件版本未加后缀。
 2. `Catalog` 现为 bundled 同版本或更新时覆盖用户目录副本（只升不降）；更老或手动改过的用户副本会被随包版本替换。
-3. `PluginSettings` 的“暂存版本/立即更新”是恒空管道（更新器已瘦身为恢复 + claim）。
+3. ~~`PluginSettings` 的“暂存版本/立即更新”是恒空管道~~（B4.3 整删，B10 复核 prepare 存量处置）。
 4. `winshun.sync` 目录保留但不构建（选项默认 OFF）；`tst_shunsync` 与 `tst_pinclipboard` 两个测试目标随选项一起关闭，后者其余非 sync 用例（钉住/WIC/多屏）因此也不在默认测试集。
-5. `switches-plugin` 只剩 `platform/` 与 `package/`，合并上游时不能当整目录删除。
+5. `switches-plugin` 只剩 `platform/`（`package/` B10 删除），合并上游时不能当整目录删除。
