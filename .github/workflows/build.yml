@@ -72,23 +72,43 @@ jobs:
             Write-Host "PROBE package-version: $version"
             Write-Host "PROBE downloadable-archives: $($package.DownloadableArchives)"
             Write-Host "PROBE package-xml: $($package.OuterXml)"
-            $archives = $package.DownloadableArchives.Split(',') |
-                ForEach-Object { $_.Trim() } |
-                Where-Object { $_ -match '^(qtbase|qtsvg|qtdeclarative|qttools)-' }
-            foreach ($archive in $archives) {
+            $all = $package.DownloadableArchives.Split(',') | ForEach-Object { $_.Trim() }
+            $archives = $all | Where-Object { $_ -match '^(qtbase|qtsvg|qtdeclarative|qttools)-' }
+            $sha1s = @{}
+            foreach ($archive in $all) {
                 Write-Host "downloading $archive"
                 $file = Join-Path $work $archive
                 Invoke-WebRequest "$pkg/$version$archive" -OutFile $file
-                Write-Host "PROBE archive: $archive size=$((Get-Item $file).Length) sha1=$((Get-FileHash $file -Algorithm SHA1).Hash.ToLower()) sha256=$((Get-FileHash $file -Algorithm SHA256).Hash.ToLower())"
-                & "${env:ProgramFiles}\7-Zip\7z.exe" x -y "-oC:\Qt" $file | Out-Null
-                if ($LASTEXITCODE -ne 0) { throw "7z failed on $archive" }
-            }
-            foreach ($dir in Get-ChildItem 'C:\Qt' -Recurse -Directory -Filter 'LICENSES' -ErrorAction SilentlyContinue) {
-                Write-Host "PROBE licenses-dir: $($dir.FullName)"
-                Get-ChildItem $dir.FullName -Recurse -File | ForEach-Object {
-                    Write-Host "PROBE licenses-file: $($_.FullName.Substring($dir.FullName.Length + 1)) $($_.Length)"
+                $sha1s[$archive] = (Get-FileHash $file -Algorithm SHA1).Hash.ToLower()
+                Write-Host "PROBE archive: $archive size=$((Get-Item $file).Length) sha1=$($sha1s[$archive]) sha256=$((Get-FileHash $file -Algorithm SHA256).Hash.ToLower())"
+                & "${env:ProgramFiles}\7-Zip\7z.exe" l $file |
+                    Select-String -Pattern 'licen|LGPL|GPL' |
+                    ForEach-Object { Write-Host "PROBE archive-license-entry: $archive $($_.Line.Trim())" }
+                if ($archive -in $archives) {
+                    & "${env:ProgramFiles}\7-Zip\7z.exe" x -y "-oC:\Qt" $file | Out-Null
+                    if ($LASTEXITCODE -ne 0) { throw "7z failed on $archive" }
                 }
             }
+            # What is Updates.xml's <SHA1> a hash of? Try the obvious
+            # concatenations over all archives and over the four we extract.
+            $sha1 = [Security.Cryptography.SHA1]::Create()
+            $hex = { param($bytes) ([BitConverter]::ToString($sha1.ComputeHash($bytes))).Replace('-', '').ToLower() }
+            foreach ($set in @($all, $archives)) {
+                $label = if ($set.Count -eq $all.Count) { 'all' } else { 'four' }
+                $stream = [IO.MemoryStream]::new()
+                foreach ($archive in $set) {
+                    $bytes = [IO.File]::ReadAllBytes((Join-Path $work $archive))
+                    $stream.Write($bytes, 0, $bytes.Length)
+                }
+                Write-Host "PROBE sha1-of-concat-contents-$label`: $(& $hex $stream.ToArray())"
+                $stream.Dispose()
+                Write-Host "PROBE sha1-of-concat-hexsha1-$label`: $(& $hex ([Text.Encoding]::ASCII.GetBytes(($set | ForEach-Object { $sha1s[$_] }) -join '')))"
+                Write-Host "PROBE sha1-of-concat-names-$label`: $(& $hex ([Text.Encoding]::UTF8.GetBytes($set -join '')))"
+            }
+            Write-Host "PROBE xml-sha1: $($package.SHA1)"
+            Get-ChildItem 'C:\Qt' -Recurse -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -match 'licen|LGPL|GPL' } |
+                ForEach-Object { Write-Host "PROBE tree-license-file: $($_.FullName) $($_.Length)" }
             # The archives' root has moved between releases (6.12 keeps
             # <version>/msvc2022_64); find qmake instead of assuming it, and
             # leave the tree in the annotation when it is not there at all.
