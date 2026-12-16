@@ -154,7 +154,15 @@ jobs:
           if ($LASTEXITCODE) { throw 'test configure failed' }
           cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview
           if ($LASTEXITCODE) { throw 'test build failed' }
-          ctest --test-dir build/release -C Release -V --output-on-failure -R '^(tst_clipremote|tst_settings|tst_clipselect|tst_previewinteractions|tst_capturesettings|tst_favoritesmanage|tst_pendingnotices|tst_pendingnoticeprobe|tst_legacyresidue|tst_markdownpreview)$'
+          # The gate is exactly these 10: a renamed/removed add_test must
+          # fail here, not silently run 9 (--no-tests=error alone only
+          # catches none matching).
+          $gate = '^(tst_clipremote|tst_settings|tst_clipselect|tst_previewinteractions|tst_capturesettings|tst_favoritesmanage|tst_pendingnotices|tst_pendingnoticeprobe|tst_legacyresidue|tst_markdownpreview)$'
+          $listed = ctest --test-dir build/release -C Release -N -R $gate | Out-String
+          if ($listed -notmatch 'Total Tests: (\d+)' -or [int]$Matches[1] -ne 10) {
+            throw "test gate lists $($Matches[1]) tests, want 10:`n$listed"
+          }
+          ctest --test-dir build/release -C Release -V --output-on-failure --no-tests=error -R $gate
           if ($LASTEXITCODE) {
             # ctest -V shows a failing exe's own output only when it flushed
             # some; re-run every minimal-set test the way ctest ran it and
@@ -232,7 +240,9 @@ jobs:
               'src/capture-plugin/package/README.md',
               'src/localsend-plugin/package/README.md') {
             $text = Get-Content $pluginReadme -Raw
-            foreach ($banned in '插件库里', '插件库中', '安装并启用', 'MCP 工具', 'MCP tools') {
+            foreach ($banned in '插件库里', '插件库中', '安装并启用', 'MCP 工具', 'MCP tools',
+                'Plugin library', 'from the plugin library', 'in the plugin library',
+                'welcome guide', 'Welcome guide', 'Install and enable') {
               if ($text.Contains($banned)) { throw "$pluginReadme still carries upstream wording: $banned" }
             }
             if (-not $text.Contains('默认启用') -and -not $text.Contains('on by default')) {
@@ -242,6 +252,53 @@ jobs:
           $pluginsDoc = Get-Content docs/plugins.md -Raw
           if (-not $pluginsDoc.Contains('没有插件库')) { throw 'docs/plugins.md does not state there is no plugin library' }
           if ($pluginsDoc.Contains('默认全部关着')) { throw 'docs/plugins.md still says bundled plugins are off by default' }
+          # The user-facing docs get the same treatment (RW, audit B):
+          # actionable upstream wording must not come back in any of them.
+          # Negations ("no plugin library") are fine; the banned strings
+          # are the ones that send a reader to a removed feature.
+          $docRules = [ordered]@{
+            'docs/使用说明.md' = @{
+              want = @('收藏管理', '默认启用', '没有 Scoop bucket')
+              banned = @('scoop bucket add', 'scoop install', 'scoop update', 'scoop uninstall',
+                '完整离线安装包', '重新运行安装程序', '为所有用户安装', '插件库里', '插件库中', '首启引导里')
+            }
+            'docs/features.en.md' = @{
+              want = @('Favorites management', 'on by default', 'no plugin library')
+              banned = @('Plugin library', 'from the plugin library', 'in the plugin library',
+                'welcome guide', 'favorites settings page', 'Settings › Plugins › Library',
+                'the library lists', "Setup's last page", 'first-run guide picks')
+            }
+            'docs/plugins.md' = @{
+              want = @('没有插件库', '默认启用')
+              banned = @('插件库里', '插件库中', 'MCP 工具', 'structuredContent', '4 套视觉风格',
+                'ws plugin', '安装新的安装包', '设置 → AI 助手 打开')
+            }
+            'docs/plugins.en.md' = @{
+              want = @('no plugin library', 'on by default')
+              banned = @('Plugin library', 'from the plugin library', 'in the plugin library',
+                'MCP tool', 'structuredContent', 'ws plugin', 'Install and enable',
+                'all off until', 'Settings → Plugins → Library', 'AI assistants first')
+            }
+          }
+          foreach ($doc in $docRules.Keys) {
+            $text = Get-Content $doc -Raw
+            if ($text.Contains([char]0xFFFD)) { throw "$doc contains U+FFFD (mojibake)" }
+            foreach ($want in $docRules[$doc].want) {
+              if (-not $text.Contains($want)) { throw "$doc lacks lean wording: $want" }
+            }
+            foreach ($banned in $docRules[$doc].banned) {
+              if ($text.Contains($banned)) { throw "$doc still carries upstream wording: $banned" }
+            }
+          }
+          # No empty queued lambda may swallow a failure notice again
+          # (the non-elevated drop pie's notify, audit A P2-1).
+          foreach ($src in 'src/app/App.cpp', 'src/app/Launcher.cpp',
+              'src/capture-plugin/CaptureApp.cpp') {
+            $code = Get-Content $src -Raw
+            if ($code -match '\{\s*\}\s*,\s*Qt::QueuedConnection') {
+              throw "$src has an empty queued lambda (a swallowed notice?)"
+            }
+          }
           Write-Host 'README wording ok'
 
       - name: Package
@@ -268,8 +325,21 @@ jobs:
               'licenses/onnxruntime/ThirdPartyNotices.txt',
               'licenses/onnxruntime/NOTICE.txt', 'licenses/pdfium/LICENSE.txt',
               'licenses/miniz.txt', 'licenses/phosphor.txt',
-              'licenses/paddleocr.txt', 'licenses/alibaba-font.txt') {
+              'licenses/paddleocr.txt', 'licenses/alibaba-font.txt',
+              'plugins/winshun.archive/licenses/libarchive.txt',
+              'plugins/winshun.archive/licenses/xz.txt',
+              'plugins/winshun.archive/licenses/zlib.txt',
+              'plugins/winshun.capture/licenses/zxing-cpp.txt',
+              'plugins/winshun.capture/licenses/miniz.txt',
+              'plugins/winshun.capture/licenses/microtex.txt',
+              'plugins/winshun.capture/licenses/latinmodern-math.txt',
+              'plugins/winshun.capture/licenses/paddleocr.txt') {
             if (-not (Test-Path "dist/WinShun/$license")) { throw "payload lacks $license" }
+          }
+          # pdfium's own licenses/* subfiles ride along (build.ps1 copies
+          # the folder); LICENSE.txt alone means that copy broke.
+          if ((Get-ChildItem 'dist/WinShun/licenses/pdfium' -File).Count -lt 2) {
+            throw 'payload lacks pdfium license subfiles'
           }
           # Version identity, single source: CMakeLists.txt. The zip name,
           # the ProductVersion strings and SHA256SUMS all derive from it;
@@ -284,6 +354,7 @@ jobs:
           # ProductVersion string carries the lean suffix, Extract and
           # CaptureApp included (they had no version resource at all).
           foreach ($binary in 'WinShun.exe', 'WinShunExtract.exe',
+              'WinShunSearch.exe', 'WinShunPluginHost.exe', 'WinShunService.exe',
               'plugins/winshun.capture/WinShunCaptureApp.dll',
               'plugins/winshun.capture/WinShunCapture.exe',
               'plugins/winshun.tools/WinShunTools.exe',
