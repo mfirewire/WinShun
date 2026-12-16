@@ -138,7 +138,48 @@ jobs:
           cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview
           if ($LASTEXITCODE) { throw 'test build failed' }
           ctest --test-dir build/release -C Release -V --output-on-failure -R '^(tst_clipremote|tst_settings|tst_clipselect|tst_previewinteractions|tst_capturesettings|tst_favoritesmanage|tst_pendingnotices|tst_pendingnoticeprobe|tst_legacyresidue|tst_markdownpreview)$'
-          if ($LASTEXITCODE) { $env:PATH = "$env:QTDIR\bin;$env:PATH"; & build/release/tst_settings.exe -o settings-test.txt,txt; Write-Host "tst_settings exit $LASTEXITCODE"; Get-Content settings-test.txt -Raw; $env:QT_QPA_PLATFORM = 'offscreen'; & build/release/tst_markdownpreview.exe -o markdown-test.txt,txt; Write-Host "tst_markdownpreview exit $LASTEXITCODE"; Get-Content markdown-test.txt -Raw; throw 'tests failed' }
+          if ($LASTEXITCODE) {
+            # ctest -V shows a failing exe's own output only when it flushed
+            # some; re-run every minimal-set test the way ctest ran it and
+            # dump each one's output and exit code, probes included.
+            $env:PATH = "$env:QTDIR\bin;$env:PATH"
+            $summary = @()
+            foreach ($t in 'tst_clipremote', 'tst_settings', 'tst_clipselect', 'tst_capturesettings', 'tst_pendingnotices', 'tst_legacyresidue', 'tst_markdownpreview') {
+              if ($t -eq 'tst_markdownpreview') {
+                $env:QT_QPA_PLATFORM = 'offscreen'
+                $env:QT_PLUGIN_PATH = "$env:QTDIR\plugins"
+              } else {
+                Remove-Item Env:QT_QPA_PLATFORM -ErrorAction SilentlyContinue
+                Remove-Item Env:QT_PLUGIN_PATH -ErrorAction SilentlyContinue
+              }
+              & "build/release/$t.exe" -o "$t.txt,txt"
+              $code = $LASTEXITCODE
+              $body = if (Test-Path "$t.txt") { Get-Content "$t.txt" -Raw } else { '(no output file)' }
+              Write-Host "===== $t exit $code ====="
+              Write-Host $body
+              $summary += "===== $t exit $code ====="
+              $summary += ($body -split "`n" | Where-Object { $_ -match 'FAIL|Totals' })
+            }
+            Remove-Item Env:QT_QPA_PLATFORM -ErrorAction SilentlyContinue
+            Remove-Item Env:QT_PLUGIN_PATH -ErrorAction SilentlyContinue
+            $probes = [ordered]@{
+              tst_previewinteractions = @('--preview-results', 'build/release/tests/preview-interactions', '--preview-interactions')
+              tst_favoritesmanage = @('--preview-settings', 'build/release/tests/favorites-manage', '--favorites-manage')
+              tst_pendingnoticeprobe = @('--preview-results', 'build/release/tests/pending-notices', '--pending-notices', '--renderer', 'd3d11')
+            }
+            foreach ($name in $probes.Keys) {
+              $probeArgs = $probes[$name]
+              $out = & build/release/WinShun.exe @probeArgs 2>&1 | Out-String
+              $code = $LASTEXITCODE
+              Write-Host "===== $name (probe) exit $code ====="
+              Write-Host $out
+              $summary += "===== $name (probe) exit $code ====="
+              $summary += ($out -split "`n" | Where-Object { $_ -match 'FAIL|warning\(s\)' } | Select-Object -Last 20)
+            }
+            $escaped = ($summary -join "`n").Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error title=tests failed::$escaped"
+            throw 'tests failed'
+          }
 
       - uses: actions/cache/save@v4
         if: always()
