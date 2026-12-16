@@ -165,6 +165,7 @@ QJsonArray diagnosticFormats(const Formats& f, bool& truncated, DWORD& error)
         {f.html, "HTML Format"}, {f.rtf, "Rich Text Format"}, {f.png, "PNG"}, {f.pngMime, "image/png"},
         {f.dropEffect, "Preferred DropEffect"}, {f.mathMl, "MathML"}, {f.objectDescriptor, "Object Descriptor"},
         {f.embeddedObject, "Embedded Object"}, {f.embedSource, "Embed Source"},
+        {f.officeTable, "Art::Table ClipFormat"},
         {f.wpsDocument, "Kingsoft WPS 9.0 Format"}, {f.chromiumData, "Chromium Web Custom MIME Data Format"},
         {f.firefoxData, "application/x-moz-custom-clipdata"}, {f.excludeMonitoring, "ExcludeClipboardContentFromMonitorProcessing"},
         {f.canIncludeInHistory, "CanIncludeInClipboardHistory"}, {f.viewerIgnore, "Clipboard Viewer Ignore"},
@@ -1242,8 +1243,6 @@ void ClipboardWatcher::read()
     const QString openedOwnerExe = openedOwner == pid ? sourceExe : executableName(processPath(openedOwner));
     const bool wordDocument = hasText && openedOwnerExe.compare(u"WINWORD.EXE", Qt::CaseInsensitive) == 0
         && !::IsClipboardFormatAvailable(f.mathMl);
-    if (wordDocument)
-        diagnostic[u"word_plain_text"_s] = true;
     bool readRichFormats = !wordDocument;
     if (::IsClipboardFormatAvailable(CF_HDROP)) {
         const QStringList files = timedRead(u"file_list", [&] { return readFiles(&refused); }, CF_HDROP);
@@ -1289,6 +1288,10 @@ void ClipboardWatcher::read()
             }
         }
     }
+    // As it ended: a small Word selection without a picture kept its RTF
+    // above, and only the rest is plain text (GitHub #729).
+    if (wordDocument)
+        diagnostic[u"word_plain_text"_s] = capture.rtf.isEmpty();
     // No text at all, only HTML: PowerPoint's table cells, or a whole table of
     // its (GitHub #711). Recorded by its words, as a table copy from Excel is.
     // HTML round a picture (a browser's "copy image") stays the picture.
