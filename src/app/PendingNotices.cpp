@@ -24,14 +24,14 @@ int PendingNoticeQueue::expire(qint64 nowMs)
 {
     QList<std::function<void()>> callbacks;
     int removed = 0;
-    std::erase_if(m_notices, [&](PendingNotice& n) {
-        if (nowMs - n.createdMs <= kLifetimeMs)
-            return false;
+    for (qsizetype i = m_notices.size() - 1; i >= 0; --i) {
+        if (nowMs - m_notices.at(i).createdMs <= kLifetimeMs)
+            continue;
         ++removed;
-        if (n.onExpire)
-            callbacks.append(std::move(n.onExpire));
-        return true;
-    });
+        if (m_notices.at(i).onExpire)
+            callbacks.prepend(std::move(m_notices[i].onExpire));
+        m_notices.removeAt(i);
+    }
     // After the removal: a callback may queue a fresh entry (a failure
     // still going on), which must not be swept by this same pass.
     for (const auto& callback : callbacks)
@@ -150,10 +150,11 @@ bool write(const QString& dir, const QString& key, const QString& title, const Q
     for (const QFileInfo& file : folder.entryInfoList({u"*.json"_s}, QDir::Files))
         files.append({madeMs(file), file});
     std::ranges::sort(files, {}, &std::pair<qint64, QFileInfo>::first);
-    std::erase_if(files, [&](const std::pair<qint64, QFileInfo>& file) {
-        return nowMs - file.first > PendingNoticeQueue::kLifetimeMs
-            && QFile::remove(file.second.absoluteFilePath());
-    });
+    for (qsizetype i = files.size() - 1; i >= 0; --i) {
+        if (nowMs - files.at(i).first > PendingNoticeQueue::kLifetimeMs
+            && QFile::remove(files.at(i).second.absoluteFilePath()))
+            files.removeAt(i);
+    }
     for (qsizetype i = 0; i + PendingNoticeQueue::kMax <= files.size(); ++i)
         QFile::remove(files.at(i).second.absoluteFilePath());
 
