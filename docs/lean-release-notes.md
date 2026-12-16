@@ -5,6 +5,7 @@
 - B5.3：任务栏 4 开关恢复 UI 行——系统整合页追加 tab 3「任务栏」（系统搜索接管：Win+S、开始菜单打字；托盘图标：左/中键动作，行与文案按删除前原样恢复，任务栏搜索框不恢复）；AiSettings 目录补 taskbar section 与 4 条条目（tab 3），快捷键页 Win+S 链接行恢复，NavigationProbe 托盘断言改指 tab 3。
 - B5.2：系统整合页 tab 编号修正——AiSettings 目录 files_and_dialogs 条目 tab 1/2/3 改为与实际页一致的 0/1/2（文件管理器/文件夹菜单/对话框），Shortcuts 去设置目标与 Preview 探针同步。
 - B5.1：设置搜索目录对齐实际行（删 AI 助手页与死词、玻璃参数条目）；web 在场单源定义（用户本地安装的 winshun.web 才算，随包残留不算），不在场时设置搜索、深链与网页设置入口落插件页并在页内说明；圆盘开关条目改指结果列表 tab 1（开关行随 B5.4 恢复）。
+- B5：设置面归位（搜索目录对齐、web 在场门控、集成页 tab 修正、任务栏 4 开关恢复、收藏管理最小恢复）。
 - B4：死模块整删/瘦身（收藏后端瘦身、AI 面、插件库/更新管道、拾穗残留、首启引导）。
 - B3：安装器组件整删（installer/、verify-installer、release.ps1、--setup-page/--take-autostart 入口）；只出便携包，升级靠覆盖解压。`setupInstalled()` 保留以识别共存的上游安装版。
 - B2：随包配置脱敏——zip 只带空 `data/` 目录，不再有作者本机 ini/capture.ini 预设；全新解压直达主界面（无首启引导），四随包插件（tools/capture/localsend/archive）默认启用（官方插件权限为出厂预授权，capture 热键需在设置页手动录制，localsend 网络范围回 private）；覆盖解压不冲已有 data。Golden diff 裁决：预设与空 profile 的 27 处差异均为个人偏好/历史状态/预授权，无一烘焙为代码默认。
