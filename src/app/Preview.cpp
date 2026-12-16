@@ -2706,8 +2706,6 @@ bool checkSettingsSearch(QQuickWindow* window, QQuickItem* input, QObject* setti
 
 int runSettings(const QStringList& args)
 {
-    if (args.contains(u"--glass-controls"_s))
-        SystemTheme::setBackdropAvailable(true); // before the QML CONSTANT is read
     if (args.contains(u"--inactive-backdrop"_s))
         SystemTheme::setBackdropAvailable(valueAfter(args, u"--renderer") != u"software" && win::backdropSupported());
     const QDir out(valueAfter(args, kSettingsFlag));
@@ -2790,7 +2788,6 @@ int runSettings(const QStringList& args)
     auto* editor = new SettingsEditor(settings, Settings::resolveRenderer(settings.renderer), &engine);
     QObject::connect(editor, &SettingsEditor::changed, editor, [editor] {
         SystemTheme::setRoundedCorners(editor->corners() == u"round");
-        SystemTheme::setGlassAppearance(editor->glassTransparency(), editor->glassClarity());
         SystemTheme::setBackdropOn(editor->transparency() == u"on");
         SystemTheme::setUiSize(editor->uiSize());
     });

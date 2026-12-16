@@ -31,8 +31,6 @@
 //     Add --renderer d3d11 for the GPU path (default: software).
 //     --combo-popup checks the action and font menus' corners, control gap,
 //     inner padding and delegate width, and captures both open menus.
-//     --glass-controls renders the settings with a backdrop available
-//     (the glass fields themselves have no UI in this branch).
 //     --composited-frame shows Windows 10's square frame on any OS.
 //     --wsl-folders checks WSL folder identity and renders stopped/running
 //     cards; --english and --compact cover translation and minimum size.

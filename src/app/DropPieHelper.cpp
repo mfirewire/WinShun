@@ -456,7 +456,6 @@ int runDropPieHelper(const QStringList& arguments)
         SystemTheme::setUiSize(settings.uiSize);
         uifont::apply(settings.uiFont);
         SystemTheme::setRoundedCorners(settings.corners != u"square");
-        SystemTheme::setGlassAppearance(settings.glassTransparency, settings.glassClarity);
     };
     appearance();
     Favorites favorites(profile + u"/favorites.json"_s);
