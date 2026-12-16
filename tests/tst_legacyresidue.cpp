@@ -5,6 +5,7 @@
 // never followed into what it points to. The sentinels outside the
 // deleted trees are the point: they must still be there afterwards.
 #include "Catalog.h"
+#include "LegacyResidue.h"
 #include "RemovedPlugins.h"
 #include "SafeRemove.h"
 #include "Updates.h"
@@ -206,6 +207,90 @@ private slots:
         QVERIFY(!state.contains(u"PluginUpdates/Staged/winshun.web"_s));
         // The installed copy is untouched.
         QVERIFY(readFile(user + u"/winshun.web/plugin.json"_s).contains("1.0.0"));
+    }
+
+    // The settings page's enumeration: every state of a bundled residue
+    // is listed, and only proven residue is deletable.
+    void bundledResidueEnumerationAndRemoval()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        MadeLinks links;
+        const QString bundled = dir.path() + u"/bundled"_s;
+        const QString outside = dir.path() + u"/outside"_s;
+        QVERIFY(writeFile(outside + u"/sentinel.txt"_s, "keep me"));
+        QVERIFY(writeFile(bundled + u"/winshun.web/plugin.json"_s, manifest(u"winshun.web"_s, u"2.0.0"_s)));
+        QVERIFY(writeFile(bundled + u"/winshun.web/bin/x.exe"_s, "x"));
+        QVERIFY(writeFile(bundled + u"/winshun.kill/plugin.json"_s, "{broken"));
+        QVERIFY(writeFile(bundled + u"/winshun.topmost/readme.txt"_s, "no manifest"));
+        QVERIFY(writeFile(bundled + u"/winshun.translate/plugin.json"_s, manifest(u"someone.else"_s)));
+        QVERIFY(writeFile(bundled + u"/winshun.tools/plugin.json"_s, manifest(u"winshun.tools"_s)));
+        QVERIFY2(makeJunction(links << (bundled + u"/winshun.gestures"_s), outside), "makeJunction");
+
+        const QList<legacy::BundledResidue> found = legacy::bundledResidues(bundled);
+        QCOMPARE(found.size(), 5); // tools is not residue
+        const auto byId = [&](const QString& id) {
+            for (const legacy::BundledResidue& r : found)
+                if (r.id == id)
+                    return r;
+            return legacy::BundledResidue {};
+        };
+        QVERIFY(byId(u"winshun.web"_s).deletable);
+        QCOMPARE(byId(u"winshun.web"_s).version, u"2.0.0"_s);
+        QVERIFY(byId(u"winshun.kill"_s).deletable); // broken manifest: the folder name is the proof
+        QVERIFY(byId(u"winshun.kill"_s).state.contains(u"plugin.json"_s));
+        QVERIFY(byId(u"winshun.topmost"_s).deletable);
+        QVERIFY(!byId(u"winshun.translate"_s).deletable); // positively another plugin
+        QVERIFY(byId(u"winshun.gestures"_s).link);
+        QCOMPARE(QDir::cleanPath(byId(u"winshun.gestures"_s).linkTarget), QDir::cleanPath(outside));
+
+        // Refusals: not in the list, escaping the folder, id mismatch.
+        QVERIFY(!legacy::removeBundledResidue(bundled, u"winshun.tools"_s).isEmpty());
+        QVERIFY(QFileInfo::exists(bundled + u"/winshun.tools/plugin.json"_s));
+        QVERIFY(!legacy::removeBundledResidue(bundled, u"../winshun.web"_s).isEmpty());
+        QVERIFY(!legacy::removeBundledResidue(bundled, u"winshun.translate"_s).isEmpty());
+        QVERIFY(QFileInfo::exists(bundled + u"/winshun.translate/plugin.json"_s));
+
+        QVERIFY2(legacy::removeBundledResidue(bundled, u"winshun.web"_s).isEmpty(), "remove web residue");
+        QVERIFY(!QFileInfo::exists(bundled + u"/winshun.web"_s));
+        QVERIFY2(legacy::removeBundledResidue(bundled, u"winshun.gestures"_s).isEmpty(), "remove link residue");
+        QVERIFY(!QFileInfo::exists(bundled + u"/winshun.gestures"_s));
+        QCOMPARE(readFile(outside + u"/sentinel.txt"_s), QByteArray("keep me"));
+        QVERIFY(legacy::removeBundledResidue(bundled, u"winshun.web"_s).isEmpty()); // already gone
+    }
+
+    // The shadowed user copy and the old ws/MCP programs.
+    void shadowedCopyAndLegacyFiles()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        MadeLinks links;
+        const QString user = dir.path() + u"/user"_s;
+        const QString outside = dir.path() + u"/outside"_s;
+        QVERIFY(writeFile(outside + u"/sentinel.txt"_s, "keep me"));
+        QVERIFY(writeFile(user + u"/winshun.capture/plugin.json"_s, manifest(u"winshun.capture"_s, u"1.0.0"_s)));
+        QVERIFY2(makeJunction(links << (user + u"/winshun.capture/linked"_s), outside), "makeJunction");
+        const legacy::ShadowedCopy shadow = legacy::shadowedUserCopy(user, u"winshun.capture"_s);
+        QVERIFY(shadow.present);
+        QCOMPARE(shadow.version, u"1.0.0"_s);
+        QVERIFY(!legacy::shadowedUserCopy(user, u"winshun.tools"_s).present);
+        QVERIFY2(legacy::removeShadowedUserCopy(user, u"winshun.capture"_s).isEmpty(), "remove shadowed copy");
+        QVERIFY(!QFileInfo::exists(user + u"/winshun.capture"_s));
+        QCOMPARE(readFile(outside + u"/sentinel.txt"_s), QByteArray("keep me"));
+        QVERIFY(!legacy::removeShadowedUserCopy(user, u"../x"_s).isEmpty());
+
+        const QString app = dir.path() + u"/app"_s;
+        QVERIFY(writeFile(app + u"/bin/ws.exe"_s, ""));
+        QVERIFY(writeFile(app + u"/WinShunMcp.exe"_s, ""));
+        QVERIFY(writeFile(app + u"/WinShun.exe"_s, ""));
+        const QList<legacy::LegacyFile> files = legacy::legacyFiles(app);
+        QCOMPARE(files.size(), 2);
+        QVERIFY(!legacy::removeLegacyFile(app, app + u"/WinShun.exe"_s).isEmpty());
+        QVERIFY(QFileInfo::exists(app + u"/WinShun.exe"_s));
+        QVERIFY2(legacy::removeLegacyFile(app, files.first().path).isEmpty(), "remove ws.exe");
+        QVERIFY(!QFileInfo::exists(app + u"/bin/ws.exe"_s));
+        QVERIFY2(legacy::removeLegacyFile(app, app + u"/WinShunMcp.exe"_s).isEmpty(), "remove WinShunMcp.exe");
+        QVERIFY(legacy::legacyFiles(app).isEmpty());
     }
 
     void removingNothingIsFine()

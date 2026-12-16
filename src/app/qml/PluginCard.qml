@@ -32,6 +32,8 @@ Rectangle {
     required property string description
     required property bool bundled
     required property bool localCopy // a removed official plugin, locally installed: the 非随包 tag
+    required property bool shadowedCopy // the user's own copy under this bundled one, not running
+    required property string shadowedVersion
     required property bool official // Win顺's own: the green 官方 tag
     required property string icon
     required property bool pluginEnabled // not `enabled`: that is the Item's own
@@ -997,6 +999,7 @@ Rectangle {
             { text: qsTr("打开文件夹"), glyph: "", act: () => card.plugins.openFolder(card.pluginId), shown: true, danger: false }, // FolderOpen
             { text: qsTr("重新加载"), glyph: "", act: () => card.plugins.reload(card.pluginId), shown: true, danger: false }, // Refresh
             { text: qsTr("查看日志"), glyph: "", act: () => card.plugins.openLog(), shown: true, danger: false }, // Log
+            { text: qsTr("删除被遮蔽的用户副本"), glyph: "", act: () => card.plugins.askRemoveShadowedCopy(card.pluginId), shown: card.shadowedCopy, danger: true }, // Delete
             { text: qsTr("卸载"), glyph: "", act: () => card.plugins.uninstall(card.pluginId), shown: !card.bundled, danger: true } // Delete
         ].filter(e => e.shown)
         onActivated: (index) => menu.entries[index].act()

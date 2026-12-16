@@ -36,6 +36,7 @@ qt_add_library(wsplugin STATIC
     Host.cpp Host.h
     Install.cpp Install.h
     Items.cpp Items.h
+    LegacyResidue.cpp LegacyResidue.h
     Manifest.cpp Manifest.h
     Merge.cpp Merge.h
     PluginUiSpec.cpp PluginUiSpec.h

@@ -10,7 +10,7 @@ Item {
     id: dialog
 
     required property PluginSettings plugins
-    property string kind // permissions | install | uninstall
+    property string kind // permissions | install | uninstall | residue
     property var info: ({})
     property bool open: false
     readonly property real dpr: Screen.devicePixelRatio
@@ -37,6 +37,8 @@ Item {
             plugins.confirmInstall()
         else if (kind === "uninstall")
             plugins.confirmUninstall(details.id, withData === true)
+        else if (kind === "residue")
+            plugins.confirmResidue(details.action, details.key)
     }
     function reject() {
         if (kind === "permissions")
@@ -51,6 +53,7 @@ Item {
         function onConfirmationNeeded(details) { dialog.ask("permissions", details) }
         function onInstallQuestion(details) { dialog.ask("install", details) }
         function onUninstallQuestion(details) { dialog.ask("uninstall", details) }
+        function onResidueQuestion(details) { dialog.ask("residue", details) }
     }
 
     visible: opacity > 0
@@ -137,6 +140,7 @@ Item {
                            : dialog.info.same ? qsTr("重新安装“%1”？").arg(dialog.info.name)
                            : dialog.info.downgrade ? qsTr("把“%1”换成旧版本？").arg(dialog.info.name)
                            : qsTr("升级“%1”？").arg(dialog.info.name))
+                        : dialog.kind === "residue" ? (dialog.info.title ?? "")
                         : qsTr("卸载“%1”？").arg(dialog.info.name)
                     textFormat: Text.PlainText
                     color: Theme.text
@@ -161,7 +165,9 @@ Item {
                 Text {
                     visible: dialog.kind === "install"
                     width: parent.width
-                    text: dialog.info.newInstall ? qsTr("将安装 %1；启用前仍需确认它申请的权限。").arg(dialog.info.newVersion ?? "")
+                    text: dialog.info.bundledVersion ? qsTr("随包的是 %1 版，要装的是 %2 版，不比随包的新。装好后仍是随包版在运行，这一份会被遮蔽、不会运行；装更新的版本才会用你装的。还要装吗？")
+                              .arg(dialog.info.bundledVersion).arg(dialog.info.newVersion ?? "")
+                        : dialog.info.newInstall ? qsTr("将安装 %1；启用前仍需确认它申请的权限。").arg(dialog.info.newVersion ?? "")
                         : dialog.allowing
                           ? qsTr("已装的是 %1，要装的是 %2。新版本还要下面标出的权限；不同意的话，已装的版本照常用。")
                               .arg(dialog.info.installedVersion ?? "").arg(dialog.info.newVersion ?? "")
@@ -206,6 +212,17 @@ Item {
                           : dialog.info.hasData
                           ? qsTr("它的文件夹、设置和保存的密码会删掉。它自己的数据（%1.data）也一起删吗？").arg(dialog.info.id ?? "")
                           : qsTr("它的文件夹、设置和保存的密码会删掉。")
+                    color: Theme.subtext
+                    font.pixelSize: Theme.fontCaption
+                    wrapMode: Text.Wrap
+                    lineHeight: 1.15
+                }
+
+                Text {
+                    visible: dialog.kind === "residue"
+                    width: parent.width
+                    text: dialog.info.text ?? ""
+                    textFormat: Text.PlainText
                     color: Theme.subtext
                     font.pixelSize: Theme.fontCaption
                     wrapMode: Text.Wrap
@@ -359,6 +376,7 @@ Item {
                             text: dialog.kind === "permissions" ? qsTr("打开")
                                 : dialog.allowing ? qsTr("更新并允许")
                                 : dialog.kind === "install" ? (dialog.info.foreignFolder ? qsTr("改名并安装") : dialog.info.unreviewed === true ? qsTr("仍要安装") : qsTr("安装"))
+                                : dialog.kind === "residue" ? qsTr("删除")
                                 : dialog.info.hasData === true && dialog.info.keepSettings !== true ? qsTr("连数据一起删") : qsTr("卸载")
                             onClicked: dialog.accept(dialog.info.keepSettings !== true)
                         }

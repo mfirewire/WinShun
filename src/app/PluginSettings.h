@@ -55,6 +55,8 @@ public:
         QString description;
         bool bundled = false;
         bool localCopy = false; // a removed official plugin, locally installed (lean B7.1): the 非随包 tag
+        bool shadowedCopy = false; // the user's own copy sits under this bundled one, not running (lean B7.3)
+        QString shadowedVersion;
         QString icon; // an image URL
         bool enabled = false;
         bool usable = true; // false: the manifest is wrong, or the program is missing (`error` says)
@@ -118,6 +120,8 @@ public:
         ReportActionsRole,
         OfficialRole, // Win顺's own (plugin::officialPluginId): the green 官方 tag
         LocalCopyRole,
+        ShadowedCopyRole,
+        ShadowedVersionRole,
     };
 
     using QAbstractListModel::QAbstractListModel;
@@ -194,6 +198,12 @@ class PluginSettings : public QObject {
     // on or not). Read live; listChanged when the cards come and go.
     Q_PROPERTY(bool webInstalled READ webInstalled NOTIFY listChanged FINAL)
     Q_PROPERTY(QString userDir READ userDir NOTIFY stateChanged FINAL)
+    // What an older Win顺 left (lean B7.1/B7.2): removed official plugins
+    // in the bundled folder, and bin\ws.exe / WinShunMcp.exe beside the
+    // program. [{id, dir, state, link, linkTarget, name, version,
+    // deletable}] and [{path, name, link, linkTarget}].
+    Q_PROPERTY(QVariantList residues READ residues NOTIFY residuesChanged FINAL)
+    Q_PROPERTY(QVariantList legacyFiles READ legacyFiles NOTIFY residuesChanged FINAL)
     Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged FINAL) // the page is on show: memory figures are read
     // A card's hotkey recorder has the keyboard (SettingsWindow suspends the global hotkeys).
     Q_PROPERTY(bool recordingHotkey READ recordingHotkey WRITE setRecordingHotkey NOTIFY recordingHotkeyChanged FINAL)
@@ -242,6 +252,14 @@ public:
     // plugin is not installed (App::showWebSettings, showSettings below).
     Q_INVOKABLE void noteWebNotInstalled();
     QString userDir() const { return m_userDir; }
+    QVariantList residues() const { return m_residues; }
+    QVariantList legacyFiles() const { return m_legacyFiles; }
+    // Removing what is above, and a shadowed user copy: residueQuestion()
+    // first (what it is, where a link points), confirmResidue() on the yes.
+    Q_INVOKABLE void askRemoveResidue(const QString& id);
+    Q_INVOKABLE void askRemoveLegacyFile(const QString& path);
+    Q_INVOKABLE void askRemoveShadowedCopy(const QString& id);
+    Q_INVOKABLE void confirmResidue(const QString& action, const QString& key);
     bool active() const { return m_active; }
     bool preview() const { return m_preview != nullptr; }
     void setActive(bool on);
@@ -348,6 +366,9 @@ signals:
     void installQuestion(const QVariantMap& info);
     // {id, name, hasData}
     void uninstallQuestion(const QVariantMap& info);
+    // {action: residue|legacyFile|shadowedCopy, key, title, text}
+    void residueQuestion(const QVariantMap& info);
+    void residuesChanged();
 
 private:
     struct Preview;
@@ -358,12 +379,15 @@ private:
     struct OnDisk {
         bool readme = false;
         bool data = false; // the plugin has kept data
+        bool shadowedCopy = false;
+        QString shadowedVersion;
     };
+    void refreshResidues(); // m_residues/m_legacyFiles from the folders as they are
     mutable QHash<QString, OnDisk> m_onDisk; // by plugin id
     void setMessage(const QString& message);
     void readMemory(); // the resident processes' working sets, into the status lines
     PluginInstalled finishInstall(plugin::install::Candidate candidate, bool enableAfterInstall = false, bool allow = false,
-        const QString& asideForeignTo = {});
+        const QString& asideForeignTo = {}, bool shadowed = false);
     PluginInstalled notInstalled(const QString& id, const QString& message); // said on the page, and to who asked
     void releaseClaim(); // the plugin an install here has been changing
     QString pluginName(const QString& id) const;
@@ -378,6 +402,10 @@ private:
     QString m_installClaim; // the plugin of m_pendingInstall, or being installed
     QString m_locale = QStringLiteral("zh");
     QString m_userDir;
+    QString m_bundledDir;
+    QString m_appDir;
+    QVariantList m_residues;
+    QVariantList m_legacyFiles;
     QString m_dataRoot;
     QString m_logPath;
     QString m_restrictedNote;
@@ -393,6 +421,7 @@ private:
     bool m_pendingEnable = false;
     bool m_pendingAllow = false; // ... and the question is 更新并允许 (a yes also confirms the new permissions)
     QString m_pendingAside; // ... over a folder that is no plugin: the name it is renamed to on a yes (install::asideName)
+    bool m_pendingShadowed = false; // ... not newer than the bundled copy: it will not be the one that runs
     std::unique_ptr<Preview> m_preview; // loadPreview(): no host
 };
 

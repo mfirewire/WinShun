@@ -7,6 +7,7 @@
 #include "FileIconProvider.h"
 #include "Gallery.h"
 #include "Host.h"
+#include "LegacyResidue.h"
 #include "PluginUpdates.h"
 #include "Secrets.h"
 #include "Settings.h"
@@ -145,6 +146,8 @@ QVariant PluginListModel::data(const QModelIndex& index, int role) const
     case ReportActionsRole: return c.reportActions;
     case OfficialRole: return plugin::officialPluginId(c.id);
     case LocalCopyRole: return c.localCopy;
+    case ShadowedCopyRole: return c.shadowedCopy;
+    case ShadowedVersionRole: return c.shadowedVersion;
     }
     return {};
 }
@@ -158,7 +161,8 @@ QHash<int, QByteArray> PluginListModel::roleNames() const
         {WebSearchRole, "webSearch"},
         {ElevationRole, "elevation"}, {ElevationNoteRole, "elevationNote"}, {FeedbackRole, "feedback"},
         {ReportRole, "report"}, {ReportToneRole, "reportTone"}, {ProgressRole, "progress"}, {ReportActionsRole, "reportActions"},
-        {OfficialRole, "official"}, {LocalCopyRole, "localCopy"}};
+        {OfficialRole, "official"}, {LocalCopyRole, "localCopy"}, {ShadowedCopyRole, "shadowedCopy"},
+        {ShadowedVersionRole, "shadowedVersion"}};
 }
 
 bool PluginListModel::setCards(std::vector<Card> cards)
@@ -352,6 +356,8 @@ void PluginSettings::setHost(plugin::Host* host)
         return;
     }
     m_userDir = QDir::toNativeSeparators(host->options().userPluginDir);
+    m_bundledDir = QDir::toNativeSeparators(host->options().bundledPluginDir);
+    m_appDir = QDir::toNativeSeparators(host->options().appDir);
     m_dataRoot = host->options().dataRoot.isEmpty() ? m_userDir : QDir::toNativeSeparators(host->options().dataRoot);
     m_logPath = host->options().logPath;
     connect(host, &plugin::Host::stateChanged, this, [this](const QString&) { rebuild(); });
@@ -612,10 +618,19 @@ PluginListModel::Card PluginSettings::cardFor(const QString& id) const
     c.bundled = e->source == plugin::Entry::Source::Bundled;
     c.localCopy = !c.bundled && removedOfficialPluginId(id);
     auto disk = m_onDisk.constFind(id);
-    if (disk == m_onDisk.cend())
-        disk = m_onDisk.insert(id, {readme::exists(e->dir), QFileInfo::exists(QDir(m_dataRoot).filePath(id + u".data"_s))});
+    if (disk == m_onDisk.cend()) {
+        OnDisk found {readme::exists(e->dir), QFileInfo::exists(QDir(m_dataRoot).filePath(id + u".data"_s)), false, {}};
+        if (c.bundled) { // the user's own copy under the bundled one (lean B7.3)
+            const plugin::legacy::ShadowedCopy shadow = plugin::legacy::shadowedUserCopy(m_userDir, id);
+            found.shadowedCopy = shadow.present;
+            found.shadowedVersion = shadow.version;
+        }
+        disk = m_onDisk.insert(id, found);
+    }
     c.hasReadme = disk->readme;
     c.hasData = disk->data;
+    c.shadowedCopy = disk->shadowedCopy;
+    c.shadowedVersion = disk->shadowedVersion;
     c.enabled = pluginSwitchOn(c.bundled, config);
     if (!e->manifest) {
         c.name = id;
@@ -723,6 +738,11 @@ PluginListModel::Card PluginSettings::cardFor(const QString& id) const
         c.tone = u"error"_s;
         break;
     }
+
+    if (c.shadowedCopy)
+        c.status += c.shadowedVersion.isEmpty()
+            ? tr("；你的插件文件夹里还有一份，被随包版遮蔽，没有运行")
+            : tr("；你的插件文件夹里还有一份 %1 版，被随包版遮蔽，没有运行").arg(c.shadowedVersion);
 
     // Keywords: each command's, as in use, the user's over the manifest's,
     // and who has one the plugin cannot use.
@@ -859,6 +879,7 @@ void PluginSettings::rebuild()
         return;
     }
     m_onDisk.clear(); // a README or kept data may have come or gone
+    refreshResidues();
     updateCards();
 }
 
@@ -1255,6 +1276,22 @@ PluginInstalled PluginSettings::installFrom(const QString& given, const QString&
         emit installQuestion(info);
         return {PluginInstalled::Step::Asking, id, version, {}};
     }
+    // Not newer than the copy that came with Win顺 (lean B7.3): it would
+    // land in the user's folder and never be the one that runs. Said
+    // before it is put there, with the way out.
+    if (const plugin::Entry* e = m_host->catalog().find(id);
+        e && e->source == plugin::Entry::Source::Bundled && e->manifest
+        && plugin::compareVersions(candidate->manifest->version, e->manifest->version) <= 0) {
+        QVariantMap info {{u"id"_s, id}, {u"name"_s, candidate->manifest->name.pick(m_locale)},
+            {u"installedVersion"_s, e->manifest->version}, {u"newVersion"_s, candidate->manifest->version},
+            {u"bundledVersion"_s, e->manifest->version}, {u"homepage"_s, candidate->manifest->homepage},
+            {u"sourceAvailable"_s, readme::webLink(candidate->manifest->homepage)}};
+        m_pendingShadowed = true;
+        m_pendingInstall = std::move(candidate);
+        m_pendingEnable = enableAfterInstall;
+        emit installQuestion(info);
+        return {PluginInstalled::Step::Asking, id, version, {}};
+    }
     // A folder of its name that is no installed plugin (an uninstall its
     // program's files survived, the user's own): not put over unasked. The
     // question offers to rename it beside, which deletes nothing (GitHub #253).
@@ -1289,7 +1326,9 @@ void PluginSettings::confirmInstall()
         return;
     plugin::install::Candidate candidate = std::move(*m_pendingInstall);
     m_pendingInstall.reset();
-    finishInstall(std::move(candidate), std::exchange(m_pendingEnable, false), std::exchange(m_pendingAllow, false), std::exchange(m_pendingAside, {}));
+    const bool shadowed = std::exchange(m_pendingShadowed, false);
+    finishInstall(std::move(candidate), std::exchange(m_pendingEnable, false), std::exchange(m_pendingAllow, false),
+        std::exchange(m_pendingAside, {}), shadowed);
 }
 
 void PluginSettings::declineInstall()
@@ -1308,10 +1347,11 @@ void PluginSettings::cancelInstall()
     m_pendingEnable = false;
     m_pendingAllow = false;
     m_pendingAside.clear();
+    m_pendingShadowed = false;
 }
 
 PluginInstalled PluginSettings::finishInstall(plugin::install::Candidate candidate, bool enableAfterInstall, bool allow,
-    const QString& asideForeignTo)
+    const QString& asideForeignTo, bool shadowed)
 {
     const auto releaseIt = qScopeGuard([this] { releaseClaim(); });
     if (!m_host)
@@ -1338,6 +1378,8 @@ PluginInstalled PluginSettings::finishInstall(plugin::install::Candidate candida
     const QString version = candidate.manifest->version;
     if (!m_host->catalog().awaitingConsent(id).isEmpty())
         setMessage(tr("已安装 %1 %2。新版本要更多权限，先停着；打开它的开关、同意后才能用").arg(name, version) + asideNote);
+    else if (shadowed)
+        setMessage(tr("已装进你的插件文件夹，但随包的版本仍在运行，这一份没有运行；可以在它的卡片菜单里删掉这一份").arg(name, version) + asideNote);
     else
         setMessage((config && config->enabled ? tr("已安装 %1 %2").arg(name, version) : tr("已安装 %1 %2，打开它的开关就能用").arg(name, version)) + asideNote);
     rebuild();
@@ -1397,6 +1439,124 @@ void PluginSettings::confirmUninstall(const QString& id, bool withData)
     if (settings.plugins.size() != had || id == webplugin::kId)
         m_editor->commit();
     setMessage(error.isEmpty() ? tr("已卸载 %1").arg(name) : tr("卸载 %1：%2").arg(name, error));
+    rebuild();
+}
+
+// ---- what an older Win顺 left (lean B7.1/B7.2) ------------------------------
+
+void PluginSettings::refreshResidues()
+{
+    QVariantList residues;
+    if (m_host && !m_preview) {
+        for (const plugin::legacy::BundledResidue& r : plugin::legacy::bundledResidues(m_bundledDir)) {
+            residues.push_back(QVariantMap {{u"id"_s, r.id}, {u"dir"_s, r.dir}, {u"state"_s, r.state},
+                {u"link"_s, r.link}, {u"linkTarget"_s, r.linkTarget}, {u"name"_s, r.name}, {u"version"_s, r.version},
+                {u"deletable"_s, r.deletable}});
+        }
+    }
+    QVariantList files;
+    if (m_host && !m_preview) {
+        for (const plugin::legacy::LegacyFile& f : plugin::legacy::legacyFiles(m_appDir)) {
+            files.push_back(QVariantMap {{u"path"_s, f.path}, {u"name"_s, f.name}, {u"link"_s, f.link},
+                {u"linkTarget"_s, f.linkTarget}});
+        }
+    }
+    if (residues != m_residues || files != m_legacyFiles) {
+        m_residues = std::move(residues);
+        m_legacyFiles = std::move(files);
+        emit residuesChanged();
+    }
+}
+
+void PluginSettings::askRemoveResidue(const QString& id)
+{
+    for (const plugin::legacy::BundledResidue& r : plugin::legacy::bundledResidues(m_bundledDir)) {
+        if (r.id.compare(id, Qt::CaseInsensitive) != 0)
+            continue;
+        if (!r.deletable) {
+            setMessage(r.state);
+            return;
+        }
+        const QString what = r.link ? tr("它是一个链接，指向 %1。删除只删这个链接本身，不动它指向的内容。").arg(r.linkTarget)
+                                    : tr("%1。删除整个文件夹，不进回收站。").arg(r.state);
+        emit residueQuestion(QVariantMap {{u"action"_s, u"residue"_s}, {u"key"_s, r.id},
+            {u"title"_s, tr("删除旧插件 %1？").arg(r.id)},
+            {u"text"_s, tr("%1\n%2\n\n手动放进随包 plugins 文件夹的插件也会被跳过不加载；要本地装回，用这一页的“添加插件”装进你的插件文件夹。")
+                            .arg(r.dir, what)}});
+        return;
+    }
+    refreshResidues();
+}
+
+void PluginSettings::askRemoveLegacyFile(const QString& path)
+{
+    for (const plugin::legacy::LegacyFile& f : plugin::legacy::legacyFiles(m_appDir)) {
+        if (f.path.compare(path, Qt::CaseInsensitive) != 0)
+            continue;
+        QString text = tr("%1\n\n这是旧版本的命令行/MCP 程序，这个版本不再使用它。删除不进回收站。").arg(f.path);
+        if (f.link)
+            text += tr("\n它是一个链接，指向 %1；删除只删链接本身。").arg(f.linkTarget);
+        if (f.name.endsWith(u"ws.exe"_s))
+            text += tr("\nPATH 里指向它的条目不会自动改，请在系统环境变量里手动删掉。");
+        emit residueQuestion(QVariantMap {{u"action"_s, u"legacyFile"_s}, {u"key"_s, f.path},
+            {u"title"_s, tr("删除 %1？").arg(f.name)}, {u"text"_s, text}});
+        return;
+    }
+    refreshResidues();
+}
+
+void PluginSettings::askRemoveShadowedCopy(const QString& id)
+{
+    const plugin::Entry* e = m_host ? m_host->catalog().find(id) : nullptr;
+    if (!e || e->source != plugin::Entry::Source::Bundled) {
+        // The user copy is the catalog entry itself: the normal uninstall.
+        uninstall(id);
+        return;
+    }
+    const plugin::legacy::ShadowedCopy shadow = plugin::legacy::shadowedUserCopy(m_userDir, id);
+    if (!shadow.present) {
+        rebuild();
+        return;
+    }
+    QString text = tr("你的插件文件夹里还有一份%1，被随包版遮蔽，没有运行。删除只删这一份；正在运行的随包版、它的设置、保存的密码和数据都不动。")
+                       .arg(shadow.version.isEmpty() ? QString() : tr(" %1 版").arg(shadow.version));
+    if (shadow.link)
+        text += tr("\n它是一个链接，指向 %1；删除只删链接本身。").arg(shadow.linkTarget);
+    emit residueQuestion(QVariantMap {{u"action"_s, u"shadowedCopy"_s}, {u"key"_s, id},
+        {u"title"_s, tr("删除被遮蔽的用户副本？")}, {u"text"_s, text}});
+}
+
+void PluginSettings::confirmResidue(const QString& action, const QString& key)
+{
+    if (!m_host)
+        return;
+    QString error;
+    QString done;
+    if (action == u"legacyFile") {
+        error = plugin::legacy::removeLegacyFile(m_appDir, key);
+        done = tr("已删除 %1").arg(QFileInfo(key).fileName());
+    } else {
+        // Not while the background is changing this plugin.
+        if (m_updates && !m_updates->claim(key)) {
+            setMessage(tr("正在后台更新这个插件，稍后再试"));
+            return;
+        }
+        const auto releaseIt = qScopeGuard([this, key] {
+            if (m_updates)
+                m_updates->release(key);
+        });
+        if (action == u"residue") {
+            error = plugin::legacy::removeBundledResidue(m_bundledDir, key);
+            done = tr("已删除旧插件 %1").arg(key);
+        } else if (action == u"shadowedCopy") {
+            error = plugin::legacy::removeShadowedUserCopy(m_userDir, key);
+            done = tr("已删除被遮蔽的用户副本");
+        } else {
+            return;
+        }
+    }
+    m_host->catalog().scan();
+    setMessage(error.isEmpty() ? done : error);
     rebuild();
 }
 

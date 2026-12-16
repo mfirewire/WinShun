@@ -185,6 +185,100 @@ SettingsSection {
         }
     }
 
+    SettingRow { // removed official plugins an older Win顺 left in the bundled folder (lean B7.1)
+        objectName: "pluginResiduesRow"
+        title: qsTr("旧版留下的插件")
+        keywords: qsTr("旧插件;残留;删除;residue;legacy").split(";")
+        description: qsTr("这些插件这个版本已经移除，随包文件夹里的旧副本不会加载。手动放进随包 plugins 文件夹的也会被跳过；要本地装回，用“添加插件”装进你的插件文件夹。")
+        shown: pluginsSection.plugins.residues.length > 0 && !pluginsSection.detailOpen
+
+        body: Column {
+            width: parent.width
+            spacing: 6
+
+            Repeater {
+                model: pluginsSection.plugins.residues
+
+                delegate: Item {
+                    id: residueRow
+                    required property var modelData
+                    width: parent.width
+                    height: Math.max(residueText.implicitHeight, residueDelete.implicitHeight)
+
+                    Text {
+                        id: residueText
+                        anchors.left: parent.left
+                        anchors.right: residueDelete.left
+                        anchors.rightMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: residueRow.modelData.id
+                              + (residueRow.modelData.version ? " " + residueRow.modelData.version : "")
+                              + " — " + residueRow.modelData.state + "\n" + residueRow.modelData.dir
+                        textFormat: Text.PlainText
+                        color: Theme.text
+                        font.pixelSize: Theme.fontCaption
+                        wrapMode: Text.Wrap
+                    }
+                    FlatButton {
+                        id: residueDelete
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        dpr: pluginsSection.dpr
+                        text: qsTr("删除")
+                        enabled: residueRow.modelData.deletable === true
+                        onClicked: pluginsSection.plugins.askRemoveResidue(residueRow.modelData.id)
+                    }
+                }
+            }
+        }
+    }
+
+    SettingRow { // bin/ws.exe and WinShunMcp.exe an older Win顺 left (lean B7.2)
+        objectName: "pluginLegacyFilesRow"
+        title: qsTr("旧版留下的程序")
+        keywords: qsTr("ws;MCP;命令行;残留;删除;legacy").split(";")
+        description: qsTr("旧版本的命令行和 MCP 程序，这个版本不再使用。PATH 里指向 bin\\ws.exe 的条目不会自动改，请在系统环境变量里手动删掉。")
+        shown: pluginsSection.plugins.legacyFiles.length > 0 && !pluginsSection.detailOpen
+
+        body: Column {
+            width: parent.width
+            spacing: 6
+
+            Repeater {
+                model: pluginsSection.plugins.legacyFiles
+
+                delegate: Item {
+                    id: legacyRow
+                    required property var modelData
+                    width: parent.width
+                    height: Math.max(legacyText.implicitHeight, legacyDelete.implicitHeight)
+
+                    Text {
+                        id: legacyText
+                        anchors.left: parent.left
+                        anchors.right: legacyDelete.left
+                        anchors.rightMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: legacyRow.modelData.name + " — " + legacyRow.modelData.path
+                              + (legacyRow.modelData.link ? qsTr("（链接，指向 %1）").arg(legacyRow.modelData.linkTarget) : "")
+                        textFormat: Text.PlainText
+                        color: Theme.text
+                        font.pixelSize: Theme.fontCaption
+                        wrapMode: Text.Wrap
+                    }
+                    FlatButton {
+                        id: legacyDelete
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        dpr: pluginsSection.dpr
+                        text: qsTr("删除")
+                        onClicked: pluginsSection.plugins.askRemoveLegacyFile(legacyRow.modelData.path)
+                    }
+                }
+            }
+        }
+    }
+
     // 内置功能 asks for one of the settings of a feature drawn here whose
     // options are on another page: SettingsWindow goes to that row.
     signal settingRequested(string which)
