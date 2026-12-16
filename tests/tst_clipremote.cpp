@@ -2,8 +2,9 @@
 // Made in a web editor: with a format of the page's own beside the text
 // (GitHub #698). A table copied with no text at all (GitHub #711). This
 // computer's own mark, put back by another program, is its history entry.
-// Upstream's cases for delayed rendering and another computer's mark came
-// later than this branch and stay out.
+// Copies as Remote Desktop brings them (GitHub #694): offered first and
+// their data asked for later (delayed rendering), which can fail at first;
+// and carrying Win顺's own mark when that computer runs Win顺 too.
 //
 // The tests run in a window station of their own, which has a clipboard of its
 // own: the user's is neither read nor replaced (the program starts itself
@@ -451,6 +452,51 @@ private slots:
         browser.offerOnly({{u"HTML Format"_s, cfhtml::make("<div>one<br>two</div><style>p{}</style>")}});
         QTRY_COMPARE_WITH_TIMEOUT(heard.texts().size(), 2, 5000);
         QCOMPARE(heard.texts().last(), u"one\ntwo"_s);
+    }
+
+    // Remote Desktop fetches the data from the other computer only when asked;
+    // asked too soon, or while another program asks, it gives none.
+    void aDelayedCopyRefusedAtFirstIsRecorded()
+    {
+        Owner remote;
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        remote.offerLater(u"from the other computer"_s, 2);
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts(), QStringList {u"from the other computer"_s}, 5000);
+        QCOMPARE(remote.asked(), 3);
+        QTest::qWait(500); // the rendering counts as a change: still one entry
+        QCOMPARE(heard.texts().size(), 1);
+    }
+
+    void aCopyRefusedForGoodIsGivenUp()
+    {
+        Owner remote;
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        remote.offerLater(u"never comes"_s, 1000);
+        QTRY_VERIFY_WITH_TIMEOUT(remote.asked() >= 2, 3000);
+        QTest::qWait(5000);
+        const int asked = remote.asked();
+        QVERIFY2(asked <= 5, qPrintable(QString::number(asked)));
+        QTest::qWait(1500);
+        QCOMPARE(remote.asked(), asked); // no asking without end
+        QVERIFY(heard.texts().isEmpty());
+    }
+
+    // The other computer's Win顺 pastes from its history: its mark comes
+    // along. Taken for this one's own write it was not recorded, and another
+    // entry of this history moved to the top.
+    void anotherComputersMarkIsACopy()
+    {
+        Owner remote;
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        remote.offerMarked(u"pasted over there"_s, L"WinShun.ClipboardEntry", 12345);
+        QTRY_COMPARE(heard.texts(), QStringList {u"pasted over there"_s});
+        QVERIFY(heard.ids().isEmpty());
     }
 
     // This computer's own write, put back by a program that borrowed the
