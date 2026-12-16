@@ -199,7 +199,7 @@ bool checkWindowSearchAndMenu(QQmlEngine* engine, const QDir& output)
     Checks check;
     const QString originalStyle = SystemTheme::uiStyle();
     const auto restore = qScopeGuard([&] { SystemTheme::setUiStyle(originalStyle); });
-    for (const QString& style : {u"fluent"_s, u"brand"_s, u"tactile"_s}) {
+    for (const QString& style : {u"fluent"_s}) {
         SystemTheme::setUiStyle(style);
         FolderMenu menu(nullptr, nullptr);
         QQmlComponent component(engine, u"WinShun"_s, u"FolderMenuWindow"_s);
@@ -217,7 +217,7 @@ bool checkWindowSearchAndMenu(QQmlEngine* engine, const QDir& output)
         offscreen(window);
         const int height = window->property("itemHeight").toInt();
         const bool compact = SystemTheme::uiSize() == u"compact" || SystemTheme::uiSize() == u"dense";
-        check(height == (style == u"fluent" ? 36 : 34) + (compact ? -6 : 0), style + u": menu density follows the selected size"_s);
+        check(height == 36 + (compact ? -6 : 0), style + u": menu density follows the selected size"_s);
         check(window->width() == (compact ? 300 : 360) && window->height() <= 324,
             style + u": compact width and bounded scrolling fit the work area"_s);
         QMetaObject::invokeMethod(window, "handleKey", Q_ARG(QVariant, Qt::Key_End), Q_ARG(QVariant, QString()));

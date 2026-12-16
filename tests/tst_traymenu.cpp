@@ -556,25 +556,22 @@ private slots:
         QCOMPARE(chosen, expected);
     }
 
-    // Theme writes the look C++ draws by (SystemTheme::nativeLook): every
-    // style's, squared by the 直角 setting; fluent's the very colours the
-    // native surfaces had before it (the break notice, the pins' edge).
+    // Theme writes the look C++ draws by (SystemTheme::nativeLook):
+    // fluent's (the only style left), squared by the 直角 setting; the very
+    // colours the native surfaces had before it (the break notice, the
+    // pins' edge).
     void nativeLook_data()
     {
-        QTest::addColumn<QString>("style");
         QTest::addColumn<bool>("dark");
         QTest::addColumn<bool>("round");
-        for (const char* style : {"fluent", "brand", "tactile", "liquid"}) {
-            for (const bool dark : {false, true}) {
-                QTest::addRow("%s-%s", style, dark ? "dark" : "light") << QString::fromLatin1(style) << dark << true;
-                QTest::addRow("%s-%s-square", style, dark ? "dark" : "light") << QString::fromLatin1(style) << dark << false;
-            }
+        for (const bool dark : {false, true}) {
+            QTest::addRow("fluent-%s", dark ? "dark" : "light") << dark << true;
+            QTest::addRow("fluent-%s-square", dark ? "dark" : "light") << dark << false;
         }
     }
 
     void nativeLook()
     {
-        QFETCH(QString, style);
         QFETCH(bool, dark);
         QFETCH(bool, round);
         QGuiApplication::styleHints()->setColorScheme(dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
@@ -587,17 +584,16 @@ private slots:
         QObject* theme = engine.singletonInstance<QObject*>(u"WinShun"_s, u"Theme"_s);
         QVERIFY(theme);
         QCOMPARE(SystemTheme::nativeLook().value(u"style"_s).toString(), u"fluent"_s);
-        SystemTheme::setUiStyle(style);
         QCoreApplication::processEvents();
         told = 0;
-        SystemTheme::setUiStyle(style == u"fluent" ? u"brand"_s : u"fluent"_s);
-        SystemTheme::setUiStyle(style); // one change and back: told once at most, after the loop turns
+        SystemTheme::setUiStyle(u"brand"_s); // ignored: fluent is the only style
+        SystemTheme::setUiStyle(u"fluent"_s); // one change and back: told once at most, after the loop turns
         QVERIFY(told == 0);
         QCoreApplication::processEvents();
         QVERIFY(told <= 1);
 
         const QVariantMap look = SystemTheme::nativeLook();
-        QCOMPARE(look.value(u"style"_s).toString(), style);
+        QCOMPARE(look.value(u"style"_s).toString(), u"fluent"_s);
         QCOMPARE(look.value(u"dark"_s).toBool(), dark);
         QCOMPARE(look.value(u"rounded"_s).toBool(), round);
         for (const char* radius : {"cardRadius", "controlRadius", "menuRadius", "menuItemRadius"}) {
@@ -610,22 +606,15 @@ private slots:
         for (const char* name : {"background", "windowEdge", "text", "tagFill", "menuBackground", "menuHover", "accentFill",
                  "accentText", "textSelection", "controlBorder"})
             QVERIFY2(SystemTheme::nativeColor(name, QColor()).isValid(), name);
-        if (style == u"fluent") {
-            QCOMPARE(rgb("background"), dark ? u"#ff202020"_s : u"#fff9f9f9"_s);
-            QCOMPARE(rgb("windowEdge"), dark ? u"#ff6a6a6a"_s : u"#ffb4b4b4"_s);
-            QCOMPARE(rgb("text"), dark ? u"#fff3f3f3"_s : u"#ff1b1b1b"_s);
-            QCOMPARE(rgb("tagFill"), dark ? u"#12ffffff"_s : u"#0d000000"_s);
-            QCOMPARE(SystemTheme::nativeReal("menuItemRadius", -1), round ? 4.0 : 0.0);
-            QCOMPARE(SystemTheme::nativeReal("controlRadius", -1), round ? 4.0 : 0.0);
-            QCOMPARE(SystemTheme::nativeReal("menuRadius", -1), round ? 8.0 : 0.0);
-            QCOMPARE(SystemTheme::nativeReal("menuPadding", -1), 4.0);
-            QCOMPARE(SystemTheme::nativeColor("caret", Qt::red).alpha(), 0); // none of its own
-        } else {
-            // A menu window's corner is DWM's in every style.
-            QCOMPARE(SystemTheme::nativeReal("menuRadius", -1), round ? 8.0 : 0.0);
-            QCOMPARE(SystemTheme::nativeReal("menuItemRadius", -1), round ? 4.0 : 0.0);
-            QVERIFY(SystemTheme::nativeColor("caret", QColor()).alpha() > 0);
-        }
+        QCOMPARE(rgb("background"), dark ? u"#ff202020"_s : u"#fff9f9f9"_s);
+        QCOMPARE(rgb("windowEdge"), dark ? u"#ff6a6a6a"_s : u"#ffb4b4b4"_s);
+        QCOMPARE(rgb("text"), dark ? u"#fff3f3f3"_s : u"#ff1b1b1b"_s);
+        QCOMPARE(rgb("tagFill"), dark ? u"#12ffffff"_s : u"#0d000000"_s);
+        QCOMPARE(SystemTheme::nativeReal("menuItemRadius", -1), round ? 4.0 : 0.0);
+        QCOMPARE(SystemTheme::nativeReal("controlRadius", -1), round ? 4.0 : 0.0);
+        QCOMPARE(SystemTheme::nativeReal("menuRadius", -1), round ? 8.0 : 0.0);
+        QCOMPARE(SystemTheme::nativeReal("menuPadding", -1), 4.0);
+        QCOMPARE(SystemTheme::nativeColor("caret", Qt::red).alpha(), 0); // none of its own
         const QJsonObject json = SystemTheme::nativeLookJson();
         QCOMPARE(json.value(u"background"_s).toString(), rgb("background"));
         QCOMPARE(json.value(u"rounded"_s).toBool(), round);
@@ -639,30 +628,24 @@ private slots:
         SystemTheme::setRoundedCorners(true);
     }
 
-    // The menu in each style, drawn off screen (traymenu::render): the
-    // style's menu colours, its item radius and inset; a hover that would
-    // hardly show on the menu (tactile's key face) gets the key's rim.
+    // The menu drawn off screen (traymenu::render): fluent's menu colours,
+    // its item radius and inset.
     void styledRows_data()
     {
-        QTest::addColumn<QString>("style");
         QTest::addColumn<bool>("dark");
         QTest::addColumn<qreal>("scale");
-        for (const char* style : {"fluent", "brand", "tactile", "liquid"}) {
-            for (const bool dark : {false, true}) {
-                for (const qreal scale : {1.0, 1.5})
-                    QTest::addRow("%s-%s-%d", style, dark ? "dark" : "light", int(scale * 100))
-                        << QString::fromLatin1(style) << dark << scale;
-            }
+        for (const bool dark : {false, true}) {
+            for (const qreal scale : {1.0, 1.5})
+                QTest::addRow("fluent-%s-%d", dark ? "dark" : "light", int(scale * 100)) << dark << scale;
         }
     }
 
     void styledRows()
     {
-        QFETCH(QString, style);
         QFETCH(bool, dark);
         QFETCH(qreal, scale);
         QGuiApplication::styleHints()->setColorScheme(dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
-        SystemTheme::setUiStyle(style);
+        SystemTheme::setUiStyle(u"fluent"_s);
         QQmlEngine engine;
         QObject* theme = engine.singletonInstance<QObject*>(u"WinShun"_s, u"Theme"_s);
         QVERIFY(theme);
@@ -731,17 +714,16 @@ private slots:
     }
 
     // The delayed capture's countdown as the capture plugin makes it: the
-    // style's accentFill and menuRadius (0 in the 直角 setting).
+    // fluent accentFill and menuRadius (0 in the 直角 setting).
     void countdown_data() { nativeLook_data(); }
 
     void countdown()
     {
-        QFETCH(QString, style);
         QFETCH(bool, dark);
         QFETCH(bool, round);
         QGuiApplication::styleHints()->setColorScheme(dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
         SystemTheme::setRoundedCorners(round);
-        SystemTheme::setUiStyle(style);
+        SystemTheme::setUiStyle(u"fluent"_s);
         QQmlEngine engine;
         QVERIFY(engine.singletonInstance<QObject*>(u"WinShun"_s, u"Theme"_s));
         const QColor fill = SystemTheme::nativeColor("accentFill", QColor());

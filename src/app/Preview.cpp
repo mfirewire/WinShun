@@ -2602,7 +2602,6 @@ bool checkSettingsSearch(QQuickWindow* window, QQuickItem* input, QObject* setti
     const QVariantList pages = window->property("pages").toList();
     const QString quickPasteProbe = english
         ? QCoreApplication::translate("SettingsWindow", "不打开面板直接粘贴") : u"无需面板"_s;
-    const int aiPage = window->property("aiPage").toInt();
     const int pluginsPage = window->property("pluginsPage").toInt();
     const int scopePage = window->property("scopePage").toInt();
     const int resultsPage = window->property("resultsPage").toInt();
@@ -2615,9 +2614,7 @@ bool checkSettingsSearch(QQuickWindow* window, QQuickItem* input, QObject* setti
         {QCoreApplication::translate("SettingsWindow", "搜索语法"), syntaxPage, syntaxTab},
         {QCoreApplication::translate("SearchSyntax", "按正则表达式匹配名字"), syntaxPage, syntaxTab},
         {QCoreApplication::translate("SettingsWindow", "插件"), pluginsPage, 0},
-        {QCoreApplication::translate("SettingsWindow", "插件库"), pluginsPage, 1},
-        {QCoreApplication::translate("PluginDevSection", "消息记录"), pluginsPage, 2}, // the 开发者 tab
-        {PluginSettings::tr("API 密钥"), pluginsPage, 0}, // a plugin's own setting
+        {QCoreApplication::translate("PluginDevSection", "消息记录"), pluginsPage, 1}, // the 开发者 tab (developer mode on)
         {QCoreApplication::translate("PasteFileCard", "粘贴为文件"), pluginsPage, 0}, // a built-in card
         // Shown as 内置功能 cards too, the rows of their own page first (showSetting searches them by title).
         {QCoreApplication::translate("SettingsWindow", "在资源管理器或桌面弹出文件夹快捷菜单"), integrationPage, 1}, // 文件夹菜单
@@ -2628,12 +2625,8 @@ bool checkSettingsSearch(QQuickWindow* window, QQuickItem* input, QObject* setti
         {QCoreApplication::translate("SettingsWindow", "对话框旁的搜索框"), integrationPage, 2}, // 对话框
         {QCoreApplication::translate("SettingsWindow", "在 Directory Opus 里直接打字搜索"), integrationPage, 0},
         {QCoreApplication::translate("SettingsWindow", "结果行按钮"), resultsPage, 1}, // its keys, with their icons
-        {u"AI"_s, aiPage, 0},
-        {u"命令行"_s, aiPage, 0},
-        {u"ws"_s, aiPage, 0},
-        {u"command line"_s, aiPage, 0},
-        // A setting titled with the word comes first: 在终端中打开 (GitHub #386), above the AI page's keyword.
-        // In English typed in Chinese too: its keywords keep 终端, as the AI page's do.
+        // A setting titled with the word comes first: 在终端中打开 (GitHub #386).
+        // In English typed in Chinese too: its keywords keep 终端.
         {u"终端"_s, resultsPage, 2},
         {english ? u"terminal"_s : QCoreApplication::translate("SettingsWindow", "在终端中打开"), resultsPage, 2},
         // "Favorites" also matches the opening-menu option; use this page's exact setting title.
@@ -2965,128 +2958,14 @@ int runSettings(const QStringList& args)
             passed = passed && ok;
         };
         check(!window->isActive(), "production settings window is inactive");
-        for (const QString& style : {u"liquid"_s, u"fluent"_s, u"brand"_s, u"tactile"_s}) {
-            editor->setUiStyle(style);
-            editor->setTransparency(u"on"_s);
-            settle(window);
-            check((window->color().alpha() == 0) == (style == u"liquid" && SystemTheme::backdrop() && win::materialsEnabled()),
-                qPrintable(style + u" inactive background"));
-            editor->setTransparency(u"off"_s);
-            settle(window);
-            check(window->color().alpha() == 255, qPrintable(style + u" transparency off is opaque"));
-        }
-        return finish(window, passed);
-    }
-
-    if (args.contains(u"--glass-controls"_s)) {
-        bool passed = true;
-        QJsonArray checks;
-        const auto check = [&](bool ok, const QString& name) {
-            checks.append(QJsonObject {{u"name"_s, name}, {u"passed"_s, ok}});
-            passed = passed && ok;
-            if (!ok) qWarning().noquote() << "glass controls:" << name;
-        };
-        editor->setUiStyle(u"liquid"_s);
+        // Fluent is the only style left; its inactive background stays
+        // opaque (the transparent one was liquid's).
         editor->setTransparency(u"on"_s);
-        editor->resetGlassAppearance();
-        QMetaObject::invokeMethod(window, "showPage", Q_ARG(QVariant, u"appearance"_s), Q_ARG(QVariant, 0));
         settle(window);
-        auto* transparencyRow = visualNamed(window->contentItem(), u"glassTransparencyRow"_s);
-        auto* clarityRow = visualNamed(window->contentItem(), u"glassClarityRow"_s);
-        auto* transparencyControl = visualNamed(window->contentItem(), u"glassTransparencyControl"_s);
-        auto* clarityControl = visualNamed(window->contentItem(), u"glassClarityControl"_s);
-        check(transparencyRow && clarityRow && transparencyControl && clarityControl, u"two production controls exist"_s);
-        if (transparencyRow && clarityRow && transparencyControl && clarityControl) {
-            if (auto* slider = visualNamed(transparencyControl, u"settingSlider"_s)) {
-                if (auto* pageView = qobject_cast<QQuickItem*>(named(window, "flick"))) {
-                    const qreal y = transparencyControl->mapToItem(pageView, QPointF()).y();
-                    pageView->setProperty("contentY", std::max(0.0, pageView->property("contentY").toDouble() + y - 220));
-                }
-                settle(window);
-                auto* handle = slider->property("handle").value<QQuickItem*>();
-                if (handle) {
-                    const QPointF start = handle->mapToScene({handle->width() / 2, handle->height() / 2});
-                    const QPointF end = slider->mapToScene({slider->width() - 20, slider->height() / 2});
-                    const auto mouse = [&](QEvent::Type type, const QPointF& at, Qt::MouseButton button, Qt::MouseButtons buttons) {
-                        QMouseEvent event(type, at, window->mapToGlobal(at), button, buttons, {});
-                        QCoreApplication::sendEvent(window, &event);
-                        settle(window);
-                    };
-                    mouse(QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
-                    mouse(QEvent::MouseMove, end, Qt::NoButton, Qt::LeftButton);
-                    Settings duringDrag;
-                    duringDrag.load();
-                    check(slider->property("pressed").toBool() && SystemTheme::glassTransparency() > 50
-                            && editor->glassTransparency() == 50 && duringDrag.glassTransparency == 50,
-                        u"pointer drag previews without committing or writing intermediate values"_s);
-                    mouse(QEvent::MouseButtonRelease, end, Qt::LeftButton, {});
-                    Settings afterDrag;
-                    afterDrag.load();
-                    check(editor->glassTransparency() > 50 && afterDrag.glassTransparency == editor->glassTransparency()
-                            && SystemTheme::glassTransparency() == editor->glassTransparency(),
-                        u"pointer release persists the previewed setting"_s);
-                } else check(false, u"slider handle exists for pointer input"_s);
-                editor->resetGlassAppearance();
-            }
-            for (auto* control : {transparencyControl, clarityControl}) {
-                auto* slider = visualNamed(control, u"settingSlider"_s);
-                check(slider && slider->isEnabled(), u"slider is usable with materials available"_s);
-                if (!slider) continue;
-                auto* accessible = QAccessible::queryAccessibleInterface(slider);
-                check(accessible && accessible->role() == QAccessible::Slider && !accessible->text(QAccessible::Name).isEmpty(),
-                    u"slider exposes its name and native accessibility role"_s);
-                if (auto* pageView = qobject_cast<QQuickItem*>(named(window, "flick"))) {
-                    const qreal y = control->mapToItem(pageView, QPointF()).y();
-                    pageView->setProperty("contentY", std::max(0.0, pageView->property("contentY").toDouble() + y - 220));
-                }
-                settle(window);
-                slider->forceActiveFocus(Qt::TabFocusReason);
-                const auto key = [&](int code) {
-                    QKeyEvent press(QEvent::KeyPress, code, {}), release(QEvent::KeyRelease, code, {});
-                    QCoreApplication::sendEvent(window, &press);
-                    QCoreApplication::sendEvent(window, &release);
-                    settle(window);
-                };
-                const bool background = control == transparencyControl;
-                key(Qt::Key_End);
-                check((background ? editor->glassTransparency() : editor->glassClarity()) == 100, u"End applies the maximum"_s);
-                key(Qt::Key_Home);
-                check((background ? editor->glassTransparency() : editor->glassClarity()) == 0, u"Home applies the minimum"_s);
-                key(Qt::Key_Right);
-                check((background ? editor->glassTransparency() : editor->glassClarity()) == 1, u"Right adjusts by one"_s);
-            }
-            Settings saved;
-            saved.load();
-            check(saved.glassTransparency == 1 && saved.glassClarity == 1, u"keyboard adjustments persist"_s);
-            editor->previewGlassAppearance(72, 37);
-            saved.load();
-            check(saved.glassTransparency == 1 && saved.glassClarity == 1
-                    && SystemTheme::glassTransparency() == 72 && SystemTheme::glassClarity() == 37,
-                u"live preview updates surfaces without saving intermediate values"_s);
-            editor->resetGlassAppearance();
-            saved.load();
-            check(saved.glassTransparency == 50 && saved.glassClarity == 50 && SystemTheme::glassTransparency() == 50
-                    && SystemTheme::glassClarity() == 50, u"reset restores both persisted values and live appearance"_s);
-            for (const int width : {760, 920}) {
-                window->setWidth(width);
-                settle(window);
-                check(transparencyControl->width() > 0 && clarityControl->width() > 0
-                        && transparencyControl->mapToItem(window->contentItem(), QPointF(transparencyControl->width(), 0)).x() <= width,
-                    u"controls stay inside the window at width %1"_s.arg(width));
-                check(saveGrab(window, out.filePath(u"glass-controls-%1.png"_s.arg(width))), u"render controls at width %1"_s.arg(width));
-            }
-            editor->setTransparency(u"off"_s);
-            settle(window);
-            check(!transparencyRow->property("shown").toBool() && !clarityRow->property("shown").toBool(), u"off hides both parameters"_s);
-            editor->setTransparency(u"on"_s);
-            editor->setUiStyle(u"fluent"_s);
-            settle(window);
-            check(!transparencyRow->property("shown").toBool(), u"Mica styles do not expose Acrylic tuning"_s);
-            editor->setUiStyle(u"liquid"_s);
-        }
-        QFile report(out.filePath(u"glass-controls.json"_s));
-        check(report.open(QIODevice::WriteOnly), u"write control report"_s);
-        if (report.isOpen()) report.write(QJsonDocument(QJsonObject {{u"passed"_s, passed}, {u"checks"_s, checks}}).toJson());
+        check(window->color().alpha() == 255, "fluent inactive background is opaque");
+        editor->setTransparency(u"off"_s);
+        settle(window);
+        check(window->color().alpha() == 255, "fluent transparency off is opaque");
         return finish(window, passed);
     }
 
@@ -3281,6 +3160,8 @@ int runSettings(const QStringList& args)
         return finish(window, false);
     }
     if (args.contains(u"--search-probes"_s)) { // tst_settingssearch
+        editor->plugins()->setDeveloperMode(true); // the 开发者 tab the 消息记录 probe lands on
+        settle(window, 2);
         bool saved = true;
         return finish(window, checkSettingsSearch(window, input, settingsSearch, args, baseHeight, out, false, saved));
     }
@@ -4947,7 +4828,6 @@ int runSettings(const QStringList& args)
         {QCoreApplication::translate("SearchSyntax", "按正则表达式匹配名字"), syntaxPage, syntaxTab},
         {QCoreApplication::translate("SettingsWindow", "插件"), pluginsPage, 0},
         {QCoreApplication::translate("PluginDevSection", "消息记录"), pluginsPage, 1}, // the 开发者 tab
-        {PluginSettings::tr("API 密钥"), pluginsPage, 0}, // a plugin's own setting
         {QCoreApplication::translate("PasteFileCard", "粘贴为文件"), pluginsPage, 0}, // a built-in card
         // Shown as 内置功能 cards too, the rows of their own page first (showSetting searches them by title).
         {QCoreApplication::translate("SettingsWindow", "在资源管理器或桌面弹出文件夹快捷菜单"), integrationPage, 1}, // 文件夹菜单
@@ -4958,7 +4838,7 @@ int runSettings(const QStringList& args)
         {QCoreApplication::translate("SettingsWindow", "对话框旁的搜索框"), integrationPage, 2}, // 对话框
         {QCoreApplication::translate("SettingsWindow", "在 Directory Opus 里直接打字搜索"), integrationPage, 0},
         {QCoreApplication::translate("SettingsWindow", "结果行按钮"), resultsPage, 1}, // its keys, with their icons
-        // A setting titled with the word comes first: 在终端中打开 (GitHub #386), above the AI page's keyword.
+        // A setting titled with the word comes first: 在终端中打开 (GitHub #386).
         {u"终端"_s, resultsPage, 2},
         // "Favorites" also matches the opening-menu option; use this page's exact setting title.
         {QCoreApplication::translate("SettingsWindow", "网络与 WSL 文件夹"), scopePage, 3},
@@ -7309,7 +7189,7 @@ bool checkSearchCaret(QQmlEngine* engine, const QDir& output)
 
     const QString previousStyle = SystemTheme::uiStyle();
     const Qt::ColorScheme previousScheme = QGuiApplication::styleHints()->colorScheme();
-    for (const QString& style : {u"fluent"_s, u"brand"_s, u"tactile"_s, u"liquid"_s}) {
+    for (const QString& style : {u"fluent"_s}) {
         for (const bool dark : {false, true}) {
             SystemTheme::setUiStyle(style);
             QGuiApplication::styleHints()->setColorScheme(dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
@@ -18262,10 +18142,7 @@ bool checkStyleButtons(QQmlEngine* engine, const QDir& output)
     check(colour(preview, u"foreground"_s) == accent, u"open preview stays marked without hover"_s);
     check(colour(window->property("primary").value<QObject*>(), u"foreground"_s) == window->property("whiteInk").value<QColor>(),
         u"primary action keeps white ink"_s);
-    if (SystemTheme::uiStyle() == u"liquid")
-        check(window->property("disabledButton").value<QObject*>()->property("opacity").toReal() < 1,
-            u"disabled action dims its surface and content together"_s);
-    if (SystemTheme::uiStyle() == u"fluent") {
+    { // fluent, the only style left
         check(colour(window->property("checkedFace").value<QObject*>(), u"out('foreground', 'transparent')"_s)
                 == window->property("whiteInk").value<QColor>(), u"filled checked key keeps white ink"_s);
         check(!evaluate(viewHook, u"item.children.some(c => c.visible && c.height <= 4 && c.width === 16)"_s).toBool(),
@@ -19874,6 +19751,20 @@ bool probeFolderTyping(App& app, const QDir& out, const QString& folder, QJsonOb
             const QPixmap picture = window->screen()->grabWindow(0).copy(QRect(origin, QSize(box.right - box.left, box.bottom - box.top)));
             check(picture.save(out.filePath(u"typing-scope.png"_s)), "scope bar screenshot saved");
         }
+        // #548, what is left of it: the typing frame is gone, but walking
+        // a list longer than the box must keep Explorer's selection (and
+        // its reveal, SVSI_ENSUREVISIBLE) on the current row, and the
+        // launcher's own list scrolled to it.
+        for (int presses = 0; launcher->currentRow() < launcher->results()->count() - 1 && presses < 80; ++presses) {
+            key(Qt::Key_Down);
+            pump(30);
+        }
+        settle(window, 3);
+        check(launcher->currentRow() == launcher->results()->count() - 1 && follows(),
+            "long list: Down to the last row, Explorer selection follows and reveals it");
+        check(rows && rows->property("contentY").toReal() > 0, "long list: the launcher list scrolled to the last row");
+        check(::GetForegroundWindow() == reinterpret_cast<HWND>(window->winId()),
+            "long list: keyboard focus stayed in WinShun");
         QQuickItem* widen = named(window->contentItem(), u"scopeLink-everywhere"_s);
         if (widen) {
             const QPointF at = widen->mapToScene(QPointF(widen->width() / 2, widen->height() / 2));
@@ -21829,7 +21720,7 @@ bool probeSettingsMemory(App& app, const QDir& out)
 // the screen's own scale, beside the Win顺 that runs (this one never took the
 // instance mutex), until <folder>\stop appears. Lines in <folder>\cmd.txt
 // (taken and deleted as they come) open its windows for a look at them:
-//   show [text] | hide | clip | settings [place] | style <fluent|brand|tactile>
+//   show [text] | hide | clip | settings [place] | style fluent
 //   | theme <light|dark|system> | set <SettingsEditor property> <value>
 //   | call <SettingsEditor method> (one without arguments: exportDiagnostics)
 //   | windows (their places into windows.json) | press <objectName> (its clicked())
@@ -22919,7 +22810,7 @@ int run(const QStringList& args)
     const bool resultsMode = args.contains(kResultsFlag);
     const bool pluginUiMode = args.contains(kPluginUiFlag);
     const bool runtimeMode = args.contains(kRuntimeFlag);
-    // --style fluent|brand|tactile: every preview in that 界面风格.
+    // --style fluent: accepted for compatibility; fluent is the only style.
     SystemTheme::setUiStyle(valueAfter(args, u"--style", u"fluent"_s));
     // QML singletons may still watch components/ after the window and its
     // controller are gone. Clean up only after the preview's engine unwinds.

@@ -51,7 +51,7 @@ class SystemTheme : public QObject, public QAbstractNativeEventFilter {
     // standard, roomy; see uisize::), and its header's height, as C++ places by.
     Q_PROPERTY(QString uiSize READ uiSize NOTIFY uiSizeChanged FINAL)
     Q_PROPERTY(int headerHeight READ headerHeight NOTIFY uiSizeChanged FINAL)
-    // 界面风格: fluent | brand | tactile | liquid (Theme.style; Settings::uiStyle).
+    // 界面风格: fluent, the only style left (Theme.style).
     Q_PROPERTY(QString uiStyle READ uiStyle NOTIFY changed FINAL)
     // How long the mouse rests before a tip shows (SPI_GETMOUSEHOVERTIME, ms).
     Q_PROPERTY(int hoverTime READ hoverTime NOTIFY changed FINAL)
@@ -121,7 +121,7 @@ public:
     static int headerHeight();
     static void setUiSize(const QString& size);
     static QString uiStyle() { return s_uiStyle; }
-    static void setUiStyle(const QString& style); // unknown names are fluent
+    static void setUiStyle(const QString& style); // ignored: fluent is the only style
     static bool hoverTips() { return s_hoverTips; }
     static void setHoverTips(bool on);
     static bool hoverTipsInterface() { return s_hoverTipsInterface; }

@@ -230,7 +230,7 @@ QJsonObject sampleToolSpec()
             "type": "code",
             "id": "output",
             "language": "JSON",
-            "text": "{\n  \"sub\": \"plugin-demo\",\n  \"ui\": \"host-rendered\",\n  \"sdkRequired\": false,\n  \"themes\": [\"fluent\", \"brand\", \"tactile\", \"liquid\"]\n}"
+            "text": "{\n  \"sub\": \"plugin-demo\",\n  \"ui\": \"host-rendered\",\n  \"sdkRequired\": false,\n  \"themes\": [\"fluent\"]\n}"
           },
           {
             "type": "progress",
@@ -261,7 +261,7 @@ int runPluginUi(const QStringList& args)
 {
     const QString folder = optionAfter(args, u"--preview-plugin-ui");
     if (folder.isEmpty()) {
-        std::fprintf(stderr, "usage: WinShun --preview-plugin-ui <folder> [--style fluent|brand|tactile|liquid] [--dark] [--scale 1.5] [--renderer d3d11]\n");
+        std::fprintf(stderr, "usage: WinShun --preview-plugin-ui <folder> [--style fluent] [--dark] [--scale 1.5] [--renderer d3d11]\n");
         return 2;
     }
     QDir().mkpath(folder);
