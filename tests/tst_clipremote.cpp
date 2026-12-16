@@ -14,9 +14,12 @@
 
 #include "CfHtml.h"
 
+#include <QDir>
 #include <QGuiApplication>
 #include <QFile>
 #include <QImage>
+#include <QProcess>
+#include <QTemporaryDir>
 #include <QTest>
 
 #include <atomic>
@@ -230,6 +233,49 @@ std::wstring ownMark()
     }
     ::CloseClipboard();
     return found;
+}
+
+// This program again, copied to WINWORD.EXE and started as the clipboard's
+// owner: the Word gate reads the owner's executable name, so only a process
+// of that name can pin it (lean B1). It puts a Word copy on the clipboard,
+// says so in `readyFile`, and stays until killed.
+int fakeWordOwner(const QString& scenario, const QString& readyFile)
+{
+    WNDCLASSW wc {};
+    wc.lpfnWndProc = &DefWindowProcW;
+    wc.hInstance = ::GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"WinShun.Test.FakeWord";
+    ::RegisterClassW(&wc);
+    const HWND window = ::CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
+    if (!window)
+        return 1;
+    QString text = u"word words"_s;
+    QByteArray rtf = "{\\rtf1\\ansi fake-word-rtf}";
+    QByteArray native = "PK\x03\x04 word/document.xml";
+    if (scenario == u"picture"_s)
+        native += " word/media/image1.png";
+    else if (scenario == u"blank-table"_s) {
+        text = u"\t\r\n\t\r\n"_s;
+        rtf = "{\\rtf1\\ansi \\trowd fake-word-table}";
+    } else if (scenario == u"large"_s)
+        text = QString(9000, u'w');
+    for (int attempt = 0; attempt < 100 && !::OpenClipboard(window); ++attempt)
+        ::Sleep(10);
+    ::EmptyClipboard();
+    setText(text);
+    ::SetClipboardData(formatNamed(u"Rich Text Format"_s), globalOf(rtf.constData(), static_cast<std::size_t>(rtf.size())));
+    const QByteArray html = cfhtml::make("<p>word words</p>");
+    ::SetClipboardData(formatNamed(u"HTML Format"_s), globalOf(html.constData(), static_cast<std::size_t>(html.size())));
+    ::SetClipboardData(formatNamed(u"Native"_s), globalOf(native.constData(), static_cast<std::size_t>(native.size())));
+    ::CloseClipboard();
+    QFile ready(readyFile);
+    if (!ready.open(QIODevice::WriteOnly))
+        return 1;
+    ready.close();
+    MSG msg;
+    while (::GetMessageW(&msg, nullptr, 0, 0) > 0)
+        ::DispatchMessageW(&msg);
+    return 0;
 }
 
 bool onTheUsersStation()
@@ -490,6 +536,50 @@ private slots:
         QCOMPARE(heard.texts().last(), u"one\ntwo"_s);
     }
 
+    // Word's own copies (GitHub #729), from an owner really named
+    // WINWORD.EXE: a small selection without a picture keeps its RTF (its
+    // HTML is not read); a picture in the saved document, or a selection
+    // past the size gate, is plain text only. An empty table's tabs are
+    // kept when the RTF says it is a table.
+    void aWordCopyKeepsItsRtfOnlyWhenSmallAndPictureless()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString wordExe = QDir(dir.path()).filePath(u"WINWORD.EXE"_s);
+        QVERIFY(QFile::copy(QCoreApplication::applicationFilePath(), wordExe));
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        int offers = 0;
+        ClipCapture capture;
+        const auto offer = [&](const QString& scenario) {
+            const QString ready = QDir(dir.path()).filePath(u"ready-%1"_s.arg(++offers));
+            QProcess word;
+            word.start(wordExe, {u"--fake-word-owner"_s, scenario, ready});
+            QVERIFY(word.waitForStarted(5000));
+            QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(ready), 5000);
+            QTRY_COMPARE_WITH_TIMEOUT(heard.texts().size(), offers, 5000);
+            word.kill();
+            QVERIFY(word.waitForFinished(5000));
+            const std::lock_guard lock(heard.mutex);
+            capture = heard.last;
+        };
+        offer(u"rtf"_s);
+        QCOMPARE(capture.text, u"word words"_s);
+        QVERIFY(capture.rtf.contains("fake-word-rtf"));
+        QVERIFY(capture.html.isEmpty()); // Word's HTML is not asked for
+        offer(u"picture"_s);
+        QCOMPARE(capture.text, u"word words"_s);
+        QVERIFY(capture.rtf.isEmpty());
+        QVERIFY(capture.html.isEmpty());
+        offer(u"blank-table"_s);
+        QCOMPARE(capture.text, u"\t\r\n\t\r\n"_s);
+        QVERIFY(capture.rtf.contains("\\trowd"));
+        offer(u"large"_s);
+        QCOMPARE(capture.text.size(), 9000);
+        QVERIFY(capture.rtf.isEmpty());
+    }
+
     // Remote Desktop fetches the data from the other computer only when asked;
     // asked too soon, or while another program asks, it gives none.
     void aDelayedCopyRefusedAtFirstIsRecorded()
@@ -556,6 +646,8 @@ private slots:
 
 int main(int argc, char** argv)
 {
+    if (argc > 3 && std::strcmp(argv[1], "--fake-word-owner") == 0)
+        return fakeWordOwner(QString::fromLocal8Bit(argv[2]), QString::fromLocal8Bit(argv[3]));
     if (onTheUsersStation())
         return runOnOwnStation();
     qputenv("QT_QPA_PLATFORM", "offscreen"); // no window: only the fonts a text document wants
