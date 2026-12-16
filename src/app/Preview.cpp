@@ -2774,7 +2774,7 @@ int runSettings(const QStringList& args)
     // and one hidden; an installed app named; a named one gone since.
     const QString portable = uR"(D:\PortableApps)"_s;
     const QString goneSince = uR"(E:\Tools\OldTool.exe)"_s;
-    g_madeUpPrograms = {portable + u'\\', goneSince};
+    g_madeUpPrograms = {portable + u'\\', goneSince, u"Microsoft.Office.WINWORD.EXE.15"_s};
     settings.portableFolders = {portable};
     settings.appNames = {{portable + uR"(\RevokeMsgPatcher\RevokeMsgPatcher.exe)"_s, u"微信防撤回"_s},
         {u"shell:AppsFolder\\Microsoft.Office.WINWORD.EXE.15"_s, u"文档"_s},
