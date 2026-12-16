@@ -1681,6 +1681,16 @@ bool previewFavoritesManage(QQuickWindow* window, SettingsEditor* editor, Favori
     expect(favorites.items().value(3).name == u"编辑器二"_s && favorites.items().value(0).name == u"临时文件"_s,
         "filtered edit renamed the wrong favorite");
 
+    // A stale dialog (the list changed under it) is refused by identity,
+    // and so is a group that no longer exists: neither lands silently.
+    expect(!manage->save(3, u"不该改"_s, u"code2"_s, groupId, u"C:\\elsewhere"_s).isEmpty()
+            && favorites.items().value(3).name == u"编辑器二"_s,
+        "stale-index save was not refused");
+    expect(!manage->save(3, u"编辑器二"_s, u"code2"_s, u"no-such-group"_s,
+               favorites.items().value(3).path).isEmpty()
+            && favorites.items().value(3).group == groupId,
+        "save into a gone group was not refused");
+
     // 未分组 chosen, then emptied from the backend: the choice stays and
     // its pill greys out instead of the filter jumping to 全部.
     activate(namedIn(u"favoriteGroupTab-ungrouped"_s));

@@ -4,7 +4,7 @@
 
 - QML 里通过 `Theme.look` / `Theme.pick()` 取 token；`Theme.style` 恒为 `"fluent"`。
 - C++ 里是 `SystemTheme::uiStyle()`，恒为 `"fluent"`；`SystemTheme::setUiStyle()` 仍然存在，但忽略参数（老调用点、插件与探针都还传它）。
-- `Appearance/UiStyle` 这个 ini 键不再读写；旧配置里有也不影响，读到时忽略。
+- `Appearance/UiStyle` 这个 ini 键不再读写；旧配置里有的话，load 时按 DeadSettings 表清掉。
 - 风格与浅色、深色仍然正交：`fluent/` 里要同时给出浅色和深色的 token。
 
 ```

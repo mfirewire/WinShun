@@ -13,7 +13,7 @@ FocusScope {
     property real dpr: Screen.devicePixelRatio // the window's, passed by a host that has it (GitHub #111)
 
     required property SettingsEditor editor
-    // {mode: "edit", storeIndex, name, ownName, keyword, group} |
+    // {mode: "edit", storeIndex, name, ownName, keyword, group, path} |
     // {mode: "createGroup"} | {mode: "renameGroup", groupId, name}
     property var request: ({ mode: "createGroup" })
     readonly property bool editing: request.mode === "edit"
@@ -36,7 +36,8 @@ FocusScope {
     function save() {
         const favorites = form.editor.favorites
         form.error = form.editing
-                     ? favorites.save(form.request.storeIndex, nameField.text, keywordField.text, form.chosenGroup)
+                     ? favorites.save(form.request.storeIndex, nameField.text, keywordField.text, form.chosenGroup,
+                                      form.request.path || "")
                      : form.renaming ? favorites.renameGroup(form.request.groupId, nameField.text)
                                      : favorites.createGroup(nameField.text, true)
         if (form.error.length === 0)

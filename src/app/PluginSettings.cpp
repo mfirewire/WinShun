@@ -1549,6 +1549,17 @@ void PluginSettings::confirmResidue(const QString& action, const QString& key)
             error = plugin::legacy::removeBundledResidue(m_bundledDir, key);
             done = tr("已删除旧插件 %1").arg(key);
         } else if (action == u"shadowedCopy") {
+            // Re-check at confirm time, on a fresh scan: while the dialog
+            // was open the bundled copy may have gone, making the user
+            // copy the catalog entry itself (possibly running). That one
+            // is the normal uninstall's business, not this deletion's.
+            m_host->catalog().scan();
+            const plugin::Entry* e = m_host->catalog().find(key);
+            if (!e || e->source != plugin::Entry::Source::Bundled) {
+                setMessage(tr("这一份已经不是被遮蔽的副本了，请刷新后再看"));
+                rebuild();
+                return;
+            }
             error = plugin::legacy::removeShadowedUserCopy(m_userDir, key);
             done = tr("已删除被遮蔽的用户副本");
         } else {

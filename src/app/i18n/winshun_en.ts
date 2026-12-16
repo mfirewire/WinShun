@@ -13291,6 +13291,10 @@ Content index: %5</translation>
         <translation>This one is no longer there</translation>
     </message>
     <message>
+        <source>这一项已经变了，关掉重新打开再改</source>
+        <translation>This one has changed; close this and open it again to edit it</translation>
+    </message>
+    <message>
         <source>关键词里不能有空格、引号、斜杠或冒号</source>
         <translation>A keyword can&apos;t have spaces, quotes, slashes or colons</translation>
     </message>
@@ -15687,6 +15691,10 @@ A PATH entry pointing at it is not changed for you; remove it in the system envi
     <message>
         <source>已删除被遮蔽的用户副本</source>
         <translation>Deleted the shadowed user copy</translation>
+    </message>
+    <message>
+        <source>这一份已经不是被遮蔽的副本了，请刷新后再看</source>
+        <translation>This copy is no longer the shadowed one; refresh and look again</translation>
     </message>
     <message>
         <source>设置窗口打不开</source>

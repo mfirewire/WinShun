@@ -1,6 +1,7 @@
 #include "FavoritesSettings.h"
 
 #include "AppCatalog.h"
+#include "PluginSettings.h"
 #include "SettingsEditor.h"
 #include "SystemCatalog.h"
 
@@ -171,6 +172,7 @@ void FavoritesSettings::refresh()
             {u"group"_s, validGroup},
             {u"groupName"_s, groupName},
             {u"storeIndex"_s, static_cast<int>(i)},
+            {u"path"_s, f.path}, // the identity save() checks against
         });
     }
     QVariantList groups;
@@ -228,7 +230,13 @@ QString FavoritesSettings::validateKeyword(int index, const QString& word) const
             if (i != index && other.keyword.compare(word, Qt::CaseInsensitive) == 0)
                 return tr("关键词“%1”已经给了“%2”").arg(other.keyword, other.name);
         }
-        for (const WebShortcut& web : m_editor->m_settings.webShortcutsInUse()) {
+        // Only an installed web plugin reserves its keywords: without it
+        // the web rows never run, so its leftover config holds nothing.
+        static const WebShortcuts noWeb;
+        const WebShortcuts& webInUse = m_editor->plugins()->webInstalled()
+            ? m_editor->m_settings.webShortcutsInUse()
+            : noWeb;
+        for (const WebShortcut& web : webInUse) {
             if (web.keyword.compare(word, Qt::CaseInsensitive) == 0)
                 return tr("关键词“%1”已经给了网页搜索“%2”").arg(web.keyword, web.name);
         }
@@ -294,10 +302,17 @@ bool FavoritesSettings::setItemGroup(int index, const QString& groupId)
     return m_store->setItemGroupAt(index, groupId);
 }
 
-QString FavoritesSettings::save(int index, const QString& name, const QString& keyword, const QVariant& group)
+QString FavoritesSettings::save(int index, const QString& name, const QString& keyword, const QVariant& group,
+    const QString& expectedPath)
 {
     if (!m_store || index < 0 || index >= m_store->items().size())
         return tr("这一项已经不在了");
+    // The dialog captured storeIndex when it opened; if the favorites
+    // changed under it (the launcher, a helper request), that index may
+    // now be another favorite. Its path is its identity: refuse rather
+    // than rename the wrong one.
+    if (!expectedPath.isEmpty() && m_store->items()[index].path != expectedPath)
+        return tr("这一项已经变了，关掉重新打开再改");
     Favorite f = m_store->items()[index];
     const QString word = keyword.trimmed();
     if (const QString error = validateKeyword(index, word); !error.isEmpty())
@@ -306,7 +321,9 @@ QString FavoritesSettings::save(int index, const QString& name, const QString& k
     f.name = name.trimmed().isEmpty() ? ownName(f) : name.trimmed();
     if (group.isValid() && !group.isNull()) {
         const QString g = group.toString();
-        f.group = g.isEmpty() || m_store->indexOfGroup(g) >= 0 ? g : QString();
+        if (!g.isEmpty() && m_store->indexOfGroup(g) < 0)
+            return tr("这个分组已经不在了");
+        f.group = g;
     }
     m_store->update(index, f);
     return {};

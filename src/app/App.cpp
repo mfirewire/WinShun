@@ -6436,6 +6436,9 @@ void App::applyDropPie()
         // app is still there.
         auto notify = [this](const QString& title, const QString& text) {
             QMetaObject::invokeMethod(this, [this, title, text] {
+                // Same key as the helper path (DropPieHelper::poll): one
+                // entry per failure title, updated rather than piling up.
+                queueNotice(u"drop-pie:"_s + title, title, text);
             }, Qt::QueuedConnection);
         };
         auto pie = std::make_unique<DropPie>(m_favorites.get(), m_places.get(), m_fileOperations.get(), notify);

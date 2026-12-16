@@ -5641,7 +5641,7 @@ Window {
                 editor: window.editor
                 onEditRequested: (item) => window.favoriteForm = {
                     mode: "edit", storeIndex: item.storeIndex, name: item.name,
-                    ownName: item.ownName, keyword: item.keyword, group: item.group
+                    ownName: item.ownName, keyword: item.keyword, group: item.group, path: item.path
                 }
                 onCreateGroupRequested: window.favoriteForm = { mode: "createGroup" }
                 onRenameGroupRequested: (group) => window.favoriteForm = {

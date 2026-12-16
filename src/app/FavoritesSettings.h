@@ -22,7 +22,7 @@ class FavoritesSettings : public QObject {
     QML_ELEMENT
     QML_UNCREATABLE("Provided by the settings editor")
     // {name, ownName, keyword, kind ("folder", "file", "app", "place",
-    // "command", "plugin"), group, groupName, storeIndex}, in their order.
+    // "command", "plugin"), group, groupName, storeIndex, path}, in order.
     Q_PROPERTY(QVariantList items READ items NOTIFY itemsChanged FINAL)
     Q_PROPERTY(QVariantList visibleItems READ visibleItems NOTIFY visibleItemsChanged FINAL)
     Q_PROPERTY(QVariantList groups READ groups NOTIFY groupsChanged FINAL) // {id, name, count}
@@ -52,7 +52,10 @@ public:
     // once they are. An empty name: its own (the file's, the app's).
     // Pass a string in `group` to update its group id ("" for ungrouped); omit
     // or pass invalid QVariant to keep its current group.
-    Q_INVOKABLE QString save(int index, const QString& name, const QString& keyword, const QVariant& group = {});
+    // `expectedPath`: the favorite's path as the dialog saw it; a mismatch
+    // (the list changed under the dialog) refuses the save.
+    Q_INVOKABLE QString save(int index, const QString& name, const QString& keyword, const QVariant& group = {},
+        const QString& expectedPath = {});
     Q_INVOKABLE QString createGroup(const QString& name, bool select = true); // empty on success, else error message
     Q_INVOKABLE QString renameGroup(const QString& groupId, const QString& name); // empty on success, else error
     Q_INVOKABLE bool setItemGroup(int index, const QString& groupId);
