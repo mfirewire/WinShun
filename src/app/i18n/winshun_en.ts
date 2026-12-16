@@ -439,14 +439,6 @@
         <translation>Transparency effects</translation>
     </message>
     <message>
-        <source>透明程度</source>
-        <translation>Transparency level</translation>
-    </message>
-    <message>
-        <source>卡片清晰度</source>
-        <translation>Card clarity</translation>
-    </message>
-    <message>
         <source>圆角</source>
         <translation>Rounded</translation>
     </message>
@@ -1337,10 +1329,6 @@
     <message>
         <source>插件</source>
         <translation>Plugins</translation>
-    </message>
-    <message>
-        <source>AI 助手</source>
-        <translation>AI assistants</translation>
     </message>
     <message>
         <source>运行状况</source>
@@ -2325,16 +2313,16 @@
         <translation>WinShun is running as an administrator of another account, so the favorites pie can’t be used. Run WinShun under your own account.</translation>
     </message>
     <message>
-        <source>Windows 没有让圆盘以普通权限启动（错误 %1）。Win顺 会自动再试，也可以点此马上重试。</source>
-        <translation>Windows didn’t let the pie start with normal rights (error %1). WinShun will try again by itself, or click here to retry now.</translation>
+        <source>Windows 没有让圆盘以普通权限启动（错误 %1）。Win顺 会自动再试。</source>
+        <translation>Windows didn't let the pie start with normal rights (error %1). WinShun will try again by itself.</translation>
     </message>
     <message>
-        <source>圆盘启动后很快就退出了（代码 %1）。Win顺 会自动再试，也可以点此马上重试。</source>
-        <translation>The pie quit soon after starting (code %1). WinShun will try again by itself, or click here to retry now.</translation>
+        <source>圆盘启动后很快就退出了（代码 %1）。Win顺 会自动再试。</source>
+        <translation>The pie exited soon after starting (code %1). WinShun will try again by itself.</translation>
     </message>
     <message>
-        <source>圆盘启动后一直没有响应。Win顺 会自动再试，也可以点此马上重试。</source>
-        <translation>The pie didn’t respond after starting. WinShun will try again by itself, or click here to retry now.</translation>
+        <source>圆盘启动后一直没有响应。Win顺 会自动再试。</source>
+        <translation>The pie started but never responded. WinShun will try again by itself.</translation>
     </message>
 </context>
 <context>
@@ -2361,6 +2349,73 @@
     <message>
         <source>只搜 %1</source>
         <translation>Only in %1</translation>
+    </message>
+</context>
+<context>
+    <name>FavoriteForm</name>
+    <message>
+        <source>未分组</source>
+        <translation>Ungrouped</translation>
+    </message>
+    <message>
+        <source>编辑收藏</source>
+        <translation>Edit favorite</translation>
+    </message>
+    <message>
+        <source>重命名分组</source>
+        <translation>Rename group</translation>
+    </message>
+    <message>
+        <source>新建分组</source>
+        <translation>New group</translation>
+    </message>
+    <message>
+        <source>名称</source>
+        <translation>Name</translation>
+    </message>
+    <message>
+        <source>分组名称</source>
+        <translation>Group name</translation>
+    </message>
+    <message>
+        <source>不填就用它自己的名字</source>
+        <translation>Leave empty to use its own name</translation>
+    </message>
+    <message>
+        <source>分组名称，如：工作</source>
+        <translation>Group name, e.g. Work</translation>
+    </message>
+    <message>
+        <source>它自己的名字：%1</source>
+        <translation>Its own name: %1</translation>
+    </message>
+    <message>
+        <source>关键词</source>
+        <translation>Keyword</translation>
+    </message>
+    <message>
+        <source>可选，例如 gz</source>
+        <translation>Optional, e.g. gz</translation>
+    </message>
+    <message>
+        <source>只输入它，按 Enter 就打开</source>
+        <translation>Type just it and press Enter to open</translation>
+    </message>
+    <message>
+        <source>分组</source>
+        <translation>Group</translation>
+    </message>
+    <message>
+        <source>取消</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>保存</source>
+        <translation>Save</translation>
+    </message>
+    <message>
+        <source>创建</source>
+        <translation>Create</translation>
     </message>
 </context>
 <context>
@@ -2391,6 +2446,93 @@
     <message>
         <source>关键词 %1</source>
         <translation>Keyword %1</translation>
+    </message>
+</context>
+<context>
+    <name>FavoritesManageSection</name>
+    <message>
+        <source>收藏管理</source>
+        <translation>Favorites</translation>
+    </message>
+    <message>
+        <source>改收藏的名字和关键词，把它们分到组里。添加收藏在搜索结果上右键“加入收藏夹”；新建命令、排序、导入导出不在这里。</source>
+        <translation>Rename favorites, give them keywords and put them in groups. To add one, right-click a search result and choose "Add to favorites"; new commands, sorting and import/export are not here.</translation>
+    </message>
+    <message>
+        <source>%1，%2 项</source>
+        <translation>%1, %2 items</translation>
+    </message>
+    <message>
+        <source>收藏分组</source>
+        <translation>Favorite groups</translation>
+    </message>
+    <message>
+        <source>收藏;分组;未分组;新建分组;重命名分组;favorite;group</source>
+        <translation>favorites;groups;ungrouped;new group;rename group;favorite;group</translation>
+    </message>
+    <message>
+        <source>选一个分组，下面只列这个分组里的收藏</source>
+        <translation>Pick a group; only its favorites are listed below</translation>
+    </message>
+    <message>
+        <source>新建分组</source>
+        <translation>New group</translation>
+    </message>
+    <message>
+        <source>重命名分组</source>
+        <translation>Rename group</translation>
+    </message>
+    <message>
+        <source>全部</source>
+        <translation>All</translation>
+    </message>
+    <message>
+        <source>未分组</source>
+        <translation>Ungrouped</translation>
+    </message>
+    <message>
+        <source>收藏</source>
+        <translation>Favorites</translation>
+    </message>
+    <message>
+        <source>收藏;改名;名称;关键词;编辑;命令;favorite;keyword;rename</source>
+        <translation>favorites;rename;name;keyword;edit;command;favorite;keyword;rename</translation>
+    </message>
+    <message>
+        <source>改名字、关键词和所属分组；命令收藏只改这三项，不改命令本身</source>
+        <translation>Change the name, keyword and group; for a command favorite only these three, not the command itself</translation>
+    </message>
+    <message>
+        <source>还没有收藏，在搜索结果上右键“加入收藏夹”</source>
+        <translation>No favorites yet. Right-click a search result and choose "Add to favorites".</translation>
+    </message>
+    <message>
+        <source>没有未分组的收藏</source>
+        <translation>No ungrouped favorites</translation>
+    </message>
+    <message>
+        <source>这个分组里还没有收藏</source>
+        <translation>No favorites in this group yet</translation>
+    </message>
+    <message>
+        <source>编辑</source>
+        <translation>Edit</translation>
+    </message>
+    <message>
+        <source>编辑收藏“%1”</source>
+        <translation>Edit favorite "%1"</translation>
+    </message>
+    <message>
+        <source>拖文件时按 ` 键，弹出收藏圆盘</source>
+        <translation>Press ` while dragging files to bring up the favorites pie</translation>
+    </message>
+    <message>
+        <source>收藏;圆盘;拖放;拖文件;放进去;drop;pie;favorite</source>
+        <translation>favorites;pie;drag;drop;drop;pie;favorite</translation>
+    </message>
+    <message>
+        <source>拖着文件或文件夹时按 1 左边的 ` 键，收藏的文件夹围着指针弹出，移到一个上面松手就放进去；以管理员身份运行时不生效</source>
+        <translation>While dragging files or folders, press the ` key left of 1: your favorite folders pop up around the pointer; move onto one and let go to drop into it. Does not work when running as administrator.</translation>
     </message>
 </context>
 <context>
@@ -3463,6 +3605,10 @@
         <translation>Official</translation>
     </message>
     <message>
+        <source>非随包</source>
+        <translation>Not bundled</translation>
+    </message>
+    <message>
         <source>设置</source>
         <translation>Settings</translation>
     </message>
@@ -3497,6 +3643,10 @@
     <message>
         <source>查看日志</source>
         <translation>View log</translation>
+    </message>
+    <message>
+        <source>删除被遮蔽的用户副本</source>
+        <translation>Delete the shadowed user copy</translation>
     </message>
     <message>
         <source>卸载</source>
@@ -3644,6 +3794,10 @@
         <translation>By %1</translation>
     </message>
     <message>
+        <source>随包的是 %1 版，要装的是 %2 版，不比随包的新。装好后仍是随包版在运行，这一份会被遮蔽、不会运行；装更新的版本才会用你装的。还要装吗？</source>
+        <translation>The bundled one is version %1 and this is %2, no newer. The bundled one will keep running and this copy will be shadowed and not run; only a newer version replaces it. Install anyway?</translation>
+    </message>
+    <message>
         <source>已装的是 %1，要装的是 %2。它的设置和关键字保留；装好后如果它要的权限变多，打开时会再问一次。</source>
         <translation>Installed: %1; to install: %2. Its settings and keywords stay; if the new one asks for more permissions, you will be asked again when turning it on.</translation>
     </message>
@@ -3678,6 +3832,10 @@
     <message>
         <source>安装</source>
         <translation>Install</translation>
+    </message>
+    <message>
+        <source>删除</source>
+        <translation>Delete</translation>
     </message>
     <message>
         <source>连数据一起删</source>
@@ -3783,6 +3941,10 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
     <message>
         <source>随包</source>
         <translation>Bundled</translation>
+    </message>
+    <message>
+        <source>非随包</source>
+        <translation>Not bundled</translation>
     </message>
     <message>
         <source>以管理员身份重新启动</source>
@@ -4104,6 +4266,38 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
     <message>
         <source>收起</source>
         <translation>Collapse</translation>
+    </message>
+    <message>
+        <source>旧版留下的插件</source>
+        <translation>Plugins left by an older version</translation>
+    </message>
+    <message>
+        <source>旧插件;残留;删除;residue;legacy</source>
+        <translation>old plugins;residue;delete;residue;legacy</translation>
+    </message>
+    <message>
+        <source>这些插件这个版本已经移除，随包文件夹里的旧副本不会加载。手动放进随包 plugins 文件夹的也会被跳过；要本地装回，用“添加插件”装进你的插件文件夹。</source>
+        <translation>These plugins were removed from this version; old copies in the bundled folder are not loaded. Ones put into the bundled plugins folder by hand are skipped too; to install one locally again, use "Add plugin" to put it in your plugins folder.</translation>
+    </message>
+    <message>
+        <source>删除</source>
+        <translation>Delete</translation>
+    </message>
+    <message>
+        <source>旧版留下的程序</source>
+        <translation>Programs left by an older version</translation>
+    </message>
+    <message>
+        <source>ws;MCP;命令行;残留;删除;legacy</source>
+        <translation>ws;MCP;command line;residue;delete;legacy</translation>
+    </message>
+    <message>
+        <source>旧版本的命令行和 MCP 程序，这个版本不再使用。PATH 里指向 binws.exe 的条目不会自动改，请在系统环境变量里手动删掉。</source>
+        <translation>The old version's command-line and MCP programs, no longer used. A PATH entry pointing at bin\ws.exe is not changed for you; remove it in the system environment variables.</translation>
+    </message>
+    <message>
+        <source>（链接，指向 %1）</source>
+        <translation>(a link to %1)</translation>
     </message>
     <message>
         <source>展开</source>
@@ -5553,10 +5747,6 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>已安装</source>
         <translation>Installed</translation>
-    </message>
-    <message>
-        <source>插件库</source>
-        <translation>Library</translation>
     </message>
     <message>
         <source>开发者</source>
@@ -7330,10 +7520,6 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Not synced: %1</translation>
     </message>
     <message>
-        <source>还没有能同步的地方：打开“自动备份设置”选一个同步盘里的文件夹，或在“云备份”插件里填 GitHub / WebDAV</source>
-        <translation>Nowhere to sync through yet: turn on automatic backup with a folder in a synced drive, or enter GitHub or WebDAV in the Cloud Backup plugin</translation>
-    </message>
-    <message>
         <source>已开启。在另一台电脑上连到同一个文件夹或云端，打开这个开关</source>
         <translation>On. Connect your other computer to the same folder or cloud and turn this on there</translation>
     </message>
@@ -8443,6 +8629,10 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>鼠标中键点一行也行。可直接录制空格：刚输入完时空格照常输入，选过结果或打开预览后才开关预览；Shift+空格始终输入空格。Backspace 清除，Esc 取消。</source>
         <translation>Middle-clicking a row does it too. You can record Space itself: right after typing, Space types a space as usual, and it toggles the preview only after you have selected a result or opened the preview; Shift+Space always types a space. Backspace clears, Esc cancels.</translation>
+    </message>
+    <message>
+        <source>还没有能同步的地方：打开“自动备份设置”选一个同步盘里的文件夹</source>
+        <translation>Nowhere to sync to yet: turn on "Back up settings automatically" and pick a folder in a synced drive</translation>
     </message>
     <message>
         <source>重建索引</source>
@@ -10994,6 +11184,50 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Waiting for the index service to start…</translation>
     </message>
     <message>
+        <source>还没有可索引的文件夹</source>
+        <translation>No folders to index yet</translation>
+    </message>
+    <message>
+        <source>这台电脑上没有可索引的文件夹，搜索不到文件。请在设置的“索引”里添加文件夹。</source>
+        <translation>This PC has no folders to index, so no files can be found. Add folders under Index in the settings.</translation>
+    </message>
+    <message>
+        <source>索引位置</source>
+        <translation>Index location</translation>
+    </message>
+    <message>
+        <source>没能执行</source>
+        <translation>Couldn't run it</translation>
+    </message>
+    <message>
+        <source>图片操作未完成</source>
+        <translation>The picture action didn't finish</translation>
+    </message>
+    <message>
+        <source>这张图片的文件已不在。</source>
+        <translation>This picture's file is gone.</translation>
+    </message>
+    <message>
+        <source>截图插件没有响应，请稍后再试。</source>
+        <translation>The screenshot plugin isn't responding; try again in a moment.</translation>
+    </message>
+    <message>
+        <source>贴图未完成</source>
+        <translation>Pinning didn't finish</translation>
+    </message>
+    <message>
+        <source>截图插件版本太旧，不支持把文字贴到屏幕，请更新插件。</source>
+        <translation>The screenshot plugin is too old to pin text to the screen; update the plugin.</translation>
+    </message>
+    <message>
+        <source>挂到晾衣绳未完成</source>
+        <translation>Hanging it on the line didn't finish</translation>
+    </message>
+    <message>
+        <source>截图插件版本太旧，不支持挂到晾衣绳，请更新插件。</source>
+        <translation>The screenshot plugin is too old for the clothesline; update the plugin.</translation>
+    </message>
+    <message>
         <source>、</source>
         <translation>, </translation>
     </message>
@@ -11060,6 +11294,50 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>%1 is already used for “%2”. Choose another, or remove that entry&apos;s shortcut first.</translation>
     </message>
     <message>
+        <source>资源管理器未重启</source>
+        <translation>File Explorer wasn't restarted</translation>
+    </message>
+    <message>
+        <source>没能重启资源管理器，Win+V / Win+S 的设置可能还没生效。可以稍后再试。</source>
+        <translation>Couldn't restart File Explorer, so the Win+V / Win+S settings may not be in effect yet. You can try again later.</translation>
+    </message>
+    <message>
+        <source>没能重启资源管理器。</source>
+        <translation>Couldn't restart File Explorer.</translation>
+    </message>
+    <message>
+        <source>内容索引已暂停</source>
+        <translation>Content indexing paused</translation>
+    </message>
+    <message>
+        <source>内容索引已继续</source>
+        <translation>Content indexing resumed</translation>
+    </message>
+    <message>
+        <source>文件夹菜单</source>
+        <translation>Folder menu</translation>
+    </message>
+    <message>
+        <source>快捷键未生效</source>
+        <translation>The shortcut didn't take effect</translation>
+    </message>
+    <message>
+        <source>截图历史暂不可用（截图插件未开启），请在设置里换一个托盘动作。</source>
+        <translation>Screenshot history isn't available (the screenshot plugin is off); pick another tray action in the settings.</translation>
+    </message>
+    <message>
+        <source>剪贴板历史未开启，这个托盘动作暂不可用，请在设置里换一个。</source>
+        <translation>Clipboard history is off, so this tray action isn't available; pick another in the settings.</translation>
+    </message>
+    <message>
+        <source>这个动作指向的插件已不在（%1），请在设置里换一个。</source>
+        <translation>The plugin this action points to is gone (%1); pick another in the settings.</translation>
+    </message>
+    <message>
+        <source>双击动作指向的插件已不在（%1），请在设置里换一个。</source>
+        <translation>The plugin the double-tap action points to is gone (%1); pick another in the settings.</translation>
+    </message>
+    <message>
         <source>它在最前面时，Win顺 收不到%1，可以改按 %2。点这里去装上索引服务，%1 就也能用了。</source>
         <translation>While it is in front, %1 does not reach WinShun; press %2 instead. Click to install the index service, and %1 works there too.</translation>
     </message>
@@ -11106,6 +11384,26 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>正在加载索引…</source>
         <translation>Loading the index…</translation>
+    </message>
+    <message>
+        <source>Win顺 还没有以管理员身份运行</source>
+        <translation>WinShun isn't running as administrator</translation>
+    </message>
+    <message>
+        <source>更新前 Win顺 以管理员身份运行，现在按普通权限运行，插件等功能也按普通权限。可以在设置里以管理员身份重启。</source>
+        <translation>Before the update WinShun ran as administrator; now it runs with normal rights, plugins included. You can restart it as administrator in the settings.</translation>
+    </message>
+    <message>
+        <source>开机自动启动未关闭</source>
+        <translation>Start at sign-in wasn't turned off</translation>
+    </message>
+    <message>
+        <source>没能移除开机自动启动，Win顺 下次登录时还会自动启动。</source>
+        <translation>Couldn't remove start at sign-in; WinShun will still start by itself next time you sign in.</translation>
+    </message>
+    <message>
+        <source>文件夹未加入索引</source>
+        <translation>The folder wasn't added to the index</translation>
     </message>
     <message>
         <source>索引服务在运行，但连不上（%1），现在按文件夹遍历。</source>
@@ -14300,8 +14598,16 @@ Content index: %5</translation>
         <translation>Link copied</translation>
     </message>
     <message>
+        <source>没能执行</source>
+        <translation>Couldn't run it</translation>
+    </message>
+    <message>
         <source>已清除搜索和最近使用记录</source>
         <translation>Searches and recent items cleared</translation>
+    </message>
+    <message>
+        <source>没能打开</source>
+        <translation>Couldn't open it</translation>
     </message>
     <message>
         <source>已改回“%1”</source>
@@ -15009,6 +15315,13 @@ Content index: %5</translation>
     </message>
 </context>
 <context>
+    <name>ws::PendingNoticeQueue</name>
+    <message>
+        <source>待确认 %1 条 · %2（点击确认）</source>
+        <translation>%1 to confirm · %2 (click to confirm)</translation>
+    </message>
+</context>
+<context>
     <name>ws::PluginSettings</name>
     <message>
         <source>网页搜索插件未安装：本地安装 winshun.web 后，它的设置会出现在这里。</source>
@@ -15266,6 +15579,14 @@ Content index: %5</translation>
         <translation>These are enforced by Windows: not administrator, the memory limit. The rest is the plugin&apos;s own word, which WinShun does not block: starting programs, the clipboard, windows, going online, opening ports, which files it reads and writes (except for plugins in the strict sandbox). Only install plugins from sources you trust.</translation>
     </message>
     <message>
+        <source>；你的插件文件夹里还有一份，被随包版遮蔽，没有运行</source>
+        <translation>; there is also a copy in your plugins folder, shadowed by the bundled one and not running</translation>
+    </message>
+    <message>
+        <source>；你的插件文件夹里还有一份 %1 版，被随包版遮蔽，没有运行</source>
+        <translation>; there is also a version %1 copy in your plugins folder, shadowed by the bundled one and not running</translation>
+    </message>
+    <message>
         <source>找不到 %1</source>
         <translation>Cannot find %1</translation>
     </message>
@@ -15282,6 +15603,10 @@ Content index: %5</translation>
         <translation>Installed %1 %2</translation>
     </message>
     <message>
+        <source>已装进你的插件文件夹，但随包的版本仍在运行，这一份没有运行；可以在它的卡片菜单里删掉这一份</source>
+        <translation>Installed into your plugins folder, but the bundled version is still the one running and this copy is not; you can delete this copy from its card menu</translation>
+    </message>
+    <message>
         <source>已安装 %1 %2，打开它的开关就能用</source>
         <translation>Installed %1 %2; turn it on to use it</translation>
     </message>
@@ -15292,6 +15617,76 @@ Content index: %5</translation>
     <message>
         <source>卸载 %1：%2</source>
         <translation>Uninstalling %1: %2</translation>
+    </message>
+    <message>
+        <source>它是一个链接，指向 %1。删除只删这个链接本身，不动它指向的内容。</source>
+        <translation>It is a link to %1. Deleting removes only the link itself, not what it points to.</translation>
+    </message>
+    <message>
+        <source>%1。删除整个文件夹，不进回收站。</source>
+        <translation>%1. The whole folder is deleted, not sent to the Recycle Bin.</translation>
+    </message>
+    <message>
+        <source>删除旧插件 %1？</source>
+        <translation>Delete the old plugin %1?</translation>
+    </message>
+    <message>
+        <source>%1
+%2
+
+手动放进随包 plugins 文件夹的插件也会被跳过不加载；要本地装回，用这一页的“添加插件”装进你的插件文件夹。</source>
+        <translation>%1
+%2
+
+Plugins put into the bundled plugins folder by hand are skipped too; to install one locally again, use "Add plugin" on this page to put it in your plugins folder.</translation>
+    </message>
+    <message>
+        <source>%1
+
+这是旧版本的命令行/MCP 程序，这个版本不再使用它。删除不进回收站。</source>
+        <translation>%1
+
+This is the old version's command-line/MCP program; this version doesn't use it. Deleting does not send it to the Recycle Bin.</translation>
+    </message>
+    <message>
+        <source>
+它是一个链接，指向 %1；删除只删链接本身。</source>
+        <translation>
+It is a link to %1; deleting removes only the link itself.</translation>
+    </message>
+    <message>
+        <source>
+PATH 里指向它的条目不会自动改，请在系统环境变量里手动删掉。</source>
+        <translation>
+A PATH entry pointing at it is not changed for you; remove it in the system environment variables.</translation>
+    </message>
+    <message>
+        <source>删除 %1？</source>
+        <translation>Delete %1?</translation>
+    </message>
+    <message>
+        <source>你的插件文件夹里还有一份%1，被随包版遮蔽，没有运行。删除只删这一份；正在运行的随包版、它的设置、保存的密码和数据都不动。</source>
+        <translation>There is also a copy%1 in your plugins folder, shadowed by the bundled one and not running. Deleting removes only this copy; the running bundled one, its settings, saved passwords and data are untouched.</translation>
+    </message>
+    <message>
+        <source> %1 版</source>
+        <translation> (version %1)</translation>
+    </message>
+    <message>
+        <source>删除被遮蔽的用户副本？</source>
+        <translation>Delete the shadowed user copy?</translation>
+    </message>
+    <message>
+        <source>已删除 %1</source>
+        <translation>Deleted %1</translation>
+    </message>
+    <message>
+        <source>已删除旧插件 %1</source>
+        <translation>Deleted the old plugin %1</translation>
+    </message>
+    <message>
+        <source>已删除被遮蔽的用户副本</source>
+        <translation>Deleted the shadowed user copy</translation>
     </message>
     <message>
         <source>设置窗口打不开</source>
@@ -16906,8 +17301,8 @@ Content index: %5</translation>
         <translation>The settings file cannot be read</translation>
     </message>
     <message>
-        <source>云备份插件还不支持同步，请到插件库把它更新到 1.3.0 或更新版</source>
-        <translation>The Cloud Backup plugin cannot sync yet; update it to 1.3.0 or later in the plugin library</translation>
+        <source>云备份插件还不支持同步，请把它更新到 1.3.0 或更新版</source>
+        <translation>The cloud backup plugin doesn't support sync yet; update it to 1.3.0 or newer</translation>
     </message>
 </context>
 <context>

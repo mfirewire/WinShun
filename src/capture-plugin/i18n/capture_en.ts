@@ -488,14 +488,6 @@
         <translation>Pin: stays on the screen; drag it, zoom it</translation>
     </message>
     <message>
-        <source>识别文字：打开识别结果窗口；右键直接复制为表格</source>
-        <translation>Recognise text: open the OCR result window; right-click to copy directly as a table</translation>
-    </message>
-    <message>
-        <source>识别表格：保留合并单元格，可直接粘贴进 Excel / WPS</source>
-        <translation>Read table: keeps merged cells; paste straight into Excel / WPS</translation>
-    </message>
-    <message>
         <source>按键</source>
         <translation>Keys</translation>
     </message>
@@ -561,7 +553,7 @@
     </message>
     <message>
         <source>端点吸到附近线条的端点或拐点上，把线接起来</source>
-        <translation>The end snaps onto a nearby line's end or corner, so lines join</translation>
+        <translation>The end snaps onto a nearby line&apos;s end or corner, so lines join</translation>
     </message>
     <message>
         <source>双击</source>
@@ -694,10 +686,6 @@
     <message>
         <source>识别文字：打开识别结果窗口</source>
         <translation>Read text: open the result window</translation>
-    </message>
-    <message>
-        <source>识别表格</source>
-        <translation>Read table</translation>
     </message>
     <message>
         <source>识别表格：直接复制成表格，可以粘进 Excel / WPS</source>
@@ -1307,20 +1295,12 @@
         <translation>Read text on screen</translation>
     </message>
     <message>
-        <source>识别屏幕表格</source>
-        <translation>Read table on screen</translation>
-    </message>
-    <message>
         <source>按下后直接拖选区域或单击窗口，松开鼠标就识别文字并复制，没有截图工具条，也不留截图。Esc 或右键取消。不设时可从托盘菜单或搜索“识别屏幕文字”使用</source>
         <translation>Press it, then drag over an area or click a window: when you let go, its text is read and copied. No screenshot toolbar, and no screenshot is kept. Esc or a right click cancels. Without a shortcut, use the tray menu or search for “Read text on screen”</translation>
     </message>
     <message>
         <source>截图翻译</source>
         <translation>Translate screen region</translation>
-    </message>
-    <message>
-        <source>按下后直接拖选区域或单击窗口，松开鼠标就在原位置显示译文，没有截图工具条。Esc 或右键取消。用“翻译”插件里设好的服务。不设时可从托盘菜单或搜索“截图翻译”使用</source>
-        <translation>Press it, then drag over an area or click a window: when you let go, its text is translated in place. No screenshot toolbar. Esc or a right click cancels. It uses the service set up in the Translate plugin. Without a shortcut, use the tray menu or search for “Translate screen region”</translation>
     </message>
     <message>
         <source>截图时</source>
@@ -1427,10 +1407,6 @@
         <translation>After capturing the current screen</translation>
     </message>
     <message>
-        <source>“截当前窗口”截的是最前面的那个窗口，不用框选。在托盘菜单“截图 › 其他截图方式”里，或在搜索框输入 cap 选它；收藏后可以在 Win顺 设置里给它设快捷键。</source>
-        <translation>“Capture current window” takes the window in front, with nothing to select. It is under Screenshot › More ways to capture in the tray menu and under cap in the search box; once it is a favorite, WinShun's settings can give it a shortcut.</translation>
-    </message>
-    <message>
         <source>“截当前屏幕”截的是鼠标所在的整块屏幕，入口和快捷键的设法同上。选“留下标注”时停在截图界面，可以接着调整和标注。</source>
         <translation>“Capture current screen” takes the whole monitor the pointer is on; it is found and given a shortcut the same way. With “Stay to annotate” the capture stays open, to adjust and annotate.</translation>
     </message>
@@ -1521,10 +1497,6 @@
     <message>
         <source>鼠标指到哪，就框出那里的按钮、图片、卡片或一段文字，浏览器、VS Code、微信里也行；滚轮向上框得更大。关闭后只框窗口和系统控件。</source>
         <translation>Frames the button, picture, card or paragraph under the pointer, in browsers, VS Code and chat apps too; scroll up for a larger area. When off, only windows and system controls are framed.</translation>
-    </message>
-    <message>
-        <source>截图挂在屏幕顶部的一根绳上，平时收在屏幕外。单击复制，拖到聊天窗口、文档或文件夹里就是图片文件，双击继续编辑，右键还有贴到屏幕、识别文字、固定等。也可以从托盘菜单“截图 › 贴图 › 截图晾衣绳”放下它</source>
-        <translation>Screenshots hang on a line along the top of the screen, out of sight until wanted. Click one to copy it, drag it into a chat, a document or a folder as a picture file, double-click to go on editing, right-click to pin it to the screen, recognize its text, keep it and more. Screenshot › Pins › Screenshot clothesline in the tray menu brings the line down too</translation>
     </message>
     <message>
         <source>复制、保存或贴图的截图也自动挂上</source>
@@ -1821,8 +1793,20 @@
         <translation>Screenshot clothesline</translation>
     </message>
     <message>
+        <source>按下后直接拖选区域或单击窗口，松开鼠标就在原位置显示译文，没有截图工具条。Esc 或右键取消。用“翻译”插件里设好的服务。不设时可从搜索“截图翻译”或工具条“翻译”使用</source>
+        <translation>Press and drag to select an area, or click a window; let go and the translation shows in place, with no screenshot toolbar. Esc or right-click cancels. Uses the service set up in the Translate plugin. Without a shortcut, search for "screenshot translate" or use Translate on the toolbar.</translation>
+    </message>
+    <message>
+        <source>“截当前窗口”截的是最前面的那个窗口，不用框选。在搜索框输入 cap 选它；收藏后可以在 Win顺 设置里给它设快捷键。</source>
+        <translation>"Capture current window" takes the frontmost window, no selecting. Type cap in the search box and pick it; favorite it to give it a shortcut in WinShun's settings.</translation>
+    </message>
+    <message>
         <source>把截图挂在屏幕顶部</source>
         <translation>Hang screenshots at the top of the screen</translation>
+    </message>
+    <message>
+        <source>截图挂在屏幕顶部的一根绳上，平时收在屏幕外。单击复制，拖到聊天窗口、文档或文件夹里就是图片文件，双击继续编辑，右键还有贴到屏幕、识别文字、固定等。也可以把鼠标停到屏幕顶边中间把它放下来</source>
+        <translation>Screenshots hang on a line at the top of the screen, tucked away off-screen. Click to copy; drag into a chat window, document or folder as a picture file; double-click to keep editing; right-click for pin to screen, recognize text, keep, and more. Rest the mouse at the middle of the top edge to lower it.</translation>
     </message>
     <message>
         <source>鼠标停在屏幕顶边中间时放下</source>
@@ -1875,22 +1859,6 @@
     <message>
         <source>20 张</source>
         <translation>20</translation>
-    </message>
-    <message>
-        <source>玻璃丝：一根透明的细线和小白夹，图片不加边框，尽量不打扰桌面；麻绳木夹：麻绳、小木夹，图片带一圈相纸白边</source>
-        <translation>Glass thread: a clear thin line and a small white clip, the pictures without a border, as little in the way as can be. Twine and pegs: twine, small wooden pegs, a white border round each picture like a print&apos;s</translation>
-    </message>
-    <message>
-        <source>样式</source>
-        <translation>Style</translation>
-    </message>
-    <message>
-        <source>玻璃丝</source>
-        <translation>Glass thread</translation>
-    </message>
-    <message>
-        <source>麻绳木夹</source>
-        <translation>Twine and pegs</translation>
     </message>
     <message>
         <source>双击绳上的图</source>
@@ -2288,6 +2256,17 @@
     </message>
 </context>
 <context>
+    <name>KeyAgainHint</name>
+    <message>
+        <source>再按一次</source>
+        <translation>Press again</translation>
+    </message>
+    <message>
+        <source>再按一次 &lt;b&gt;%1&lt;/b&gt; %2</source>
+        <translation>Press &lt;b&gt;%1&lt;/b&gt; again: %2</translation>
+    </message>
+</context>
+<context>
     <name>LongCapturePanel</name>
     <message>
         <source>等待滚动</source>
@@ -2407,17 +2386,6 @@
     </message>
 </context>
 <context>
-    <name>KeyAgainHint</name>
-    <message>
-        <source>再按一次</source>
-        <translation>Press again</translation>
-    </message>
-    <message>
-        <source>再按一次 &lt;b&gt;%1&lt;/b&gt; %2</source>
-        <translation>Press &lt;b&gt;%1&lt;/b&gt; again: %2</translation>
-    </message>
-</context>
-<context>
     <name>OcrBubble</name>
     <message>
         <source>识别文字</source>
@@ -2527,10 +2495,6 @@
         <translation>Copy as a table</translation>
     </message>
     <message>
-        <source>关闭</source>
-        <translation>Close</translation>
-    </message>
-    <message>
         <source>网页搜索</source>
         <translation>Search the web</translation>
     </message>
@@ -2541,10 +2505,6 @@
     <message>
         <source>已复制</source>
         <translation>Copied</translation>
-    </message>
-    <message>
-        <source>合并换行</source>
-        <translation>Merge lines</translation>
     </message>
     <message>
         <source>还原原始换行</source>
@@ -3100,6 +3060,13 @@ The unfinished recording is kept at: %1</translation>
     </message>
 </context>
 <context>
+    <name>ws::PendingNoticeQueue</name>
+    <message>
+        <source>待确认 %1 条 · %2（点击确认）</source>
+        <translation>%1 to confirm · %2 (click to confirm)</translation>
+    </message>
+</context>
+<context>
     <name>ws::capture::AnnotationModel</name>
     <message>
         <source>点一下文字就能打码，再点一下取消</source>
@@ -3352,10 +3319,6 @@ The unfinished recording is kept at: %1</translation>
     <message>
         <source>复制全部文字</source>
         <translation>Copy all text</translation>
-    </message>
-    <message>
-        <source>复制为表格</source>
-        <translation>Copy as table</translation>
     </message>
     <message>
         <source>识别公式</source>
@@ -4162,6 +4125,30 @@ Original video kept at: %2</translation>
         <translation>Selected for you, to annotate or adjust</translation>
     </message>
     <message>
+        <source>新建贴图分组失败</source>
+        <translation>Couldn't create the pin group</translation>
+    </message>
+    <message>
+        <source>截图未打开</source>
+        <translation>The screenshot didn't open</translation>
+    </message>
+    <message>
+        <source>编辑窗口未打开</source>
+        <translation>The editor window didn't open</translation>
+    </message>
+    <message>
+        <source>长截图没能打开编辑窗口。</source>
+        <translation>The long screenshot couldn't open the editor window.</translation>
+    </message>
+    <message>
+        <source>PrtScn 设置未改成</source>
+        <translation>The PrtScn setting wasn't changed</translation>
+    </message>
+    <message>
+        <source>截图快捷键未生效</source>
+        <translation>The screenshot shortcut didn't take effect</translation>
+    </message>
+    <message>
         <source>正在翻译…</source>
         <translation>Translating…</translation>
     </message>
@@ -4306,28 +4293,8 @@ Original video kept at: %2</translation>
         <translation>Shortcuts, mouse, pins, redaction and toolbar</translation>
     </message>
     <message>
-        <source>贴图分组</source>
-        <translation>Pin groups</translation>
-    </message>
-    <message>
-        <source>已新建并切换到分组「%1」</source>
-        <translation>Created and switched to group “%1”</translation>
-    </message>
-    <message>
-        <source>已显示全部分组（共 %1 张）</source>
-        <translation>Showing all groups (%1 total)</translation>
-    </message>
-    <message>
-        <source>已切换到分组「%1」（%2 张）</source>
-        <translation>Switched to group “%1” (%2)</translation>
-    </message>
-    <message>
         <source>长截图</source>
         <translation>Long screenshot</translation>
-    </message>
-    <message>
-        <source>没能打开编辑窗口。</source>
-        <translation>Couldn’t open the editing window.</translation>
     </message>
     <message>
         <source>没能改 PrtScn 的设置，它还会打开截图工具。</source>
@@ -4340,10 +4307,6 @@ Original video kept at: %2</translation>
     <message>
         <source>截图</source>
         <translation>Screenshot</translation>
-    </message>
-    <message>
-        <source>快捷键不可用</source>
-        <translation>Shortcut unavailable</translation>
     </message>
     <message>
         <source>二维码</source>
@@ -4366,34 +4329,6 @@ Original video kept at: %2</translation>
         <translation>Reading failed: %1</translation>
     </message>
     <message>
-        <source>已复制识别的文字</source>
-        <translation>Copied the text that was read</translation>
-    </message>
-    <message>
-        <source>截图没能保存</source>
-        <translation>Could not save the screenshot</translation>
-    </message>
-    <message>
-        <source>没能保存到原文件</source>
-        <translation>Could not save to original file</translation>
-    </message>
-    <message>
-        <source>截图已保存</source>
-        <translation>Screenshot saved</translation>
-    </message>
-    <message>
-        <source>已保存为 PDF</source>
-        <translation>Saved as PDF</translation>
-    </message>
-    <message>
-        <source>点击打开所在文件夹</source>
-        <translation>Click to show it in its folder</translation>
-    </message>
-    <message>
-        <source>已保存到原文件</source>
-        <translation>Saved to original file</translation>
-    </message>
-    <message>
         <source>已保存到 %1</source>
         <translation>Saved to %1</translation>
     </message>
@@ -4402,68 +4337,8 @@ Original video kept at: %2</translation>
         <translation>Save failed</translation>
     </message>
     <message>
-        <source>没能编辑这张图片</source>
-        <translation>Could not edit this picture</translation>
-    </message>
-    <message>
-        <source>它已不在历史里，或读不出来。</source>
-        <translation>It is no longer in the history, or cannot be read.</translation>
-    </message>
-    <message>
-        <source>读不出这张图。</source>
-        <translation>This picture cannot be read.</translation>
-    </message>
-    <message>
-        <source>没能贴到屏幕</source>
-        <translation>Could not pin to the screen</translation>
-    </message>
-    <message>
-        <source>没能挂到晾衣绳</source>
-        <translation>Could not hang on the clothesline</translation>
-    </message>
-    <message>
-        <source>截图晾衣绳已关闭，请在“截图设置 › 截图 › 截图晾衣绳”里打开。</source>
-        <translation>The screenshot clothesline is off; turn it on under Capture settings › Screenshot › Screenshot clothesline.</translation>
-    </message>
-    <message>
-        <source>读不出这张图片。</source>
-        <translation>This picture cannot be read.</translation>
-    </message>
-    <message>
-        <source>没能复制为文件</source>
-        <translation>Could not copy as a file</translation>
-    </message>
-    <message>
         <source>Tab 看原文 · %1 原文和译文</source>
         <translation>Tab: original · %1: words and translation</translation>
-    </message>
-    <message>
-        <source>图片没能写到磁盘，或剪贴板正被别的程序占用</source>
-        <translation>The picture could not be written to disk, or another program is using the clipboard</translation>
-    </message>
-    <message>
-        <source>这段文字只有空白，没有可贴的内容。</source>
-        <translation>The text is only spaces: there is nothing to pin.</translation>
-    </message>
-    <message>
-        <source>历史截图已全部贴在屏幕上。</source>
-        <translation>All screenshots in history are already pinned on screen.</translation>
-    </message>
-    <message>
-        <source>剪贴板里没有可用图片或文字，也没有最近截图。请先复制，或截一张。</source>
-        <translation>There is no picture or text on the clipboard and no recent screenshot. Copy something, or take a screenshot, first.</translation>
-    </message>
-    <message>
-        <source>还没有其他贴图分组，可在贴图右键菜单或截图设置里新建。</source>
-        <translation>No other pin groups yet. Create one from a pin’s right-click menu or Screenshot settings.</translation>
-    </message>
-    <message>
-        <source>已切换到「%1」（%2 张贴图）</source>
-        <translation>Switched to “%1” (%2 pins)</translation>
-    </message>
-    <message>
-        <source>已切换到「%1」（暂无贴图）</source>
-        <translation>Switched to “%1” (no pins)</translation>
     </message>
     <message>
         <source>新建分组并移入贴图</source>
@@ -4530,6 +4405,50 @@ Original video kept at: %2</translation>
         <translation>Make all pins clickable again (one: hold Ctrl over it)</translation>
     </message>
     <message>
+        <source>截图保存失败</source>
+        <translation>Couldn't save the screenshot</translation>
+    </message>
+    <message>
+        <source>复制失败</source>
+        <translation>Couldn't copy</translation>
+    </message>
+    <message>
+        <source>没能把这张贴图复制为文件。</source>
+        <translation>Couldn't copy this pin as a file.</translation>
+    </message>
+    <message>
+        <source>贴图已移入分组</source>
+        <translation>Pin moved into the group</translation>
+    </message>
+    <message>
+        <source>这张图片没能打开编辑窗口。</source>
+        <translation>This picture couldn't open the editor window.</translation>
+    </message>
+    <message>
+        <source>这张贴图没能打开编辑窗口。</source>
+        <translation>This pin couldn't open the editor window.</translation>
+    </message>
+    <message>
+        <source>没能读出这张图片，编辑窗口未打开。</source>
+        <translation>Couldn't read this picture; the editor window didn't open.</translation>
+    </message>
+    <message>
+        <source>延时截图</source>
+        <translation>Delayed capture</translation>
+    </message>
+    <message>
+        <source>3 秒</source>
+        <translation>3 seconds</translation>
+    </message>
+    <message>
+        <source>5 秒</source>
+        <translation>5 seconds</translation>
+    </message>
+    <message>
+        <source>10 秒</source>
+        <translation>10 seconds</translation>
+    </message>
+    <message>
         <source>显示全部贴图</source>
         <translation>Show all pins</translation>
     </message>
@@ -4550,10 +4469,6 @@ Original video kept at: %2</translation>
         <translation>Screenshot settings…</translation>
     </message>
     <message>
-        <source>已删除分组「%1」，组内贴图已移回默认分组</source>
-        <translation>Deleted group “%1”; its pins moved back to Default</translation>
-    </message>
-    <message>
         <source>优先剪贴板图片，否则贴回最近截图并保留标注</source>
         <translation>Pin a clipboard image, or restore the last screenshot with annotations</translation>
     </message>
@@ -4570,18 +4485,6 @@ Original video kept at: %2</translation>
         <translation>Draw on the screen, laser pointer, whiteboard and blackboard</translation>
     </message>
     <message>
-        <source>剪贴板里的图片读不出来，请重新复制。</source>
-        <translation>The clipboard image could not be read. Copy it again.</translation>
-    </message>
-    <message>
-        <source>剪贴板正被别的程序占用，请再试一次。</source>
-        <translation>Another program is using the clipboard. Try again.</translation>
-    </message>
-    <message>
-        <source>截图晾衣绳</source>
-        <translation>Screenshot clothesline</translation>
-    </message>
-    <message>
         <source>开始</source>
         <translation>Start</translation>
     </message>
@@ -4596,30 +4499,6 @@ Original video kept at: %2</translation>
     <message>
         <source>新建</source>
         <translation>Create</translation>
-    </message>
-    <message>
-        <source>其他截图方式</source>
-        <translation>More ways to capture</translation>
-    </message>
-    <message>
-        <source>3 秒后截图</source>
-        <translation>Capture in 3 s</translation>
-    </message>
-    <message>
-        <source>5 秒后截图</source>
-        <translation>Capture in 5 s</translation>
-    </message>
-    <message>
-        <source>10 秒后截图</source>
-        <translation>Capture in 10 s</translation>
-    </message>
-    <message>
-        <source>识别和翻译</source>
-        <translation>Read and translate</translation>
-    </message>
-    <message>
-        <source>贴到屏幕</source>
-        <translation>Pin to the screen</translation>
     </message>
     <message>
         <source>贴图</source>
