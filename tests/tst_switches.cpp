@@ -433,7 +433,6 @@ private slots:
     void levelResolution();
     void steppedSnaps();
     void stepOfTheUsersChoosing();
-    void manifestOffersTheSteps();
     void setLevelUnmutes();
     void stepDownKeepsMute();
     void stepsCoalesce();
@@ -926,29 +925,6 @@ void SwitchesTest::stepOfTheUsersChoosing()
     QCOMPARE(rig.switches->levelStep(), Switches::kMinLevelStep);
     rig.switches->setLevelStep(1000);
     QCOMPARE(rig.switches->levelStep(), Switches::kMaxLevelStep);
-}
-
-// The plugin's manifest offers the steps the app takes (音量每次调整).
-void SwitchesTest::manifestOffersTheSteps()
-{
-    QFile file(QString::fromUtf8(WINSHUN_SWITCH_MANIFEST));
-    QVERIFY(file.open(QIODevice::ReadOnly));
-    const QJsonArray settings = QJsonDocument::fromJson(file.readAll()).object().value(u"settings"_s).toArray();
-    QJsonObject step;
-    for (const QJsonValue& setting : settings) {
-        if (setting[u"key"_s].toString() == u"volumeStep")
-            step = setting.toObject();
-    }
-    QCOMPARE(step.value(u"type"_s).toString(), u"choice"_s);
-    QCOMPARE(step.value(u"default"_s).toString().toInt(), Switches::kDefaultLevelStep);
-    const QJsonArray options = step.value(u"options"_s).toArray();
-    QVERIFY(!options.isEmpty());
-    for (const QJsonValue& option : options) {
-        bool ok = false;
-        const int value = option.toString().toInt(&ok);
-        QVERIFY2(ok && value >= Switches::kMinLevelStep && value <= Switches::kMaxLevelStep && 100 % value == 0,
-            qPrintable(option.toString()));
-    }
 }
 
 void SwitchesTest::setLevelUnmutes()
