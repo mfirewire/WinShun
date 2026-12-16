@@ -64,6 +64,7 @@ private slots:
         QVERIFY(!allowed(u"\\\\evil\\share\\b.png"_s)); // a UNC share
         QVERIFY(!allowed(u"//evil/share/b.png"_s));
         QVERIFY(!allowed(u"file://evil/share/b.png"_s));
+        QVERIFY(!allowed(u"%5c%5cevil/share/b.png"_s)); // the share, percent-encoded
         QVERIFY(!allowed(u"&#92;&#92;evil/share/b.png"_s)); // the share, entity-encoded
         QVERIFY(!allowed(u"&bsol;&bsol;evil/share/b.png"_s));
         QVERIFY(!allowed(u"&#104;ttps://example.com/a.png"_s));
@@ -96,7 +97,7 @@ private slots:
         document.setMarkdown(u"![web](https://example.com/a.png)\n\n"
                              "![share](\\\\\\\\evil\\\\share\\\\b.png)\n\n"
                              "<img src=\"&#92;&#92;evil/share/c.png\">\n\n"
-                             "![nested [words]](https://example.com/a(1).png)\n\n"
+                             "![nested [words]](<https://example.com/a(1).png>)\n\n"
                              "![up](../up.png)\n\n"
                              "![here](pics/here.png)\n"_s);
         QVERIFY(document.documentLayout()->documentSize().height() > 0); // laid out: pictures asked for
@@ -106,6 +107,13 @@ private slots:
         const int blocked = document.blocked();
         QVERIFY(document.loadResource(QTextDocument::ImageResource, QUrl(u"https://example.com/a.png"_s)).isNull());
         QCOMPARE(document.blocked(), blocked + 1);
+        // Each spelling refused at the document itself, parser or no parser.
+        for (const QString& spelling : {u"\\\\evil\\share\\b.png"_s, u"//evil/share/b.png"_s,
+                 u"&#92;&#92;evil/share/c.png"_s, u"%5c%5cevil/share/d.png"_s, u"../up.png"_s}) {
+            const int before = document.blocked();
+            QVERIFY2(document.loadResource(QTextDocument::ImageResource, QUrl(spelling)).isNull(), qPrintable(spelling));
+            QCOMPARE(document.blocked(), before + 1);
+        }
         QVERIFY(document.loadResource(QTextDocument::StyleSheetResource, QUrl(u"pics/here.png"_s)).isNull());
     }
 

@@ -83,9 +83,13 @@ bool localImageAllowed(const QUrl& base, const QUrl& url)
     if (folder.isEmpty())
         return false;
 
+    if (!url.host().isEmpty())
+        return false; // //host/…, file://host/…, a share the parser recognised
     // Judged by what it spells: entities and percent-escapes read first, so
-    // &#92;&#92;share and %2e%2e%2f are the share and the parent they are.
-    QString spelled = entitiesRead(url.toString(QUrl::FullyDecoded));
+    // &#92;&#92;share, %5c%5cshare and %2e%2e%2f are the share and the parent
+    // they are. (toString(FullyDecoded) is not permitted for a whole URL and
+    // left \\share percent-encoded, a relative name inside the folder.)
+    QString spelled = entitiesRead(QUrl::fromPercentEncoding(url.toEncoded()));
     spelled.replace(u'\\', u'/');
     const QString trimmed = spelled.trimmed();
     if (trimmed.isEmpty() || trimmed.startsWith(u"//"_s) || trimmed.startsWith(u'/'))
