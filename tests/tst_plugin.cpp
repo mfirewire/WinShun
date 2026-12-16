@@ -568,13 +568,13 @@ private slots:
         catalog.scan();
         QVERIFY(!webplugin::installed(catalog));
         QVERIFY(!webplugin::available(catalog)); // Enabled configuration cannot resurrect an absent provider.
-        // The same package only in the bundled folder is not installed (B5.1):
-        // the lean build ships no web plugin, a leftover bundled copy is not
-        // a local install, even switched on.
+        // The same package only in the bundled folder is not installed (B5.1),
+        // and since B7.1 is not even loaded: the lean build ships no web
+        // plugin, a leftover bundled copy is residue, not a local install.
         QVERIFY(writeFile(dir.filePath(u"bundled/winshun.web/plugin.json"_s), toJson(manifest)));
         Catalog bundledOnly(dir.filePath(u"no-user-plugins"_s), dir.filePath(u"bundled"_s));
         bundledOnly.scan();
-        QVERIFY(bundledOnly.find(u"winshun.web"));
+        QVERIFY(!bundledOnly.find(u"winshun.web"));
         bundledOnly.setEnabled(u"winshun.web"_s, true);
         QVERIFY(!webplugin::installed(bundledOnly));
         QVERIFY(!webplugin::available(bundledOnly));

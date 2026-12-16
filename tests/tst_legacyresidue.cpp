@@ -4,11 +4,15 @@
 // deletion all of it goes through: a link is removed as a link alone,
 // never followed into what it points to. The sentinels outside the
 // deleted trees are the point: they must still be there afterwards.
+#include "Catalog.h"
+#include "RemovedPlugins.h"
 #include "SafeRemove.h"
+#include "Updates.h"
 #include "TestJunction.h"
 
 #include <QDir>
 #include <QFile>
+#include <QSettings>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -25,6 +29,13 @@ bool writeFile(const QString& path, const QByteArray& bytes)
         return false;
     QFile file(path);
     return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(bytes) == bytes.size();
+}
+
+QByteArray manifest(const QString& id, const QString& version = u"1.0.0"_s)
+{
+    return (uR"({"manifest":1,"id":"%1","name":"%1","version":"%2","commands":[{"id":"go","keyword":"go","run":{"folder":"C:\\"}}]})"_s
+                .arg(id, version))
+        .toUtf8();
 }
 
 QByteArray readFile(const QString& path)
@@ -131,6 +142,70 @@ private slots:
         QCOMPARE(readFile(outside + u"/sentinel.txt"_s), QByteArray("keep me"));
         saferemove::sweepHolders(QString()); // nothing to do, no crash
         saferemove::sweepHolders(dir.path() + u"/missing"_s);
+    }
+
+    // The removed-id list itself: sync and go are not in it.
+    void removedListScope()
+    {
+        for (const char16_t* id : ws::kRemovedOfficialPlugins)
+            QVERIFY2(ws::removedOfficialPluginId(QStringView(id)), qPrintable(QString::fromUtf16(id)));
+        QVERIFY(!ws::removedOfficialPluginId(u"winshun.sync"));
+        QVERIFY(!ws::removedOfficialPluginId(u"winshun.go"));
+        QVERIFY(!ws::removedOfficialPluginId(u"winshun.tools"));
+        QVERIFY(ws::removedOfficialPluginId(u"WinShun.Web")); // folder names, case aside
+    }
+
+    // Bundled leftovers of removed plugins are not loaded; the same id
+    // in the user's folder is a local install and loads; sync/go load
+    // from either folder.
+    void bundledRemovedPluginsAreNotLoaded()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString user = dir.path() + u"/user"_s;
+        const QString bundled = dir.path() + u"/bundled"_s;
+        for (const QString& id : {u"winshun.web"_s, u"winshun.switches"_s, u"winshun.kill"_s, u"winshun.sync"_s, u"winshun.go"_s,
+                 u"winshun.tools"_s})
+            QVERIFY(writeFile(bundled + u'/' + id + u"/plugin.json"_s, manifest(id)));
+        QVERIFY(writeFile(user + u"/winshun.web/plugin.json"_s, manifest(u"winshun.web"_s, u"2.0.0"_s)));
+        Catalog catalog(user, bundled);
+        catalog.scan();
+        QVERIFY(!catalog.find(u"winshun.switches"));
+        QVERIFY(!catalog.find(u"winshun.kill"));
+        const Entry* web = catalog.find(u"winshun.web");
+        QVERIFY(web);
+        QCOMPARE(web->source, Entry::Source::User); // the local install, not the bundled leftover
+        QCOMPARE(web->manifest->version, u"2.0.0"_s);
+        QVERIFY(catalog.find(u"winshun.sync"));
+        QCOMPARE(catalog.find(u"winshun.sync")->source, Entry::Source::Bundled);
+        QVERIFY(catalog.find(u"winshun.go"));
+        QVERIFY(catalog.find(u"winshun.tools"));
+    }
+
+    // A staged update of a removed plugin is dropped, never applied,
+    // even when the plugin is installed in the user's folder.
+    void stagedRemovedPluginIsDropped()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString user = dir.path() + u"/user"_s;
+        const QString staging = dir.path() + u"/staging"_s;
+        QVERIFY(writeFile(user + u"/winshun.web/plugin.json"_s, manifest(u"winshun.web"_s, u"1.0.0"_s)));
+        const QString stageDir = staging + u"/winshun.web/2.0.0"_s;
+        QVERIFY(writeFile(stageDir + u"/plugin.json"_s, manifest(u"winshun.web"_s, u"2.0.0"_s)));
+        QSettings state(dir.path() + u"/update.ini"_s, QSettings::IniFormat);
+        state.setValue(u"PluginUpdates/Staged/winshun.web"_s, u"2.0.0"_s);
+        state.setValue(u"PluginUpdates/StagedFrom/winshun.web"_s, u"1.0.0"_s);
+        state.setValue(u"PluginUpdates/StagedDir/winshun.web"_s, stageDir);
+        state.sync();
+        const auto applied = updates::prepare(staging, user, state, u"0.87.0"_s,
+            [](const QString&) { return std::pair<bool, QStringList> {true, {}}; });
+        QCOMPARE(applied.size(), 1);
+        QVERIFY(applied.first().dropped);
+        QVERIFY(!QFileInfo::exists(stageDir));
+        QVERIFY(!state.contains(u"PluginUpdates/Staged/winshun.web"_s));
+        // The installed copy is untouched.
+        QVERIFY(readFile(user + u"/winshun.web/plugin.json"_s).contains("1.0.0"));
     }
 
     void removingNothingIsFine()

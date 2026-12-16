@@ -31,6 +31,7 @@ Rectangle {
     required property string feedback // its author's issues (or homepage): 向作者反馈问题
     required property string description
     required property bool bundled
+    required property bool localCopy // a removed official plugin, locally installed: the 非随包 tag
     required property bool official // Win顺's own: the green 官方 tag
     required property string icon
     required property bool pluginEnabled // not `enabled`: that is the Item's own
@@ -247,6 +248,10 @@ Rectangle {
                         id: bundledTag
                         visible: card.bundled
                         text: qsTr("随包")
+                    }
+                    Tag { // 非随包: removed from the bundle, installed locally
+                        visible: card.localCopy
+                        text: qsTr("非随包")
                     }
                     InfoDot { // who made it, how it stands, what it may do
                         id: infoDot

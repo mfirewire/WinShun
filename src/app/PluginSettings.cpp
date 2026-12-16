@@ -1,4 +1,5 @@
 #include "PluginSettings.h"
+#include "RemovedPlugins.h"
 #include "PluginReadme.h"
 #include "WebSearchProvider.h"
 
@@ -143,6 +144,7 @@ QVariant PluginListModel::data(const QModelIndex& index, int role) const
     case ProgressRole: return c.progress;
     case ReportActionsRole: return c.reportActions;
     case OfficialRole: return plugin::officialPluginId(c.id);
+    case LocalCopyRole: return c.localCopy;
     }
     return {};
 }
@@ -156,7 +158,7 @@ QHash<int, QByteArray> PluginListModel::roleNames() const
         {WebSearchRole, "webSearch"},
         {ElevationRole, "elevation"}, {ElevationNoteRole, "elevationNote"}, {FeedbackRole, "feedback"},
         {ReportRole, "report"}, {ReportToneRole, "reportTone"}, {ProgressRole, "progress"}, {ReportActionsRole, "reportActions"},
-        {OfficialRole, "official"}};
+        {OfficialRole, "official"}, {LocalCopyRole, "localCopy"}};
 }
 
 bool PluginListModel::setCards(std::vector<Card> cards)
@@ -608,6 +610,7 @@ PluginListModel::Card PluginSettings::cardFor(const QString& id) const
     const plugin::Host::State state = m_host->state(id);
     const bool dark = darkMode();
     c.bundled = e->source == plugin::Entry::Source::Bundled;
+    c.localCopy = !c.bundled && removedOfficialPluginId(id);
     auto disk = m_onDisk.constFind(id);
     if (disk == m_onDisk.cend())
         disk = m_onDisk.insert(id, {readme::exists(e->dir), QFileInfo::exists(QDir(m_dataRoot).filePath(id + u".data"_s))});

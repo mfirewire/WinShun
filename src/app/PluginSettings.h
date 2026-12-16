@@ -54,6 +54,7 @@ public:
         QString feedback;
         QString description;
         bool bundled = false;
+        bool localCopy = false; // a removed official plugin, locally installed (lean B7.1): the 非随包 tag
         QString icon; // an image URL
         bool enabled = false;
         bool usable = true; // false: the manifest is wrong, or the program is missing (`error` says)
@@ -116,6 +117,7 @@ public:
         ProgressRole,
         ReportActionsRole,
         OfficialRole, // Win顺's own (plugin::officialPluginId): the green 官方 tag
+        LocalCopyRole,
     };
 
     using QAbstractListModel::QAbstractListModel;

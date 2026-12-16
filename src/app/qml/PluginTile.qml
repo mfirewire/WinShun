@@ -21,6 +21,7 @@ Rectangle {
     required property string author
     required property string description
     required property bool bundled
+    required property bool localCopy // a removed official plugin, locally installed: the 非随包 tag
     required property bool official // Win顺's own: the green 官方 tag
     required property string icon
     required property bool pluginEnabled // not `enabled`: that is the Item's own
@@ -172,6 +173,12 @@ Rectangle {
                         visible: tile.bundled
                         dpr: tile.dpr
                         text: qsTr("随包")
+                    }
+                    Tag {
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: tile.localCopy
+                        dpr: tile.dpr
+                        text: qsTr("非随包")
                     }
                     Glyph {
                         id: shield

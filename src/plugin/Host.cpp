@@ -1349,9 +1349,9 @@ void Host::cancelAll()
 
 // ---- resident plugins -------------------------------------------------------
 
-// The two small plugins that come with Win顺 and stay running run inside
-// the runner, on threads of its own (runner/InProcess.h): two processes
-// fewer. Only the bundled copies, resident, with the user's normal rights;
+// The small plugin that comes with Win顺 and stays running runs inside
+// the runner, on a thread of its own (runner/InProcess.h): a process
+// fewer. Only the bundled copy, resident, with the user's normal rights;
 // WINSHUN_PLUGINS_APART=1 starts them as programs again (to tell a fault
 // of theirs from the runner's).
 static QString inProcessKind(const Entry& e, bool elevated)
@@ -1361,8 +1361,9 @@ static QString inProcessKind(const Entry& e, bool elevated)
         return {};
     if (e.id == u"winshun.tools")
         return u"tools"_s;
-    if (e.id == u"winshun.switches")
-        return u"switches"_s;
+    // winshun.switches had a branch here; the plugin is removed (lean
+    // B7.1), a bundled leftover is not loaded, and a local install runs
+    // as its own program like any other.
     return {};
 }
 

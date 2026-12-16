@@ -2,6 +2,7 @@
 
 #include "ChangeWatcher.h"
 #include "Install.h"
+#include "RemovedPlugins.h"
 #include "WebShortcut.h"
 
 #include <QDir>
@@ -41,6 +42,12 @@ void Catalog::scanFolder(const QString& folder, Entry::Source source, std::vecto
         return;
     const QDir dir(folder);
     for (const QFileInfo& info : dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+        // A removed official plugin left in the bundled folder by an older
+        // Win顺 (lean B7.1): not loaded, whatever its manifest says. The
+        // settings page lists it for deletion instead. The same id in the
+        // user's folder is a local install and loads below as usual.
+        if (source == Entry::Source::Bundled && removedOfficialPluginId(info.fileName()))
+            continue;
         const QString manifestPath = info.filePath() + u"/plugin.json"_s;
         if (!QFileInfo::exists(manifestPath))
             continue;

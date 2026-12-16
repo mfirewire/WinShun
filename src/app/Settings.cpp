@@ -1636,7 +1636,13 @@ void Settings::load()
     // existing users' system-search choice once; a fresh profile starts off.
     // Persist the marker even when off, so the second load is not an upgrade.
     if (!s.value(u"Plugins/SwitchesMigrated"_s, false).toBool()) {
-        if (!plugin(switchwire::kPlugin) && !firstRun) {
+        // Only when the plugin is actually there to load (a local install
+        // in the user's plugins folder; a bundled leftover is not loaded,
+        // lean B7.1): absent, no Enabled/Confirmed section is invented
+        // for it, but the marker is still written.
+        const bool switchesThere = QFileInfo::exists(
+            dataDir() + u"/plugins/"_s + switchwire::kPlugin.toString() + u"/plugin.json"_s);
+        if (!plugin(switchwire::kPlugin) && !firstRun && switchesThere) {
             PluginConfig config;
             config.id = switchwire::kPlugin.toString();
             config.enabled = searchSystem;

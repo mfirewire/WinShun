@@ -714,10 +714,35 @@ private slots:
             settings.load();
             QVERIFY(!settings.plugin(id) || !settings.plugin(id)->enabled);
         }
+        // Absent (lean B7.5): an old profile with no switches plugin
+        // installed gets no Enabled/Confirmed section invented for it;
+        // the marker is still written.
+        {
+            QTemporaryDir profile;
+            QVERIFY(profile.isValid());
+            ws::Settings::useProfile(profile.path());
+            QSettings ini(settled(ws::Settings::filePath()), QSettings::IniFormat);
+            ini.setValue(u"Results/SearchSystem"_s, true);
+            ini.sync();
+            ws::Settings settings;
+            settings.load();
+            QVERIFY(!settings.plugin(id));
+            QSettings after(settled(ws::Settings::filePath()), QSettings::IniFormat);
+            QVERIFY(after.value(u"Plugins/SwitchesMigrated"_s).toBool());
+            QVERIFY(!after.contains(u"Plugin.winshun.switches/Enabled"_s));
+            QVERIFY(!after.contains(u"Plugin.winshun.switches/Confirmed"_s));
+        }
         for (const bool oldSearchSystem : {true, false}) {
             QTemporaryDir profile;
             QVERIFY(profile.isValid());
             ws::Settings::useProfile(profile.path());
+            // The plugin is there (a local install): the migration keeps
+            // its old meaning.
+            QVERIFY(QDir().mkpath(profile.path() + u"/plugins/winshun.switches"_s));
+            QFile manifest(profile.path() + u"/plugins/winshun.switches/plugin.json"_s);
+            QVERIFY(manifest.open(QIODevice::WriteOnly));
+            manifest.write("{}");
+            manifest.close();
             QSettings ini(settled(ws::Settings::filePath()), QSettings::IniFormat);
             ini.setValue(u"Results/SearchSystem"_s, oldSearchSystem);
             ini.sync();

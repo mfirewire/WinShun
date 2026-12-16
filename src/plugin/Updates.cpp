@@ -1,6 +1,7 @@
 #include "Updates.h"
 
 #include "Host.h"
+#include "RemovedPlugins.h"
 #include "SafeRemove.h"
 
 #include <QCoreApplication>
@@ -208,6 +209,13 @@ QList<Applied> prepare(const QString& stagingRoot, const QString& userDir, QSett
         };
         QString error;
         const std::optional<Manifest> installed = Manifest::load(QDir(userDir).filePath(id + u"/plugin.json"_s), &error);
+        // A staged update of a removed official plugin (lean B7.1) is
+        // never applied: the stage goes, the record with it.
+        if (removedOfficialPluginId(id)) {
+            drop(u"a removed official plugin"_s);
+            applied.push_back(a);
+            continue;
+        }
         std::optional<install::Candidate> candidate;
         if (!validPluginId(id) || dir.isEmpty())
             drop(u"the record is no good"_s);
