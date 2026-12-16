@@ -935,6 +935,7 @@ private:
     // hotkey:<settingKey> (the settings row says it too); cleared when the
     // error goes, re-queued after an untold expiry at the next apply.
     void queueHotkeyNotice(const QString& settingKey, const QString& error);
+    void flashStaleAction(const QString& text); // open the launcher and say why a tray/double-tap action did nothing
     QStringList m_doubleCtrlIgnoredLogged; // "program reason", logged once each: a game gets many
     std::unique_ptr<DialogJump> m_dialogJump; // file dialogs: Ctrl+G, the bar; after m_messages, which has the hotkey
     std::unique_ptr<DialogBar> m_dialogBar; // the search bar under file dialogs

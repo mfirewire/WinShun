@@ -6868,6 +6868,17 @@ bool App::invokePluginAction(QStringView encoded)
         && m_pluginHost->notify(action.plugin, u"hotkey"_s, {{u"key"_s, action.key}}, true);
 }
 
+// A tray/double-tap action that points at nothing any more (the plugin was
+// removed, screenshots are off, the clipboard is off): the launcher opens
+// and says so, instead of the click doing nothing (lean B6). Flash after
+// show: opening may set a query, which clears an earlier flash.
+void App::flashStaleAction(const QString& text)
+{
+    showLauncher();
+    if (m_launcher)
+        m_launcher->flash(text);
+}
+
 void App::runTrayAction(const QString& action, std::uint64_t pressedAt)
 {
     if (action == trayaction::kNone)
@@ -6894,6 +6905,7 @@ void App::runTrayAction(const QString& action, std::uint64_t pressedAt)
     if (action == trayaction::kScreenshots) {
         const QString keyword = screenshotKeyword();
         if (keyword.isEmpty()) {
+            flashStaleAction(tr("截图历史暂不可用（截图插件未开启），请在设置里换一个托盘动作。"));
             return;
         }
         m_launcher->setScope(Launcher::All);
@@ -6902,13 +6914,14 @@ void App::runTrayAction(const QString& action, std::uint64_t pressedAt)
     }
     if (action == trayaction::kPauseClipboard) {
         if (!m_settings.clipboard) {
+            flashStaleAction(tr("剪贴板历史未开启，这个托盘动作暂不可用，请在设置里换一个。"));
             return;
         }
         setClipboardPaused(!m_clipboardPaused);
         return;
     }
-    if (!invokePluginAction(action)) {
-    }
+    if (!invokePluginAction(action))
+        flashStaleAction(tr("这个动作指向的插件已不在（%1），请在设置里换一个。").arg(doubletap::decode(action).plugin));
 }
 
 void App::onDoubleCtrl(const KeyListener::Tap& tap)
@@ -6936,8 +6949,9 @@ void App::onDoubleCtrl(const KeyListener::Tap& tap)
         }
         if (m_settings.doubleTapAction != u"launcher") {
             m_triggers->decided("plugin-action");
-            if (!invokePluginAction(m_settings.doubleTapAction)) {
-            }
+            if (!invokePluginAction(m_settings.doubleTapAction))
+                flashStaleAction(tr("双击动作指向的插件已不在（%1），请在设置里换一个。")
+                    .arg(doubletap::decode(m_settings.doubleTapAction).plugin));
             return;
         }
         // Pressed again or not by where it began (seenBy): a double tap made
