@@ -66,6 +66,11 @@ jobs:
             $package = $updates.Updates.PackageUpdate | Where-Object Name -eq 'qt.qt6.6121.win64_msvc2022_64'
             if (-not $package) { throw 'no qt.qt6.6121.win64_msvc2022_64 in Updates.xml' }
             $version = $package.Version
+            # B9.1 probe (temporary): what Updates.xml says, and each
+            # archive's hashes, so the allowlist can be pinned from evidence.
+            Write-Host "PROBE package-version: $version"
+            Write-Host "PROBE downloadable-archives: $($package.DownloadableArchives)"
+            Write-Host "PROBE package-xml: $($package.OuterXml)"
             $archives = $package.DownloadableArchives.Split(',') |
                 ForEach-Object { $_.Trim() } |
                 Where-Object { $_ -match '^(qtbase|qtsvg|qtdeclarative|qttools)-' }
@@ -73,8 +78,15 @@ jobs:
                 Write-Host "downloading $archive"
                 $file = Join-Path $work $archive
                 Invoke-WebRequest "$pkg/$version$archive" -OutFile $file
+                Write-Host "PROBE archive: $archive size=$((Get-Item $file).Length) sha1=$((Get-FileHash $file -Algorithm SHA1).Hash.ToLower()) sha256=$((Get-FileHash $file -Algorithm SHA256).Hash.ToLower())"
                 & "${env:ProgramFiles}\7-Zip\7z.exe" x -y "-oC:\Qt" $file | Out-Null
                 if ($LASTEXITCODE -ne 0) { throw "7z failed on $archive" }
+            }
+            foreach ($dir in Get-ChildItem 'C:\Qt' -Recurse -Directory -Filter 'LICENSES' -ErrorAction SilentlyContinue) {
+                Write-Host "PROBE licenses-dir: $($dir.FullName)"
+                Get-ChildItem $dir.FullName -Recurse -File | ForEach-Object {
+                    Write-Host "PROBE licenses-file: $($_.FullName.Substring($dir.FullName.Length + 1)) $($_.Length)"
+                }
             }
             # The archives' root has moved between releases (6.12 keeps
             # <version>/msvc2022_64); find qmake instead of assuming it, and
