@@ -20,15 +20,15 @@ Win顺 采用多进程、最小权限设计：日常界面保持普通用户权�
 | 路径 | 内容 |
 |---|---|
 | `src/core/` | 纯 Qt Core 核心库：内存文件索引（`FileIndex`）、MFT/USN 读取、内容索引、排序匹配、剪贴板存储（`ClipStore`）、镜像下载（`Download`）与诊断日志（`DiagnosticLog`）。 |
-| `src/app/` | 主程序与 Windows 集成：`qml/`（界面与 4 套主题 `qml/themes/`）、`platform/`（Win32/DWM/UIA/对话框/托盘/热键）、`i18n/`（中英文翻译）。 |
+| `src/app/` | 主程序与 Windows 集成：`qml/`（界面，fluent 单主题 `qml/themes/`）、`platform/`（Win32/DWM/UIA/对话框/托盘/热键）、`i18n/`（中英文翻译）。 |
 | `src/service/` | `WinShunService.exe` 与 UIAccess 会话助手实现。 |
 | `src/extract/` | `WinShunExtract.exe` 受限文档提取进程与解析器。 |
-| `src/plugin/` | 插件宿主（`Host`）、清单权限校验、`WinShunPluginHost.exe` 与插件市场客户端。 |
+| `src/plugin/` | 插件宿主（`Host`）、清单权限校验与 `WinShunPluginHost.exe`（无插件库/市场）。 |
 | `src/plugins-sdk/` | 官方插件开发 SDK 与示例（见 [DEVELOPMENT.md](../src/plugins-sdk/DEVELOPMENT.md)）。 |
 | `src/capture/` | 截图、标注、智能打码、长截图、录屏与演示共享库（供 `capture-plugin` 使用）。 |
-| `src/*-plugin/` | 官方 C++ 插件源码（目录仍在，本分支只构建 `plugins/` 下的 4 个随包插件）。 |
+| `src/*-plugin/` | 官方 C++ 插件源码：只构建随包 4 个（archive/capture/localsend/tools）；sync 源码保留不构建，switches 只留 `platform/`。 |
 | `integrations/`、`plugins/` | 外部程序集成扩展（如 Blender 文件对话框扩展）与内置脚本插件清单。 |
-| `skills/` | Agent 技能包：`winshun`（Agent 技能）、`winshun-dev`（本体开发）、`winshun-plugin-dev`（插件开发）。 |
+| `skills/` | Agent 技能包：`winshun-dev`（本体开发）、`winshun-plugin-dev`（插件开发）。 |
 | `tests/`、`tools/` | Qt Test 套件（手工登记于 `tests/CMakeLists.txt`）、探针/压测、安装升级验真与截图生成工具（`tools/screenshots/`）。 |
 | `scripts/`、`cmake/` | 构建脚本（`build.ps1`、`devshell.ps1`）与依赖下载规则。 |
 | `docs/` | 架构与踩坑路由、专题规范、用户文档、发版说明（`release-notes/`）与验证证据（`validation/`）。 |
@@ -46,15 +46,15 @@ Win顺 采用多进程、最小权限设计：日常界面保持普通用户权�
 | 开发领域 | 专题文档 | 涵盖范围 |
 |---|---|---|
 | 索引与搜索 | [indexing-and-search.md](architecture/indexing-and-search.md) | 内存索引、压缩快照、NTFS MFT/USN 与权限分离、SMB/WebDAV/WSL、搜索语法与排序、内容索引与详情窗格 |
-| 界面与系统集成 | [ui-and-windows.md](architecture/ui-and-windows.md) | 渲染器/字体/4 套主题/中英文、主搜索框与面板/大图/预览、首次引导、收藏/命令/网页搜索、文件对话框集成、资源管理器/拖放圆盘/任务栏搜索 |
+| 界面与系统集成 | [ui-and-windows.md](architecture/ui-and-windows.md) | 渲染器/字体/fluent 主题/中英文、主搜索框与面板/大图/预览、收藏/命令/网页搜索、文件对话框集成、资源管理器/拖放圆盘 |
 | 剪贴板与全局输入 | [clipboard-and-input.md](architecture/clipboard-and-input.md) | Raw Input 双击检测、服务 UIAccess 监听与 `TapTeller`、`GameGuard`、`win::bringToFront`、剪贴板 SQLite/图片/公式/OCR、`KeyRouter`、`ClipboardDisplay`、管理员代按粘贴与 `HoldToStep` |
 | 插件 | [plugins-and-ai.md](architecture/plugins-and-ai.md) | 宿主/插件边界、沙箱与共享 Qt 运行时、随包插件；MCP、`ws` 命令行与 AI 助手页面已从本分支移除 |
 | 截图、录屏与演示 | [capture-and-recording.md](architecture/capture-and-recording.md) | `winshun.capture` 进程结构、多屏/HDR 捕获与遮罩、标注/智能打码/贴图/编辑器、长截图、Media Foundation/WASAPI 录屏、演示与激光笔 |
-| 诊断、配置、更新与验证 | [diagnostics-and-updates.md](architecture/diagnostics-and-updates.md) | 配置/便携目录与 `WinShun.ini`、JSONL 诊断与卡顿/崩溃采样、增量更新与推送链路、离屏预览/探针/压测入口与参考基线 |
+| 诊断、配置、更新与验证 | [diagnostics-and-updates.md](architecture/diagnostics-and-updates.md) | 配置/便携目录与 `WinShun.ini`、JSONL 诊断与卡顿/崩溃采样、无应用内更新（手动覆盖便携 zip）、离屏预览/探针/压测入口与参考基线 |
 
 ### 其他专项规范
 
 - 视觉与主题：[colors.md](colors.md)、[主题开发说明](../src/app/qml/themes/README.md)
 - 插件协议与 SDK：[plugins.md](plugins.md)（[English](plugins.en.md)）、[插件 SDK 开发指南](../src/plugins-sdk/DEVELOPMENT.md)
-- 命令行与外部协议：[design-cli.md](design-cli.md)、[design-gestures.md](design-gestures.md)、[dialog-compatibility.md](dialog-compatibility.md)、[shunsync-protocol.md](shunsync-protocol.md)
+- 外部协议：[dialog-compatibility.md](dialog-compatibility.md)、[shunsync-protocol.md](shunsync-protocol.md)（命令行与手势设计文档已随功能删除，见 Git 历史）
 - 早期历史设计草案与过往版本验证记录已由 Git 历史保存，不再保留于当前工作树。

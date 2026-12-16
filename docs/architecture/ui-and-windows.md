@@ -6,7 +6,7 @@
 
 - **D3D11 + FreeType**：内置阿里巴巴普惠体 3.0 常规字库（`fonts/`，无 hinting）。FreeType 将中文横笔画对齐像素网格，但 Qt 软件渲染器会裁剪 FreeType 溢出笔画，因此 FreeType 必须配 D3D11；省内存模式（`software`）切回 GDI。`Settings::defaultRenderer` 按内存择优（≥8 GB 默认 D3D11）。
 - **字体加载与防退化**：Qt 合成粗体（`Theme.fontStrong` 用 `Font.Bold`，FreeType 不合成 `DemiBold`）；非 ASCII 路径经 `ws::addFontFromFile` 内存映射后交给 `addApplicationFontFromData`；界面避免普惠体缺失符号防触发系统字体回退；`main()` 首句调用 `_setmaxstdio(8192)` 防 FreeType 耗尽默认 512 句柄。
-- **主题与圆角/直角**：颜色令牌与 4 套风格（`fluent`/`brand`/`tactile`/`liquid`）见 [colors.md](../colors.md) 与 [themes/README.md](../../src/app/qml/themes/README.md)。`[Appearance] Corners` 仅在 Windows 11 生效（Win10 恒为直角）；`WindowEffects::setWindowCorners()` 加锁枚举全部已登记顶层窗口（含菜单、提示与非 Qt 预览页）统一设 `DONOTROUND` 或恢复原 DWM 偏好；任务栏框经 `Look` 消息同步。
+- **主题与圆角/直角**：颜色令牌与 fluent 单风格（brand/tactile/liquid 已删，`setUiStyle` 忽略参数）见 [colors.md](../colors.md) 与 [themes/README.md](../../src/app/qml/themes/README.md)。`[Appearance] Corners` 仅在 Windows 11 生效（Win10 恒为直角）；`WindowEffects::setWindowCorners()` 加锁枚举全部已登记顶层窗口（含菜单、提示与非 Qt 预览页）统一设 `DONOTROUND` 或恢复原 DWM 偏好；
 - **窗口预热（Prewarm）与空闲图形回收（`WindowGraphics`）**：启动 1 s（启动器）、1.5 s（剪贴板）后隐身无焦点绘制首帧并隐藏，消除首次呼出冷延迟；拖放圆盘（`DropPie`）启动只注册 HWND 与 OLE 拖放目标，不再预热第 3 套 D3D11 设备；文件夹菜单（`FolderMenuWindow`）、行右键菜单（`ContextMenu`）、完整搜索面板（`Panel.qml`）以及剪贴板预览/文件预览/文字编辑器均按需创建，不在启动时预先构建。`ComWorker` 在首次 `post()` 时懒建 COM 线程。隐藏的常驻窗口（主搜索框、剪贴板）在隐藏 3 s 后由 `win::attachIdleGraphics` 调 `IDXGIDevice3::Trim()` 归还驱动缓存；次级窗口（预览、对话框栏、文件夹菜单、圆盘、提示窗及 `PopupReveal` 托管的菜单）在隐藏 3 s 后做驱动整理、满 60 s 释放 `QQuickWindow` 图形设备与场景图。应用切入后台满 60 s（`m_idleCacheTrim`）或手动点“现在就归还”（`App::giveMemoryBack`）时同步收紧缩略图/字形/像素图缓存并触发引擎 GC。
 - **弹出窗口画好才现身（`PopupReveal`）**：菜单、名称提示、快捷键浮窗各是独立窗口、各有自己的图形设备，第一帧可能很慢；显示时先隐身，等这次显示的新帧画好再现身（2 s 兜底，慢于 150 ms 记 `popup-slow`）。菜单窗口做出来后随宿主窗口隐藏只关不毁（启动器、剪贴板、对话框栏）。
 - **多语言（i18n）**：源码中文走 `tr()`/`qsTr()`，英文译文在 `src/app/i18n/winshun_en.ts`（`--target update_translations`），切换动态 `QQmlEngine::retranslate()` + C++ `retranslate()` 无需重启。
@@ -63,12 +63,12 @@
 
 ## 3. 收藏夹、自定义命令、网页搜索与设置
 
-- **系统位置收藏**在收藏夹设置页添加，以 `Favorite::Kind::Place` 保存 `places.txt` 中「此电脑」和「回收站」的稳定标识。启动器和文件夹菜单从系统入口清单解析同一目标，文件夹菜单按「系统位置」类型过滤。
+- **系统位置收藏**在结果列表设置页的收藏管理（tab 1，Q2 最小恢复；旧 FavoritesSettings 页已删）添加，以 `Favorite::Kind::Place` 保存 `places.txt` 中「此电脑」和「回收站」的稳定标识。启动器和文件夹菜单从系统入口清单解析同一目标，文件夹菜单按「系统位置」类型过滤。
 - **收藏夹、分组与列头排序（`Favorites`）**：独立存于 `favorites.json`（原子写盘，损坏留 `.bad`，高版本只读；v1 普通 / v2 含命令 / v3 含自定义图标 / v4 静默或管理员命令 / v5 插件功能 / v6 便携或程序文件应用 / v7 单层轻分组 `groups` 与每项 `group`），启动器、对话框与拖放圆盘共用。关键词优先级：**网页 > 收藏 > 插件**。单层分组可选（无分组时全部入口零视觉变化，最多 32 组，删组只将项退回未分组）：设置页按分组筛选、上下文自动归组、改名/排序/删组与编辑表单选组；启动器空框在图标平铺（`FavoriteTiles`）与列表模式共享 `FavoriteGroupStrip` 胶囊筛选并记住上次选中组（`state.ini` `Search/FavoriteGroup`），支持拖图标到胶囊归组，输入文字时始终搜全部且支持按分组名/拼音匹配，星标菜单（`Alt+B`）分段加不可点击 `heading`；文件夹菜单未分组项置顶直达、自定义分组作级联子菜单（优先于未分组应用的折叠块，过滤为空自动隐藏）；对话框搜索栏在 `全部` 视图以标签注明分组、在 `收藏` 快捷视图显示分组胶囊；拖放圆盘维持 8 格平铺分页。设置页四列排序前自动保存 `manualOrder` 供恢复默认，并提供内置可按名称/拼音/缩写筛选的“添加应用”列表与独立程序文件选择；向管理员设置窗拖入走 `WM_DROPFILES`（`FileDropTarget`）。启动器空框图标平铺（`FavoriteTiles`）支持悬停 `NameTip`、页头 `+` 快捷管理入口、跨行拖动边缘滚动与 `NoStartList` 下回收底部保留行高。
 - **插件功能收藏（`Favorite::Kind::Plugin`）**：路径与插件行相同（`winshun-plugin:<插件>/<命令>/<条目>`），所以列表里两者是同一行。插件在 item 上写 `favorite: true` 才可收藏；Win顺 自己的命令提示行（`#hint`）总是可收藏。`favoriteOf` 保存 item，连同图标、`open`/`search`/`setQuery` 和当时 Enter 的动作 id；`subtitle`、分数、日期这类会过时的字不保存，item ≤16 KB。行由核心的 `pluginFavoriteRow` 先粗建，`Launcher::showRows` 再用 `plugin::fillFavoriteRow` 按插件现状补齐：插件名、`toRow` 的打开方式和动作（记下的动作排第一）；命令收藏补上当前关键词作为 `setQuery`；插件停用、卸载或命令消失时标 `missing`。`Merge` 不更新、不删除收藏行，也不把同路径的回答再插一行，收藏行也不占推送配额。执行时 `pluginWords` 为空，`item` 原样回传。文件夹菜单把它归在“命令”一类，经 `FolderMenu::pluginFavoriteRequested` 交给 `Launcher::performPluginFavorite` 执行；命令收藏则打开搜索框并填好关键词。窗口不在屏幕上时，动作失败和 `notify` 走 `Launcher::unseenNotice`，以启动器底部提示显示。设置页的收藏行不显示“打开”（按键类插件功能会作用在设置窗口上）；离屏检查用 `--preview-settings <dir> --plugin-favorite`（已装和已卸载的插件各一行，以及编辑表单）。
 - **自定义命令与图标**：`Favorite::Kind::Command` 先展开环境变量再将用户输入作为单一参数替换 `{query}`（不经 cmd/PowerShell，搜索与导入绝不执行）。图标存 ≤128×128 PNG data URL，解码与提取在 `QThreadPool` 异步执行。
-- **网页搜索（`winshun.web`）**：官方零代码宿主插件（`webSearch: true`，配置存 `[Plugin.winshun.web]`），拒绝 `file:` 协议。站点图标（`SiteIcons`）后台经 WinHTTP 拉取，严禁 WIC 解码（仅 Qt PNG、手写边界校验 ICO 与 `SvgIcon`——限 64 KB、拦外部引用、禁动画），按对比度自动加反色底板；搜索建议（`WebSuggester`）150 ms 防抖、1.5 s 超时、2 分钟缓存。
-- **首次引导（`OnboardingWindow`）**：`Settings::load` 先读 `Setup/Completed`，未完成时 `App::start` 仅创建两页纯草稿引导窗，**不初始化**索引/剪贴板/插件；`Settings::saveChecked` 落盘后才进入 `startRuntime`。
+- **网页搜索（`winshun.web`）**：零代码宿主插件（`webSearch: true`，配置存 `[Plugin.winshun.web]`），**不随包**——用户本地装了才有；拒绝 `file:` 协议。站点图标（`SiteIcons`）后台经 WinHTTP 拉取，严禁 WIC 解码（仅 Qt PNG、手写边界校验 ICO 与 `SvgIcon`——限 64 KB、拦外部引用、禁动画），按对比度自动加反色底板；搜索建议（`WebSuggester`）150 ms 防抖、1.5 s 超时、2 分钟缓存。
+- **无首次引导**（Q1）：全新空数据直接进主界面，随包 4 插件默认开、截图热键手动设；`[Setup]` 存量键 load 时清理。
 - **设置搜索与开机自启**：`SettingsSearch` 直接匹配各 `SettingRow` 绑定文本，无静态清单维护负担；内置功能卡片（`BuiltinCard.qml`）统一开关可选内置模块。开机自启统一用登录计划任务“WinShun”（普通模式 LUA，管理员直读才用最高权限）。
 
 ## 4. 文件对话框集成
@@ -116,4 +116,6 @@
 ## 6. 相关测试与预览入口
 
 - **单元测试**：`tst_displaygeometry`、`tst_filedialog`、`tst_dialogrules`、`tst_pathbox`、`tst_dialognav`、`tst_piegeometry`、`tst_pielabels`、`tst_pastefile`、`tst_foldermenu`、`tst_core`（打字搜索、网页搜索与建议）、`tst_favorites`、`tst_explorerview`、`tst_siteicon`（含 `SvgIcon`）、`tst_contentdetails`、`tst_shelllaunch`、`tst_settings`、`tst_spacepreview`、`tst_previewplacement`。
-- **离屏预览与探针**：`WinShun.exe --preview-settings`、`--preview-results`（含 `--file-gallery`、`--content-pane`、`--drop-pie-pages`、`--style-buttons`、`--search-logo`、`--dialog-rule-settings`、`--home-apps`）、`--probe-runtime`（含 `--onboarding-probe`、`--settings-motion-check`），均应带 `--renderer d3d11`。
+- **离屏预览与探针**：`WinShun.exe --preview-settings`、`--preview-results`（含 `--file-gallery`、`--content-pane`、`--drop-pie-pages`、`--style-buttons`、`--search-logo`、`--dialog-rule-settings`、`--home-apps`）、`--probe-runtime`（含 `--settings-motion-check`），均应带 `--renderer d3d11`。
+
+- **Markdown 预览已知边界（上游同病，接受）**：引用式图片（含本地）一律去掉只留 alt 文字（远程图与 `srcset` 指向远程的 `<img>` 同样去掉，B8.3 本地图守卫）；快捷引用式 `![alt]` 单独出现不处理；图片尺寸在 GUI 线程读文件头，慢盘上可能卡一下；嵌套表格无边框；内容搜索命中时不显示 Markdown 切换；超大文件截断显示源码/截断内容而无显式提示。

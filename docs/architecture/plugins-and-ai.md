@@ -1,12 +1,12 @@
 # 插件系统架构
 
-本文档说明 Win顺 当前插件运行时、官方插件生态的架构、进程与安全边界。**本分支已移除 AI 助手（MCP）服务端、`ws` 命令行与 `plugin::AiBridge`**，下文相关小节保留作历史说明。插件清单字段与 JSON-RPC 协议规范见 [plugins.md](../plugins.md)，命令行规范见 [design-cli.md](../design-cli.md)。
+本文档说明 Win顺 当前插件运行时、官方插件生态的架构、进程与安全边界。**本分支已移除 AI 助手（MCP）服务端、`ws` 命令行、插件库与 `plugin::AiBridge`**，下文按现行状态写。插件清单字段与 JSON-RPC 协议规范见 [plugins.md](../plugins.md)。
 
 ## 1. 宿主与插件边界
 
 ### 核心能力与进程模型
 
-文件搜索、内容搜索与剪贴板管理属于宿主核心（`WinShun.exe`）；截图与录屏、系统开关、网页搜索、图片文字搜索、语义搜索、开发工具、翻译、浏览器书签、局域网传输、剪贴板同步、云备份、休息提醒、鼠标手势、缩写展开、窗口置顶与资源管理器标签页均作为可选插件运行。文件夹菜单、文件对话框集成与拖放圆盘由宿主实现。剪贴板在原生 Start/Search 上叠加显示时，可使用独立 UIAccess 显示子进程（`WinShun.exe --clipboard-display`），历史库、监听与插件调用仍在普通主进程。
+文件搜索、内容搜索与剪贴板管理属于宿主核心（`WinShun.exe`）；随包插件只有 4 个：压缩包搜索（archive）、截图与录屏（capture）、局域网传输（localsend）、计算工具（tools），默认启用（出厂预授权，见 lean 发布说明）。其余功能（网页搜索、系统开关、翻译等）只能由用户本地安装的插件提供，本分支不分发、不联网获取。文件夹菜单、文件对话框集成与拖放圆盘由宿主实现。剪贴板在原生 Start/Search 上叠加显示时，可使用独立 UIAccess 显示子进程（`WinShun.exe --clipboard-display`），历史库、监听与插件调用仍在普通主进程。
 
 插件遵循“三层形态、一份协议”，且**绝不将插件代码载入 `WinShun.exe` 主进程**：
 
@@ -27,15 +27,14 @@
 面向需操作提权窗口的插件（如 `winshun.explorer-tabs`），遵循**“插件跟着主程序走”**：仅当宿主本身以管理员身份运行时提权，普通宿主下自动降回普通权限，**永不为插件弹 UAC**。不做副本、不要确认、不清洗环境：和 Everything、PowerToys Run、Flow Launcher 一样，装插件即信任它。`Manifest::parse` 限定 `elevated` 仅允许 `exe` 且禁止与 `strict` 并存。
 
 - **双 runner 隔离**：宿主按需创建管理员 `Runner`（实例号自 `2^48` 起），管道 DACL 仅允许 SYSTEM/Administrators 且高完整性标签，`Host::connectRunner` 核对 `runnerFor(instance) == runner`。
-- **从插件目录直接启动**：`Host::runsElevated`（宿主提权 + 清单含 `elevated`）为真时 `specFor` 置 `spec.elevated` 交管理员 runner，exe、`WS_PLUGIN_DIR` 均为插件自己的目录，环境与普通 runner 相同（`sandbox::environmentFor`，含 `WS_COMPONENTS_DIR`）；管理员 runner 起不来时降回普通 runner 并记日志。AI（`AiBridge`）与 `ws` 照常可调用。
+- **从插件目录直接启动**：`Host::runsElevated`（宿主提权 + 清单含 `elevated`）为真时 `specFor` 置 `spec.elevated` 交管理员 runner，exe、`WS_PLUGIN_DIR` 均为插件自己的目录，环境与普通 runner 相同（`sandbox::environmentFor`，含 `WS_COMPONENTS_DIR`）；管理员 runner 起不来时降回普通 runner 并记日志。
 
 ### 权限确认、动作策略与共享 Qt
 
 - **权限确认与升级挂起**：启用前经 `PluginDialog` 逐项确认，记入 `Confirmed=`；升级新增权限时 `Catalog::setConfirmed` 将插件置入 `awaitingConsent` 直至重新授权。
 - **声明式动作与通知策略**：插件结果的 `open`（item、`open` 效果、`open_item`）由宿主以用户的普通权限照常执行，只看插件是否开着、不按权限拦（和 Everything、Flow Launcher 一样），永不以管理员身份运行插件结果；`ToastPolicy` 强制通知标题带插件名前缀，点击动作仅限白名单行为。
 - **共享宿主 Qt 模式**：带 Qt Quick 界面的官方插件拆为“无 Qt 启动器 `*.exe` + 业务 DLL（`*App.dll` / `*Editor.dll`）”，经 `WS_APP_DIR` 加载宿主 Qt/PDFium/ONNX/OCR，QML 编译为 `--only-bytecode` 并由 `minWinShun` 锁定兼容版本。
-- **随包 vs 插件库**：随包插件（`bundled_plugins`，`<安装目录>\plugins`，默认停用，含 `go`/`kill`/`tools`/`switches`）；插件库插件（`library_plugins`，发布至 `LingCore/WinShun-plugins`，用户安装至 `%LOCALAPPDATA%\WinShun\plugins`，同 ID 用户目录优先）。
-- **插件库插件的附带副本**：`winshun.capture` 仍是插件库插件，但安装版与便携版另带其解包副本 `<安装目录>\library-plugins\winshun.capture`（`build.ps1 -Deploy` 从构建目录同名文件夹复制，CMake `install` 同步；不在 `plugins\` 下，`Catalog` 不把它当随包插件扫描）。首次引导选了截图时，`Onboarding::copyOfCapture` 找到它就经 `PluginSettings::installFrom` 直接装进用户插件目录并启用，不联网；没有副本、装不上（日志记原因）或用户目录已有不可用副本时才走插件库下载。装好后与插件库安装的完全相同，由后台插件更新照常升级。副本以原文件随包而不预先压缩：安装包的 LZMA2 固实压缩能与主程序里重复的内容一起去重，实测只让安装包大 1.16 MB（单独 zip 约 3.0 MB，且每版整包都变），增量更新也可按文件打补丁；安装器 `[InstallDelete]` 先清空 `library-plugins` 防旧文件残留。`WINSHUN_PLUGIN_COPIES` 可指定另一个副本目录（测试用，指向不存在的目录即视为无副本）。
+- **随包与本地安装**：随包 4 个插件在 `<安装目录>\plugins`，无配置时默认启用（出厂预授权，capture 提权、localsend 监听网络，README 明示；截图热键不预置、手动设置）。没有插件库：其他插件由用户从文件夹/zip 本地安装到用户插件目录（`%LOCALAPPDATA%\WinShun\plugins` 或便携 `data\plugins`），同 ID 用户目录优先；无后台静默更新，升级靠再次本地安装替换。
 
 ## 2. 插件运行时架构
 
@@ -45,14 +44,14 @@
 |---|---|---|
 | `Manifest` | `Manifest.{h,cpp}` | 解析校验 `plugin.json`（拒 `.svg` 图标）、多语言文案、权限、运行模式、触发器、设置项与能力标记（`webSearch`/`systemSwitches`/`contentSearch`） |
 | `Catalog` | `Catalog.{h,cpp}` | 扫描合并用户/随包插件，目录监视（清单重扫、脚本发 `scriptsChanged`），维护关键字/正则/推送/冲突索引与 `awaitingConsent` |
-| `Install` / `Gallery` / `Updates` / `IndexSignature` | 对应 `.{h,cpp}` | 安装、升级替换与卸载（清 `<id>.data`/INI/凭据）；拉取插件库 `index.json` 并用 CNG 验内置公钥 ECDSA P-256 / SHA-256 签名（`index.json.sig`），仅验签通过允许静默更新；插件包经 `gallery::fetchPackage` 下载：GitHub Release 上的包在 CNB 有副本（`packageSources`，Windows 区域为中国大陆时排最前，否则排最后，#603），每个源取到的都按列表的大小和 SHA256 核对；列表和签名经 `gallery::fetch` 取，CNB 副本排最后（`listSources`）；副本由 `tools/cnb-plugin-mirror` 同步（见 [发版流程](../releasing.md) 的“插件库的国内镜像”） |
+| `Install` / `Gallery` / `Updates` | 对应 `.{h,cpp}` | 本地安装、升级替换与卸载（清 `<id>.data`/INI/凭据）；`Gallery` 只剩本地包的审查/替换面；`Updates` 只剩启动恢复（`prepare`：中断的交换修复、staged 存量处置、已删官方插件的 staged 永不应用）与安装占用 claim，不联网、不下载 |
 | `Secrets` | `Secrets.{h,cpp}` | `password` 类型设置仅存 Windows 凭据管理器（`WinShun/plugin/<id>/<key>`），**绝不写 INI**，`settingsOf()` 运行时合成 JSON |
 | `Items` / `ZeroCode` / `Merge` / `Details` / `Programs` | 对应 `.{h,cpp}` | 结果与 `effects` 解析；零代码进程内求值；启动器合并配额（每插件 ≤3 行、总 ≤6 行）；解释器解析（Python 强制解析真实 `python.exe`，禁用再派生子进程的 `py.exe`） |
 | `Runner` / `WinShunPluginHost` | `Runner.*`、`runner/*` | 单命名管道 `WinShun.Plugin.<SID>.<pid>.<seq>.<rand>` 多路复用实例（复用 `LineChannel`，16 MiB 单行上限），校验对端 PID 与 hello 密钥 |
-| `InProcess` | `runner/InProcess.{h,cpp}` | 随包普通权限常驻插件 `winshun.tools`（静态编入 `wstools`）；`winshun.switches` 的插件侧（独立 exe/dll）已移除，仅保留平台层直接在 runner 线程运行，减少常驻进程数；`WINSHUN_PLUGINS_APART=1` 可切回独立进程 |
+| `InProcess` | `runner/InProcess.{h,cpp}` | 随包普通权限常驻插件 `winshun.tools`（静态编入 `wstools`）；`winshun.switches` 的插件侧（独立 exe/dll 与 `package/`）已移除，仅保留平台层编入 app/wsbench；`WINSHUN_PLUGINS_APART=1` 可切回独立进程 |
 | `Session` / `Host` | `Session.*`、`Host.*` | JSON-RPC 2.0 会话；GUI 线程门面：防抖、超时、崩溃退避、空闲退出、开发者模式追踪（密码打码）及 `callCommand()` 独立通道；`winshun/status` 经 `Host::reportFrom` 限长限项后存为 `State::report`（进程退出即清），`reportChanged` 只在插件页可见时刷新卡片（`PluginReport.qml`：一行状态、进度条、至多两个按钮），按钮经 `statusAction` 以 `trigger: "status"` 的 `action` 回传，回的 effects 只认 `notify` 和按能力放行的几样：`statusLinks`（http/https `open` → `statusLink`，`setQuery` → `statusQuery`）、`statusCards`（`open` `winshun:settings/plugin/<别的插件 id>` → `statusCard`，App 打开那张卡片）、`statusCopy`（`copy` → `statusCopy`） |
-| `Tools` | `Tools.{h,cpp}` | 插件反向 `winshun/tool` 主机：独立 `SearchEngine` + `mcp::ToolHost`，不看 `[Mcp] Enabled` 与 AI 排除目录，严格按清单权限放行；只给插件的分页全量工具 `list_documents`（`winshun:content`）与 `list_files`（`winshun:search`：按扩展名列名称索引里的本机文件，`longReadLock` 下按条目号游标翻页，远程根与低优先目录默认不列）不对 AI 客户端提供 |
-| `PluginUiSpec` / `PluginUiManager` | `src/plugin/PluginUiSpec.{h,cpp}`、`src/app/PluginUiManager.{h,cpp}`、`src/app/qml/PluginUi*.qml` | 宿主渲染的声明式原生插件 UI（`capabilities.hostUi`，经 `ui_open`/`ui_update`/`ui_close` 与 `ui/event` 驱动，复用 `ui` 权限）：白名单校验 26 种组件（严控嵌套深度 ≤12、节点 ≤500、列表 ≤2000、图片限于插件/数据目录内常规栅格文件或受限 base64、禁用 SVG/外链、标题栏强制插件归属徽章），由 `WinShun.exe` 直接复用全部 4 套主题、DWM 框架与原生控件渲染，支持按节点 `id` 原位 `patch` 而不重建 QML 树；打开窗口期间免于空闲退出、常驻淘汰与后台静默更新，停用/退出/崩溃时自动关闭 |
+| `Tools` | `Tools.{h,cpp}` | 插件反向 `winshun/tool` 主机：独立 `SearchEngine` + `toolkit::ToolHost`，严格按清单权限放行；分页全量工具 `list_documents`（`winshun:content`）与 `list_files`（`winshun:search`：按扩展名列名称索引里的本机文件，`longReadLock` 下按条目号游标翻页，远程根与低优先目录默认不列）只给插件 |
+| `PluginUiSpec` / `PluginUiManager` | `src/plugin/PluginUiSpec.{h,cpp}`、`src/app/PluginUiManager.{h,cpp}`、`src/app/qml/PluginUi*.qml` | 宿主渲染的声明式原生插件 UI（`capabilities.hostUi`，经 `ui_open`/`ui_update`/`ui_close` 与 `ui/event` 驱动，复用 `ui` 权限）：白名单校验 26 种组件（严控嵌套深度 ≤12、节点 ≤500、列表 ≤2000、图片限于插件/数据目录内常规栅格文件或受限 base64、禁用 SVG/外链、标题栏强制插件归属徽章），由 `WinShun.exe` 直接复用 fluent 主题、DWM 框架与原生控件渲染，支持按节点 `id` 原位 `patch` 而不重建 QML 树；打开窗口期间免于空闲退出与常驻淘汰，停用/退出/崩溃时自动关闭 |
 
 - **统一停止与限额**：停用、移除、权限未确认与 runner 断开共用同一停止入口，释放排队查询、`once` 进程、热键、托盘与在途工具调用。`once` 默认防抖 120 ms、stdout 上限 **16 MiB**，通过 `lastQuery` 防同步取消后误建 rerun；查询超时默认 `resident` 1500 ms / `once` 3000 ms，连超 3 次重启；崩溃退避 `1 → 5 → 30` 秒，5 分钟内崩 3 次自动停用；常驻上限 8（`eager` 不计入淘汰）。
 - **命令快捷键（#466）**：`[Plugin.<id>] Hotkey.<command>=`（`PluginConfig::hotkeys`，只存设了的）。`App::applyCommandHotkeys` 在 `applyPlugins`、目录变化与录制快捷键开始/结束时，把启用插件里有可用关键字的命令经 `PluginHotkeys`（属主 `:commands`，与插件 `register_hotkeys` 同一注册器，最多 32 个，只增删有变化的键）注册；与 Win顺 自己的键、剪贴板条目键、其他命令或他程冲突的原因经 `PluginSettings::setCommandHotkeyErrors` 写在卡片该行下。插件自己经 `register_hotkeys` 要的键没注册上时（#518），`App::setPluginHotkeyErrors` 按“插件/规范化键名”记下原因，`PluginSettings::setSettingHotkeyErrors` 写在值为该键的 `hotkey` 类设置下面；插件再注册、停用或退出时清掉。按下走 `App::commandHotkey`：`showLauncher("<第一个可用关键字> ")`，关键字仍在且启动器在前台时再按则关闭。
@@ -60,7 +59,7 @@
 
 ## 3. 官方插件一览
 
-本分支构建并随包 **4 个插件**（archive/capture/localsend/tools）；其余插件源码已随 15 个插件的移除而删除。`winshun.switches` 只保留 `src/switches-plugin/platform`（编入 app/wsbench，不再构建/分发独立 exe/dll 包（`src/switches-plugin/package/plugin.json` 仅留历史））；`winshun.sync` 源码保留但不构建、不随包；`winshun.go` 仅作示例。
+本分支构建并随包 **4 个插件**（archive/capture/localsend/tools）；其余插件源码已随 15 个插件的移除而删除。`winshun.switches` 只保留 `src/switches-plugin/platform`（编入 app/wsbench，不再构建/分发独立 exe/dll 包（`package/` 两文件已于 B10 删除））；`winshun.sync` 源码保留但不构建、不随包；`winshun.go` 仅作示例。
 
 | 插件 ID | 源码目录 | 二进制 / 入口 | 分发与运行模式 | 核心职责与要点 |
 |---|---|---|---|---|
@@ -72,9 +71,9 @@
 | `winshun.sync` | `src/sync-plugin` | `WinShunSync.exe`（无 Qt，未构建） | 不随包（`WINSHUN_PLUGIN_SYNC=OFF`） | 跨设备剪贴板同步（ShunSync v1，与 Mac顺 互通），详见 [shunsync-protocol.md](../shunsync-protocol.md) |
 | `winshun.archive` | `src/archive-plugin` | `WinShunArchive.exe`（无 Qt） | 随包 · `resident`（`eager`/`strict`/`contentSearch`） | 压缩包内文件名搜索：经 `list_files` 向宿主分页取压缩包清单（不自己扫盘），后台线程（`THREAD_MODE_BACKGROUND_BEGIN`）用静态链接的 libarchive（`cmake/Libarchive.cmake`：libarchive + zlib + liblzma 按固定 SHA256 从源码包以 ExternalProject 构建）只读每个包的文件列表，按宿主给的大小+修改时间作戳增量重读；清单相同的包共享一份 `Contents`（同名同大小同时间的拷贝直接沿用、不再打开，搜索时同一份清单只扫一次、拷贝排在后面），名字常驻内存（去重后 ≤128 MiB，空闲时让出工作集）并原子落盘 `archives.bin`；正在读的包记在 `reading.txt`，进程死在某个包上时下次启动把它记为打不开、不再重读，直到它变了；行为 `details` 行，预览/解压时才把单个成员取到 `<id>.data`（预览 ≤32 MiB、4 s；打开 ≤1 GiB、8 s）；文件名加密、网盘占位、损坏与截断分别计数并显示在卡片状态上 |
 
-- **电源命令归属（#477）**：关机、重启、睡眠、休眠、锁屏、注销（`winshun:power/*`）的行只在 `winshun.switches` 已安装、已启用且其设置 `powerCommands`（默认开）为真时出现：`App::applySwitches` 经 `SwitchPlugin::powerCommands` 调 `SystemCatalog::setPowerCommands`，在合并地点列表时整体滤掉，搜索、收藏、文件夹菜单与历史列表一致。执行仍在宿主 `platform/Power`（插件令牌无关机特权，手势插件的 `power` 工具共用同一实现），插件进程不必运行。按拼音或猜测命中的电源命令与开关行，排在名字里以所打字母开头某个词的应用、文件和文件夹之后（`spelledIn`）。
-- **系统开关线程模型（`winshun.switches`）**：宿主仅留 `SwitchCommand` 语法解析、`places.txt` 与 GUI 异步缓存（`Switches`/`SwitchPlugin`）。插件内部三线程分离：① 插件事件线程（`RegistryWatch`、`PowerCreateRequest` 与保持唤醒定时器，严禁调 WinRT `.get()` 或全局广播）；② MTA `ComWorker` 开关线程（串行硬件读写，回调经 `SwitchRelay` 转回）；③ 独立 `detach` 广播线程（深色模式先同步刷本进程窗再 `HWND_BROADCAST` `ImmersiveColorSet` 配 `SMTO_ABORTIFHUNG`，退出不 `join` 防主消息循环死锁）。因全属当前用户会话与 HKCU，不经 LocalSystem 服务；崩溃或停用立即撤销电源请求，重启仅重读不重放写入。“保持唤醒时合盖也不睡眠”（`keepAwakeLidClosed`，#503）由 `LidOverride` 改活动电源方案的 `GUID_LIDCLOSE_ACTION`（交流/直流置 0 后 `PowerSetActiveScheme` 生效，普通用户即可写）：改前先把原值写入插件数据目录 `lid-close.json`，放开时只把仍为 0 的项改回（用户期间自改的保留），崩溃后由下次启动的构造函数按记录改回；组策略设定合盖动作时不改，行上红字说明；设置经 `initialize`/`settingsChanged` → `Service::configure` → 开关线程 `SwitchBackend::configure` 送达；隐藏窗口订阅 `GUID_ACTIVE_POWERSCHEME`，换电源计划时通知宿主重读，`read()` 里放开旧方案、改新方案。
+- **电源命令归属（#477）**：关机、重启、睡眠、休眠、锁屏、注销（`winshun:power/*`）的行只在 `winshun.switches` 已安装、已启用且其设置 `powerCommands`（默认开）为真时出现：`App::applySwitches` 经 `SwitchPlugin::powerCommands` 调 `SystemCatalog::setPowerCommands`，在合并地点列表时整体滤掉，搜索、收藏、文件夹菜单与历史列表一致。执行仍在宿主 `platform/Power`（插件令牌无关机特权），插件进程不必运行。按拼音或猜测命中的电源命令与开关行，排在名字里以所打字母开头某个词的应用、文件和文件夹之后（`spelledIn`）。
+- **系统开关线程模型（`winshun.switches`，仅当用户本地装了该插件时）**：本分支不分发 switches 插件；宿主仅留 `SwitchCommand` 语法解析、`places.txt` 与 GUI 异步缓存（`Switches`/`SwitchPlugin`）。插件内部三线程分离：① 插件事件线程（`RegistryWatch`、`PowerCreateRequest` 与保持唤醒定时器，严禁调 WinRT `.get()` 或全局广播）；② MTA `ComWorker` 开关线程（串行硬件读写，回调经 `SwitchRelay` 转回）；③ 独立 `detach` 广播线程（深色模式先同步刷本进程窗再 `HWND_BROADCAST` `ImmersiveColorSet` 配 `SMTO_ABORTIFHUNG`，退出不 `join` 防主消息循环死锁）。因全属当前用户会话与 HKCU，不经 LocalSystem 服务；崩溃或停用立即撤销电源请求，重启仅重读不重放写入。“保持唤醒时合盖也不睡眠”（`keepAwakeLidClosed`，#503）由 `LidOverride` 改活动电源方案的 `GUID_LIDCLOSE_ACTION`（交流/直流置 0 后 `PowerSetActiveScheme` 生效，普通用户即可写）：改前先把原值写入插件数据目录 `lid-close.json`，放开时只把仍为 0 的项改回（用户期间自改的保留），崩溃后由下次启动的构造函数按记录改回；组策略设定合盖动作时不改，行上红字说明；设置经 `initialize`/`settingsChanged` → `Service::configure` → 开关线程 `SwitchBackend::configure` 送达；隐藏窗口订阅 `GUID_ACTIVE_POWERSCHEME`，换电源计划时通知宿主重读，`read()` 里放开旧方案、改新方案。
 
 ## 4. 已移除：MCP / AiBridge / ws 命令行
 
-本分支已删除 AI 助手设置页、MCP 服务（`src/mcp`）、命令行 `ws`（`src/cli`）、`WinShunMcp.exe` 及 `[Mcp]` 配置；原 §4 AI/MCP、§5 `ws`/Skills 与 §6 测试入口清单仅属于上游历史，不再适用。当前保留插件测试以 `tests/CMakeLists.txt` 为准（默认 CI 不构建测试）。
+本分支已删除 AI 助手设置页、MCP 服务（`src/mcp`）、命令行 `ws`（`src/cli`）、`WinShunMcp.exe` 及 `[Mcp]` 配置；原 §4 AI/MCP、§5 `ws`/Skills 与 §6 测试入口清单仅属于上游历史，不再适用。当前保留插件测试以 `tests/CMakeLists.txt` 为准；CI 构建并运行最小测试集（见 `.github/workflows/build.yml` 的 Test 步），全套件在本地跑。
