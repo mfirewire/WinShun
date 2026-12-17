@@ -1,6 +1,7 @@
-## 未发版（2026-12-17 起，lean-fix-20261217）
+## 发版摘要（0.87.0-lean-20261217）
 
 - CP1：移植上游 4778db4（#729）——Word 小表格无图时除 RTF 外再存 HTML，从历史粘到 PowerPoint 成表格；HTML 被延迟渲染拒绝时走 askAgain 重试（带 refused），不静默降级。其余剪贴板失败场景（虚拟文件等）先记着不做。
+- 明示：未签名（SmartScreen 可能提示，用 SHA256SUMS 核对）；随包四插件默认启用为官方权限出厂预授权（capture elevated、localsend network:listen、networks private、capture 热键手动录制）；远程 OCR/模型按需下载（来源与 hash pin 见 README）；便携包覆盖解压升级，不冲已有 `data/`。
 
 ## 发版摘要（0.87.0-lean-20261216）
 
