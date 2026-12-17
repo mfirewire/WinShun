@@ -1058,6 +1058,14 @@ std::vector<EntryId> ContentIndexer::crowdedFolders(const FileIndex& index, std:
     return crowded; // sorted, as the files were
 }
 
+int ContentIndexer::documentProcessLimit() noexcept
+{
+    // Each takes a processor while it reads (at idle priority), and the
+    // memory of the document it reads. Here (32 logical processors) 8 read
+    // 5815 documents in 21 s, 4 in 28 s: a few large PDFs take seconds each.
+    return std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 4, 2, 8);
+}
+
 int ContentIndexer::documentProcesses() noexcept
 {
     // Each takes a processor while it reads (at idle priority), and the

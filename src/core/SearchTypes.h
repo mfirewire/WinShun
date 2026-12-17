@@ -142,6 +142,8 @@ struct PluginRow {
     QString itemId; // the item's own, or made up from its place in the answer
     QString source; // the plugin's name, in the interface's language: the badge
     QString subtitle;
+    QString partOfSpeech;
+    QString presentation;
     QString subtitleAway; // the second line while the keyboard is on another row; empty: `subtitle`
     QString icon; // as the item wrote it ("file:C:\…", "glyph:U+E8E5", "icon.png"), else the command's or plugin's
     QString autocomplete; // Tab puts this in the box
@@ -191,15 +193,16 @@ struct SearchResult {
     QString path; // full path; for an app "shell:AppsFolder\<id>", which opens it
     bool isDir = false;
     bool recent = false;
-    // 全部: named just what was typed (arrange's second run of files; an app
-    // so named). With `recent`, what a plugin's rows never go above.
+    // An exact name or a file matching a single dotted suffix query.
+    // With `recent`, what a plugin's rows never go above.
     bool exact = false;
     // Files and folders: when last written, in seconds since 1970 (UTC);
     // 0 when not known.
     std::uint32_t modified = 0;
     std::uint32_t created = 0;
     // A file's size in bytes (as the index has it: within a hundred-thousandth
-    // past 16 MB, FileSize); -1 for a folder, or when not known.
+    // past 16 MB, FileSize); -1 when not known. A folder's only in a search
+    // sorted by size: the estimate of what the index holds in it (FolderSize.h).
     std::int64_t size = -1;
     // A folder the index holds nothing in (GitHub #391): marked 空文件夹, so
     // as not to be gone into for nothing. Never one that is hidden, on a
@@ -292,6 +295,11 @@ struct SearchResult {
     // name (a browser's tab that happens to say them): listed after the
     // programs that lead the list, not before them (placeWindows, GitHub #591).
     bool windowByTitle = false;
+    // An app 应用 › 运行 lists because it is running with no window, its icon
+    // in the notification area (tray::running; GitHub #738). Enter shows the
+    // main window it hid, as its tray icon does (tray::showHiddenWindow), and
+    // starts it only when there is none.
+    bool inTray = false;
 
     // An app or a place: something to start, not a file (no deleting it).
     bool isApp() const noexcept { return app != AppKind::None; }
@@ -316,6 +324,27 @@ struct SearchResult {
 };
 
 using SearchResults = QList<SearchResult>;
+
+// How an answer's rows were found. None: by what was typed (rows an always-on
+// fuzzy match adds are listed among those, not a fallback). Otherwise nothing
+// is named as typed and every row is a guess: Reading (by how the names sound)
+// or Fuzzy (FZF skipping letters). The window says so in a heading over them
+// (Launcher::approximateHeading), the dialog bar in a line of its own: rows
+// that look like hits are taken for hits.
+enum class Approximation : std::uint8_t { None, Reading, Fuzzy };
+
+inline Approximation approximationOf(const SearchResults& rows) noexcept
+{
+    Approximation found = Approximation::None;
+    for (const SearchResult& r : rows) {
+        if (!r.approximate)
+            continue;
+        if (r.fuzzy)
+            return Approximation::Fuzzy;
+        found = Approximation::Reading;
+    }
+    return found;
+}
 
 } // namespace ws
 
