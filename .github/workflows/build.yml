@@ -239,8 +239,9 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           . ./scripts/devshell.ps1
-          $objs = @(Get-ChildItem build/release -Recurse -Filter TextUtil.obj)
-          if (-not $objs) { throw 'no TextUtil.obj in build tree' }
+          # Ninja names it TextUtil.cpp.obj (VS would be TextUtil.obj).
+          $objs = @(Get-ChildItem build/release -Recurse -Filter 'TextUtil*.obj')
+          if (-not $objs) { throw 'no TextUtil*.obj in build tree' }
           $want = 'findFoldedPaddedAvx2', 'findFoldedSimdAvx2', 'scanFoldedPaddedChunkAvx2', 'findFirstNonAsciiAvx2'
           foreach ($obj in $objs) {
             $lines = & dumpbin /disasm $obj.FullName
@@ -248,7 +249,9 @@ jobs:
             $label = ''
             $ymmIn = @{}
             foreach ($line in $lines) {
-              if ($line -match '^\S.*:$') { $label = $line.TrimEnd(':') }
+              # Function labels only (mangled names start with ?); skip any
+              # $-prefixed internal labels so they cannot steal attribution.
+              if ($line -match '^[?A-Za-z_].*:$') { $label = $line.TrimEnd(':') }
               if ($line -match '\b(ymm|zmm)\d+\b') {
                 if ($label -notmatch 'Avx2') {
                   throw "ymm/zmm outside Avx2 function in $($obj.FullName): label=$label line=$line"
