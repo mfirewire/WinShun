@@ -4709,6 +4709,96 @@ private slots:
         QCOMPARE(rig.screen.shownHover(), win);
         QVERIFY(!rig.screen.hoverAnimating());
     }
+
+    // Audit A P2-1: only Tab (windows-only) and the wheel publish the hover
+    // immediately. Incidental publishes -- a UIA answer (refreshHover), the
+    // flyout being measured, the pointer leaving, a press in a gap -- must
+    // not flush the anti-flash hold or commit a container expansion at once,
+    // or a fast sweep flashes the whole window as answers trickle in.
+    void hoverIncidentalPublishKeepsHold()
+    {
+        const QRect win(50, 50, 800, 600);
+        const QRect elemA(100, 100, 80, 40);
+        const QRect elemB(190, 100, 80, 40);
+        const auto gapRig = [&](Rig& rig) {
+            rig.tops = {win};
+            rig.children = {{elemA, elemB}};
+            rig.begin();
+            rig.session.pointerMove(0, {120, 120}); // elemA, snapped
+            rig.session.pointerMove(0, {185, 120}); // the gap: win held
+            QCOMPARE(rig.screen.hover(), win);
+            QCOMPARE(rig.screen.shownHover(), elemA);
+            QVERIFY(rig.screen.hoverAnimating());
+        };
+
+        { // refreshHover with the same pick does not flush the hold.
+            Rig rig;
+            gapRig(rig);
+            rig.session.refreshHover();
+            QCOMPARE(rig.screen.hover(), win);
+            QCOMPARE(rig.screen.shownHover(), elemA);
+            QCOMPARE(rig.screen.hoverLabelRect(), elemA);
+            QVERIFY(rig.screen.hoverAnimating());
+        }
+        { // The pointer leaving does not flush it either.
+            Rig rig;
+            gapRig(rig);
+            rig.session.mouseLeft(0);
+            QCOMPARE(rig.screen.shownHover(), elemA);
+            QVERIFY(rig.screen.hoverAnimating());
+        }
+        { // A press in the gap keeps the visual hold; the logical pick is
+          // still the window, and releasing selects it.
+            Rig rig;
+            gapRig(rig);
+            rig.session.pointerPress(0, {185, 120}, Qt::LeftButton);
+            QCOMPARE(rig.screen.shownHover(), elemA);
+            QVERIFY(rig.screen.hoverAnimating());
+            rig.session.pointerRelease(0, {185, 120}, Qt::LeftButton);
+            QCOMPARE(rig.screen.selection(), win);
+            QVERIFY(rig.screen.shownHover().isEmpty());
+        }
+        { // Tab (windows-only) is a named immediate path: it flushes.
+            Rig rig;
+            gapRig(rig);
+            rig.session.setWindowsOnly(true);
+            QCOMPARE(rig.screen.hover(), win);
+            QCOMPARE(rig.screen.hoverLabelRect(), win);
+        }
+        { // refreshHover whose new information widens the pick to the
+          // container does not commit it at once; the hold lands it.
+            Rig rig;
+            rig.tops = {win};
+            rig.children = {{elemA, elemB}};
+            rig.begin();
+            rig.session.pointerMove(0, {120, 120});
+            QCOMPARE(rig.screen.shownHover(), elemA);
+            rig.children = {{}}; // the elements are gone from the picture
+            rig.session.refreshHover();
+            QCOMPARE(rig.screen.hover(), win);
+            QCOMPARE(rig.screen.shownHover(), elemA);
+            QCOMPARE(rig.screen.hoverLabelRect(), elemA);
+            QVERIFY(rig.screen.hoverAnimating());
+            for (int i = 0; i < 60 && rig.screen.hoverAnimating(); ++i)
+                rig.screen.stepHoverAnimation(0.016);
+            QCOMPARE(rig.screen.shownHover(), win); // landed, not stuck
+        }
+        { // setFlyout widening the pick to the flyout container likewise
+          // goes through the hold instead of committing at once.
+            Rig rig;
+            rig.tops = {win};
+            rig.children = {{elemA, elemB}};
+            rig.begin();
+            rig.session.pointerMove(0, {120, 120});
+            QCOMPARE(rig.screen.shownHover(), elemA);
+            const QRect flyout(60, 60, 400, 400);
+            rig.session.setFlyout(flyout);
+            QCOMPARE(rig.screen.hover(), flyout);
+            QCOMPARE(rig.screen.shownHover(), elemA);
+            QCOMPARE(rig.screen.hoverLabelRect(), elemA);
+            QVERIFY(rig.screen.hoverAnimating());
+        }
+    }
 };
 
 int main(int argc, char** argv)

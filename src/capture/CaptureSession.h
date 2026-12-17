@@ -638,7 +638,12 @@ private:
     void updateHover(int screen, QPoint p);
     void updateCursor(int screen, QPoint p);
     void refreshCursor();
-    void publish(bool hoverImmediate = true); // the state onto the screens
+    // The state onto the screens. hoverImmediate (skip the anti-flash hold)
+    // is only for the paths the plan names: Tab windows-only and the wheel
+    // level step. Everything incidental -- UIA answers (refreshHover), the
+    // flyout being measured, the pointer leaving, a press in a gap -- goes
+    // through the hold, or a fast sweep flashes the whole window.
+    void publish(bool hoverImmediate = false);
     bool magnifierWanted() const; // by the pointer now
     CaptureScreen* colorScreen() const; // where C and a Shift alone have a colour shown
     void refreshMagnifier(); // that alone onto the screens: the model changed (a tool, the eyedropper)

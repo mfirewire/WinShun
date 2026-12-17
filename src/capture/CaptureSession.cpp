@@ -424,7 +424,7 @@ void CaptureSession::setWindowsOnly(bool on)
         m_hoverScreen = -1;
         m_hoverAll = false;
         updateHover(m_cursorScreen, m_cursorAt);
-        publish();
+        publish(true); // windows-only toggle (Tab): immediate, per plan
     }
 }
 
@@ -1263,7 +1263,7 @@ void CaptureSession::pointerMove(int screen, QPoint p, Qt::KeyboardModifiers mod
     updateCursor(screen, p);
     if (moved)
         m_hintPolicy.input(hintNow()); // publish() below shows that
-    publish(m_phase != Phase::Hover && m_phase != Phase::Pressed);
+    publish(); // through the hold while hovering/pressed; hover is empty in other phases
 }
 
 void CaptureSession::pointerPress(int screen, QPoint p, Qt::MouseButton button, Qt::KeyboardModifiers modifiers)
@@ -1613,7 +1613,7 @@ void CaptureSession::wheel(int screen, QPoint p, int steps)
     const long long at = std::clamp((m_hoverAll ? last + 1 : static_cast<long long>(m_level)) + steps, 0LL, top);
     m_hoverAll = at > last;
     m_level = static_cast<std::size_t>(std::min(at, last));
-    publish();
+    publish(true); // wheel level step: immediate, per plan
 }
 
 void CaptureSession::wheelAngle(int screen, QPoint p, int angleDelta, qint64 nowMs)
