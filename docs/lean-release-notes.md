@@ -14,6 +14,7 @@
 - B0：tst_capture（4445 行）基线入 CI gate（构建目标+gate 正则+计数断言 13→14+失败诊断重跑清单，仿 P2c0 先例），为 B1 hover 状态机测试先立可归因基线；A 批未触其 CaptureSession/AnnotationModel/wscapture 链接闭包，基线归因成立。
 - B1：移植上游 23d57bcd（#761）——截图框选前 hover 选框平滑过渡+元素间隙防闪（HoverMotion、shownHover/hoverLabelRect、overlay FrameAnimation），设置 Capture/HoverAnimation 四档 off/fast/normal/slow、**默认 normal（默认开启的行为变化）**，选 off 关、系统动画关自动停用；逻辑拾取不变、只平滑视觉框。capture_ru.ts modify/delete 保持删除，docs/features.en 与使用说明只手工移植 hover 句到 lean 口径，capture_en.ts 新串 7 条译文非空无 unfinished；gate 14 不变。本批为节奏中间态，不发版（B3 定版）。
 - B2：移植上游 1bc037b3——hover 速度门控 transit gating 与落点预测（HoverMotion/CaptureSession+tst_capture）。根 README 内容冲突保留 lean 版、docs/release-notes/v0.98.1.md modify/delete 保持删除、plugin.json 不取上游 1.1.91（版本仍 1.1.77、权限恰 7 项无 notifications，正向断言过），版本号 B3 统一 lean 本地递增。已知缺陷明示：本枚 scale 方向错误（dpr=1.5 速度高估 2.25 倍）+弹簧偏慢，B3 修复；**本批落地后禁止发版/禁止设备验收下结论**，只验 CI 绿；gate 14 不变。
+- B3：移植上游 5f6a6625——hover 节奏定版（scale 改乘法修 B2 高估、hold 重构 cruise/transit/容器、刹车落点、弹簧分档；**默认开启**，Normal cruise hold 260 ms 量级快扫视觉框滞后，选 off 关）。capture 插件版本 1.1.77→**1.1.78（lean 本地递增、非上游 1.1.78 内容，防未来挑 capture 提交时误判）**，权限集与现版 7 项逐项不变、无 notifications（plugin.json 与随包 zip 内同断言，见执行记录）；插件 README 中英双加 1.1.78 条目（涵盖 hover 与 A2 表格 OCR 近格、A3 贴图剪贴板等待），顺手修 README 权限段中英仍列 notifications 与 plugin.json 不符的存量错误。A 批改了 capture 二进制而版本本批才递增，靠终版前不发版保证不出现同号异内容发布；gate 14 不变。
 
 ## 发版摘要（0.87.0-lean-20261217）
 
