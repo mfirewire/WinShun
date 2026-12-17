@@ -2534,11 +2534,12 @@ void App::applySettings(bool initial)
     if (!initial) {
         const bool indexChanged = changed([](const Settings& s) {
             return std::tie(s.indexScope, s.indexAccess, s.indexFolder, s.indexFolders, s.includeRemovableDrives,
-                s.selectedDrives, s.rescanOnStartup, s.excludedPaths, s.excludedNames, s.shares,
-                s.networkScanScheduled, s.networkScanFrom, s.networkScanUntil, s.contentSearch, s.contentIndex,
-                s.contentIndexPaused, s.contentIndexWhenIdle, s.contentExtensions, s.contentMaxSizeMB,
-                s.contentInLowPriority, s.contentDocuments, s.contentFolders, s.followIndexedLinks,
-                s.folderVerifyHours);
+                s.selectedDrives, s.rescanOnStartup, s.excludedPaths, s.excludedNames, s.everythingCompat, s.shares,
+                s.networkExcludedNames, s.networkExcludedFiles, s.networkVerifyHours,
+                s.networkVerifyHoursUnwatched, s.networkThreads, s.networkScanScheduled, s.networkScanFrom,
+                s.networkScanUntil, s.contentSearch, s.contentIndex, s.contentIndexPaused, s.contentIndexWhenIdle,
+                s.contentExtensions, s.contentMaxSizeMB, s.contentInLowPriority, s.contentDocuments,
+                s.contentFolders, s.followIndexedLinks, s.folderVerifyHours);
         });
         if (indexChanged) {
             m_indexOptionsApply.start();
