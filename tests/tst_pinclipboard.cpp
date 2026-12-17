@@ -34,6 +34,7 @@
 #include <cstdio>
 #include <cstring>
 #include <future>
+#include <map>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -58,6 +59,10 @@ struct DelayedClipboardData {
     int rendered = 0;
     int unexpectedRenders = 0;
     DWORD renderDelayMs = 0;
+    // Other formats it can give when asked (each counted); any not named here
+    // and asked for is an unexpected render.
+    std::vector<std::pair<UINT, QByteArray>> others;
+    std::map<UINT, int> renderedOthers;
 
     HWND createOwner()
     {
@@ -80,19 +85,26 @@ struct DelayedClipboardData {
                 reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(lParam)->lpCreateParams));
         auto* offer = reinterpret_cast<DelayedClipboardData*>(::GetWindowLongPtrW(window, GWLP_USERDATA));
         if (message == WM_RENDERFORMAT && offer) {
-            if (wParam != offer->format) {
+            const QByteArray* bytes = &offer->bytes;
+            if (wParam == offer->format) {
+                ++offer->rendered;
+                if (offer->renderDelayMs)
+                    ::Sleep(offer->renderDelayMs);
+            } else if (const auto other = std::ranges::find(offer->others, static_cast<UINT>(wParam),
+                           &std::pair<UINT, QByteArray>::first);
+                       other != offer->others.end()) {
+                ++offer->renderedOthers[other->first];
+                bytes = &other->second;
+            } else {
                 ++offer->unexpectedRenders;
                 return 0;
             }
-            ++offer->rendered;
-            if (offer->renderDelayMs)
-                ::Sleep(offer->renderDelayMs);
-            const HGLOBAL memory = ::GlobalAlloc(GMEM_MOVEABLE, static_cast<SIZE_T>(offer->bytes.size()));
+            const HGLOBAL memory = ::GlobalAlloc(GMEM_MOVEABLE, static_cast<SIZE_T>(bytes->size()));
             if (memory) {
                 if (void* data = ::GlobalLock(memory)) {
-                    std::memcpy(data, offer->bytes.constData(), static_cast<std::size_t>(offer->bytes.size()));
+                    std::memcpy(data, bytes->constData(), static_cast<std::size_t>(bytes->size()));
                     ::GlobalUnlock(memory);
-                    if (::SetClipboardData(offer->format, memory))
+                    if (::SetClipboardData(static_cast<UINT>(wParam), memory))
                         return 0;
                 }
                 ::GlobalFree(memory);
@@ -102,6 +114,47 @@ struct DelayedClipboardData {
         return ::DefWindowProcW(window, message, wParam, lParam);
     }
 };
+
+bool runningAsWord()
+{
+    return QFileInfo(QCoreApplication::applicationFilePath()).fileName() == u"WINWORD.EXE";
+}
+
+// Runs the test row `row` ("function:data tag") again in a copy of this
+// program named WINWORD.EXE, on this test's private desktop: the watcher
+// knows who owns a copy by the program's name. Empty when it passed, else why not.
+QString runAsWord(const QString& row)
+{
+    QTemporaryDir dir;
+    if (!dir.isValid())
+        return u"no temporary folder"_s;
+    const QString word = dir.filePath(u"WINWORD.EXE"_s);
+    const QString reportPath = dir.filePath(u"word-clipboard.txt"_s);
+    if (!QFile::copy(QCoreApplication::applicationFilePath(), word))
+        return u"the copy named WINWORD.EXE was not made"_s;
+    if (!::OpenClipboard(nullptr))
+        return u"the clipboard is not open to this test"_s;
+    const bool emptied = ::EmptyClipboard();
+    ::CloseClipboard();
+    if (!emptied)
+        return u"the clipboard was not emptied"_s;
+    STARTUPINFOW startup {sizeof startup};
+    ::GetStartupInfoW(&startup);
+    if (!startup.lpDesktop)
+        return u"no desktop to run on"_s;
+    QProcess child;
+    child.setCreateProcessArgumentsModifier([&](QProcess::CreateProcessArguments* args) {
+        args->startupInfo->lpDesktop = startup.lpDesktop;
+    });
+    child.start(word, {row, u"-o"_s, reportPath + u",txt"_s});
+    if (!child.waitForStarted(5000) || !child.waitForFinished(15000))
+        return child.errorString();
+    QFile report(reportPath);
+    const QByteArray output = report.open(QIODevice::ReadOnly) ? report.readAll() : child.readAllStandardError();
+    if (child.exitStatus() != QProcess::NormalExit || child.exitCode() != 0)
+        return QString::fromLocal8Bit(output);
+    return {};
+}
 
 // The picture qtCopy() copies: 4:3, noise (Qt takes about a second for its
 // PNG of 3200 x 2400 pixels), alpha from 128 up.
@@ -584,6 +637,48 @@ private slots:
         QVERIFY(!event[u"foreground_fallback"_s].toBool());
         if (wordOwner)
             QCOMPARE(event[u"source_exe"_s].toString().toLower(), u"winword.exe"_s);
+    }
+
+    // PowerPoint makes a table of a Word table's HTML alone: from its RTF it makes a text box (#729).
+    void watcherKeepsTheHtmlOfAWordTable()
+    {
+        if (!runningAsWord()) {
+            const QString failed = runAsWord(u"watcherKeepsTheHtmlOfAWordTable"_s);
+            QVERIFY2(failed.isEmpty(), qPrintable(failed));
+            return;
+        }
+        const QByteArray rtf = "{\\rtf1\\ansi\\trowd\\cellx1000\\intbl a\\cell\\row}";
+        const QByteArray html = "Version:0.9\r\n<table><tr><td>a</td></tr></table>";
+        const UINT rtfFormat = ::RegisterClipboardFormatW(L"Rich Text Format");
+        const UINT htmlFormat = ::RegisterClipboardFormatW(L"HTML Format");
+        const UINT nativeFormat = ::RegisterClipboardFormatW(L"Native");
+        DelayedClipboardData offer {unicodeBytes(u"a\r\n"_s)};
+        offer.others.emplace_back(rtfFormat, rtf);
+        offer.others.emplace_back(htmlFormat, html);
+        offer.others.emplace_back(nativeFormat, QByteArray("Package PK word/document.xml PK"));
+        const HWND window = offer.createOwner();
+        QVERIFY(window);
+        const auto destroy = qScopeGuard([window] { ::DestroyWindow(window); });
+        std::promise<ClipCapture> promise;
+        auto heard = promise.get_future();
+        std::atomic<bool> fulfilled = false;
+        ClipboardWatcher watcher({}, {.captured = [&](ClipCapture capture) {
+            if (!fulfilled.exchange(true))
+                promise.set_value(std::move(capture));
+        }});
+        watcher.setOptions({true, true});
+        QTRY_VERIFY_WITH_TIMEOUT(watcher.listening(), 2000);
+        {
+            QVERIFY(::OpenClipboard(window));
+            const auto close = qScopeGuard([] { ::CloseClipboard(); });
+            QVERIFY(::EmptyClipboard());
+            for (const UINT format : {UINT(CF_UNICODETEXT), htmlFormat, rtfFormat, nativeFormat})
+                ::SetClipboardData(format, nullptr);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(heard.wait_for(0ms) == std::future_status::ready, 3000);
+        const ClipCapture capture = heard.get();
+        QCOMPARE(capture.rtf, rtf);
+        QCOMPARE(capture.html, html);
     }
 
     void watcherKeepsRichTextAtTheHistoryLimit()

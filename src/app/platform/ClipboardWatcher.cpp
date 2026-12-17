@@ -1257,15 +1257,22 @@ void ClipboardWatcher::read()
         diagnostic[u"unicode_text"_s] = metadata;
         readRichFormats = readRichFormats && text.size() <= kFormattedUpTo;
         // Word's RTF of a small selection without a picture (GitHub #729): a
-        // table pastes back as a table, words as they looked. Its HTML is not
-        // read: GetClipboardData returns nothing for it (Word 16), and asking
-        // costs 10-100 ms. The pictures and objects of Word's other formats
-        // stay unread (readRichFormats).
+        // table pastes back as a table, words as they looked. A table's HTML
+        // too, where Word gives it: PowerPoint makes a table of that alone, a
+        // text box of the RTF, in whatever order they come (upstream
+        // 4778db4, measured 2026-12-17). Not every Word does: one 16.0
+        // refused it every time, in some 8 ms; the refused flag then asks
+        // again (askAgain) instead of silently keeping only the RTF. The
+        // pictures and objects of Word's other formats stay unread
+        // (readRichFormats).
         QByteArray wordRtf;
+        QByteArray wordHtml;
         if (wordDocument && text.size() <= kWordFormattedUpTo && !hasPicturePlaceholder(text)
             && ::IsClipboardFormatAvailable(f.rtf)
             && timedRead(u"word_pictures", [&] { return wordHoldsNoPicture(f); }, f.native)) {
             wordRtf = withoutTrailingNuls(timedRead(u"rtf", [&] { return readBytes(f.rtf, kMaxFormatBytes); }, f.rtf));
+            if (wordRtf.contains("\\trowd") && ::IsClipboardFormatAvailable(f.html))
+                wordHtml = withoutTrailingNuls(timedRead(u"html", [&] { return readBytes(f.html, kMaxFormatBytes, nullptr, &refused); }, f.html));
         }
         // A table with every cell empty has only tabs and line ends for its
         // text: kept, when Word's RTF says it is a table.
@@ -1274,6 +1281,7 @@ void ClipboardWatcher::read()
             capture.kind = kindOfText(text);
             capture.text = std::move(text);
             capture.rtf = std::move(wordRtf);
+            capture.html = std::move(wordHtml);
             if (readRichFormats) {
                 if (::IsClipboardFormatAvailable(f.html))
                     capture.html = withoutTrailingNuls(timedRead(u"html", [&] { return readBytes(f.html, kMaxFormatBytes, nullptr, &refused); }, f.html));
