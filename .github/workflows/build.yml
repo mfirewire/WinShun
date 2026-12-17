@@ -168,8 +168,10 @@ jobs:
           if ($LASTEXITCODE) { throw 'test configure failed' }
           # tst_clipimage is build-only (not in the gate below): P1's thumbnail
           # dedup test at least compiles. tst_core joins the gate in P2c0 as
-          # the pre-P2a baseline (it had never run in CI).
-          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core
+          # the pre-P2a baseline (it had never run in CI). tst_ocr is likewise
+          # build-only (A2, #765): its tail needs a real model + YaHei font,
+          # so CI only keeps the test code compiling, it does not run it.
+          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core tst_ocr
           if ($LASTEXITCODE) { throw 'test build failed' }
           # The gate is exactly these 13 (incl. the settings-search probe,
           # Chinese and English, audit C P3-6): a renamed/removed add_test

@@ -9,6 +9,7 @@
 - P3c：移植上游 a59c9209 的设置窗 D3D11 idle trim——showSettingsNow 创建路径 attachIdleGraphics(window, 3s)（隐藏 3 秒后归还 D3D11 staging/command buffers、重开即时；只在创建分支 attach 一次，窗口卸载重建时随新窗口再 attach），giveMemoryBack 增加 trimD3d11Device(m_settingsWindow) 与启动器/剪贴板窗并列。a59 的 SettingsWindow.qml hunk 不取。明示与 lean 已有 settingsPagesWentAway 关窗 1 秒 releaseGraphics 重叠，增量收益可能近零（方案可选裁决项，默认做）。
 - RW1：审计返工（A 面 P2-1）——P3b index tie 补 6 字段（everythingCompat/networkExcludedNames/networkExcludedFiles/networkVerifyHours/networkVerifyHoursUnwatched/networkThreads），index 组 24→30 字段、tie 唯一字段 113→118（everythingCompat 已在 tellLauncherFolders tie 计过，净增 5）；此前单独改这些设置不启动 m_indexOptionsApply，indexOptions 经 crawlRules/hiddenRules/shareOptions 读到的排除语义与网络 share options 陈旧到下次 tie 内字段变化或重启。
 - A1：移植上游 e0e47c3f（#732）——Markdown 预览与插件使用说明的表格线在 150%/175% 缩放下粗细均匀、交叉处不发深，窗口跨不同缩放屏移动后按新 ruleWidth 重排（TableRules 整像素线宽、ReadingStyle pageColor/lineWidth、PreviewBody ruleWidth/restyle/onRuleWidthChanged 与 B8.3 guarded MarkdownDocument 共存）；PluginNotesDialog modify/delete 保持删除、其 +2 行丢弃。tst_markdownpreview 并集（lean 五函数含 B8.3 guard 全保留 + 上游 tableLinesAreEven 像素测试与 QT_SCALE_FACTOR=1.5/D3D11 新 main，theDocumentIsStyled 补 Qt::white,1 两参），CI 口径改真平台+D3D11（去 offscreen、QSG_RHI_BACKEND=d3d11、清 QT_QUICK_BACKEND、QT_PLUGIN_PATH prepend），build.yml 失败诊断重跑段 env 同步（含 else 与段尾清理防泄漏到 tst_core/probe 重跑）；gate 计数 13 不变。
+- A2：移植上游 f38ca9fb（#765）——表格 OCR 相邻窄格不再并格、裁剪带边距的横线不丢（OcrTable.cpp 两处判据，零新依赖）；tst_ocr 入 CI 构建目标 build-only 不入 gate（新测试尾段要真实模型+YaHei 字体，CI 只保编译不跑 tableSplitsNarrowAdjacentCells，运行验证靠设备验收，明示残余），gate 计数 13 不变。
 
 ## 发版摘要（0.87.0-lean-20261217）
 
