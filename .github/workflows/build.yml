@@ -236,6 +236,22 @@ jobs:
             throw 'tests failed'
           }
 
+      - name: A3 gate-out sync-ON probe (one-off, not in gate)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . ./scripts/devshell.ps1
+          cmake --preset release -B build/syncprobe -DWINSHUN_BUILD_TESTS=ON -DWINSHUN_PLUGIN_SYNC=ON
+          if ($LASTEXITCODE) { throw 'syncprobe configure failed' }
+          cmake --build build/syncprobe --config Release --target tst_pinclipboard
+          if ($LASTEXITCODE) { throw 'syncprobe build failed' }
+          $env:PATH = "$env:QTDIR\bin;$env:PATH"
+          $env:QT_PLUGIN_PATH = "$env:QTDIR\plugins"
+          $env:QT_QPA_PLATFORM = 'windows'
+          $env:QT_FORCE_STDERR_LOGGING = '1'
+          & build/syncprobe/tst_pinclipboard.exe writeAndPinWaitOutRemoteClipboardHold -o -,txt
+          if ($LASTEXITCODE) { throw "syncprobe test failed $LASTEXITCODE" }
+
       # AVX2 containment (P2a): the _mm256 intrinsics live only in the four
       # __declspec(noinline) *Avx2 functions in TextUtil.cpp, dispatched after
       # CPUID+XGETBV. Assert on the built object that every ymm/zmm register
