@@ -13,6 +13,7 @@
 - A3：移植上游 437e4f5d（#768）——剪贴板被远控/其他程序短暂占用时写入等待而非直接失败（watcher 工作线程同步等最长 1.2s、粘贴投递等锁 300→1000ms、贴图同等待；无竞争零新增延迟，极端占用下历史捕获迟到约 1s 级不卡 UI），超时诊断导出含 recent_writes/clipboard-write-failed 的 blocker pid+exe 基名（无内容无完整路径）；Clipboard.cpp include 区 Http.h 与 Foreground.h 两行都留，gestures-plugin/Engine.cpp modify/delete 保持删除整段丢弃（grep 确认目录不存在）。新测试在 tst_pinclipboard（WINSHUN_PLUGIN_SYNC 门控、lean OFF 不编译不入 gate，时序敏感），gate 外 sync-ON 一次验证见执行记录，gate 计数 13 不变。
 - B0：tst_capture（4445 行）基线入 CI gate（构建目标+gate 正则+计数断言 13→14+失败诊断重跑清单，仿 P2c0 先例），为 B1 hover 状态机测试先立可归因基线；A 批未触其 CaptureSession/AnnotationModel/wscapture 链接闭包，基线归因成立。
 - B1：移植上游 23d57bcd（#761）——截图框选前 hover 选框平滑过渡+元素间隙防闪（HoverMotion、shownHover/hoverLabelRect、overlay FrameAnimation），设置 Capture/HoverAnimation 四档 off/fast/normal/slow、**默认 normal（默认开启的行为变化）**，选 off 关、系统动画关自动停用；逻辑拾取不变、只平滑视觉框。capture_ru.ts modify/delete 保持删除，docs/features.en 与使用说明只手工移植 hover 句到 lean 口径，capture_en.ts 新串 7 条译文非空无 unfinished；gate 14 不变。本批为节奏中间态，不发版（B3 定版）。
+- B2：移植上游 1bc037b3——hover 速度门控 transit gating 与落点预测（HoverMotion/CaptureSession+tst_capture）。根 README 内容冲突保留 lean 版、docs/release-notes/v0.98.1.md modify/delete 保持删除、plugin.json 不取上游 1.1.91（版本仍 1.1.77、权限恰 7 项无 notifications，正向断言过），版本号 B3 统一 lean 本地递增。已知缺陷明示：本枚 scale 方向错误（dpr=1.5 速度高估 2.25 倍）+弹簧偏慢，B3 修复；**本批落地后禁止发版/禁止设备验收下结论**，只验 CI 绿；gate 14 不变。
 
 ## 发版摘要（0.87.0-lean-20261217）
 
