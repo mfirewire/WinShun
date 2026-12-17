@@ -34,10 +34,14 @@
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickItem>
+#include <QQuickTextDocument>
+#include <QTextBlock>
+#include <QTextDocument>
 #include <QQuickWindow>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QWheelEvent>
+#include <functional>
 #include <memory>
 #include <windows.h>
 
@@ -358,24 +362,63 @@ bool checkPreviewInteractions(QQmlEngine* engine, const QDir& output)
         }
         check(opened == QStringList {file}, u"打开 asks for the file shown, got: "_s + opened.join(u'|'));
         check(!look->isOpen(), u"and closes the preview"_s);
-        // Markdown laid out: picking words there is a selection, and Ctrl+C
-        // copies the words, not the file (P1-1).
+        // Markdown laid out as virtualized blocks: dragging across blocks is
+        // a selection, and Ctrl+C copies the words, not the file (P1-1). A
+        // picture from outside the file's folder, inline or standalone, is
+        // not loaded by the Rich delegates (B8.3 guard at delegate level).
         {
-            const QString notes = QDir::toNativeSeparators(profile.filePath(u"notes.md"_s));
+            QDir(profile.path()).mkpath(u"docs"_s);
+            QImage outsidePicture(64, 32, QImage::Format_RGB32);
+            outsidePicture.fill(Qt::red);
+            check(outsidePicture.save(profile.filePath(u"outside.png"_s)), u"a picture outside the .md folder"_s);
+            const QString notes = QDir::toNativeSeparators(profile.filePath(u"docs/notes.md"_s));
             QFile written(notes);
             check(written.open(QIODevice::WriteOnly)
-                    && written.write("# Title\n\nSome **bold** words to pick.\n") > 0,
+                    && written.write("# Title\n\nSome **bold** words to pick ![out](../outside.png) here.\n\n"
+                                     "![alone](../outside.png)\n")
+                        > 0,
                 u"a Markdown file to preview"_s);
             written.close();
             look->show({.path = notes, .name = u"notes.md"_s});
             for (int i = 0; i < 100 && (look->reading() || !lookWindow->isVisible()); ++i)
                 wait(20);
-            wait(150);
+            wait(250);
             auto* page = named(lookWindow->contentItem(), u"previewMarkdownText");
-            check(look->markdownRendered() && page && page->isVisible(), u"a .md is laid out"_s);
+            check(look->markdownRendered() && page && page->isVisible() && look->markdownBlockCount() >= 2,
+                u"a .md is laid out in blocks"_s);
+            bool imageBlock = false;
+            for (int i = 0; i < look->markdownBlockCount(); ++i)
+                imageBlock |= look->markdownBlockKind(i) == 2;
+            check(!imageBlock, u"the outside picture is no Image block"_s);
+            // No Rich delegate's guarded document sized or loaded it.
+            bool outsideLoaded = false;
+            const std::function<void(QQuickItem*)> walk = [&](QQuickItem* item) {
+                if (auto* quick = item->property("textDocument").value<QQuickTextDocument*>(); quick && quick->textDocument()) {
+                    for (QTextBlock block = quick->textDocument()->begin(); block.isValid(); block = block.next())
+                        for (auto it = block.begin(); !it.atEnd(); ++it) {
+                            const QTextCharFormat format = it.fragment().charFormat();
+                            if (format.isImageFormat() && format.toImageFormat().name().contains(u"outside"_s)
+                                && format.toImageFormat().width() > 0)
+                                outsideLoaded = true;
+                        }
+                }
+                for (auto* child : item->childItems())
+                    walk(child);
+            };
+            walk(lookWindow->contentItem());
+            check(!outsideLoaded, u"the outside inline picture is not loaded in a Rich block"_s);
             if (page) {
-                QMetaObject::invokeMethod(page, "selectAll");
-                wait(50);
+                // Drag from the first block to below the last: cross-block pick.
+                const QPointF from = page->mapToScene({20, 12});
+                const QPointF to = page->mapToScene({page->width() / 2, page->height() - 12});
+                const auto send = [&](QEvent::Type type, QPointF at, Qt::MouseButtons buttons) {
+                    QMouseEvent event(type, at, lookWindow->mapToGlobal(at), Qt::LeftButton, buttons, {});
+                    QCoreApplication::sendEvent(lookWindow, &event);
+                    wait(50);
+                };
+                send(QEvent::MouseButtonPress, from, Qt::LeftButton);
+                send(QEvent::MouseMove, to, Qt::LeftButton);
+                send(QEvent::MouseButtonRelease, to, Qt::NoButton);
                 check(look->hasSelection(), u"picked words in the laid-out view are a selection"_s);
                 check(quickLook.hasTextPicked(), u"Ctrl+C would copy text, not the file"_s);
                 quickLook.key(spacepreview::Act::Copy, nullptr, nullptr, 0);

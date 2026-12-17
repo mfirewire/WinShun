@@ -17,9 +17,9 @@ class QColor;
 // pictures from the file's own folder are ever read (localImageAllowed).
 namespace ws::markdownpreview {
 
-// Files longer than this stay source for now; the virtualized blocks raise
-// it to FilePreview::kTextBytes (1 MiB) when the view switches to them.
-inline constexpr qsizetype kMostChars = 200'000;
+// Same 1 MiB ceiling as FilePreview::kTextBytes: virtualized blocks only lay
+// out the ~10-20 visible items, so large documents stay smooth.
+inline constexpr qsizetype kMostChars = 1'000'000;
 
 enum class BlockKind : int {
     Rich = 0, // heading, paragraph, list, blockquote or table (Markdown in a guarded document)

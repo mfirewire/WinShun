@@ -19,6 +19,7 @@
 #include <QVector>
 #include <QtQml/qqmlregistration.h>
 
+#include "MarkdownPreview.h"
 #include "PictureFile.h"
 #include "PreviewPlacement.h"
 
@@ -102,6 +103,7 @@ class FilePreview : public QObject {
     Q_PROPERTY(bool markdownRendered READ markdownRendered NOTIFY contentChanged FINAL)
     Q_PROPERTY(QString markdownText READ markdownText NOTIFY contentChanged FINAL)
     Q_PROPERTY(QUrl markdownBase READ markdownBase NOTIFY contentChanged FINAL) // its folder
+    Q_PROPERTY(int markdownBlockCount READ markdownBlockCount NOTIFY contentChanged FINAL)
 
 public:
     enum Kind { Loading, Picture, Text, Handler, Facts, Message, Video };
@@ -210,16 +212,32 @@ public:
     Q_INVOKABLE void setSelection(int fromRow, int fromPos, int toRow, int toPos);
     Q_INVOKABLE QString selectedText() const;
     bool hasSelection() const { return !m_picked.isEmpty() || m_selFromRow != m_selToRow || m_selFromPos != m_selToPos; }
-    bool markdown() const { return m_kind == Text && !m_markdown.isEmpty() && m_firstMarkRow < 0; }
+    bool markdown() const { return m_kind == Text && !m_markdownDoc.blocks.empty() && m_firstMarkRow < 0; }
     bool markdownRendered() const { return markdown() && !s_markdownSource; }
-    QString markdownText() const { return markdownRendered() ? m_markdown : QString(); }
+    QString markdownText() const { return markdownRendered() ? m_markdownDoc.cleaned : QString(); }
     QUrl markdownBase() const { return m_markdownBase; }
+    int markdownBlockCount() const { return markdownRendered() ? static_cast<int>(m_markdownDoc.blocks.size()) : 0; }
+    Q_INVOKABLE int markdownBlockKind(int index) const;
+    Q_INVOKABLE QString markdownBlockText(int index) const;
+    Q_INVOKABLE QUrl markdownBlockImageUrl(int index) const;
+    Q_INVOKABLE QSize markdownBlockImageSize(int index) const;
+    Q_INVOKABLE qreal markdownBlockTopGap(int index) const;
+    Q_INVOKABLE qreal markdownBlockBottomGap(int index) const;
     // The source instead, or laid out again: every preview's from then on.
     Q_INVOKABLE void toggleMarkdownSource();
     // Kept by the app: what was chosen last, and where a new choice goes.
     static void setMarkdownSource(bool source, std::function<void(bool)> keep);
     // The words picked in the laid out view (Ctrl+C and the header's 复制).
     Q_INVOKABLE void setPickedText(const QString& text);
+    // A pick across the laid-out blocks (PreviewBody's drag): the words from
+    // one block position to another, first/last slices as the view read them.
+    Q_INVOKABLE void setMarkdownSelection(int fromBlock, int fromPos, int toBlock, int toPos,
+        const QString& firstText = {}, const QString& lastText = {});
+    // One Rich block's guarded document styled / its inline pictures resized
+    // (the document after MarkdownDocument install()+setContent()).
+    Q_INVOKABLE bool styleMarkdownBlock(QQuickTextDocument* document, qreal width, const QColor& link, const QColor& code,
+        const QColor& rule, const QColor& page, qreal line) const;
+    Q_INVOKABLE void resizeMarkdownBlockImages(QQuickTextDocument* document, qreal width) const;
     Q_INVOKABLE void styleMarkdown(QQuickTextDocument* document, qreal width, const QColor& link, const QColor& code,
         const QColor& rule, const QColor& page, qreal line) const;
     // A link clicked in it: a web or mail address is opened, nothing else.
@@ -329,7 +347,7 @@ private:
     int m_selFromRow = 0, m_selFromPos = 0, m_selToRow = 0, m_selToPos = 0; // empty when equal
     int m_lineCount = 0;
     int m_textRows = 0;
-    QString m_markdown; // the source to lay out; none: not a Markdown file (or too long)
+    markdownpreview::Document m_markdownDoc; // virtualized blocks prepared on the worker thread
     QUrl m_markdownBase;
     QString m_picked; // setPickedText
     static inline bool s_markdownSource = false;
