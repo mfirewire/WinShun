@@ -203,6 +203,61 @@ constexpr int kMaxListChunkLines = 10;
 constexpr qsizetype kMaxListChunkChars = 700;
 constexpr int kMaxQuoteChunkLines = 12;
 constexpr qsizetype kMaxQuoteChunkChars = 800;
+constexpr int kMaxParaChunkLines = 16;
+constexpr qsizetype kMaxParaChunkChars = 1200;
+
+// Split paragraph/quote lines into bounded Rich chunks (audit A P2-2): a
+// document with no blank lines -- or one huge line -- must not become a
+// single Rich block the GUI thread lays out whole, which is what the 1M
+// char cap would otherwise expose. Splits prefer line boundaries; a line
+// longer than the cap is sliced at a space near the cap when there is one
+// (hard slice otherwise, never inside a surrogate pair). Continuation
+// slices of a quote line regain the "> " prefix so they stay quoted.
+// Inline markup spanning a split point renders as literal text in the two
+// chunks -- the same heuristic trade the list chunker already makes.
+QStringList chunkRichLines(const QStringList& lines, int maxLines, qsizetype maxChars, const QString& continuationPrefix)
+{
+    QStringList slices;
+    for (const QString& line : lines) {
+        QString rest = line;
+        bool first = true;
+        while (true) {
+            const QString prefix = first ? QString() : continuationPrefix;
+            const qsizetype budget = std::max<qsizetype>(1, maxChars - prefix.size());
+            if (rest.size() <= budget) {
+                slices.append(prefix + rest);
+                break;
+            }
+            qsizetype cut = rest.lastIndexOf(u' ', budget);
+            if (cut < budget / 2) {
+                cut = budget;
+                if (cut > 0 && rest[cut - 1].isHighSurrogate())
+                    --cut;
+                slices.append(prefix + rest.left(cut));
+                rest = rest.sliced(cut);
+            } else {
+                slices.append(prefix + rest.left(cut));
+                rest = rest.sliced(cut + 1); // the space goes
+            }
+            first = false;
+        }
+    }
+    QStringList chunks;
+    QStringList chunk;
+    qsizetype chars = 0;
+    for (const QString& slice : slices) {
+        if (!chunk.isEmpty() && (chunk.size() >= maxLines || chars + 1 + slice.size() > maxChars)) {
+            chunks.append(chunk.join(u'\n'));
+            chunk.clear();
+            chars = 0;
+        }
+        chars += (chunk.isEmpty() ? 0 : 1) + slice.size();
+        chunk.append(slice);
+    }
+    if (!chunk.isEmpty())
+        chunks.append(chunk.join(u'\n'));
+    return chunks;
+}
 
 QSize lookupImageSize(const QHash<QString, QSize>& cache, const QUrl& base, const QString& rawName)
 {
@@ -767,25 +822,17 @@ Document prepare(const QString& source, const QUrl& base)
             continue;
         }
 
-        // 6. Blockquote
+        // 6. Blockquote (bounded chunks even with no empty quote line to
+        // split at; continuation chunks sit flush under the previous one)
         if (isBlockquoteLine(ln)) {
-            QStringList chunk;
-            qsizetype chars = 0;
+            QStringList quote;
             while (i < n && isBlockquoteLine(lines[i])) {
-                const bool emptyQuote = lines[i].trimmed() == u">"_s;
-                if (!chunk.isEmpty() && emptyQuote && (chunk.size() >= kMaxQuoteChunkLines || chars >= kMaxQuoteChunkChars)) {
-                    pushRich(chunk.join(u'\n'), 4, 8);
-                    chunk.clear();
-                    chars = 0;
-                    ++i;
-                    continue;
-                }
-                chunk.append(lines[i]);
-                chars += lines[i].size();
+                quote.append(lines[i]);
                 ++i;
             }
-            if (!chunk.isEmpty())
-                pushRich(chunk.join(u'\n'), 4, 8);
+            const QStringList chunks = chunkRichLines(quote, kMaxQuoteChunkLines, kMaxQuoteChunkChars, u"> "_s);
+            for (qsizetype c = 0; c < chunks.size(); ++c)
+                pushRich(chunks[c], c == 0 ? 4 : 0, c + 1 == chunks.size() ? 8 : 0);
             continue;
         }
 
@@ -855,7 +902,9 @@ Document prepare(const QString& source, const QUrl& base)
             para.append(cur);
             ++i;
         }
-        pushRich(para.join(u'\n'), 0, 8);
+        const QStringList chunks = chunkRichLines(para, kMaxParaChunkLines, kMaxParaChunkChars, QString());
+        for (qsizetype c = 0; c < chunks.size(); ++c)
+            pushRich(chunks[c], 0, c + 1 == chunks.size() ? 8 : 0);
     }
     return doc;
 }

@@ -541,6 +541,55 @@ Window {
         QCOMPARE(own.blocks[0].imageSize, QSize(64, 32));
     }
 
+    // Audit A P2-2: paragraph/quote chunking is bounded even with no blank
+    // line (or empty quote line) to split at, and for a single huge line,
+    // so the 1M cap cannot produce one Rich block laid out whole.
+    void paragraphAndQuoteChunksAreBounded()
+    {
+        const auto checkBounded = [](const ws::markdownpreview::Document& doc, qsizetype cap, std::size_t minBlocks) {
+            QVERIFY2(doc.blocks.size() >= minBlocks, qPrintable(u"blocks=%1"_s.arg(doc.blocks.size())));
+            for (const auto& block : doc.blocks) {
+                QCOMPARE(block.kind, ws::markdownpreview::BlockKind::Rich);
+                QVERIFY2(block.text.size() <= cap,
+                    qPrintable(u"block of %1 chars over cap %2"_s.arg(block.text.size()).arg(cap)));
+            }
+        };
+
+        // 200 paragraph lines, no blank line anywhere (~12k chars).
+        QString para;
+        for (int i = 0; i < 200; ++i)
+            para += u"第 %1 行说明文字，没有空行分隔，继续写下去凑满一行。\n"_s.arg(i);
+        checkBounded(ws::markdownpreview::prepare(para, QUrl()), 1200, 8);
+
+        // One single 20k-char paragraph line.
+        const QString oneLine = u"word "_s.repeated(4000);
+        const auto oneLineDoc = ws::markdownpreview::prepare(oneLine, QUrl());
+        checkBounded(oneLineDoc, 1200, 16);
+        qsizetype plainChars = 0;
+        for (const auto& block : oneLineDoc.blocks)
+            plainChars += block.plain.size();
+        QVERIFY(plainChars > 19'000); // sliced, not truncated
+
+        // 200 quote lines with no empty quote line.
+        QString quote;
+        for (int i = 0; i < 200; ++i)
+            quote += u"> 第 %1 行引用，没有空引用行分隔。\n"_s.arg(i);
+        const auto quoteDoc = ws::markdownpreview::prepare(quote, QUrl());
+        checkBounded(quoteDoc, 800, 6);
+        for (const auto& block : quoteDoc.blocks)
+            QVERIFY(block.text.startsWith(u'>'));
+
+        // One single huge quote line: continuations stay quoted.
+        const QString oneQuoteLine = u"> "_s + u"quoted "_s.repeated(800);
+        const auto oneQuoteDoc = ws::markdownpreview::prepare(oneQuoteLine, QUrl());
+        checkBounded(oneQuoteDoc, 800, 6);
+        for (const auto& block : oneQuoteDoc.blocks)
+            QVERIFY(block.text.startsWith(u"> "_s));
+
+        // Ordinary short paragraph/quote stay single blocks.
+        QCOMPARE(ws::markdownpreview::prepare(u"短段落。\n\n> 短引用。\n"_s, QUrl()).blocks.size(), std::size_t {2});
+    }
+
 };
 
 int main(int argc, char** argv)
