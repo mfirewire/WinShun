@@ -5623,6 +5623,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
 
         prepareBackdrop(window); // once: the format is the window's for good
         window->create();
+        win::attachIdleGraphics(window, 3s); // return D3D11 staging/command buffers 3s after hide while keeping instant reopen
         window->installEventFilter(this); // pasting into its fields
         frame->setWindow(window);
         styleWindow(window, SystemTheme::backdropAvailable()); // applyTheme styles it again, hidden or not
@@ -5856,6 +5857,7 @@ void App::giveMemoryBack()
     QPixmapCache::clear();
     win::trimD3d11Device(m_window);
     win::trimD3d11Device(m_clipWindow);
+    win::trimD3d11Device(m_settingsWindow);
     for (QQuickWindow* secondary : {m_barWindow.data(), m_folderMenuWindow.data(), m_dropPieWindow.data()})
         win::releaseWindowGraphics(secondary);
     if (m_qml) {
