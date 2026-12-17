@@ -826,6 +826,8 @@ private:
     std::stop_source m_typingSelection;
     PinnedStacking m_pinnedStacking; // pinned: standing back for what it just opened, or not
     bool m_keptPinned = false; // Settings::keepPinned as last applied (applySettings)
+    std::optional<Settings> m_appliedSettings; // last settings snapshot applied by applySettings()
+    bool m_appliedPluginHost = false; // whether m_pluginHost existed during the last applySettings()
     QPointer<QQuickItem> m_searchField; // the launcher's (SearchBar.qml): the input method asks it where the caret is
     bool m_deliverTyping = false; // the launcher was asked for by typing in the Start menu or in Explorer
     QTimer m_typingCap; // ... the keys go all the same when this runs out (searchtyping::kHandoffCapMs)
