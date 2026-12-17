@@ -523,12 +523,14 @@ bool ContentIndexer::readsAny(std::span<const EntryId> files)
 {
     std::shared_ptr<const ContentFilter> filter;
     std::vector<std::wstring> folders;
+    OwnFolders unread;
     {
         std::lock_guard lock(m_mutex);
         if (!m_options.enabled || !m_options.local)
             return false;
         filter = m_filter;
         folders = m_options.localFolders;
+        unread = m_options.unread;
     }
     const std::shared_ptr<FileIndex> index = m_source.index ? m_source.index() : nullptr;
     if (!index)
@@ -537,8 +539,9 @@ bool ContentIndexer::readsAny(std::span<const EntryId> files)
     std::optional<UnderFolder> scope;
     if (!folders.empty())
         scope.emplace(*index, folders);
+    UnderOwn own(*index, unread);
     return std::ranges::any_of(files, [&](EntryId id) {
-        return id < index->slotCount() && filter->accepts(*index, index->scan(id)) && (!scope || (*scope)(id));
+        return id < index->slotCount() && filter->accepts(*index, index->scan(id)) && (!scope || (*scope)(id)) && !own(id);
     });
 }
 
@@ -806,6 +809,7 @@ ContentIndexer::Plan ContentIndexer::plan(const FileIndex& index, const ContentI
     std::optional<UnderFolder> localScope;
     if (!options.localFolders.empty())
         localScope.emplace(index, options.localFolders);
+    UnderOwn own(index, options.unread);
     const ExtensionFilter documents(documentExtensions()); // read as readFile() reads them
     struct Root {
         EntryId entry;
@@ -853,6 +857,8 @@ ContentIndexer::Plan ContentIndexer::plan(const FileIndex& index, const ContentI
             return;
         if (!remote && localScope && !(*localScope)(id))
             return;
+        if (!remote && own(id))
+            return;
         if (hidden && hidden->hides(index, e, hiddenMemo))
             return; // and its document goes, if it has one
         const RootFinder::Place place = finder.placeOf(id);
@@ -880,14 +886,16 @@ ContentIndexer::Plan ContentIndexer::plan(const FileIndex& index, const ContentI
         } else {
             w.order = orderOf(place.inProfile, (e.flags & EntryFlag::Hidden) != 0, false); // crowded: below
         }
-        w.document = documents.matches(index.name(e), index.extLength(e));
+        std::size_t extLen = 0;
+        const std::string_view nm = index.fileName(e, extLen);
+        w.document = documents.matches(nm, extLen);
         w.volume = volume->volume;
         work.push_back(w);
     };
     if (only) {
         for (const EntryId id : *only) {
             if (id < index.slotCount())
-                look(id, index.entry(id));
+                look(id, index.scan(id));
         }
     } else {
         for (std::size_t c = 0; c < index.chunkCount(); ++c) {
@@ -1068,10 +1076,16 @@ int ContentIndexer::documentProcessLimit() noexcept
 
 int ContentIndexer::documentProcesses() noexcept
 {
-    // Each takes a processor while it reads (at idle priority), and the
-    // memory of the document it reads. Here (32 logical processors) 8 read
-    // 5815 documents in 21 s, 4 in 28 s: a few large PDFs take seconds each.
-    return std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 4, 2, 8);
+    // Short of memory (IdleTrim's two readings, as the app has them), one at a
+    // time: a document of drawings took 1.2 GB to read, and eight of those
+    // while the rest of the computer waits for what is left is worse than the
+    // minutes they save.
+    MEMORYSTATUSEX memory {};
+    memory.dwLength = sizeof memory;
+    if (::GlobalMemoryStatusEx(&memory) && memory.dwMemoryLoad >= 70
+        && memory.ullAvailPhys < std::uint64_t {4} << 30)
+        return 1;
+    return documentProcessLimit();
 }
 
 std::uint64_t ContentIndexer::largeDocumentBytes() noexcept
@@ -1315,7 +1329,7 @@ bool ContentIndexer::pass(const Options& options, std::stop_token stop)
     }
     const std::vector<Queue*> documentQueues {&largeDocuments, &documents};
     const std::size_t documentFiles = documents.files.size() + largeDocuments.files.size();
-    const int documentThreads = documentFiles == 0 ? 0 : documentProcesses();
+    const int documentThreads = documentFiles == 0 ? 0 : documentProcessLimit();
     const int readerThreads
         = static_cast<int>(std::min(work.size() - documentFiles, static_cast<std::size_t>(readers(true))));
 
@@ -2287,6 +2301,7 @@ ContentIndexer::Intake::Intake(ContentIndexer* indexer)
             return;
         local = indexer->m_options.local;
         m_localFolders = indexer->m_options.localFolders;
+        m_unread = indexer->m_options.unread;
         m_scopeRevision = indexer->m_scopeRevision;
     }
     if (!indexer->m_source.ready())
@@ -2328,7 +2343,7 @@ bool ContentIndexer::Intake::wants(std::wstring_view path) const noexcept
         return !folder.empty() && path.size() > folder.size()
             && win32::equalsIgnoreCase(path.substr(0, folder.size()), folder);
     };
-    return (std::ranges::any_of(m_roots, under)
+    return (std::ranges::any_of(m_roots, under) && !m_unread.holds(path)
             && (m_localFolders.empty() || std::ranges::any_of(m_localFolders, under)))
         // A share as configured ("\\wsl$\..." for the index's "\\wsl.localhost\...").
         || std::any_of(m_remote.begin(), m_remote.end(),

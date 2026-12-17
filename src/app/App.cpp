@@ -49,6 +49,7 @@
 #include "MissingFiles.h"
 #include "Mojibake.h"
 #include "MovedPlugins.h"
+#include "NameSearch.h"
 #include "PhosphorGlyph.h"
 #include "Pipe.h"
 #include "Placement.h"
@@ -7161,19 +7162,21 @@ void App::finishOpeningWarmup(TriggerWindow window)
     // thread competed with the window's reveal and opening animation. Also
     // warm after 5+ min idle in case Windows aged out pages on its own.
     const bool isLauncher = window == TriggerWindow::Launcher;
+    const std::shared_ptr<FileIndex> index = m_index ? m_index->index() : nullptr;
     const bool longIdle = isLauncher && std::exchange(m_launcherWasLongIdle, false);
-    const bool shouldWarm = isLauncher && m_index && m_index->index()
+    const bool shouldWarmPages = isLauncher && index
         && ((m_idleTrim && m_idleTrim->takeTrimmed()) || longIdle);
+    const bool shouldWarmAccel = isLauncher && index && index->accelEligible() && !index->hasSearchAccel();
     // Its first opening since the memory was given back: what is in memory
     // now and was not kept came back for it, or for what ran meanwhile
     // (HotPages tells them apart). Snapshot BEFORE running deferred refreshes
-    // or index warming so search buffers do not bloat HotPages.
+    // or index warming so search buffers and SearchAccel do not bloat HotPages.
     const std::shared_ptr<HotPages>& own = window == TriggerWindow::Clipboard ? m_clipPages : m_launcherPages;
     if (m_recordPages && m_recordPages == own) {
         QPointer<App> self(this);
-        std::thread([self, isLauncher, shouldWarm, pages = std::exchange(m_recordPages, nullptr),
+        std::thread([self, isLauncher, shouldWarmPages, shouldWarmAccel, pages = std::exchange(m_recordPages, nullptr),
                         launcher = m_launcherPages, clipboard = m_clipPages, bar = m_barPages, use = m_usePages,
-                        index = m_index ? m_index->index() : nullptr] {
+                        index] {
             const PageSet resident = PageSet::resident();
             if (isLauncher && self)
                 QMetaObject::invokeMethod(self, &App::finishDeferredLauncherRefresh, Qt::QueuedConnection);
@@ -7182,19 +7185,25 @@ void App::finishOpeningWarmup(TriggerWindow window)
             // Windows is short of memory): in memory now, it would pass for
             // what the opening brought back, and stay at all times from then on.
             pages->learn(notKeptYet(resident, {launcher.get(), clipboard.get(), bar.get(), use.get()}, index));
-            if (shouldWarm && index) {
+            if ((shouldWarmPages || shouldWarmAccel) && index) {
                 const auto lock = index->longReadLock();
-                index->warm();
+                if (shouldWarmPages)
+                    index->warm();
+                if (shouldWarmAccel)
+                    warmSearchAccel(*index);
             }
         }).detach();
         return;
     }
     if (isLauncher)
         finishDeferredLauncherRefresh();
-    if (shouldWarm && m_index && m_index->index()) {
-        std::thread([index = m_index->index()] {
+    if ((shouldWarmPages || shouldWarmAccel) && index) {
+        std::thread([index, shouldWarmPages, shouldWarmAccel] {
             const auto lock = index->longReadLock();
-            index->warm();
+            if (shouldWarmPages)
+                index->warm();
+            if (shouldWarmAccel)
+                warmSearchAccel(*index);
         }).detach();
     }
 }

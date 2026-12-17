@@ -112,6 +112,9 @@ public:
         FolderAwayRole,
         SettingsActionRole, // WinShun's own settings; no file or command to copy
         WindowResultRole,
+        TrayResultRole, // an app running in the notification area, with no window (SearchResult::inTray)
+        PartOfSpeechRole,
+        PresentationRole,
     };
 
     explicit ResultModel(QObject* parent = nullptr);
@@ -149,6 +152,14 @@ public:
     // what is just before it (elide::shortenedHtml).
     Q_INVOKABLE static QString elidedHtml(const QString& text, const QVariantList& matches, qreal width, const QFont& font,
         const QColor& color, int weight = QFont::Bold);
+    // `text` with `matches` highlighted and not shortened: for a Text that cuts it off at its end
+    // (the panel's path column keeps the start of a path whatever the words searched for).
+    Q_INVOKABLE static QString highlightedHtml(const QString& text, const QVariantList& matches, const QColor& color,
+        int weight = QFont::Bold);
+    // How wide, in `font`, the longest text a panel column (PanelColumns' id) shows in the first `maxRows`
+    // rows is: what a double click on its separator fits it to. Starts nothing: a folder's size not
+    // worked out yet counts for nothing.
+    Q_INVOKABLE qreal widestText(const QString& column, const QFont& font, int maxRows = 5000) const;
 
     void assign(SearchResults items, QStringList highlights, QStringList fuzzyHighlights = {}); // changes only the rows that differ
     void update(int row, const SearchResult& item);
@@ -158,6 +169,9 @@ public:
     void removeRange(int row, int rows); // `rows` rows from `row` (fewer at the end)
     int removeAll(const QSet<QString>& paths); // number of rows removed
     void clear();
+    // While a list refreshes itself (Launcher): the folders' sizes worked out
+    // stay, instead of 计算中… at every change of a file.
+    void setSizesKept(bool kept) { m_sizesKept = kept; }
     void retranslate(); // the language changed: apps' second line, web searches' title, places of content matches
     static QString location(const SearchResult& r); // LocationRole
     // ModifiedRole, ModifiedFullRole: in the default locale, against `now` (local time).
@@ -203,7 +217,11 @@ signals:
     void elsewhereRowChanged();
 
 private:
+    struct Cache;
+    // SizeRole's text; `work` false: never starts a folder's size (widestText).
+    QString sizeCell(const SearchResult& r, bool work) const;
     QString switchTitle(const SearchResult& r) const; // a switch row's title when it is not its name, else empty
+    const QDateTime& cachedNow() const;
     void keepSelectionInList(); // after rows went away
     void findElsewhere(); // after rows changed: elsewhereRow
     int m_elsewhereRow = -1;
@@ -219,7 +237,11 @@ private:
     QSet<QString> m_opened; // paths in lower case (markOpened)
     QPointer<Switches> m_switches;
     bool m_folderSizesEnabled = false;
+    bool m_sizesKept = false;
     std::unique_ptr<FolderSizes> m_folderSizes;
+    std::unique_ptr<Cache> m_cache;
+    mutable QDateTime m_cachedNow;
+    mutable std::uint64_t m_cachedNowTick = 0;
 };
 
 } // namespace ws
