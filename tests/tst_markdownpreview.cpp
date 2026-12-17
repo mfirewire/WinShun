@@ -590,6 +590,76 @@ Window {
         QCOMPARE(ws::markdownpreview::prepare(u"短段落。\n\n> 短引用。\n"_s, QUrl()).blocks.size(), std::size_t {2});
     }
 
+    // Audit A P2-3: shown picture height is capped (1600) for standalone
+    // hints, natural extreme aspect, and inline pictures alike; width
+    // narrows to keep the aspect instead of the delegate towering.
+    void imageShownHeightIsCapped()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QImage normal(320, 160, QImage::Format_RGB32);
+        normal.fill(Qt::blue);
+        QVERIFY(normal.save(dir.filePath(u"normal.png"_s)));
+        QImage tall(20, 4000, QImage::Format_RGB32);
+        tall.fill(Qt::red);
+        QVERIFY(tall.save(dir.filePath(u"tall.png"_s)));
+        const QUrl base = QUrl::fromLocalFile(dir.path() + u'/');
+
+        // A hostile hint on an ordinary picture.
+        const auto hinted = ws::markdownpreview::prepare(
+            u"<img src=\"normal.png\" width=\"1\" height=\"100000\" alt=\"x\" />\n"_s, base);
+        QCOMPARE(hinted.blocks.size(), std::size_t {1});
+        QCOMPARE(hinted.blocks[0].kind, ws::markdownpreview::BlockKind::Image);
+        QVERIFY2(hinted.blocks[0].imageSize.height() <= 1600,
+            qPrintable(u"hinted height %1"_s.arg(hinted.blocks[0].imageSize.height())));
+        QVERIFY(hinted.blocks[0].imageSize.width() >= 1);
+
+        // A height-only huge hint (aspect-derived width must not explode).
+        const auto hintH = ws::markdownpreview::prepare(
+            u"<img src=\"normal.png\" height=\"100000\" alt=\"x\" />\n"_s, base);
+        QCOMPARE(hintH.blocks.size(), std::size_t {1});
+        QVERIFY(hintH.blocks[0].imageSize.height() <= 1600);
+
+        // Natural extreme aspect, no hint.
+        const auto natural = ws::markdownpreview::prepare(u"![tall](tall.png)\n"_s, base);
+        QCOMPARE(natural.blocks.size(), std::size_t {1});
+        QCOMPARE(natural.blocks[0].kind, ws::markdownpreview::BlockKind::Image);
+        QCOMPARE(natural.blocks[0].imageSize.height(), 1600);
+        QCOMPARE(natural.blocks[0].imageSize.width(), 8); // 20 * 1600 / 4000
+
+        // Inline in a paragraph: styleBlock and resizeBlockImages cap too.
+        const auto inlineDoc = ws::markdownpreview::prepare(u"before ![tall](tall.png) after\n"_s, base);
+        QCOMPARE(inlineDoc.blocks.size(), std::size_t {1});
+        QTextDocument td;
+        td.setBaseUrl(base);
+        td.setMarkdown(inlineDoc.blocks[0].text);
+        QVERIFY(ws::markdownpreview::styleBlock(td, base, 520.0, inlineDoc.imageSizes, QColor("#0969DA"),
+            QColor("#F0F0F0"), QColor("#CCCCCC"), QColor("#FFFFFF"), 1.0));
+        const auto checkInline = [&] {
+            bool saw = false;
+            for (QTextBlock b = td.begin(); b.isValid(); b = b.next()) {
+                for (auto it = b.begin(); !it.atEnd(); ++it) {
+                    const QTextCharFormat cf = it.fragment().charFormat();
+                    if (!cf.isImageFormat())
+                        continue;
+                    saw = true;
+                    const QTextImageFormat img = cf.toImageFormat();
+                    QVERIFY2(img.height() <= 1600.0, qPrintable(u"inline height %1"_s.arg(img.height())));
+                    QCOMPARE(img.height(), 1600.0);
+                    QCOMPARE(img.width(), 8.0);
+                }
+            }
+            QVERIFY(saw);
+        };
+        checkInline();
+        ws::markdownpreview::resizeBlockImages(td, base, 200.0, inlineDoc.imageSizes);
+        checkInline(); // still capped at the narrower width, not re-towered
+
+        // An ordinary picture is untouched.
+        const auto plain = ws::markdownpreview::prepare(u"![n](normal.png)\n"_s, base);
+        QCOMPARE(plain.blocks[0].imageSize, QSize(320, 160));
+    }
+
 };
 
 int main(int argc, char** argv)

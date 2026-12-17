@@ -205,6 +205,21 @@ constexpr int kMaxQuoteChunkLines = 12;
 constexpr qsizetype kMaxQuoteChunkChars = 800;
 constexpr int kMaxParaChunkLines = 16;
 constexpr qsizetype kMaxParaChunkChars = 1200;
+// Shown-height cap for pictures (audit A P2-3): width was capped to the
+// preview, height was not, so a width="1" height="100000" hint or a
+// 100x100000 natural size made a delegate a hundred thousand pixels tall
+// and broke the ListView's content height/scroll positioning. 1600
+// logical pixels matches the standalone decode-width cap in PreviewBody.
+constexpr qreal kMaxImageShownHeight = 1600.0;
+
+// The size a picture is shown at inside `maxWidth`, aspect kept, height
+// capped: an extreme-aspect picture narrows instead of towering.
+QSizeF shownImageSize(QSize own, qreal maxWidth)
+{
+    const qreal width = std::min({qreal(own.width()), std::max<qreal>(1.0, maxWidth),
+        kMaxImageShownHeight * own.width() / own.height()});
+    return {width, own.height() * width / own.width()};
+}
 
 // Split paragraph/quote lines into bounded Rich chunks (audit A P2-2): a
 // document with no blank lines -- or one huge line -- must not become a
@@ -605,9 +620,9 @@ bool applyBlockStyle(QTextDocument& document, const QUrl& base, qreal width, con
                     own = QImageReader(base.resolved(QUrl(image.name())).toLocalFile()).size();
                 if (own.isEmpty())
                     continue;
-                const qreal shown = std::min<qreal>(own.width(), std::max<qreal>(1.0, width));
-                image.setWidth(shown);
-                image.setHeight(own.height() * shown / own.width());
+                const QSizeF shown = shownImageSize(own, width);
+                image.setWidth(shown.width());
+                image.setHeight(shown.height());
                 format = image;
             } else if (fenced || format.fontFixedPitch()) {
                 format.setBackground(code);
@@ -770,13 +785,27 @@ Document prepare(const QString& source, const QUrl& base)
             QUrl resolved;
             QSize own = probeLocalImageSize(base, img->src, doc.imageSizes, &resolved);
             if (!own.isEmpty()) {
-                QSize shown = own;
-                if (img->hintW > 0 && img->hintH > 0)
-                    shown = QSize(img->hintW, img->hintH);
-                else if (img->hintW > 0)
-                    shown = QSize(img->hintW, std::max(1, static_cast<int>(std::lround(double(own.height()) * img->hintW / own.width()))));
-                else if (img->hintH > 0)
-                    shown = QSize(std::max(1, static_cast<int>(std::lround(double(own.width()) * img->hintH / own.height()))), img->hintH);
+                // Hints are author-controlled and unbounded (height="100000"):
+                // work in double, then scale down to the shown-height cap,
+                // aspect kept, before the size reaches QML.
+                double shownW = own.width();
+                double shownH = own.height();
+                if (img->hintW > 0 && img->hintH > 0) {
+                    shownW = img->hintW;
+                    shownH = img->hintH;
+                } else if (img->hintW > 0) {
+                    shownW = img->hintW;
+                    shownH = double(own.height()) * img->hintW / own.width();
+                } else if (img->hintH > 0) {
+                    shownH = img->hintH;
+                    shownW = double(own.width()) * img->hintH / own.height();
+                }
+                if (shownH > kMaxImageShownHeight) {
+                    shownW *= kMaxImageShownHeight / shownH;
+                    shownH = kMaxImageShownHeight;
+                }
+                const QSize shown(std::max(1, static_cast<int>(std::lround(shownW))),
+                    std::max(1, static_cast<int>(std::lround(shownH))));
                 Block b;
                 b.kind = BlockKind::Image;
                 b.text = img->alt;
@@ -932,12 +961,11 @@ void resizeBlockImages(QTextDocument& document, const QUrl& base, qreal width, c
             const QSize own = lookupImageSize(imageSizes, base, image.name());
             if (own.isEmpty())
                 continue;
-            const qreal shown = std::min<qreal>(own.width(), width);
-            const qreal height = own.height() * shown / own.width();
-            if (std::abs(image.width() - shown) < 0.5 && std::abs(image.height() - height) < 0.5)
+            const QSizeF shown = shownImageSize(own, width);
+            if (std::abs(image.width() - shown.width()) < 0.5 && std::abs(image.height() - shown.height()) < 0.5)
                 continue;
-            image.setWidth(shown);
-            image.setHeight(height);
+            image.setWidth(shown.width());
+            image.setHeight(shown.height());
             updates.append({{fragment.position(), fragment.length()}, image});
         }
     }

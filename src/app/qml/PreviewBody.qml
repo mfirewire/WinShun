@@ -599,7 +599,10 @@ Item {
                 id: mdImage
                 readonly property real natW: mdBlock.imageSize.width > 0 ? mdBlock.imageSize.width : 1
                 readonly property real natH: mdBlock.imageSize.height > 0 ? mdBlock.imageSize.height : 1
-                readonly property real shownW: Math.min(natW, mdBlock.innerWidth)
+                // Height capped at 1600 (prepare already scales imageSize
+                // down; this keeps the delegate bounded whatever arrives):
+                // an extreme-aspect picture narrows instead of towering.
+                readonly property real shownW: Math.min(natW, mdBlock.innerWidth, 1600 * natW / natH)
                 visible: mdBlock.blockKind === 2
                 x: body.padding
                 y: mdBlock.topGap
@@ -611,7 +614,9 @@ Item {
                 mipmap: true
                 smooth: true
                 fillMode: Image.PreserveAspectFit
-                sourceSize.width: Math.max(1, Math.min(Math.round(natW), 1600))
+                // Decode width capped so the decoded height stays bounded
+                // too (1600 * natW / natH keeps decode height <= 1600).
+                sourceSize.width: Math.max(1, Math.min(Math.round(natW), 1600, Math.round(1600 * natW / natH)))
             }
 
             // Kind 3: Crisp 1-device-pixel horizontal rule
