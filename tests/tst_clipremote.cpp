@@ -251,12 +251,17 @@ int fakeWordOwner(const QString& scenario, const QString& readyFile)
         return 1;
     QString text = u"word words"_s;
     QByteArray rtf = "{\\rtf1\\ansi fake-word-rtf}";
+    QByteArray htmlBody = "<p>word words</p>";
     QByteArray native = "PK\x03\x04 word/document.xml";
     if (scenario == u"picture"_s)
         native += " word/media/image1.png";
     else if (scenario == u"blank-table"_s) {
         text = u"\t\r\n\t\r\n"_s;
         rtf = "{\\rtf1\\ansi \\trowd fake-word-table}";
+    } else if (scenario == u"table"_s) {
+        text = u"a\tb\r\nc\td\r\n"_s;
+        rtf = "{\\rtf1\\ansi \\trowd fake-word-table}";
+        htmlBody = "<table><tr><td>a</td><td>b</td></tr></table>";
     } else if (scenario == u"large"_s)
         text = QString(9000, u'w');
     for (int attempt = 0; attempt < 100 && !::OpenClipboard(window); ++attempt)
@@ -264,7 +269,7 @@ int fakeWordOwner(const QString& scenario, const QString& readyFile)
     ::EmptyClipboard();
     setText(text);
     ::SetClipboardData(formatNamed(u"Rich Text Format"_s), globalOf(rtf.constData(), static_cast<std::size_t>(rtf.size())));
-    const QByteArray html = cfhtml::make("<p>word words</p>");
+    const QByteArray html = cfhtml::make(htmlBody);
     ::SetClipboardData(formatNamed(u"HTML Format"_s), globalOf(html.constData(), static_cast<std::size_t>(html.size())));
     ::SetClipboardData(formatNamed(u"Native"_s), globalOf(native.constData(), static_cast<std::size_t>(native.size())));
     ::CloseClipboard();
@@ -537,8 +542,9 @@ private slots:
     }
 
     // Word's own copies (GitHub #729), from an owner really named
-    // WINWORD.EXE: a small selection without a picture keeps its RTF (its
-    // HTML is not read); a picture in the saved document, or a selection
+    // WINWORD.EXE: a small selection without a picture keeps its RTF, and
+    // a table's HTML too (PowerPoint pastes a table of that alone, #729);
+    // other HTML is not read. A picture in the saved document, or a selection
     // past the size gate, is plain text only. An empty table's tabs are
     // kept when the RTF says it is a table.
     void aWordCopyKeepsItsRtfOnlyWhenSmallAndPictureless()
@@ -572,6 +578,10 @@ private slots:
         QCOMPARE(capture.text, u"word words"_s);
         QVERIFY(capture.rtf.isEmpty());
         QVERIFY(capture.html.isEmpty());
+        offer(u"table"_s);
+        QCOMPARE(capture.text, u"a\tb\r\nc\td\r\n"_s);
+        QVERIFY(capture.rtf.contains("\\trowd"));
+        QVERIFY(capture.html.contains("<table>")); // kept for PowerPoint (#729)
         offer(u"blank-table"_s);
         QCOMPARE(capture.text, u"\t\r\n\t\r\n"_s);
         QVERIFY(capture.rtf.contains("\\trowd"));
