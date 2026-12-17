@@ -359,9 +359,12 @@ Item {
             font.pixelSize: Theme.uiBody + 1
             font.contextFontMerging: true
 
+            // A table's lines are a whole number of device pixels thick (GitHub #732).
+            readonly property real ruleWidth: Theme.edge(body.dpr)
             function restyle() {
                 if (markdown.shown)
-                    body.preview.styleMarkdown(textDocument, width, Theme.accent, Theme.tagFill, Qt.alpha(Theme.subtext, 0.35))
+                    body.preview.styleMarkdown(textDocument, width, Theme.accent, Theme.tagFill, Qt.alpha(Theme.subtext, 0.35),
+                        Theme.background, ruleWidth)
             }
             MarkdownDocument {
                 id: guarded
@@ -385,6 +388,7 @@ Item {
             }
             onWidthChanged: Qt.callLater(restyle)
             onColorChanged: Qt.callLater(restyle)
+            onRuleWidthChanged: Qt.callLater(restyle) // moved to a screen of another scale
             onSelectedTextChanged: body.preview.setPickedText(selectedText)
             onLinkActivated: (link) => body.preview.openLink(link)
         }

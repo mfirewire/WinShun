@@ -189,11 +189,17 @@ jobs:
             $summary = @()
             foreach ($t in 'tst_clipremote', 'tst_settings', 'tst_clipselect', 'tst_capturesettings', 'tst_pendingnotices', 'tst_legacyresidue', 'tst_markdownpreview', 'tst_core') {
               if ($t -eq 'tst_markdownpreview') {
-                $env:QT_QPA_PLATFORM = 'offscreen'
+                # Same env as its set_tests_properties (#732): real platform,
+                # Direct3D, no offscreen / QT_QUICK_BACKEND.
+                Remove-Item Env:QT_QPA_PLATFORM -ErrorAction SilentlyContinue
+                $env:QSG_RHI_BACKEND = 'd3d11'
+                $env:QT_QUICK_BACKEND = ''
                 $env:QT_PLUGIN_PATH = "$env:QTDIR\plugins"
               } else {
                 Remove-Item Env:QT_QPA_PLATFORM -ErrorAction SilentlyContinue
                 Remove-Item Env:QT_PLUGIN_PATH -ErrorAction SilentlyContinue
+                Remove-Item Env:QSG_RHI_BACKEND -ErrorAction SilentlyContinue
+                Remove-Item Env:QT_QUICK_BACKEND -ErrorAction SilentlyContinue
               }
               & "build/release/$t.exe" -o "$t.txt,txt"
               $code = $LASTEXITCODE
@@ -205,6 +211,8 @@ jobs:
             }
             Remove-Item Env:QT_QPA_PLATFORM -ErrorAction SilentlyContinue
             Remove-Item Env:QT_PLUGIN_PATH -ErrorAction SilentlyContinue
+            Remove-Item Env:QSG_RHI_BACKEND -ErrorAction SilentlyContinue
+            Remove-Item Env:QT_QUICK_BACKEND -ErrorAction SilentlyContinue
             $probes = [ordered]@{
               tst_previewinteractions = @('--preview-results', 'build/release/tests/preview-interactions', '--preview-interactions')
               tst_favoritesmanage = @('--preview-settings', 'build/release/tests/favorites-manage', '--favorites-manage')
