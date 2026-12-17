@@ -162,7 +162,9 @@ jobs:
           . ./scripts/devshell.ps1
           cmake --preset release -B build/release -DWINSHUN_BUILD_TESTS=ON
           if ($LASTEXITCODE) { throw 'test configure failed' }
-          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview
+          # tst_clipimage is build-only (not in the gate below): P1's thumbnail
+          # dedup test at least compiles; the gate count stays 12.
+          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage
           if ($LASTEXITCODE) { throw 'test build failed' }
           # The gate is exactly these 12 (incl. the settings-search probe,
           # Chinese and English, audit C P3-6): a renamed/removed add_test

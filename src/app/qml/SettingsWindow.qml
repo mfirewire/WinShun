@@ -1987,6 +1987,7 @@ Window {
                     view: flick
                     viewY: flick.y
                     itemY: page.y
+                    dpr: window.dpr
                     pixelBias: 0.02
                 },
                 Translate {

@@ -1,3 +1,7 @@
+## 未发版（性能移植）
+
+- P1：移植上游 6da8ff9f——240Hz 滚动/角色缓存/缩略图管线（ClipModel when() Win32 本地时间+today/yesterday 缓存、fastFileName 零 QFileInfo、GetFileAttributesExW 探针缓存、fastEscapeHtml、per-id 角色缓存 4096 上限 masked 旁路；缩略图 worker 线程 D3D11 归一+并发去重；QML delegate sourceSize 不变、ShownRows O(1) 增量去 childrenRect、ClipActions sticky、RowActionsPool 预尺寸、PlainText 快路、Gallery reuseItems、ScrollPixelAlignment 显式 dpr/bottomUp）。lean 剥离：ClipActions rowButtons 6 处删（按钮恒显）、ResultRow presentation/structured/wordTitle 三分支剥离只留 renderedText+PlainText 快路、PluginNotesDialog modify/delete 丢弃、tst_clipselect 只取 whenFormattingAndRowCacheInvalidation（batchFilter 属 18db 留 P2b）；tst_clipimage 入 CI 构建目标 build-only 不入 gate（计数 12 不变）。
+
 ## 发版摘要（0.87.0-lean-20261217）
 
 - CP1：移植上游 4778db4（#729）——Word 小表格无图时除 RTF 外再存 HTML，从历史粘到 PowerPoint 成表格；HTML 被延迟渲染拒绝时走 askAgain 重试（带 refused），不静默降级。其余剪贴板失败场景（虚拟文件等）先记着不做。

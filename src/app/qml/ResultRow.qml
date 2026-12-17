@@ -120,9 +120,8 @@ Item {
     property string actionLetters
     // The window's tip for a name or folder cut short (one for all its rows).
     property NameTip nameTip: null
-    // The window's devicePixelRatio, read once by the list's host (GitHub #111);
-    // the list's own Screen where the host gives none.
-    property real dpr: ListView.view ? ListView.view.Screen.devicePixelRatio : 1
+    // The window's devicePixelRatio, passed by the list's host (GitHub #111).
+    property real dpr: 1
     // The style's file icon (Theme.typeIcon) for a file or folder by its kind;
     // "": the system's icon (apps, programs, links, a place, a plugin's row).
     readonly property string typeKind: Theme.typeIcon === null || isApp ? "" : isDir ? "folder" : SearchKeys.fileKind(path)
@@ -257,7 +256,15 @@ Item {
 
     // Shortened: more "…" shown than the text has (elidedHtml puts its own in).
     function cut(shown: string, whole: string): bool {
-        return shown.split("…").length > whole.split("…").length
+        let a = 0
+        for (let i = shown.indexOf("…"); i >= 0; i = shown.indexOf("…", i + 1))
+            ++a
+        if (a === 0)
+            return false
+        let b = 0
+        for (let j = whole.indexOf("…"); j >= 0; j = whole.indexOf("…", j + 1))
+            ++b
+        return a > b
     }
     readonly property bool nameCut: title.truncated || cut(title.text, name)
     // 密集: a content match's folder is not on its line at all, so its tip is
@@ -421,10 +428,11 @@ Item {
                 // and keeps its end (the extension, "(2)", "v3") with or
                 // without any. An app's (and a web search's) is short, its
                 // highlights its own.
-                text: row.results && !row.isApp
+                readonly property string renderedText: row.results && !row.isApp
                       ? row.results.elidedHtml(row.name, row.nameMatches, nameLine.nameRoom, font, row.results.highlightColor, row.results.highlightWeight)
                       : row.nameHtml
-                textFormat: Text.StyledText
+                text: renderedText
+                textFormat: renderedText.indexOf("<") < 0 && renderedText.indexOf("&") < 0 ? Text.PlainText : Text.StyledText
                 elide: Text.ElideRight
                 color: Theme.text
                 font.pixelSize: row.compact ? 14 : Theme.uiTitle
@@ -750,9 +758,13 @@ Item {
         function under(item: Item): bool {
             return area.containsMouse && !area.pressed && item.contains(item.mapFromItem(area, area.mouseX, area.mouseY))
         }
-        readonly property bool onDate: !hovered && date.visible && under(date)
+        readonly property bool onDate: !hovered && date.visible && area.containsMouse && !area.pressed
+                                      && area.mouseX >= metadata.x && area.mouseX < metadata.x + metadata.width
+                                      && under(date)
         readonly property bool onKeys: !hovered && !onDate && numberSlot.visible && numberSlot.opacity > 0
-                                      && (row.hint > 0 || row.hintLetter.length > 0) && under(numberSlot)
+                                      && (row.hint > 0 || row.hintLetter.length > 0) && area.containsMouse && !area.pressed
+                                      && area.mouseX >= numberSlot.x && area.mouseX < numberSlot.x + numberSlot.width
+                                      && area.mouseY >= numberSlot.y && area.mouseY < numberSlot.y + numberSlot.height
         target: hovered ? hovered : onDate ? date : onKeys ? numberSlot : null
         text: hovered ? hovered.tip : onDate ? row.modifiedFull
             : !onKeys ? ""

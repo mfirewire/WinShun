@@ -248,6 +248,7 @@ Window {
                     view: bodyFlick
                     viewY: bodyHost.y + bodyFlick.y
                     itemY: scrollContent.y
+                    dpr: window.dpr
                     pixelBias: 0.02
                 }
 

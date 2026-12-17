@@ -2040,6 +2040,8 @@ Window {
             // The rows' buttons: a few sets, lent to the rows that show them.
             RowActionsPool {
                 id: resultActions
+                width: boxList.width
+                height: window.rowHeight
                 bar: Component {
                     ResultActions {
                         dpr: window.dpr
@@ -2115,6 +2117,7 @@ Window {
                         view: boxList
                         viewY: layout.y + listArea.y + boxList.y
                         itemY: currentHighlight.y
+                        dpr: window.dpr
                     }
 
                     Hook {
@@ -2160,6 +2163,7 @@ Window {
                         view: boxList
                         viewY: layout.y + listArea.y + boxList.y
                         itemY: caption.y
+                        dpr: window.dpr
                     }
                     onOnlyRequested: window.launcher.switchTypingFolder()
                 }
@@ -2185,6 +2189,7 @@ Window {
                         view: boxList
                         viewY: layout.y + listArea.y + boxList.y
                         itemY: hintRows.y
+                        dpr: window.dpr
                     }
 
                     Repeater {
@@ -2310,6 +2315,7 @@ Window {
                         // Not mapToItem(): this also tracks layout changes.
                         viewY: layout.y + listArea.y + boxList.y
                         itemY: resultRow.y
+                        dpr: window.dpr
                     }
                     onClicked: (index, modifiers) => window.rowClicked(index, modifiers)
                     onDoubleClicked: (index, modifiers) => window.rowDoubleClicked(index, modifiers)
