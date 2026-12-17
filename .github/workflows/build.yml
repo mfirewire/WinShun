@@ -190,7 +190,33 @@ jobs:
             # ctest -V shows a failing exe's own output only when it flushed
             # some; re-run every minimal-set test the way ctest ran it and
             # dump each one's output and exit code, probes included.
+            # tst_markdownpreview has failed the gate while passing the
+            # re-run below (C1): dump ctest's own log and re-run it exactly
+            # as ctest ran it (working directory, stdout) so the failing
+            # assert is visible instead of masked by the re-run's setup.
+            $lastTest = 'build/release/Testing/Temporary/LastTest.log'
+            if (Test-Path $lastTest) {
+              Write-Host '===== LastTest.log (tst_markdownpreview) ====='
+              $inSection = $false
+              foreach ($line in Get-Content $lastTest) {
+                if ($line -match 'tst_markdownpreview') { $inSection = $true }
+                elseif ($line -match '^\d+/\d+ Testing:') { $inSection = $false }
+                if ($inSection) { Write-Host $line }
+              }
+            }
+            Remove-Item Env:QT_QPA_PLATFORM -ErrorAction SilentlyContinue
+            $env:QSG_RHI_BACKEND = 'd3d11'
+            $env:QT_QUICK_BACKEND = ''
+            $env:QT_PLUGIN_PATH = "$env:QTDIR\bin\..\plugins"
             $env:PATH = "$env:QTDIR\bin;$env:PATH"
+            Push-Location build/release/tests
+            cmd /c "..\tst_markdownpreview.exe -o -,txt > markdown-gate-rerun.txt 2>&1"
+            $gateCode = $LASTEXITCODE
+            Pop-Location
+            Write-Host "===== tst_markdownpreview gate-identical re-run exit $gateCode ====="
+            if (Test-Path 'build/release/tests/markdown-gate-rerun.txt') {
+              Write-Host (Get-Content 'build/release/tests/markdown-gate-rerun.txt' -Raw)
+            }
             $summary = @()
             foreach ($t in 'tst_clipremote', 'tst_settings', 'tst_clipselect', 'tst_capturesettings', 'tst_pendingnotices', 'tst_legacyresidue', 'tst_markdownpreview', 'tst_core', 'tst_capture') {
               if ($t -eq 'tst_markdownpreview') {
