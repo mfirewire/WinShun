@@ -404,7 +404,10 @@ qt_add_executable(tst_markdownpreview tst_markdownpreview.cpp ${PROJECT_SOURCE_D
 target_include_directories(tst_markdownpreview PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
 target_link_libraries(tst_markdownpreview PRIVATE winshun_options Qt6::Quick Qt6::Test)
 set_target_properties(tst_markdownpreview PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
-add_test(NAME tst_markdownpreview COMMAND tst_markdownpreview -o -,txt)
+# Output to a file, not stdout: with -o -,txt a gate failure showed no
+# output at all (C1: gate failed 5/5, re-runs passed 5/5, assert invisible);
+# the workflow's diagnostic segment dumps this file on failure.
+add_test(NAME tst_markdownpreview COMMAND tst_markdownpreview -o markdownpreview.txt,txt)
 set_tests_properties(tst_markdownpreview PROPERTIES ENVIRONMENT "QSG_RHI_BACKEND=d3d11;QT_QUICK_BACKEND="
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>;QT_PLUGIN_PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>/../plugins")
 

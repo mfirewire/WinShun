@@ -194,6 +194,10 @@ jobs:
             # re-run below (C1): dump ctest's own log and re-run it exactly
             # as ctest ran it (working directory, stdout) so the failing
             # assert is visible instead of masked by the re-run's setup.
+            if (Test-Path 'build/release/tests/markdownpreview.txt') {
+              Write-Host '===== tst_markdownpreview gate output ====='
+              Write-Host (Get-Content 'build/release/tests/markdownpreview.txt' -Raw)
+            }
             $lastTest = 'build/release/Testing/Temporary/LastTest.log'
             if (Test-Path $lastTest) {
               Write-Host '===== LastTest.log (tst_markdownpreview) ====='
