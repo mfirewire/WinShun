@@ -74,23 +74,40 @@ Node* addChild(Node& parent, std::string_view name, bool folder)
     return raw;
 }
 
-// What a folder holds, added up; the count of the nodes below `node`.
+// The count of the nodes below `node`. (What a folder holds is added up as
+// the members are read, in build: a file past the node cap has no node, but
+// the folders above it that do still say all they hold.)
 std::size_t total(Node& node)
 {
     std::size_t nodes = 0;
     for (const auto& child : node.children) {
         ++nodes;
-        if (child->folder) {
+        if (child->folder)
             nodes += total(*child);
-            node.size += child->size;
-            node.items += child->items;
-        } else {
-            node.size += child->size;
-            ++node.items;
-        }
     }
     node.nodes = nodes;
     return nodes;
+}
+
+// A folder past the node cap, as the hash of its path: counted once however
+// many members are in it, without keeping the path. (A collision counts two
+// folders as one; nothing else rests on it.)
+std::uint64_t hashPart(std::uint64_t hash, std::string_view part)
+{
+    for (const char c : part) {
+        hash ^= static_cast<unsigned char>(c);
+        hash *= 1099511628211ULL; // FNV-1a
+    }
+    hash ^= static_cast<unsigned char>('\\');
+    hash *= 1099511628211ULL;
+    return hash;
+}
+
+std::size_t distinct(std::vector<std::uint64_t>& hashes)
+{
+    std::sort(hashes.begin(), hashes.end());
+    hashes.erase(std::unique(hashes.begin(), hashes.end()), hashes.end());
+    return hashes.size();
 }
 
 // The children of `node` in the order shown: the folders, then the files.
@@ -184,36 +201,75 @@ Tree build(const std::vector<archiveproto::Member>& members, std::size_t maxRows
     Tree tree;
     Node root;
     root.folder = true;
+    std::size_t built = 0; // nodes made, of kMaxNodes
+    std::uint64_t builtFolders = 0;
+    std::size_t unbuiltFiles = 0; // counted, no node (past the cap)
+    std::vector<std::uint64_t> unbuiltFolders; // their path hashes, distinct()ed
+    std::size_t compactAt = std::size_t {1} << 20;
+    std::vector<Node*> above; // the folders of the member being read that have nodes
+    above.reserve(kMaxDepth);
     for (const archiveproto::Member& member : members) {
         Node* at = &root;
+        above.clear();
+        above.push_back(&root);
+        bool detached = false; // past the cap: the rest of this path is only counted
+        std::uint64_t hash = 14695981039346656037ULL; // FNV-1a offset basis
         std::string_view rest = member.path;
         for (std::size_t depth = 0;; ++depth) {
             std::string_view part;
             bool last = false;
             const bool named = nextPart(rest, part, last, depth);
-            if (named) {
-                if (!last || member.folder) {
-                    const auto found = at->folders.find(part);
-                    Node* folder = found != at->folders.end() ? found->second : addChild(*at, part, true);
+            if (named && (!last || member.folder)) {
+                hash = hashPart(hash, part);
+                if (detached) {
+                    unbuiltFolders.push_back(hash);
+                } else if (const auto found = at->folders.find(part); found != at->folders.end()) {
+                    at = found->second;
+                    above.push_back(at);
                     if (last && member.modified > 0)
-                        folder->modified = member.modified;
-                    at = folder;
+                        at->modified = member.modified;
+                } else if (built < kMaxNodes) {
+                    at = addChild(*at, part, true);
+                    ++built;
+                    ++builtFolders;
+                    above.push_back(at);
+                    if (last && member.modified > 0)
+                        at->modified = member.modified;
                 } else {
+                    detached = true;
+                    unbuiltFolders.push_back(hash);
+                }
+                if (unbuiltFolders.size() >= compactAt) {
+                    distinct(unbuiltFolders);
+                    compactAt = std::max(unbuiltFolders.size() * 2, std::size_t {1} << 20);
+                }
+            } else if (named) { // a file
+                if (!detached && built < kMaxNodes) {
                     Node* file = addChild(*at, part, false);
+                    ++built;
                     file->size = member.size;
                     file->modified = member.modified;
                     file->locked = member.locked;
-                    tree.bytes += member.size;
-                    tree.anyLocked = tree.anyLocked || member.locked;
-                    ++tree.files;
+                } else {
+                    ++unbuiltFiles;
+                }
+                tree.bytes += member.size;
+                tree.anyLocked = tree.anyLocked || member.locked;
+                ++tree.files;
+                for (Node* folder : above) {
+                    folder->size += member.size;
+                    ++folder->items;
                 }
             }
             if (last)
                 break;
         }
     }
-    const std::size_t nodes = total(root);
-    tree.folders = nodes - tree.files;
+    const std::size_t folders = distinct(unbuiltFolders);
+    tree.folders = builtFolders + folders;
+    const std::size_t nodes = built + unbuiltFiles + folders; // made or only counted
+    total(root);
+    root.nodes = nodes; // so the last row says all that is left out, unbuilt too
     choose(root, maxRows);
     tree.hidden = nodes - emit(root, 0, tree).made;
     return tree;

@@ -416,6 +416,43 @@ private slots:
         QVERIFY2(ms < 10000, qPrintable(QString::number(ms))); // 0.8 s here; the order is the system's (CompareStringEx)
     }
 
+    // The shape the member and name caps do not bound: every member in 31
+    // folders of its own (a unique top, then a chain of x), so the list
+    // implies 32 nodes a member -- at the 200,000-member cap, 6.4 million
+    // nodes in the host process. Past kMaxNodes a member is only counted:
+    // the totals and the hidden count stay exact, the rows stay cut at
+    // maxRows, and a locked file past the cap is still said.
+    void treeCapsNodesButCountsAll()
+    {
+        constexpr std::size_t kMembers = 50'000; // 1.6 million implied nodes, past the cap
+        std::vector<archiveproto::Member> members;
+        members.reserve(kMembers);
+        for (std::size_t i = 0; i < kMembers; ++i) {
+            std::string path = "d" + std::to_string(100000 + i).substr(1);
+            for (int depth = 0; depth < 30; ++depth)
+                path += "\\x";
+            path += "\\f";
+            members.push_back(file(path.c_str(), 3, i + 1 == kMembers));
+        }
+        const archivetree::Tree tree = archivetree::build(members, 5000);
+        QCOMPARE(tree.files, std::uint64_t {kMembers});
+        QCOMPARE(tree.folders, std::uint64_t {kMembers * 31});
+        QCOMPARE(tree.bytes, std::uint64_t {kMembers * 3});
+        QVERIFY(tree.anyLocked); // the last member is far past the cap
+        // The 5000 rows, the rows saying what each shown folder leaves out,
+        // and one at the end for all the rest, unbuilt included.
+        QVERIFY(tree.rows.size() >= 5000 && tree.rows.size() <= 2 * 5000 + 1);
+        std::size_t made = 0;
+        for (const archivetree::Row& row : tree.rows)
+            made += row.more == 0 ? 1 : 0;
+        QCOMPARE(tree.hidden, static_cast<std::size_t>(tree.files + tree.folders) - made);
+        QVERIFY(tree.rows.back().more > 0);
+        // A folder that got a row still says all it holds.
+        QCOMPARE(tree.rows[0].name, std::string("d00000"));
+        QCOMPARE(tree.rows[0].items, std::uint32_t {1});
+        QCOMPARE(tree.rows[0].size, std::uint64_t {3});
+    }
+
     // ---- what the reader lists, in the sandboxed process -----------------------------
 
     void listsEachKind_data()

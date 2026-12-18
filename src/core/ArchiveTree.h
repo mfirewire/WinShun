@@ -20,6 +20,15 @@ namespace ws::archivetree {
 // A path deeper than this is cut: what is left of it is one name.
 inline constexpr std::size_t kMaxDepth = 32;
 
+// At most this many nodes are made of a list, however the paths are shaped:
+// the members are capped (archiveproto::kMaxMembers) but the folders they
+// imply are not -- a member in 31 folders of its own is 32 nodes, so a list
+// within the member and name caps can still imply millions. Past the cap a
+// member is only counted (files, folders, bytes, locked, hidden), not made
+// into nodes, so the tree the host process builds stays bounded; what is
+// left out is said the way rows past `maxRows` are.
+inline constexpr std::size_t kMaxNodes = 300'000;
+
 struct Row {
     std::string name; // the last part of the path (UTF-8)
     std::uint32_t depth = 0; // 0: in the archive's top level
