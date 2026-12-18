@@ -71,6 +71,17 @@ QByteArray clipboardData(const QString& name)
     return bytes;
 }
 
+// Empty the clipboard (this station's own, never the user's: the caller
+// checks). Between cases, so a case's watcher cannot take the previous
+// case's leftovers for its initial capture (see init/cleanup below).
+void clearClipboard()
+{
+    for (int attempt = 0; attempt < 100 && !::OpenClipboard(nullptr); ++attempt)
+        ::Sleep(10);
+    ::EmptyClipboard();
+    ::CloseClipboard();
+}
+
 // The other program: a window on a thread of its own that puts things on the
 // clipboard when told, and renders them when asked.
 class Owner {
@@ -348,10 +359,39 @@ private slots:
     // only on an empty one): left as found. Never the user's.
     void cleanupTestCase()
     {
-        if (!onTheUsersStation() && ::OpenClipboard(nullptr)) {
-            ::EmptyClipboard();
-            ::CloseClipboard();
-        }
+        if (!onTheUsersStation())
+            clearClipboard();
+    }
+
+    // A watcher records what is already on the clipboard when it starts
+    // (copied before WinShun did: aCopyAlreadyThereIsRecorded). Left over
+    // from the case before, that initial capture lands in this case's heard
+    // whenever the case is slow to offer its own (aWordCopy starts a fake
+    // WINWORD.EXE first), and every count is one out. Empty before and
+    // after each case: the watcher and owner are gone by cleanup().
+    void init()
+    {
+        if (!onTheUsersStation())
+            clearClipboard();
+    }
+    void cleanup()
+    {
+        if (!onTheUsersStation())
+            clearClipboard();
+    }
+
+    // Copied before WinShun started: still history. The watcher records
+    // what it finds on the clipboard, once.
+    void aCopyAlreadyThereIsRecorded()
+    {
+        Owner before;
+        before.offerFormats(u"copied before WinShun started"_s, {});
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts(), QStringList {u"copied before WinShun started"_s}, 5000);
+        QTest::qWait(500); // and not again
+        QCOMPARE(heard.texts().size(), 1);
     }
 
     // A web editor's chips are only in the format its page wrote; the text and
