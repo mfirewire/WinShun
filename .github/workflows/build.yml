@@ -174,7 +174,13 @@ jobs:
           # tst_capture joins the gate in B0 as the pre-hover baseline
           # (hover state-machine tests land in B1; A batches did not touch
           # its CaptureSession/AnnotationModel/wscapture link closure).
-          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core tst_ocr tst_capture
+          # tst_archivepreview is build-only (D2, #739 part 1): its full run
+          # has a 400 MB fixture and timing asserts, so only the deterministic
+          # subset step below runs it, not the gate. tst_archive/tst_encoding
+          # are likewise build-only (D1/D2): tst_archive compiles Index.cpp,
+          # which includes the moved archive-reader Lister.h, so the new path
+          # at least compiles; running either stays a recorded residual.
+          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core tst_ocr tst_capture tst_archivepreview tst_archive tst_encoding
           if ($LASTEXITCODE) { throw 'test build failed' }
           # The gate is exactly these 14 (incl. the settings-search probe,
           # Chinese and English, audit C P3-6): a renamed/removed add_test
@@ -268,6 +274,32 @@ jobs:
             Write-Output "::error title=tests failed::$escaped"
             throw 'tests failed'
           }
+
+      # Archive preview subset (D2, #739 part 1): tst_archivepreview is not
+      # in the gate (400 MB fixture, timing asserts, a locale function that
+      # QSKIPs off a Chinese code page), but its deterministic core runs
+      # here against the real WinShunExtract.exe. The include list is exact:
+      # listsEachKind by data row, minus names-gbk.zip (GBK bytes garble on
+      # this English runner; listsOldZipNamesInTheCodePageOfTheirPc covers
+      # that on a Chinese PC). Totals are asserted exactly (init/cleanup +
+      # 10 functions + 8 data rows = 20), so a missing Extract (initTestCase
+      # QSKIP) fails instead of silently passing fewer. No retry: the subset
+      # has no timing functions, so red is probably real.
+      - name: Archive preview subset (tst_archivepreview)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:QTDIR\bin;$env:PATH"
+          & build/release/tst_archivepreview.exe -o archivepreview-subset.txt,txt payloadRoundTrips payloadRefusesWhatIsNotOurs treeNestsFoldersTheArchiveHasNoEntryFor treeOrdersAsTheFileListDoes treeCutsRowsButCountsAll treeMarksLockedFiles treeSurvivesStrangePaths treeOpensAsDeepAsFits listsEachKind:names-utf8.zip listsEachKind:names-utf8-unflagged.zip listsEachKind:files.7z listsEachKind:files.tar listsEachKind:files.tar.gz listsEachKind:files.tar.xz listsEachKind:locked-files.7z listsEachKind:rar5.rar listsSizesTimesAndLocks saysWhatItCannotList
+          $code = $LASTEXITCODE
+          $body = Get-Content archivepreview-subset.txt -Raw
+          Write-Host $body
+          if ($code -ne 0) { throw "tst_archivepreview subset exited $code" }
+          if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_archivepreview subset output' }
+          if ([int]$Matches[1] -ne 20 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_archivepreview subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 20/0/0"
+          }
+          Write-Host 'archive preview subset ok: 20 passed, 0 failed, 0 skipped'
 
       # AVX2 containment (P2a): the _mm256 intrinsics live only in the four
       # __declspec(noinline) *Avx2 functions in TextUtil.cpp, dispatched after
@@ -430,6 +462,8 @@ jobs:
               'licenses/onnxruntime/NOTICE.txt', 'licenses/pdfium/LICENSE.txt',
               'licenses/miniz.txt', 'licenses/phosphor.txt',
               'licenses/paddleocr.txt', 'licenses/alibaba-font.txt',
+              'licenses/libarchive.txt', 'licenses/xz.txt',
+              'licenses/zlib.txt',
               'plugins/winshun.archive/licenses/libarchive.txt',
               'plugins/winshun.archive/licenses/xz.txt',
               'plugins/winshun.archive/licenses/zlib.txt',
