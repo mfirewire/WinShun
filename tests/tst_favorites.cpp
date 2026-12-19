@@ -1,5 +1,6 @@
 #include "Favorites.h"
 
+#include "FileHold.h"
 #include "History.h"
 #include "AppCatalog.h"
 #include "IndexService.h"
@@ -861,6 +862,28 @@ private slots:
         QVERIFY(store.add(folder(u"D:\\a"_s)));
         QCOMPARE(readAll(path + u".bad"_s), bad);
         QVERIFY(readFavoritesFile(readAll(path)));
+    }
+
+    // Held by another program as it is read: not written over, and read once it is let go.
+    void heldFileIsNotEmpty()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(u"favorites.json"_s);
+        Favorites before(path);
+        before.load();
+        QVERIFY(before.add(folder(u"D:\\a"_s)) && before.add(folder(u"D:\\b"_s)));
+        const QByteArray had = readAll(path);
+        FileHold hold(path);
+        QVERIFY(hold.held());
+        Favorites store(path);
+        store.load();
+        QVERIFY(store.items().isEmpty() && store.readOnly()); // sync takes nothing for removed
+        hold.let();
+        store.add(folder(u"D:\\c"_s));
+        QCOMPARE(readAll(path), had);
+        QTRY_COMPARE_WITH_TIMEOUT(store.items().size(), 2, 10'000);
+        QVERIFY(store.add(folder(u"D:\\c"_s)));
+        QCOMPARE(readFavoritesFile(readAll(path))->favorites.size(), 3);
     }
 
     // A newer Win顺's file: read-only until that one runs again.

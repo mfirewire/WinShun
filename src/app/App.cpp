@@ -35,6 +35,7 @@
 #include "DropPieHelper.h"
 #include "FolderMenu.h"
 #include "HostedExplorer.h"
+#include "HeldFile.h"
 #include "History.h"
 #include "Host.h"
 #include "TranslateText.h"
@@ -632,6 +633,8 @@ bool App::start(const StartOptions& options)
     ocr::setComponentsRoot(Settings::dataDir() + u"/components"_s);
     const bool firstRun = !Settings::exists();
     m_settings.load();
+    if (m_settings.unread)
+        m_settingsReload.start(); // until it can be read: reloadSettings
     filemanager::setProgramMemory(statePath()); // a portable file manager seen running is known when closed too
     filemanager::setRustyfilesOff([app = QPointer(this)] { // on the file-manager workers
         QMetaObject::invokeMethod(qApp, [app] { if (app) app->rustyfilesStateOff(); }, Qt::QueuedConnection);
@@ -5067,6 +5070,10 @@ void App::reloadSettings()
     // it is written, and is read then. Not waited for here, on the GUI thread.
     if (ini::pending(file))
         return;
+    if (fileHeld(QDir::toNativeSeparators(file).toStdWString(), 0ms)) { // looked at again soon, not taken for an empty one
+        m_settingsReload.start();
+        return;
+    }
     Settings fresh;
     fresh.load();
     if (fresh == m_settings)

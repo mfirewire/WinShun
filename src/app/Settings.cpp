@@ -2,6 +2,7 @@
 #include "DeadSettings.h"
 #include "AppCatalog.h"
 #include "DoubleTapAction.h"
+#include "HeldFile.h"
 #include "TrayAction.h"
 #include "UiSize.h"
 #include "WebSearchConfig.h"
@@ -1042,8 +1043,18 @@ bool Settings::fileHotkeyTaken(const QString& key, int except) const
 void Settings::load()
 {
     ini::flush(filePath(), std::chrono::seconds(3)); // what save() asked for, read back
+    const bool held = fileHeld(QDir::toNativeSeparators(filePath()).toStdWString(), std::chrono::seconds(3));
     QSettings s(QSettings::IniFormat, QSettings::UserScope, u"WinShun"_s, u"WinShun"_s);
     const Settings d = defaults();
+    if (held || s.status() == QSettings::AccessError) {
+        // Not one key asked of it: those missing are written back with their
+        // defaults (readOrDefault), and all of them are missing now.
+        qWarning("WinShun: another program holds the settings file, not read yet; nothing is saved over it");
+        *this = d;
+        unread = true;
+        return;
+    }
+    unread = false;
     // Before anything below writes to it: nothing in it, a new install.
     const bool firstRun = s.allKeys().isEmpty();
     // The keys of removed features go (DeadSettings.h, the same table
@@ -1645,12 +1656,14 @@ void Settings::load()
 
 void Settings::save() const
 {
+    if (unread)
+        return;
     ini::write(filePath(), [settings = *this](QSettings& s) { settings.writeTo(s); });
 }
 
 bool Settings::saveChecked() const
 {
-    return ini::writeAndWait(filePath(), [settings = *this](QSettings& s) { settings.writeTo(s); }, std::chrono::seconds(3));
+    return !unread && ini::writeAndWait(filePath(), [settings = *this](QSettings& s) { settings.writeTo(s); }, std::chrono::seconds(3));
 }
 
 // On the writer thread (ini::write), with a copy of the settings.

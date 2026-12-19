@@ -126,6 +126,9 @@ inline bool cloudSyncThrough(const QList<PluginConfig>& plugins)
 // (%APPDATA%\WinShun\WinShun.ini). Missing keys are written back with
 // their defaults so every option is discoverable in the file.
 struct Settings {
+    // load() found the file held by another program (HeldFile.h): these are
+    // the defaults, and save() leaves the file alone until it was read.
+    bool unread = false;
     // [Launcher]
     bool doubleCtrl = true; // enable the Ctrl/Alt/Shift gesture (doubleTapKey), routed by doubleTapAction
     QString doubleTapKey = QStringLiteral("ctrl"); // ctrl | alt | shift

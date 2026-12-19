@@ -13,6 +13,7 @@
 7. **全局输入与前台切换**：双击触发通过独立线程 Raw Input 实现，禁止常驻 `WH_KEYBOARD_LL`；切前台统一用 `win::bringToFront`（`AllowSetForegroundWindow` + 空鼠标输入），废弃 `AttachThreadInput`；录制热键或临时接管键盘期间须用 `KeyboardRawInputAside` 让位。
 8. **后台线程与异常处理**：所有 `std::jthread` 与工作线程入口必须捕获异常（`try/catch (...)`），避免未捕获异常触发 `std::terminate()` 直接闪退；跨线程回调 UI 一律 `QMetaObject::invokeMethod(..., Qt::QueuedConnection)` 并绑定上下文对象。界面线程不直接写 INI（`QSettings` 落盘会等锁文件最长 30 s），走 `platform/IniStore`，详见 [界面线程写 INI](pitfalls/installer-build-and-testing.md#闪退abort--wer卡死uistallwatch与符号还原)。
 9. **系统版本兼容**：最低支持 Windows 10 1809；Windows 11 专属 DWM/WinRT API 必须运行时动态解析并提供降级路径，禁止硬链接导致旧版系统无法启动。
+10. **文件被占用不是空文件**：文件在、却打不开（杀毒、备份、网盘正占着），不是没有，也不是空的。整份读进来、以后又整份写回去的（设置、收藏、贴图清单、身份文件），先问 `fileHeld()`（[HeldFile.h](../src/core/HeldFile.h)）；占着就不当成空的、不写回去、过一会儿再读。设置还多一层：`readOrDefault` 会把缺的键补成默认值写回文件，没读到时一个键都不能问。
 11. **递归删除与目录链接**：递归删除会顺着联接删掉它指向的内容，不经回收站。测试里的链接只能指向测试自己建的数据，绝不指向真实盘根、卷名、用户目录或系统目录，建联接只用 `tests/TestJunction.h` 的 `makeJunction()`；递归删除只针对自己创建并核对过绝对路径的目录，删前先单独删掉其中的链接；出现超时或清理异常时立即停止，按文件级证据核查，未证实前不向用户报“没事”。详见 [测试与清理的文件安全](pitfalls/installer-build-and-testing.md#测试与清理的文件安全)。
 
 ## 2. 领域专题索引（按需阅读）

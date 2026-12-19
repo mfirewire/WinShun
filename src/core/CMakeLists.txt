@@ -34,6 +34,7 @@ qt_add_library(wscore STATIC
     FuzzyMatch.cpp FuzzyMatch.h
     HiddenFolders.cpp HiddenFolders.h
     GameGuard.h
+    HeldFile.h
     History.cpp History.h
     IndexFolder.cpp IndexFolder.h
     IndexService.cpp IndexService.h

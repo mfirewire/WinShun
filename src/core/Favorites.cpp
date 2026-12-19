@@ -1,6 +1,7 @@
 #include "Favorites.h"
 
 #include "AppCatalog.h"
+#include "HeldFile.h"
 #include "History.h"
 #include "KeyChord.h"
 #include "PathText.h"
@@ -15,12 +16,14 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
+#include <QTimer>
 #include <QUuid>
 #include <QtEndian>
 
 #include <algorithm>
 
 using namespace Qt::StringLiterals;
+using namespace std::chrono_literals;
 
 namespace ws {
 
@@ -785,6 +788,16 @@ void Favorites::load()
     m_groups.clear();
     m_order = {};
     m_readOnly = false;
+    // Waited for at the start only: this is the GUI thread.
+    const bool again = m_held;
+    m_held = fileHeld(QDir::toNativeSeparators(m_filePath).toStdWString(), again ? 0ms : 1000ms);
+    if (m_held) {
+        if (!again)
+            qWarning("WinShun: another program holds the favorites file, read again soon");
+        QTimer::singleShot(2s, this, &Favorites::load);
+        emit changed();
+        return;
+    }
     QFile file(m_filePath);
     if (file.open(QIODevice::ReadOnly)) {
         const QByteArray bytes = file.read(kMaxFile);
@@ -1137,7 +1150,7 @@ bool Favorites::restoreOrder()
 
 void Favorites::replaceAll(const FavoritesFile& file)
 {
-    if (m_readOnly)
+    if (readOnly())
         return;
     m_items = file.favorites;
     m_groups = file.groups;
@@ -1148,7 +1161,7 @@ void Favorites::replaceAll(const FavoritesFile& file)
 
 void Favorites::save()
 {
-    if (m_readOnly)
+    if (readOnly())
         return;
     QDir().mkpath(QFileInfo(m_filePath).absolutePath());
     QSaveFile file(m_filePath);
