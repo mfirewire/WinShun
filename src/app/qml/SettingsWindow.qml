@@ -7640,7 +7640,6 @@ Window {
                         clipboardDoubleTapRow.refused = ""
                         clipboardKeysSection.stopRecording()
                         clipEntryHotkeysSection.stopRecording()
-                        appInput.clear()
                         captureKeywordBox.text = Qt.binding(() => window.editor.captureKeyword)
                         captureKeywordError.text = ""
                         clipImport.path = ""
