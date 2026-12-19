@@ -30,6 +30,8 @@ public:
     // Nothing selected, or the file manager does not answer: none.
     std::optional<Item> read(HWND tab);
     void clear();
+    // read() found none because Explorer would not hand out its view.
+    bool unanswered() const { return m_unanswered; }
 
 private:
     struct Found;

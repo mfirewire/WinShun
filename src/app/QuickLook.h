@@ -2,8 +2,10 @@
 
 #include "SpacePreview.h"
 
+#include <QJsonObject>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 #include <QtQml/qqmlregistration.h>
 
@@ -68,11 +70,12 @@ signals:
 
 private:
     void look(); // asks what is selected now
-    void looked(quint64 session, std::optional<explorerselection::Item> item);
+    void looked(quint64 session, std::optional<explorerselection::Item> item, int tookMs = 0, bool unanswered = false);
     void watch(); // while open: what is in front, what is selected
     void watchOpus(); // ... in Directory Opus
     void typeAfterClosing(unsigned vk);
     void countForHint();
+    void journal(const QString& step, QJsonObject details = {});
 
     const QString m_stateFile;
     std::unique_ptr<FilePreview> m_preview;
@@ -85,6 +88,7 @@ private:
     bool m_lookAgain = false;
     bool m_buttonWasDown = false; // watchOpus: a click, once the button is up
     bool m_hint = false;
+    QStringList m_journaled; // journal(): the steps told by this object (a renew makes a new one)
     // Used and let go on the worker's thread. The worker last: its thread is
     // joined before anything it reports to goes.
     std::shared_ptr<explorerselection::Reader> m_reader;
