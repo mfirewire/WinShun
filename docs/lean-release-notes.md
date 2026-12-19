@@ -20,6 +20,7 @@
 - F2（上游引入轮）：贴图清单、晾衣绳清单、最近使用、输入历史、对话框规则与计算历史同样不再把被占用当成空——清单读不到时不删图片、不覆盖原文件，释放后下次启动/下次挂图照常读回（上游 4bea6ee6 部分移植；晾衣绳上游 corrupt 备份逻辑不取，DialogRuleStore 无独立用例、History 经 tst_favorites 段覆盖）；占用期间新贴的图另起名不覆盖旧图，晾衣绳占用期间挂的新图不挂。gate 14 不变，tst_pinkeep/tst_clothesline/tst_queryhistory/tst_tools 入构建清单、held 用例入 subset（Totals 各 3，tst_favorites 同 step 补 History 段 Totals 不变）。
 - F3（上游引入轮）：局域网传输的身份文件被别的程序占用时不再当成没有身份——不新建身份、不删旧密钥，本次启动该插件不启动并记日志，释放后下次启动身份不变、对端仍认得本机（上游 4bea6ee6 部分移植）；占用时等最多约 3 秒。sync 插件的同类修复不引入：sync 未打包（`WINSHUN_PLUGIN_SYNC=OFF`，Engine 永不编译），若日后重新打包再评估，与 semantic 同类记录。localsend 版本不递增（不可见防丢修复，发版清单复核时明示）。gate 14 不变，tst_localsend 入构建清单、heldIdentityIsKept 入 subset（Totals 3）。
 - L1（上游引入轮）：长截图不再借用会被闲置释放的抓屏对象——截图后闲置约 2 分钟图形释放时，旧版长截图仍留着第一个 `Grabber` 的引用，再进长截图可能崩溃（#791，0.78.0 起），进行中到点则取帧悄悄断开、成图缺后段且不报错；现在 `Grabber` 改 `shared_ptr`，每次 `LongCapture::start()` 交一份留到本次结束（上游 03fca351 适配；上游 setKeys/hotkeyPressed 与光标 patches 不带入，lean 光标行保留）。夹具 `--preview-long-capture --again/--idle` 入设备验收（含 HDR，另手动闲置 >2 分钟补充）。capture 版本本批不递增（仍 1.1.78，M2 统一递增涵盖 F1/F2/L1/M1/M2；中间构建同号异内容，禁止发版/禁止作设备验收结论）。gate 14 不变，tst_capture 回归。
+- L2（上游引入轮）：插件崩溃的重启等待（1/5/30 秒）间隔久了回到最短——此前只有查询被答复才重置退避，截图这类没有查询的插件本次运行第三次崩溃、哪怕距上次已隔很久，也要等 30 秒热键才恢复；现在 5 分钟内无前科的崩溃等待回到 1 秒（上游 1e8362aa 直接 cherry-pick，#791；5 分钟内连崩 3 次停用不变）。gate 14 不变，tst_plugin 入构建清单、crashesFarApartWaitTheShortestTime 入 subset（Totals 3）。
 - 记录接受（不修）：P3-7 主题死分支、`scoop::updateCommand`、manifest `ai`/`aiExpose` 字段与命名残留，维持现状。
 - 记录待裁决（未改）：ISSUE_TEMPLATE 引流上游的措辞，待用户裁决，不与上行接受合并。
 

@@ -186,8 +186,10 @@ jobs:
           # files): only their held-file functions run, in the subset steps
           # below; the full suites stay device-side. Same for
           # tst_pinkeep/tst_clothesline/tst_queryhistory/tst_tools (F2)
-          # and tst_localsend (F3).
-          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core tst_ocr tst_capture tst_archivepreview tst_archive tst_encoding tst_contentdetails tst_favorites tst_settingssync tst_pinkeep tst_clothesline tst_queryhistory tst_tools tst_localsend
+          # and tst_localsend (F3). tst_plugin is build-only too (L2,
+          # crash backoff): only its far-apart-crashes function runs, in
+          # the subset step below; the full suite stays device-side.
+          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core tst_ocr tst_capture tst_archivepreview tst_archive tst_encoding tst_contentdetails tst_favorites tst_settingssync tst_pinkeep tst_clothesline tst_queryhistory tst_tools tst_localsend tst_plugin
           if ($LASTEXITCODE) { throw 'test build failed' }
           # The gate is exactly these 14 (incl. the settings-search probe,
           # Chinese and English, audit C P3-6): a renamed/removed add_test
@@ -484,6 +486,27 @@ jobs:
             throw "tst_localsend subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 3/0/0"
           }
           Write-Host 'held-file subset F3 (tst_localsend) ok: 3 passed, 0 failed, 0 skipped'
+
+      # Crash-backoff subset (L2, 1e8362aa): tst_plugin is not in the
+      # gate, but its far-apart-crashes case runs here. Totals are
+      # exactly 3 passed / 0 failed / 0 skipped: QtTest's own
+      # initTestCase and cleanupTestCase (both counted) plus the one
+      # function, which has no data rows.
+      - name: Crash-backoff subset L2 (tst_plugin)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:QTDIR\bin;$env:PATH"
+          & build/release/tst_plugin.exe -o plugin-subset.txt,txt crashesFarApartWaitTheShortestTime
+          $code = $LASTEXITCODE
+          $body = Get-Content plugin-subset.txt -Raw
+          Write-Host $body
+          if ($code -ne 0) { throw "tst_plugin subset exited $code" }
+          if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_plugin subset output' }
+          if ([int]$Matches[1] -ne 3 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_plugin subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 3/0/0"
+          }
+          Write-Host 'crash-backoff subset L2 (tst_plugin) ok: 3 passed, 0 failed, 0 skipped'
 
       # AVX2 containment (P2a): the _mm256 intrinsics live only in the four
       # __declspec(noinline) *Avx2 functions in TextUtil.cpp, dispatched after
