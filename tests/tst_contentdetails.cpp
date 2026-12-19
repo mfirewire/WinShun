@@ -5,6 +5,7 @@
 #include "ContentScanner.h"
 #include "DiagnosticLog.h"
 #include "DocExtractor.h"
+#include "Documents.h"
 #include "Extract.h"
 #include "FileIndex.h"
 #include "FileText.h"
@@ -378,6 +379,21 @@ private slots:
         QCOMPARE(docStats.value(u"ok"_s).toInt(), 1);
         QCOMPARE(docStats.value(u"unsupported"_s).toInt(), 1);
         QCOMPARE(docStats.value(u"broken"_s).toInt(), 1);
+
+        // Native .rtf files are first-class documents (size limit + WinShunExtract indexing).
+        QVERIFY(isDocumentPath(L"D:\\Notes\\会议纪要.RTF"));
+        QCOMPARE(ContentSizeLimits::kindOf("rtf"), ContentSizeLimits::Document);
+        const EntryId rtfEntry = make(u"meeting.rtf"_s,
+            QByteArrayLiteral("{\\rtf1\\ansi\\ansicpg936\\pard \\'bb\\'e1\\'d2\\'e9\\'bc\\'cd\\'d2\\'aa\\par}"));
+        QVERIFY(rtfEntry != kNoEntry);
+        {
+            DocExtractor extractor(1, DocExtractor::Priority::Normal);
+            const ContentIndexer::FileText rtfRead = ContentIndexer::readFile(
+                QDir::toNativeSeparators(tmp.filePath(u"meeting.rtf"_s)).toStdWString(), 0, {}, &extractor);
+            QCOMPARE(rtfRead.outcome, ContentIndexer::Outcome::Indexed);
+            QCOMPARE(rtfRead.extractStatus, extractproto::Status::Ok);
+            QVERIFY(rtfRead.document && QString::fromStdString(rtfRead.document->text).contains(u"会议纪要"_s));
+        }
     }
 };
 QTEST_GUILESS_MAIN(ContentDetailsTest)

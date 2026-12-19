@@ -1211,8 +1211,9 @@ void FilePreview::load(const Item& item, bool followed)
                     loaded->plain = HandlerFailed;
                 else if (const bool has = PreviewHost::handlerFor(item.path).has_value(); has && fromInternet)
                     loaded->plain = FromInternet;
-                else if (!has && isDocumentPath(native) && !item.path.endsWith(u".epub", Qt::CaseInsensitive))
-                    loaded->plain = NoHandler; // (an e-book has no handler to wish for: its text is what there is to show)
+                else if (!has && isDocumentPath(native) && !item.path.endsWith(u".epub", Qt::CaseInsensitive)
+                    && !item.path.endsWith(u".rtf", Qt::CaseInsensitive))
+                    loaded->plain = NoHandler; // (an e-book or RTF has no Office handler to wish for: its text is shown)
             }
             // A document nothing here shows (no Office, only WPS; its handler
             // failed; or it came from the internet): its text, read in the
