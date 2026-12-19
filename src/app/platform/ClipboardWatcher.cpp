@@ -1457,13 +1457,22 @@ void ClipboardWatcher::read()
     } else if (wantPicture) {
         const QList<UINT>& candidates = imageFormats();
         SIZE_T remaining = kMaxImageBytes;
+        // A format refused (a synthesized DIBV5 of a DIB that will not
+        // decode, say) is no refusal of the copy when another format
+        // gave its bytes: that picture arrived and would not decode.
+        bool imageRefused = false;
         for (auto candidate = candidates.cbegin(); candidate != candidates.cend(); ++candidate) {
             const UINT format = *candidate;
             if (!::IsClipboardFormatAvailable(format))
                 continue;
-            QByteArray bytes = timedRead(u"image", [&] { return readBytes(format, remaining, &imageTooBig, &refused); }, format);
-            if (bytes.isEmpty())
+            bool candidateRefused = false;
+            QByteArray bytes = timedRead(u"image",
+                [&] { return readBytes(format, remaining, &imageTooBig, &candidateRefused); }, format);
+            if (bytes.isEmpty()) {
+                imageRefused = imageRefused || candidateRefused;
                 continue;
+            }
+            imageRefused = false;
             remaining -= static_cast<SIZE_T>(bytes.size());
             // Decode our copy outside the lock. Most copies have several image
             // formats, and asking for a fallback may make the owner draw it.
@@ -1476,6 +1485,7 @@ void ClipboardWatcher::read()
                 break;
             lockedAt = Clock::now();
         }
+        refused = refused || imageRefused;
     }
     if (lock.isOpen()) {
         finishReading();

@@ -906,6 +906,8 @@ qint64 ClipStore::add(const ClipCapture& capture, qint64 now)
             return false;
         if (capture.text.trimmed().isEmpty()) {
             const Clip& front = m_clips.front();
+            if (front.kind != ClipKind::Text)
+                return false; // a picture's empty text hashes as an empty entry's
             if ((front.html || front.rtf || front.formats || front.look) != captureRich)
                 return false; // a plain blank and a rich one are two copies
         }
@@ -914,10 +916,14 @@ qint64 ClipStore::add(const ClipCapture& capture, qint64 now)
     };
     const auto same = alwaysDedupe
         ? std::ranges::find_if(m_clips, [&](const Clip& clip) {
-              return clip.hash == hash && !clip.html && !clip.rtf && !clip.formats && !clip.look;
+              return clip.kind == ClipKind::Text && clip.hash == hash && !clip.html && !clip.rtf && !clip.formats
+                  && !clip.look;
           })
-        : m_keepsDuplicates && !capture.initial ? (sameCopy() ? m_clips.begin() : m_clips.end())
-                                                 : std::ranges::find(m_clips, hash, &Clip::hash);
+        : capture.text.trimmed().isEmpty() && !(m_keepsDuplicates && !capture.initial)
+            ? std::ranges::find_if(m_clips,
+                  [&](const Clip& clip) { return clip.kind == ClipKind::Text && clip.hash == hash; })
+            : m_keepsDuplicates && !capture.initial ? (sameCopy() ? m_clips.begin() : m_clips.end())
+                                                     : std::ranges::find(m_clips, hash, &Clip::hash);
     if (same != m_clips.end() && capture.initial)
         return same->id; // listed already, and not copied just now
     if (same != m_clips.end()) {
