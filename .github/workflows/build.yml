@@ -185,8 +185,9 @@ jobs:
           # tst_favorites/tst_settingssync are build-only too (F1, held
           # files): only their held-file functions run, in the subset steps
           # below; the full suites stay device-side. Same for
-          # tst_pinkeep/tst_clothesline/tst_queryhistory/tst_tools (F2).
-          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core tst_ocr tst_capture tst_archivepreview tst_archive tst_encoding tst_contentdetails tst_favorites tst_settingssync tst_pinkeep tst_clothesline tst_queryhistory tst_tools
+          # tst_pinkeep/tst_clothesline/tst_queryhistory/tst_tools (F2)
+          # and tst_localsend (F3).
+          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core tst_ocr tst_capture tst_archivepreview tst_archive tst_encoding tst_contentdetails tst_favorites tst_settingssync tst_pinkeep tst_clothesline tst_queryhistory tst_tools tst_localsend
           if ($LASTEXITCODE) { throw 'test build failed' }
           # The gate is exactly these 14 (incl. the settings-search probe,
           # Chinese and English, audit C P3-6): a renamed/removed add_test
@@ -462,6 +463,27 @@ jobs:
             throw "tst_tools subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 3/0/0"
           }
           Write-Host 'held-file subset F2 (tst_tools) ok: 3 passed, 0 failed, 0 skipped'
+
+      # Held-file subset (F3, 4bea6ee6 part): tst_localsend is not in the
+      # gate, but its held-identity case runs here. Totals are exactly 3
+      # passed / 0 failed / 0 skipped: QtTest's own initTestCase and
+      # cleanupTestCase (both counted) plus the one function, which has
+      # no data rows.
+      - name: Held-file subset F3 (tst_localsend)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:QTDIR\bin;$env:PATH"
+          & build/release/tst_localsend.exe -o localsend-subset.txt,txt heldIdentityIsKept
+          $code = $LASTEXITCODE
+          $body = Get-Content localsend-subset.txt -Raw
+          Write-Host $body
+          if ($code -ne 0) { throw "tst_localsend subset exited $code" }
+          if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_localsend subset output' }
+          if ([int]$Matches[1] -ne 3 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_localsend subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 3/0/0"
+          }
+          Write-Host 'held-file subset F3 (tst_localsend) ok: 3 passed, 0 failed, 0 skipped'
 
       # AVX2 containment (P2a): the _mm256 intrinsics live only in the four
       # __declspec(noinline) *Avx2 functions in TextUtil.cpp, dispatched after

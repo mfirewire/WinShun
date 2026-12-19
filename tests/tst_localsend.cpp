@@ -10,6 +10,7 @@
 #include <winsock2.h>
 
 #include "Background.h"
+#include "FileHold.h"
 #include "Client.h"
 #include "Discovery.h"
 #include "HttpLite.h"
@@ -580,6 +581,34 @@ private slots:
         QVERIFY(Identity::forget(native(m_dir.path() + u"/id-sender"_s)));
         setLogSink({});
         ::WSACleanup();
+    }
+
+    void heldIdentityIsKept()
+    {
+        // Its own folder and identity, apart from initTestCase's pair: held
+        // by another program, no new identity is made in its place and the
+        // old key is not deleted; let go, the same identity loads again.
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const std::wstring folder = native(dir.path() + u"/id-held"_s);
+        std::string error;
+        std::unique_ptr<Identity> identity = Identity::loadOrCreate(folder, &error);
+        const auto cleanup = qScopeGuard([&] {
+            identity.reset();
+            Identity::forget(folder); // the named CNG key may not stay behind
+        });
+        QVERIFY2(identity, error.c_str());
+        const std::string fingerprint = identity->fingerprint();
+        identity.reset();
+        {
+            FileHold hold(dir.path() + u"/id-held/identity.der"_s);
+            QVERIFY(hold.held());
+            QVERIFY(!Identity::loadOrCreate(folder, &error));
+        }
+        identity = Identity::loadOrCreate(folder, &error);
+        QVERIFY2(identity, error.c_str());
+        QVERIFY(!identity->created());
+        QCOMPARE(identity->fingerprint(), fingerprint);
     }
 
     // ---- names and files ----------------------------------------------
