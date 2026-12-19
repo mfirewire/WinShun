@@ -3,6 +3,7 @@
 - A1：设置页截图/代理文案与截图翻译提示改走“添加插件”口径，代理说明改实际联网面（模型下载、站点图标、搜索建议、链接标题抓取）；wording gate 扩到 SettingsWindow.qml 与 CaptureOcr.cpp 禁“去插件库/插件库里”。
 - A2：使用说明与 features.en 插件口径纠正——kill 移入不随包、局域网传输与压缩包搜索移入随包默认启用，压缩包/发送到段落同步随包口径。
 - A3：本地装回 cloudbackup 后云同步恢复（enabled 且 webdavUrl/githubRepo 非空即为同步去处，上游 throughCloud 语义；判定抽 cloudSyncThrough 纯函数，tst_settings 七断言定死）。明示：后填云地址可能立即提示插件不支持同步（上游既有时序，未改 configure），设备验收含此序。
+- A4：runner 删 switches 进程内死分支（switchesEntry/QtLane/known 及 exe/appDir 参数、WS_APP_DIR 提取），进程内只剩 tools；宿主本就不发 switches，本地装回照旧按普通程序跑。
 
 ## 发版摘要（0.87.0-lean-20261218）
 

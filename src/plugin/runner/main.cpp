@@ -17,7 +17,7 @@
 //   Win顺 -> runner     "_ {control message}"     a JSON object, "op" says which:
 //                        start   {id, exe, args[], cwd, env[[name,value]…], memoryMB, processes,
 //                                 clipboardRead, clipboardWrite, ui, strict, encoding, stdin,
-//                                 inProcess}   "tools" | "switches": on a thread here (InProcess.h)
+//                                 inProcess}   "tools": on a thread here (InProcess.h)
 //                        stop    {id}             TerminateJobObject (in process: its input ends)
 //                        shutdown                 stop everything and exit
 //                       "<id> <line>"             a line for the plugin's stdin
@@ -603,8 +603,7 @@ Denial explainDenial(const std::wstring& exe, const std::wstring& cwd, HANDLE st
 
 // A plugin that comes with Win顺, on a thread here (InProcess.h). The
 // child's ends become its own: it closes them when it returns.
-void startInProcess(std::unique_ptr<Instance> instance, const std::string& kind, const std::wstring& exe, const std::wstring& appDir,
-    HANDLE in, HANDLE out, HANDLE err)
+void startInProcess(std::unique_ptr<Instance> instance, const std::string& kind, HANDLE in, HANDLE out, HANDLE err)
 {
     const unsigned long long id = instance->id;
     // Not inherited by the plugin processes started later.
@@ -620,7 +619,7 @@ void startInProcess(std::unique_ptr<Instance> instance, const std::string& kind,
     const LARGE_INTEGER started = lite::tick();
     std::string problem;
     unsigned long error = 0;
-    instance->run = inprocess::start(kind, exe, appDir, in, out, err, &problem, &error);
+    instance->run = inprocess::start(kind, in, out, err, &problem, &error);
     if (!instance->run) {
         log("cannot run " + kind + " inside the host: " + problem);
         // Windows' own code (a "126" for everything hid what was missing).
@@ -675,14 +674,8 @@ void start(const json::Value& m)
         return;
     }
     if (const std::string kind = m["inProcess"].toString(); !kind.empty()) {
-        std::wstring appDir;
-        for (const json::Value& pair : m["env"].toArray()) {
-            const json::Value::Array& kv = pair.toArray();
-            if (kv.size() == 2 && kv[0].toString() == "WS_APP_DIR")
-                appDir = lite::wide(kv[1].toString());
-        }
-        startInProcess(std::move(instance), kind, lite::wide(m["exe"].toString()), appDir, childStdin.release(),
-            childStdout.release(), childStderr.release());
+        startInProcess(std::move(instance), kind, childStdin.release(), childStdout.release(),
+            childStderr.release());
         return;
     }
 
