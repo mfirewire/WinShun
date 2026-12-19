@@ -354,6 +354,10 @@ QStringList unconfirmed(const Manifest& manifest, const QStringList& confirmed)
 {
     QStringList out;
     for (const QString& name : manifest.permissions.names()) {
+        // notifications is gone (a toast lands in the footer): it parses
+        // for old manifests but never asks the user again.
+        if (name.compare(u"notifications"_s, Qt::CaseInsensitive) == 0)
+            continue;
         if (!confirmed.contains(name, Qt::CaseInsensitive))
             out.push_back(name);
     }

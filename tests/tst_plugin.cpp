@@ -4297,10 +4297,10 @@ private slots:
         QVERIFY2(f.waitFinal(1), qPrintable(f.logs.join(u'\n')));
         QCOMPARE(f.startedPids.size(), 1u);
         Spec newer = spec;
-        newer.permissions = {u"notifications"_s};
+        newer.permissions = {u"network"_s};
         QVERIFY(writeFile(folder + u"/plugin.json"_s, manifestFor(newer)));
         hosted.scan();
-        QCOMPARE(hosted.awaitingConsent(spec.id), QStringList {u"notifications"_s});
+        QCOMPARE(hosted.awaitingConsent(spec.id), QStringList {u"network"_s});
         QVERIFY(processGone(f.startedPids[0], 5000));
         QCOMPARE(f.host->state(spec.id).status, Host::State::Status::Off);
         QVERIFY(!f.host->query(u"fk two"_s, Scope::All, 2));
@@ -4317,7 +4317,7 @@ private slots:
         QVERIFY(!f.actions[0].ok);
         QVERIFY2(f.actions[0].error.contains(u"权限"_s), qPrintable(f.actions[0].error));
         QCOMPARE(f.startedPids.size(), 1u); // nothing started it again
-        QCOMPARE(hosted.setConfirmed(Confirmed {{spec.id, QStringList {u"notifications"_s}}}), QStringList {spec.id});
+        QCOMPARE(hosted.setConfirmed(Confirmed {{spec.id, QStringList {u"network"_s}}}), QStringList {spec.id});
         QVERIFY(hosted.enabled(spec.id));
         QVERIFY(f.host->query(u"fk three"_s, Scope::All, 3));
         QVERIFY2(f.waitFinal(3), qPrintable(f.logs.join(u'\n')));
@@ -6409,7 +6409,7 @@ private slots:
     {
         Fixture f;
         Spec spec;
-        spec.permissions = {u"notifications"_s};
+        spec.permissions = {u"network"_s};
         spec.runtimeExtra = {{u"start"_s, u"eager"_s}};
         QVERIFY(!f.install(spec).isEmpty());
         QCoreApplication::processEvents();

@@ -338,6 +338,23 @@ private slots:
         QVERIFY(saferemove::removeTree(dir.path() + u"/plain.txt"_s).isEmpty());
         QVERIFY(!QFileInfo::exists(dir.path() + u"/plain.txt"_s));
     }
+    // notifications is removed: it parses for old manifests, a toast
+    // lands in the footer, and gaining it never re-asks consent -- while
+    // a real new permission still does. First-enable confirmation is
+    // untouched (confirmed.isEmpty triggers it on its own).
+    void notificationsNeverWidens()
+    {
+        Manifest was, now;
+        now.permissions.flags = static_cast<std::uint32_t>(Permission::Notifications);
+        QVERIFY(updates::widening(was, now, {u"none"_s}, true).isEmpty());
+        QVERIFY(install::unconfirmed(now, {u"none"_s}).isEmpty());
+        QCOMPARE(updates::confirmedFor(now), QStringList {u"none"_s});
+        now.permissions.flags |= static_cast<std::uint32_t>(Permission::Network);
+        QVERIFY(!updates::widening(was, now, {u"none"_s}, true).isEmpty());
+        QCOMPARE(install::unconfirmed(now, {u"none"_s}), QStringList {u"network"_s});
+        QCOMPARE(updates::confirmedFor(now), QStringList {u"network"_s});
+    }
+
     // The PATH text helpers UninstallCleanup still uses to take WinShun's
     // own entry back out (the ws command line is gone; this is its tail).
     // Pure text: quoted ';' stays in its entry, exact-entry removal takes

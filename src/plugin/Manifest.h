@@ -44,7 +44,7 @@ enum class Permission : std::uint32_t {
     WinshunHistory = 1u << 8,
     FilesRead = 1u << 9,
     WinshunContent = 1u << 10,
-    Notifications = 1u << 11, // winshun/notify with "toast": a system notification (Host gates it)
+    Notifications = 1u << 11, // removed: parses for old manifests; a toast lands in the footer, never re-asked
     NetworkListen = 1u << 12, // it opens ports for devices nearby (a declaration)
     SystemSettings = 1u << 13, // change Windows settings; switch-provider integration
     // Runs as administrator when Win顺 itself does (never a UAC prompt of its

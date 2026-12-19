@@ -40,7 +40,7 @@ QString review(const Manifest& installed, const Manifest& candidate, QStringView
 // said yes to: those names (empty: nothing to ask, the plugin is off, or it
 // was never confirmed -- turning it on asks then). The 更新并允许 question.
 QStringList permissionsToAllow(const Manifest& candidate, bool enabled, const QStringList& confirmed);
-// Confirmed= once the user said yes to `manifest`: its permission names ("none" for no permission at all).
+// Confirmed= once the user said yes to `manifest`: its permission names ("none" for no permission at all, and for notifications alone).
 QStringList confirmedFor(const Manifest& manifest);
 
 // Puts `candidate` in the place of the plugin of its id in `userDir`: its

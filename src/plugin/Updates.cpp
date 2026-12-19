@@ -112,6 +112,9 @@ QStringList permissionsToAllow(const Manifest& candidate, bool enabled, const QS
 QStringList confirmedFor(const Manifest& manifest)
 {
     QStringList names = manifest.permissions.names();
+    // notifications alone confirms as "none": it is never asked about
+    // (install::unconfirmed), so it must not be recorded either.
+    names.removeAll(QStringLiteral("notifications"));
     if (names.isEmpty())
         names = {QStringLiteral("none")};
     return names;
@@ -123,10 +126,14 @@ QString widening(const Manifest& installed, const Manifest& candidate, const QSt
     const Permissions& now = candidate.permissions;
     QStringList more; // the permission names the candidate adds
     for (const QString& name : now.names()) {
+        if (name.compare(u"notifications"_s, Qt::CaseInsensitive) == 0)
+            continue; // gone: a toast lands in the footer, never re-asked
         if (!containsNoCase(was.names(), name) && !containsNoCase(more, name))
             more.push_back(name);
     }
-    if (!more.isEmpty() || (now.flags & ~was.flags) != 0)
+    const std::uint32_t added = now.flags & ~was.flags
+        & ~static_cast<std::uint32_t>(Permission::Notifications);
+    if (!more.isEmpty() || added != 0)
         return u"要更多权限：%1"_s.arg(more.join(u"、"_s));
     if (const QString path = firstNotIn(now.readPaths, was.readPaths); !path.isEmpty())
         return u"要读更多的路径：%1"_s.arg(path);

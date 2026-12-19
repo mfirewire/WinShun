@@ -63,7 +63,8 @@ void discard(Candidate& candidate); // the temporary folder of an archive, if an
 QString remove(const QString& userDir, const QString& dataRoot, const QString& id, bool data);
 
 // The permissions `manifest` asks for that `confirmed` (the names the user
-// said yes to) does not have: what to ask about again.
+// said yes to) does not have: what to ask about again. `notifications`
+// never appears: it is removed and never re-asked.
 QStringList unconfirmed(const Manifest& manifest, const QStringList& confirmed);
 
 } // namespace ws::plugin::install

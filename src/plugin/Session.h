@@ -32,8 +32,9 @@ public:
         std::function<void(const QJsonObject& params)> partial; // query/partial
         std::function<void(const QString& level, const QString& text)> log; // winshun/log
         std::function<void(const QString& text)> notify; // winshun/notify
-        // winshun/notify with "toast": true (a system notification; the Host
-        // checks the permission): its title, text and the effects of a click.
+        // winshun/notify with "toast": true (no system notification in this
+        // branch; the Host shows it in the footer and drops the click):
+        // its title, text and the effects of a click.
         std::function<void(const QString& title, const QString& text, const QJsonArray& click)> toast;
         std::function<void(std::uint64_t queryId, const QString& text)> progress; // winshun/progress
         std::function<void()> refresh; // winshun/refresh: what the launcher shows changed by itself
