@@ -420,7 +420,10 @@ set_target_properties(tst_markdownpreview PROPERTIES WIN32_EXECUTABLE FALSE QT_Q
 # output at all (C1: gate failed 5/5, re-runs passed 5/5, assert invisible);
 # the workflow's diagnostic segment dumps this file on failure.
 add_test(NAME tst_markdownpreview COMMAND tst_markdownpreview -o markdownpreview.txt,txt)
-set_tests_properties(tst_markdownpreview PROPERTIES ENVIRONMENT "QSG_RHI_BACKEND=d3d11;QT_QUICK_BACKEND="
+# RUN_SERIAL (C2): a real QQuickWindow with grabWindow pixel asserts on
+# D3D11 and <400/<150 ms timing asserts; it must not share the machine
+# with the parallel gate pool.
+set_tests_properties(tst_markdownpreview PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "QSG_RHI_BACKEND=d3d11;QT_QUICK_BACKEND="
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>;QT_PLUGIN_PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>/../plugins")
 
 # The preview's name for a kind of file, a type left behind by a removed
@@ -1885,6 +1888,11 @@ target_compile_definitions(tst_plugin PRIVATE
 add_dependencies(tst_plugin WinShunPluginHost plugin_fake)
 
 add_test(NAME tst_core COMMAND tst_core)
+# RUN_SERIAL (C2), on its own line so the shared ENVIRONMENT_MODIFICATION
+# line below is not dragged along: tight timing asserts, HKCU registry,
+# SMB probes and real-volume indexing; timing contention comes from any
+# parallel neighbour, so no RESOURCE_LOCK substitute.
+set_tests_properties(tst_core PROPERTIES RUN_SERIAL TRUE)
 add_test(NAME tst_service COMMAND tst_service)
 add_test(NAME tst_keylistener COMMAND tst_keylistener)
 add_test(NAME tst_clipboard COMMAND tst_clipboard)
@@ -1972,7 +1980,11 @@ target_include_directories(tst_clipselect PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
 target_link_libraries(tst_clipselect PRIVATE wscore Qt6::Quick Qt6::Test ole32 windowscodecs)
 set_target_properties(tst_clipselect PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
 add_test(NAME tst_clipselect COMMAND tst_clipselect)
-set_tests_properties(tst_clipselect PROPERTIES
+# RUN_SERIAL (C2): manyEntries asserts selecting in <500 ms and no log
+# evidence shows its headroom (the elapsed time only prints on failure),
+# so it stays serial rather than joining the parallel gate pool on a
+# whole-test duration that cannot prove the inner assert is safe.
+set_tests_properties(tst_clipselect PROPERTIES RUN_SERIAL TRUE
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 # Let ctest find the Qt DLLs without a deploy step.
 set_tests_properties(tst_core tst_service tst_keylistener tst_clipboard tst_favorites tst_backup tst_color tst_elide tst_savedfile tst_savedue tst_placement tst_dragout tst_siteicon tst_ocr tst_tools tst_plugin PROPERTIES

@@ -169,6 +169,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           . ./scripts/devshell.ps1
+          Write-Host "test step: configure $(Get-Date -Format HH:mm:ss)"
           cmake --preset release -B build/release -DWINSHUN_BUILD_TESTS=ON
           if ($LASTEXITCODE) { throw 'test configure failed' }
           # tst_clipimage is build-only (not in the gate below): P1's thumbnail
@@ -206,6 +207,7 @@ jobs:
           # terminal as administrator): only their one function each
           # runs, in the subset steps below; the full suites stay
           # device-side.
+          Write-Host "test step: build $(Get-Date -Format HH:mm:ss)"
           cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core tst_ocr tst_capture tst_archivepreview tst_archive tst_encoding tst_contentdetails tst_favorites tst_settingssync tst_pinkeep tst_clothesline tst_queryhistory tst_tools tst_localsend tst_plugin tst_displaygeometry tst_pluginui tst_foldermenu tst_keyrouter tst_inistore
           if ($LASTEXITCODE) { throw 'test build failed' }
           # The gate is exactly these 14 (incl. the settings-search probe,
@@ -217,7 +219,18 @@ jobs:
           if ($listed -notmatch 'Total Tests: (\d+)' -or [int]$Matches[1] -ne 14) {
             throw "test gate lists $($Matches[1]) tests, want 14:`n$listed"
           }
-          ctest --test-dir build/release -C Release -V --output-on-failure --no-tests=error -R $gate
+          # -j 4 (C2): the gate's serial nine (clipremote, core,
+          # markdownpreview, clipselect, favoritesmanage,
+          # pendingnoticeprobe, previewinteractions, settingssearch x2)
+          # carry RUN_SERIAL and still run alone; the other five
+          # (settings, capturesettings, capture, pendingnotices,
+          # legacyresidue) overlap. Per-test times from run 50504086759:
+          # serial sum 289.8 s of the 312.2 s total, pool sum 22.3 s with
+          # a 12.8 s longest member, so the expected saving is only the
+          # pool overlap, roughly ten seconds - the serial nine are the
+          # floor and this does not claim minutes.
+          Write-Host "test step: ctest $(Get-Date -Format HH:mm:ss)"
+          ctest --test-dir build/release -C Release -j 4 -V --output-on-failure --no-tests=error -R $gate
           if ($LASTEXITCODE) {
             # ctest -V shows a failing exe's own output only when it flushed
             # some; re-run every minimal-set test the way ctest ran it and
