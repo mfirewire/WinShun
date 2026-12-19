@@ -316,7 +316,7 @@ private slots:
                  u"Launcher/ExplorerTypingFrame"_s, u"Favorites/Hotkeys/One"_s, u"Taskbar/SearchBox"_s,
                  u"Plugins/GalleryOrder"_s, u"Setup/Completed"_s, u"Plugin.winshun.kill/Setting/x"_s,
                  u"Plugin.winshun.cloudbackup/Setting/repo"_s, u"Plugin.winshun.switches/Setting/x"_s,
-                 u"Plugin.winshun.translate/Setting/key"_s})
+                 u"Plugin.winshun.translate/Setting/key"_s, u"Clipboard/ExcludedApps"_s})
             QVERIFY2(!travels(key), qPrintable(key));
         // The carve-out: web's own settings travel, its switch does not.
         QVERIFY(travels(u"Plugin.winshun.web/Setting/sites"_s));

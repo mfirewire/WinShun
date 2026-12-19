@@ -366,7 +366,6 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(QString clipboardSearchBoxSide READ clipboardSearchBoxSide WRITE setClipboardSearchBoxSide NOTIFY changed FINAL) // near | far
     Q_PROPERTY(bool clipboardSearchBox READ clipboardSearchBox WRITE setClipboardSearchBox NOTIFY changed FINAL)
     Q_PROPERTY(bool clipboardSimple READ clipboardSimple WRITE setClipboardSimple NOTIFY changed FINAL)
-    Q_PROPERTY(QStringList clipboardExcludedApps READ clipboardExcludedApps NOTIFY changed FINAL)
     Q_PROPERTY(int clipboardCount READ clipboardCount NOTIFY clipboardCountChanged FINAL)
     Q_PROPERTY(bool clipboardImporting READ clipboardImporting NOTIFY clipboardImportChanged FINAL)
     Q_PROPERTY(QString clipboardImportMessage READ clipboardImportMessage NOTIFY clipboardImportChanged FINAL)
@@ -929,7 +928,6 @@ public:
     bool clipboardSimple() const { return m_settings.clipboardSimple; }
     void setClipboardSimple(bool on);
     void setClipboardSearchBox(bool on);
-    QStringList clipboardExcludedApps() const { return m_settings.clipboardExcludedApps; }
     int clipboardCount() const { return m_clipboardCount; }
     void setClipboardCount(int count); // set by the app
     QString clipboardNumberKeys() const { return m_settings.clipboardNumberKeys; }
@@ -1223,8 +1221,6 @@ public:
     Q_INVOKABLE void removeDialogBarExcludedApp(int index);
     Q_INVOKABLE bool addContentExtensions(const QString& text); // "md, .log *.csv"
     Q_INVOKABLE void removeContentExtension(int index);
-    Q_INVOKABLE bool addClipboardExcludedApp(const QString& name); // "KeePass", "keepass.exe"
-    Q_INVOKABLE void removeClipboardExcludedApp(int index);
     Q_INVOKABLE bool addDoubleCtrlExcludedApp(const QString& name); // "TheFinals", "thefinals.exe"
     Q_INVOKABLE void removeDoubleCtrlExcludedApp(int index);
     // Adds a web shortcut (`index` -1) or changes the one at `index`. Returns

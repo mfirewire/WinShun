@@ -329,7 +329,6 @@ std::vector<Entry> buildCatalog()
     add(entry({"Clipboard/FlipAbove", QT_TRANSLATE_NOOP("AiSettings", "开在光标上方时翻转"), "clipboard", 0}, &Settings::clipboardFlipAbove));
     add(entry({"Clipboard/SearchBoxSide", QT_TRANSLATE_NOOP("AiSettings", "搜索框位置"), "clipboard", 0}, &Settings::clipboardSearchBoxSide));
     add(entry({"Clipboard/SearchBox", QT_TRANSLATE_NOOP("AiSettings", "显示搜索框"), "clipboard", 0}, &Settings::clipboardSearchBox));
-    add(entry({"Clipboard/ExcludedApps", QT_TRANSLATE_NOOP("AiSettings", "不记录这些程序复制的内容"), "clipboard", 0}, &Settings::clipboardExcludedApps));
     add(entry({"Clipboard/WinV", QT_TRANSLATE_NOOP("AiSettings", "用 Win+V 打开，代替 Windows 自带的剪贴板"), "clipboard", 1}, &Settings::clipboardWinV));
     add(entry({"Clipboard/Hotkey", QT_TRANSLATE_NOOP("AiSettings", "另设快捷键"), "clipboard", 1}, &Settings::clipboardHotkey));
     add(entry({"Clipboard/DoubleTap", QT_TRANSLATE_NOOP("AiSettings", "双击按键打开"), "clipboard", 1}, &Settings::clipboardDoubleTap));

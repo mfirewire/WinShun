@@ -144,15 +144,6 @@ const QStringList kDefaultContentExtensions {
     u"json"_s, u"xml"_s, u"yaml"_s, u"yml"_s, u"toml"_s, u"html"_s, u"htm"_s, u"css"_s, u"svg"_s, u"srt"_s,
 };
 
-// Password managers: most mark what they copy as not for clipboard history
-// (see ClipboardWatcher), these are skipped in any case.
-const QStringList kDefaultClipboardExcludedApps {
-    u"KeePass.exe"_s,
-    u"KeePassXC.exe"_s,
-    u"1Password.exe"_s,
-    u"Bitwarden.exe"_s,
-};
-
 // Folders on network shares that NAS boxes (Synology, QNAP) and Macs keep for
 // themselves: recycle bins, thumbnails, snapshots, Spotlight. Shares only:
 // [Index] ExcludedNames of earlier versions is in the file already, so its
@@ -1008,7 +999,6 @@ Settings Settings::defaults()
     d.contentExtensions = kDefaultContentExtensions;
     d.preferredTypes = defaultPreferredTypes();
     d.clipboard = windowsClipboardHistory(); // whoever kept Windows' clipboard history keeps ours
-    d.clipboardExcludedApps = kDefaultClipboardExcludedApps;
     d.webShortcuts = defaultWebShortcuts();
     d.fileTypes = defaultFileTypes();
     d.networkExcludedNames = kDefaultNetworkExcludedNames;
@@ -1542,7 +1532,6 @@ void Settings::load()
         clipboardSearchBoxSide = d.clipboardSearchBoxSide;
     clipboardSearchBox = readOrDefault(s, u"Clipboard/SearchBox"_s, d.clipboardSearchBox);
     clipboardSimple = readOrDefault(s, u"Clipboard/Simple"_s, d.clipboardSimple);
-    clipboardExcludedApps = readOrDefault(s, u"Clipboard/ExcludedApps"_s, d.clipboardExcludedApps);
     clipboardNumberKeys = readOrDefault(s, u"Clipboard/NumberKeys"_s, d.clipboardNumberKeys).trimmed().toLower();
     if (clipboardNumberKeys != u"ctrl" && clipboardNumberKeys != u"off")
         clipboardNumberKeys = d.clipboardNumberKeys;
@@ -1915,7 +1904,6 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Clipboard/SearchBoxSide"_s, clipboardSearchBoxSide);
     s.setValue(u"Clipboard/SearchBox"_s, clipboardSearchBox);
     s.setValue(u"Clipboard/Simple"_s, clipboardSimple);
-    s.setValue(u"Clipboard/ExcludedApps"_s, clipboardExcludedApps);
     s.setValue(u"Clipboard/NumberKeys"_s, clipboardNumberKeys);
     s.setValue(u"Clipboard/QuickPaste"_s, clipboardQuickPaste);
     for (const clipkeys::ActionInfo& a : clipkeys::kActions) {

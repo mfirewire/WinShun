@@ -3197,22 +3197,6 @@ void SettingsEditor::setClipboardBackupDone(const QString& message, bool stays)
     emit clipboardBackupChanged();
 }
 
-bool SettingsEditor::addClipboardExcludedApp(const QString& name)
-{
-    if (!addProgram(m_settings.clipboardExcludedApps, name))
-        return false;
-    commit();
-    return true;
-}
-
-void SettingsEditor::removeClipboardExcludedApp(int index)
-{
-    if (index < 0 || index >= m_settings.clipboardExcludedApps.size())
-        return;
-    m_settings.clipboardExcludedApps.removeAt(index);
-    commit();
-}
-
 QVariantList SettingsEditor::webShortcuts() const
 {
     QVariantList list;

@@ -808,11 +808,9 @@ struct ClipboardWatcher::WriteJob {
 namespace {
 ClipboardWatcher::Options normalizedOptions(ClipboardWatcher::Options options)
 {
-    for (QStringList* apps : {&options.excludedApps, &options.copiesAsPicture}) {
-        for (QString& app : *apps)
-            app = appName(app).toString();
-        apps->removeAll(QString());
-    }
+    for (QString& app : options.copiesAsPicture)
+        app = appName(app).toString();
+    options.copiesAsPicture.removeAll(QString());
     return options;
 }
 }
@@ -1174,7 +1172,7 @@ void ClipboardWatcher::read()
     // that copy nor this one, it is a program putting back what it borrowed
     // the clipboard from (有道词典's 划词, which owns its write): that copy was
     // its, never the user's. Before the checks below: what it puts back may
-    // be excluded, or Win顺's own (a paste from the history).
+    // be Win顺's own (a paste from the history).
     if (m_held) {
         const DWORD writer = windowProcess(::GetClipboardOwner());
         const bool putBack = writer != 0 && writer != m_held->writer && writer != ::GetCurrentProcessId()
@@ -1188,10 +1186,8 @@ void ClipboardWatcher::read()
         return;
     }
     diagnostic[u"owner_pid_before"_s] = static_cast<qint64>(windowProcess(::GetClipboardOwner()));
-    // Where it came from: the clipboard's owner, else the program in front.
-    // Known before opening the clipboard: a program on the "not recorded"
-    // list has its clipboard left untouched, not opened, not even listed
-    // (some programs paste their own data only while nobody else read it).
+    // Where it came from: the clipboard's owner, else the program in front,
+    // for the entry's source and the diagnostics.
     DWORD pid = 0;
     if (const HWND owner = ::GetClipboardOwner())
         ::GetWindowThreadProcessId(owner, &pid);
@@ -1202,12 +1198,6 @@ void ClipboardWatcher::read()
     }
     const std::wstring path = processPath(pid);
     const QString sourceExe = executableName(path);
-    if (!ours && options.excludedApps.contains(appName(sourceExe), Qt::CaseInsensitive)) {
-        m_lastSequence = sequence;
-        diagnostic.remove(u"owner_pid_before"_s);
-        diagnostic[u"outcome"_s] = u"app-excluded"_s;
-        return;
-    }
     DWORD openError = ERROR_SUCCESS;
     int openAttempts = 0;
     const auto openStarted = Clock::now();

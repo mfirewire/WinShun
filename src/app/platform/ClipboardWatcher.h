@@ -63,12 +63,12 @@ struct ClipWrite {
 // picture of the cells, Word converts to RTF); that, and turning pictures
 // into PNG, never holds up the GUI.
 //
-// Copies carrying privacy marks (private browsing and the like) are
-// recorded all the same; the marks go only into the diagnostics. Copies
-// from the excluded programs are still skipped (that list goes in the next
-// batch). Skipped too: what this class wrote itself on this computer (see
-// ClipWrite::id), and text a remote-desktop sync garbled into the ANSI bytes
-// read as UTF-16 right after a copy (ClipMisread.h, GitHub #181).
+// Copies from password managers and private browsing are recorded all the
+// same; privacy marks go only into the diagnostics, and there is no list
+// of programs left out. Skipped: what this class wrote itself on this
+// computer (see ClipWrite::id), and text a remote-desktop sync garbled
+// into the ANSI bytes read as UTF-16 right after a copy (ClipMisread.h,
+// GitHub #181).
 //
 // Also skipped: a copy another program made in the one in front and then
 // undid. 有道词典's selection translation (划词) presses Ctrl+C in the
@@ -112,7 +112,6 @@ public:
     struct Options {
         bool record = false; // off: nothing is read (writing still works)
         bool images = true;
-        QStringList excludedApps; // program file names, "KeePass.exe"
         // Programs that copy their words together with a picture of how they
         // looked (OneNote: a bitmap and a metafile, background and fonts as
         // they were). The picture is kept with a short copy and pasted back

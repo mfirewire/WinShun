@@ -473,6 +473,7 @@ private slots:
             ini.setValue(u"Launcher/ExplorerTypingFrame"_s, false);
             ini.setValue(u"Appearance/GlassTransparency"_s, 80); // glass sliders removed (audit C P3-2)
             ini.setValue(u"Appearance/GlassClarity"_s, 20);
+            ini.setValue(u"Clipboard/ExcludedApps"_s, QStringList {u"KeePass.exe"_s}); // removed list: load clears it
         }
         ws::Settings settings;
         settings.load();
@@ -494,6 +495,7 @@ private slots:
         QVERIFY(!ini.contains(u"Launcher/ExplorerTypingFrame"_s));
         QVERIFY(!ini.contains(u"Appearance/GlassTransparency"_s));
         QVERIFY(!ini.contains(u"Appearance/GlassClarity"_s));
+        QVERIFY(!ini.contains(u"Clipboard/ExcludedApps"_s));
     }
 
     // Lean Q5: bundled plugins on by default, written config rules.

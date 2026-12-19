@@ -445,29 +445,6 @@ private slots:
         QCOMPARE(event[u"outcome"_s].toString(), u"captured"_s);
     }
 
-    void watcherDiagnosticsKeepOnlyTheOutcomeForExcludedApps()
-    {
-        // This test copies, from a window it keeps: it is the program excluded.
-        const HWND owner = ::CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0,
-            HWND_MESSAGE, nullptr, ::GetModuleHandleW(nullptr), nullptr);
-        QVERIFY(owner);
-        const auto destroy = qScopeGuard([owner] { ::DestroyWindow(owner); });
-        std::atomic<int> captures = 0;
-        ClipboardWatcher watcher({}, {.captured = [&](ClipCapture) { ++captures; }});
-        watcher.setOptions({true, false, {QFileInfo(QCoreApplication::applicationFilePath()).completeBaseName().toLower()}});
-        QTRY_VERIFY_WITH_TIMEOUT(watcher.listening(), 2000);
-        writeFormats({{CF_UNICODETEXT, unicodeBytes(u"EXCLUDED_APP_TEXT"_s)}}, owner);
-        QTRY_COMPARE_WITH_TIMEOUT(watcher.diagnosticStatus()[u"read_attempts"_s].toInteger(), 1, 3000);
-        const auto event = watcher.diagnosticStatus()[u"recent_reads"_s].toArray().last().toObject();
-        QCOMPARE(event[u"outcome"_s].toString(), u"app-excluded"_s);
-        QVERIFY(!event.contains(u"open_attempts"_s)); // its clipboard is not even opened
-        QVERIFY(!event.contains(u"owner_pid_before"_s));
-        QVERIFY(!event.contains(u"formats"_s));
-        QVERIFY(!event.contains(u"source_exe"_s));
-        QVERIFY(!event.contains(u"source_pid"_s));
-        QCOMPARE(captures.load(), 0);
-    }
-
     void watcherDiagnosticsBoundRecordsAndFormatsDuringConcurrentSnapshots()
     {
         ClipboardWatcher watcher({}, {});

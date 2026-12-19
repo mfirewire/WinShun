@@ -366,7 +366,7 @@ jobs:
               '增强 OCR 包', '公式识别模型', '精细 OCR', 'ModelScope',
               'gh-proxy.com', '镜像站能看到', '覆盖', 'data\\',
               'not code-signed', 'on by default', 'pre-authorization',
-              'plain text', 'Enhanced OCR package', 'Formula recognition model',
+              'plain text', '无痕', 'incognito', 'Enhanced OCR package', 'Formula recognition model',
               'Fine OCR model', 'mirror sees') {
             if (-not $readme.Contains($want)) { throw "README.md lacks disclosure: $want" }
           }
@@ -399,12 +399,12 @@ jobs:
           # are the ones that send a reader to a removed feature.
           $docRules = [ordered]@{
             'docs/使用说明.md' = @{
-              want = @('收藏管理', '默认启用', '没有 Scoop bucket')
+              want = @('收藏管理', '默认启用', '没有 Scoop bucket', '密码管理器、无痕浏览复制的内容也记录')
               banned = @('scoop bucket add', 'scoop install', 'scoop update', 'scoop uninstall',
                 '完整离线安装包', '重新运行安装程序', '为所有用户安装', '插件库里', '插件库中', '首启引导里')
             }
             'docs/features.en.md' = @{
-              want = @('Favorites management', 'on by default', 'no plugin library')
+              want = @('Favorites management', 'on by default', 'no plugin library', 'private browsing')
               banned = @('Plugin library', 'from the plugin library', 'in the plugin library',
                 'welcome guide', 'favorites settings page', 'Settings › Plugins › Library',
                 'the library lists', "Setup's last page", 'first-run guide picks')

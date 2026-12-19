@@ -671,10 +671,6 @@
         <translation>Show the search box</translation>
     </message>
     <message>
-        <source>不记录这些程序复制的内容</source>
-        <translation>Don’t keep copies from these programs</translation>
-    </message>
-    <message>
         <source>用 Win+V 打开，代替 Windows 自带的剪贴板</source>
         <translation>Open with Win+V, instead of Windows’ clipboard</translation>
     </message>
@@ -6069,8 +6065,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>URL;web page;search engine;bookmark;add</translation>
     </message>
     <message>
-        <source>剪切板;复制;历史;clipboard</source>
-        <translation>clipboard;copy;history</translation>
+        <source>剪切板;复制;历史;clipboard;密码;无痕;隐私;password;incognito;privacy</source>
+        <translation>clipboard;copy;history;password;incognito;privacy</translation>
     </message>
     <message>
         <source>Win+V;剪切板;代替;替换</source>
@@ -6174,10 +6170,6 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>自动清理</source>
         <translation>Clean up</translation>
-    </message>
-    <message>
-        <source>不记录这些程序复制的内容</source>
-        <translation>Don’t keep copies from these programs</translation>
     </message>
     <message>
         <source>左右都行</source>
@@ -6996,10 +6988,6 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Off: only the buttons stay at the top and typing searches nothing; arrows, Enter and shortcuts work as ever</translation>
     </message>
     <message>
-        <source>输入程序文件名，例如 KeePass.exe</source>
-        <translation>Program file name, e.g. KeePass.exe</translation>
-    </message>
-    <message>
         <source>单条内容的快捷键</source>
         <translation>Shortcuts for single entries</translation>
     </message>
@@ -7466,10 +7454,6 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>No search bar, and no switching folders by itself; Ctrl+G still works. Added from the search bar’s “More” menu</translation>
     </message>
     <message>
-        <source>密码;隐私;排除;程序;截图;exe;KeePass</source>
-        <translation>password;privacy;exclude;programs;screenshot;exe;KeePass</translation>
-    </message>
-    <message>
         <source>对话框</source>
         <translation>Dialogs</translation>
     </message>
@@ -7593,10 +7577,6 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>系统文件夹;Program Files;AppData;Windows;node_modules</source>
         <translation>system folders;Program Files;AppData;Windows;node_modules</translation>
-    </message>
-    <message>
-        <source>给密码管理器、外部截图工具等再加一层保险</source>
-        <translation>An extra safeguard for password managers, external screenshot tools, and the like</translation>
     </message>
     <message>
         <source>补上 U 盘等非 NTFS 磁盘在 Win顺 关闭期间的改动</source>
@@ -8614,8 +8594,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Refresh drives</translation>
     </message>
     <message>
-        <source>关闭后停止监听并释放历史缓存，已有记录保留在本机。带隐私标记的复制（无痕浏览等）也会记录；『不记录这些程序』名单里的程序仍不记录</source>
-        <translation>Disabling stops monitoring and releases the history cache. Saved entries stay on this PC. Copies carrying privacy marks (private browsing and the like) are kept too; programs on the left-out list are still not kept.</translation>
+        <source>关闭后停止监听并释放历史缓存，已有记录保留在本机。密码管理器、无痕浏览复制的内容也会记录，明文存在本机历史里</source>
+        <translation>Disabling stops monitoring and releases the history cache. Saved entries stay on this PC. Copies from password managers and private browsing are kept too, in plain text in the history on this PC.</translation>
     </message>
     <message>
         <source>已关闭，历史记录保留在本机；开启后显示条数</source>

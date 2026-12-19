@@ -711,7 +711,6 @@ struct Settings {
     // "all" (copy, pin and save), "copied" (only screenshots explicitly copied),
     // or "off" (never recorded into clipboard history; copying still writes the system clipboard).
     QString clipboardScreenshots = QStringLiteral("all");
-    QStringList clipboardExcludedApps; // program files whose copies are not kept, "KeePass.exe"
     QString clipboardNumberKeys = QStringLiteral("alt"); // alt | ctrl | off: Alt+1…9 pastes the nth row
     QString clipboardQuickPaste = QStringLiteral("off"); // off | ctrl | alt: the first nine of All, without opening the window
     // What a click on a row does: select (picks and previews it, a double click

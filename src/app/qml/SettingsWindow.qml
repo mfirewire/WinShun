@@ -7662,8 +7662,8 @@ Window {
 
                 SettingRow {
                     title: qsTr("记录剪贴板历史")
-                    keywords: qsTr("剪切板;复制;历史;clipboard").split(";")
-                    description: qsTr("关闭后停止监听并释放历史缓存，已有记录保留在本机。带隐私标记的复制（无痕浏览等）也会记录；『不记录这些程序』名单里的程序仍不记录")
+                    keywords: qsTr("剪切板;复制;历史;clipboard;密码;无痕;隐私;password;incognito;privacy").split(";")
+                    description: qsTr("关闭后停止监听并释放历史缓存，已有记录保留在本机。密码管理器、无痕浏览复制的内容也会记录，明文存在本机历史里")
 
                     ToggleSwitch {
                         dpr: window.dpr
@@ -7785,49 +7785,6 @@ Window {
                     }
                 }
 
-                SettingRow {
-                    id: clipboardAppsRow
-                    title: qsTr("不记录这些程序复制的内容")
-                    keywords: qsTr("密码;隐私;排除;程序;截图;exe;KeePass").split(";")
-                    values: window.editor.clipboardExcludedApps
-                    description: qsTr("给密码管理器、外部截图工具等再加一层保险")
-
-                    body: [
-                        Flow {
-                            width: parent.width
-                            spacing: 6
-
-                            Repeater {
-                                model: window.editor.clipboardExcludedApps
-
-                                delegate: Chip {
-                                    required property int index
-                                    required property string modelData
-                                    text: modelData
-                                    marked: clipboardAppsRow.valueFound(modelData)
-                                    onRemoveClicked: window.editor.removeClipboardExcludedApp(index)
-                                }
-                            }
-                        },
-                        Row {
-                            spacing: 8
-
-                            InputBox {
-                                dpr: window.dpr
-                                id: appInput
-                                width: 240
-                                placeholder: qsTr("输入程序文件名，例如 KeePass.exe")
-                                onAccepted: if (window.editor.addClipboardExcludedApp(text)) clear()
-                            }
-                            FlatButton {
-                                dpr: window.dpr
-                                text: qsTr("添加")
-                                enabled: appInput.text.trim().length > 0
-                                onClicked: if (window.editor.addClipboardExcludedApp(appInput.text)) appInput.clear()
-                            }
-                        }
-                    ]
-                }
             }
 
             SettingsSection {

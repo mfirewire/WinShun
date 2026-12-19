@@ -44,6 +44,7 @@ inline constexpr Row kRows[] {
     {u"Plugins/GalleryHidden", false, true}, // the plugin library
     {u"Plugins/GalleryOrder", false, true},
     {u"Plugins/WebSearchMigrated", false, true},
+    {u"Clipboard/ExcludedApps", false, true}, // the clipboard excluded-apps list
 };
 
 inline bool matches(const Row& row, QStringView iniKey) noexcept

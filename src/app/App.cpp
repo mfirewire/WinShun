@@ -2330,7 +2330,7 @@ void App::applySettings(bool initial)
     const bool clipboardCoreChanged = globalHotkeysChanged
         || changed([](const Settings& s) {
             return std::tie(s.clipboard, s.clipboardMaxItems, s.clipboardMaxDays, s.clipboardKeepPlace,
-                s.clipboardDuplicates, s.clipboardMissingFiles, s.clipboardImages, s.clipboardExcludedApps,
+                s.clipboardDuplicates, s.clipboardMissingFiles, s.clipboardImages,
                 s.clipboardDoubleTap, s.clipboardKeys);
         });
     const bool taskbarChanged = globalHotkeysChanged
@@ -3588,7 +3588,7 @@ void App::restorePrintScreen()
 
 ClipboardWatcher::Options App::clipboardOptions() const
 {
-    return {m_settings.clipboard && !m_clipboardPaused, m_settings.clipboardImages, m_settings.clipboardExcludedApps};
+    return {m_settings.clipboard && !m_clipboardPaused, m_settings.clipboardImages};
 }
 
 // How a reconcile of Explorer's DisabledHotkeys came about (winv::Origin).
