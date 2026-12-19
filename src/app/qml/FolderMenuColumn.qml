@@ -28,7 +28,7 @@ Item {
     signal pointed(int index, Item row) // the pointer came onto a row, or moved on it
     signal unpointed(int index, Item row) // the pointer went off it
     signal gone(int index, Item row) // a row scrolled away (pooled)
-    signal chosen(int index) // a row clicked
+    signal chosen(int index, int modifiers) // a row clicked, with the click's own modifiers
     signal removeRequested(int index) // a row right-clicked (the menu says whether it can go)
     signal expanded(int index) // its arrow clicked
     signal scrolled() // the list moved: the wheel, its bar, or to show its highlighted row
@@ -166,7 +166,7 @@ Item {
                              : (modelData.text ?? "")
             Accessible.description: tooltip
             Accessible.ignored: separator
-            Accessible.onPressAction: column.chosen(entry.index)
+            Accessible.onPressAction: column.chosen(entry.index, 0)
             Hook { // the style's seam, edge to edge
                 visible: entry.separator
                 anchors.verticalCenter: parent.verticalCenter
@@ -248,7 +248,7 @@ Item {
                     if (mouse.button === Qt.RightButton)
                         column.removeRequested(entry.index)
                     else
-                        column.chosen(entry.index)
+                        column.chosen(entry.index, mouse.modifiers)
                 }
 
                 MouseArea {

@@ -18898,7 +18898,7 @@ bool checkStyleWindows(QQmlEngine* engine, const QDir& output)
             shoot(window, u"style-foldermenu"_s);
             // 收藏夹 opened by the keys: its column beside the menu (#348),
             // the two as they stand side by side.
-            QMetaObject::invokeMethod(window, "activate", Q_ARG(QVariant, 0), Q_ARG(QVariant, 0), Q_ARG(QVariant, false));
+            QMetaObject::invokeMethod(window, "activate", Q_ARG(QVariant, 0), Q_ARG(QVariant, 0), Q_ARG(QVariant, false), Q_ARG(QVariant, 0));
             auto* column = window->findChild<QQuickWindow*>(u"folderMenuColumn1"_s);
             check(column && column->isVisible(), u"folder menu column"_s);
             if (column) {

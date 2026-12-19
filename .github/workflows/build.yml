@@ -195,7 +195,11 @@ jobs:
           # tst_pluginui is build-only too (M2, processor-drawn
           # maximized): only its two maximized functions run, in the
           # subset step below; the full suite stays device-side.
-          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core tst_ocr tst_capture tst_archivepreview tst_archive tst_encoding tst_contentdetails tst_favorites tst_settingssync tst_pinkeep tst_clothesline tst_queryhistory tst_tools tst_localsend tst_plugin tst_displaygeometry tst_pluginui
+          # tst_foldermenu/tst_keyrouter are build-only too (T1, Ctrl
+          # terminal as administrator): only their one function each
+          # runs, in the subset steps below; the full suites stay
+          # device-side.
+          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core tst_ocr tst_capture tst_archivepreview tst_archive tst_encoding tst_contentdetails tst_favorites tst_settingssync tst_pinkeep tst_clothesline tst_queryhistory tst_tools tst_localsend tst_plugin tst_displaygeometry tst_pluginui tst_foldermenu tst_keyrouter
           if ($LASTEXITCODE) { throw 'test build failed' }
           # The gate is exactly these 14 (incl. the settings-search probe,
           # Chinese and English, audit C P3-6): a renamed/removed add_test
@@ -566,6 +570,55 @@ jobs:
             throw "tst_pluginui subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 4/0/0"
           }
           Write-Host 'processor-drawn maximized subset M2 (tst_pluginui) ok: 4 passed, 0 failed, 0 skipped'
+
+      # Ctrl terminal subset (T1, 99dc02d2 adapted): tst_foldermenu is
+      # not in the gate, but its terminal-as-administrator case runs
+      # here. Totals are exactly 3 passed / 0 failed / 0 skipped:
+      # QtTest's own initTestCase and cleanupTestCase (both counted)
+      # plus the one function, which has no data rows. The bundled
+      # font must sit beside the exe (initTestCase loads it from
+      # applicationDirPath/fonts): asserted first, no build-only
+      # fallback if it is missing.
+      - name: Ctrl terminal subset T1 (tst_foldermenu)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:QTDIR\bin;$env:PATH"
+          if (-not (Test-Path 'build/release/fonts/AlibabaPuHuiTi-3-55-Regular.ttf')) {
+            throw 'build/release/fonts/AlibabaPuHuiTi-3-55-Regular.ttf is missing; tst_foldermenu subset cannot run'
+          }
+          & build/release/tst_foldermenu.exe -o foldermenu-subset.txt,txt terminalAsAdministrator
+          $code = $LASTEXITCODE
+          $body = Get-Content foldermenu-subset.txt -Raw
+          Write-Host $body
+          if ($code -ne 0) { throw "tst_foldermenu subset exited $code" }
+          if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_foldermenu subset output' }
+          if ([int]$Matches[1] -ne 3 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_foldermenu subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 3/0/0"
+          }
+          Write-Host 'ctrl terminal subset T1 (tst_foldermenu) ok: 3 passed, 0 failed, 0 skipped'
+
+      # Ctrl terminal subset (T1, 99dc02d2 adapted): tst_keyrouter is
+      # not in the gate, but its chord-policy case (the menu's
+      # Ctrl+Enter exception included) runs here. Totals are exactly
+      # 3 passed / 0 failed / 0 skipped: QtTest's own initTestCase
+      # and cleanupTestCase (both counted) plus the one function,
+      # which has no data rows.
+      - name: Ctrl terminal subset T1 (tst_keyrouter)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:QTDIR\bin;$env:PATH"
+          & build/release/tst_keyrouter.exe -o keyrouter-subset.txt,txt groupSearchChordPolicy
+          $code = $LASTEXITCODE
+          $body = Get-Content keyrouter-subset.txt -Raw
+          Write-Host $body
+          if ($code -ne 0) { throw "tst_keyrouter subset exited $code" }
+          if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_keyrouter subset output' }
+          if ([int]$Matches[1] -ne 3 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_keyrouter subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 3/0/0"
+          }
+          Write-Host 'ctrl terminal subset T1 (tst_keyrouter) ok: 3 passed, 0 failed, 0 skipped'
 
       # AVX2 containment (P2a): the _mm256 intrinsics live only in the four
       # __declspec(noinline) *Avx2 functions in TextUtil.cpp, dispatched after

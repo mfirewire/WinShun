@@ -95,6 +95,10 @@ bool typesCharacter(UINT vk)
 // A menu's keys: to move, choose, close and jump by a first letter.
 bool wantedByMenu(const KeyRouter::Key& key)
 {
+    // Ctrl+Enter: a terminal as administrator (GitHub #170). Exactly
+    // Ctrl; anything else with it stays the program's, as before.
+    if (key.vk == VK_RETURN && key.modifiers == Qt::ControlModifier)
+        return true;
     if (key.modifiers.testFlag(Qt::ControlModifier) || key.modifiers.testFlag(Qt::AltModifier))
         return false;
     switch (key.vk) {

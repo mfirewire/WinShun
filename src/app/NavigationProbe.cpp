@@ -981,12 +981,12 @@ void folderGroups(QQmlEngine* engine, const QDir& output, Checks& check)
         QQuickItem* entry = shown ? item(shown->contentItem(), u"folderMenuEntry%1"_s.arg(row)) : nullptr;
         return entry ? entry->mapToGlobal(QPointF()).y() : -1e6;
     };
-    QMetaObject::invokeMethod(root.get(), "handleKey", Q_ARG(QVariant, Qt::Key_Down), Q_ARG(QVariant, QString()));
+    QMetaObject::invokeMethod(root.get(), "handleKey", Q_ARG(QVariant, Qt::Key_Down), Q_ARG(QVariant, QString()), Q_ARG(QVariant, 0));
     check(root->property("highlighted").toInt() == 1, u"keyboard navigation skips the inline section heading"_s);
     check(window->grabWindow().save(output.filePath(u"folder-direct.png"_s)), u"capture direct folders and More"_s);
     // More, chosen by the keys: the remaining folders in a column of their
     // own beside the menu (#348), the first one chosen, More still highlighted.
-    QMetaObject::invokeMethod(root.get(), "activate", Q_ARG(QVariant, 0), Q_ARG(QVariant, 4), Q_ARG(QVariant, false));
+    QMetaObject::invokeMethod(root.get(), "activate", Q_ARG(QVariant, 0), Q_ARG(QVariant, 4), Q_ARG(QVariant, false), Q_ARG(QVariant, 0));
     settle(window);
     QQuickWindow* more = columnAt(1);
     check(more && more->isVisible() && depth() == 2, u"More opens a column beside the menu"_s);
@@ -1008,7 +1008,7 @@ void folderGroups(QQmlEngine* engine, const QDir& output, Checks& check)
     check(std::abs(rowTop(more, 0) - rowTop(window, 4)) <= 1,
         u"its first row is level with More (%1, %2)"_s.arg(rowTop(more, 0)).arg(rowTop(window, 4)));
     check(saveColumns({window, more}, output.filePath(u"folder-more.png"_s)), u"capture the menu and the column of the remaining folders"_s);
-    QMetaObject::invokeMethod(root.get(), "handleKey", Q_ARG(QVariant, Qt::Key_Left), Q_ARG(QVariant, QString()));
+    QMetaObject::invokeMethod(root.get(), "handleKey", Q_ARG(QVariant, Qt::Key_Left), Q_ARG(QVariant, QString()), Q_ARG(QVariant, 0));
     check(depth() == 1 && !more->isVisible() && root->property("highlighted").toInt() == 4,
         u"Left closes the column, back on More"_s);
 
@@ -1027,7 +1027,7 @@ void folderGroups(QQmlEngine* engine, const QDir& output, Checks& check)
     settle(window);
     const QPoint at = window->position();
     check(at.y() + window->height() <= offset + 900 + 1, u"a tall menu near the screen's foot opens above the pointer"_s);
-    QMetaObject::invokeMethod(root.get(), "activate", Q_ARG(QVariant, 0), Q_ARG(QVariant, 10), Q_ARG(QVariant, false));
+    QMetaObject::invokeMethod(root.get(), "activate", Q_ARG(QVariant, 0), Q_ARG(QVariant, 10), Q_ARG(QVariant, false), Q_ARG(QVariant, 0));
     settle(window);
     settle(more);
     check(depth() == 2 && more->isVisible() && window->position() == at,

@@ -125,6 +125,11 @@ public:
     // How a file chosen, or a folder chosen from a window that is no file
     // manager's, is opened: by the shell unless a test says otherwise.
     void setOpener(std::function<void(const QString&)> opener) { m_opener = std::move(opener); }
+    // How a terminal is opened in a folder: by the shell unless a test says otherwise.
+    void setTerminalOpener(std::function<void(const QString& folder, bool powerShell, bool asAdministrator)> opener)
+    {
+        m_terminalOpener = std::move(opener);
+    }
     void setBlocked(std::function<bool()> blocked) { m_blocked = std::move(blocked); }
     // Where the pointer is (cursorPos()): the system's unless a test says
     // otherwise (QTest moves Qt's pointer, not the system's).
@@ -194,7 +199,15 @@ public:
     // level with the row it came from (GitHub #348).
     Q_INVOKABLE void placeColumn(QWindow* column, QWindow* before, QPointF at, int side, qreal rowOffset, bool level,
         QRectF area) const;
-    Q_INVOKABLE void trigger(int index);
+    // `modifiers`: the click's or the key's own (Qt::KeyboardModifiers
+    // as int, carried by the event, never sampled after it); Ctrl alone
+    // opens a terminal as administrator (GitHub #170), the rest as ever.
+    Q_INVOKABLE void trigger(int action, int modifiers = 0);
+    // Ctrl and nothing else with it: a terminal as administrator
+    // (GitHub #170). Pure, so the matrix is testable as built by hand;
+    // heldModifiers() never reports Meta, so Win+Ctrl+Enter reads as
+    // Ctrl+Enter on a real keyboard (accepted).
+    static bool administratorKeys(Qt::KeyboardModifiers modifiers);
     // Toggles a collapsible section (e.g. "apps") in place without dismissing
     // the menu, keeping action IDs intact and notifying to persist the choice.
     Q_INVOKABLE void toggleSection(const QString& id);
@@ -228,7 +241,9 @@ signals:
     void folderListed(const QString& folder, const QVariantList& entries);
     void popupRequested(QPointF pos); // logical pixels: the window's top-left corner, or where it flips from
     void hideRequested();
-    void keyPressed(int key, const QString& text); // taken on its way to File Explorer
+    // Taken on its way to File Explorer; `modifiers` is the key event's
+    // own (Qt::KeyboardModifiers as int), for Ctrl+Enter (GitHub #170).
+    void keyPressed(int key, const QString& text, int modifiers);
     void searchRequested(const QString& folder); // 在此搜索
     void settingsRequested(); // a favorite that is Win顺's settings (GitHub #389)
     void menuSettingsRequested(); // the menu's own 菜单设置…: the settings of this menu
@@ -279,6 +294,7 @@ private:
     std::uint64_t m_columnShows = 0; // which showing of a column its first frame reveals
     std::function<void(const QString&)> m_clipboardWriter;
     std::function<void(const QString&)> m_opener;
+    std::function<void(const QString&, bool, bool)> m_terminalOpener;
     std::function<bool(HWND, const QString&)> m_dialogGo;
     std::function<HWND(HWND)> m_dialogOf;
     std::function<QString(HWND, HWND)> m_hostedFolder;

@@ -412,12 +412,12 @@ Window {
         rest()
         layout()
     }
-    function activate(level, i, byPointer) {
+    function activate(level, i, fromClick, modifiers) {
         if (level >= depth || !selectable(level, i)) return
         const entry = rowsOf(level)[i]
         if (entry.toggle !== undefined) toggle(level, i)
-        else if (entry.action !== undefined) folderMenu.trigger(entry.action)
-        else open(level, i, byPointer)
+        else if (entry.action !== undefined) folderMenu.trigger(entry.action, modifiers)
+        else open(level, i, fromClick)
     }
     function back() {
         if (depth > 1) closeAfter(depth - 2, pages[depth - 2].from)
@@ -602,7 +602,7 @@ Window {
             }
         }
     }
-    function handleKey(key, text) {
+    function handleKey(key, text, modifiers) {
         const level = depth - 1
         // The keys take over: what the pointer rests on opens nothing until it moves.
         dwell.stop()
@@ -643,7 +643,7 @@ Window {
             return
         case Qt.Key_Return:
         case Qt.Key_Enter:
-            if (highlighted >= 0) activate(level, highlighted, false)
+            if (highlighted >= 0) activate(level, highlighted, false, modifiers)
             return
         case Qt.Key_Escape:
         case Qt.Key_Menu: folderMenu.dismiss(); return
@@ -658,7 +658,7 @@ Window {
             menu.reset()
             menu.folderMenu.hideColumn(menu)
         }
-        function onKeyPressed(key, text) { menu.handleKey(key, text) }
+        function onKeyPressed(key, text, modifiers) { menu.handleKey(key, text, modifiers) }
         function onFolderListed(folder, entries) { menu.listed(folder, entries) }
     }
 
@@ -675,7 +675,7 @@ Window {
         onPointed: (index, row) => menu.pointed(0, index, row)
         onUnpointed: (index, row) => menu.unpointed(0, index, row)
         onGone: (index, row) => menu.forgetRow(0, index, row)
-        onChosen: index => menu.activate(0, index, true)
+        onChosen: (index, modifiers) => menu.activate(0, index, true, modifiers)
         onRemoveRequested: index => menu.removeFavorite(0, index)
         onExpanded: index => menu.open(0, index, true)
         onScrolled: menu.scrolled(0)
@@ -710,7 +710,7 @@ Window {
                 onPointed: (index, row) => menu.pointed(next.level, index, row)
                 onUnpointed: (index, row) => menu.unpointed(next.level, index, row)
                 onGone: (index, row) => menu.forgetRow(next.level, index, row)
-                onChosen: index => menu.activate(next.level, index, true)
+                onChosen: (index, modifiers) => menu.activate(next.level, index, true, modifiers)
                 onRemoveRequested: index => menu.removeFavorite(next.level, index)
                 onExpanded: index => menu.open(next.level, index, true)
                 onScrolled: menu.scrolled(next.level)

@@ -1030,7 +1030,7 @@ private slots:
         };
         const auto depth = [&] { return object->property("depth").toInt(); };
         const auto highlighted = [&] { return object->property("highlighted").toInt(); };
-        const auto key = [&](Qt::Key k) { emit menu.keyPressed(k, {}); };
+        const auto key = [&](Qt::Key k) { emit menu.keyPressed(k, {}, 0); };
         QVERIFY(open());
         QVERIFY(QTest::qWaitForWindowExposed(window));
         QCOMPARE(::GetForegroundWindow(), sourceHandle);
@@ -1232,7 +1232,7 @@ private slots:
         const auto highlighted = [&] { return object->property("highlighted").toInt(); };
         const auto folder = [&] { return value(object.get(), u"page === null ? '' : (page.folder ?? '')"_s).toString(); };
         const auto texts = [&] { return value(object.get(), u"entries.map(e => e.text ?? '').join('|')"_s).toString(); };
-        const auto key = [&](Qt::Key k) { emit menu.keyPressed(k, {}); };
+        const auto key = [&](Qt::Key k) { emit menu.keyPressed(k, {}, 0); };
         const auto shot = [&](QQuickWindow* shown, const QString& name) {
             const QString evidence = qEnvironmentVariable("WINSHUN_MENU_EVIDENCE");
             return evidence.isEmpty() || (QDir().mkpath(evidence) && shown->grabWindow().save(evidence + u'/' + name + u".png"_s));
@@ -1422,7 +1422,7 @@ private slots:
         const auto highlighted = [&] { return object->property("highlighted").toInt(); };
         const auto folder = [&] { return value(object.get(), u"page === null ? '' : (page.folder ?? '')"_s).toString(); };
         const auto texts = [&] { return value(object.get(), u"entries.map(e => e.text ?? '').join('|')"_s).toString(); };
-        const auto key = [&](Qt::Key k) { emit menu.keyPressed(k, {}); };
+        const auto key = [&](Qt::Key k) { emit menu.keyPressed(k, {}, 0); };
         const auto shot = [&](QQuickWindow* shown, const QString& name) {
             const QString evidence = qEnvironmentVariable("WINSHUN_MENU_EVIDENCE");
             return evidence.isEmpty() || (QDir().mkpath(evidence) && shown->grabWindow().save(evidence + u'/' + name + u".png"_s));
@@ -1550,7 +1550,7 @@ private slots:
             object->setProperty("availableArea", QRectF(within));
             QMetaObject::invokeMethod(object.get(), "place");
         };
-        const auto key = [&](Qt::Key k) { emit menu.keyPressed(k, {}); };
+        const auto key = [&](Qt::Key k) { emit menu.keyPressed(k, {}, 0); };
         const auto depth = [&] { return object->property("depth").toInt(); };
         const auto highlighted = [&] { return object->property("highlighted").toInt(); };
         const auto tops = [](qreal a, qreal b) { return u"row tops %1 and %2"_s.arg(a).arg(b).toUtf8(); };
@@ -1731,7 +1731,7 @@ private slots:
             object->setProperty("availableArea", QRectF(within));
             QMetaObject::invokeMethod(object.get(), "place");
         };
-        const auto key = [&](Qt::Key k, const QString& text = {}) { emit menu.keyPressed(k, text); };
+        const auto key = [&](Qt::Key k, const QString& text = {}) { emit menu.keyPressed(k, text, 0); };
         const auto depth = [&] { return object->property("depth").toInt(); };
         const auto highlighted = [&] { return object->property("highlighted").toInt(); };
         const auto from = [&](int level) {
@@ -1854,7 +1854,7 @@ private slots:
         object->setProperty("availableArea", QRectF(area));
         QMetaObject::invokeMethod(object.get(), "place");
         QVERIFY(QTest::qWaitForWindowExposed(window));
-        const auto key = [&](Qt::Key k) { emit menu.keyPressed(k, {}); };
+        const auto key = [&](Qt::Key k) { emit menu.keyPressed(k, {}, 0); };
         const auto depth = [&] { return object->property("depth").toInt(); };
         const auto from = [&](int level) {
             return value(object.get(), u"pages.length > %1 ? pages[%1].from : -1"_s.arg(level)).toInt();
@@ -1981,7 +1981,7 @@ private slots:
         };
         const auto depth = [&] { return object->property("depth").toInt(); };
         const auto highlighted = [&] { return object->property("highlighted").toInt(); };
-        const auto key = [&](Qt::Key k) { emit menu.keyPressed(k, {}); };
+        const auto key = [&](Qt::Key k) { emit menu.keyPressed(k, {}, 0); };
         const auto capture = [&](const QList<QQuickWindow*>& windows, const QString& name) {
             const QString folder = qEnvironmentVariable("WINSHUN_MENU_EVIDENCE");
             if (folder.isEmpty())
@@ -2397,6 +2397,52 @@ private slots:
         menu.dismiss();
 
         QCOMPARE(warnings.count(), 0);
+    }
+
+    // Ctrl on 在此打开命令提示符 or PowerShell: as administrator (GitHub #170).
+    void terminalAsAdministrator()
+    {
+        // Ctrl alone, nothing else with it. The Meta row is hand-built:
+        // heldModifiers() never reports Meta, so it pins the predicate
+        // only, not a real keyboard (Win+Ctrl+Enter reads as Ctrl+Enter).
+        QVERIFY(FolderMenu::administratorKeys(Qt::ControlModifier));
+        QVERIFY(!FolderMenu::administratorKeys(Qt::ControlModifier | Qt::ShiftModifier));
+        QVERIFY(!FolderMenu::administratorKeys(Qt::ControlModifier | Qt::AltModifier));
+        QVERIFY(!FolderMenu::administratorKeys(Qt::ControlModifier | Qt::MetaModifier));
+        QVERIFY(!FolderMenu::administratorKeys(Qt::NoModifier));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        FolderMenu menu(nullptr, nullptr);
+        QStringList opened;
+        menu.setTerminalOpener([&opened](const QString& folder, bool powerShell, bool asAdministrator) {
+            opened.append((powerShell ? u"ps "_s : u"cmd "_s) + (asAdministrator ? u"admin "_s : u"user "_s) + folder);
+        });
+        const QString administrator = FolderMenu::tr("按住 Ctrl 点，或 Ctrl+Enter，以管理员身份打开");
+        for (const int modifiers : {0, int(Qt::ControlModifier)}) {
+            for (const char* row : {"在此打开命令提示符", "在此打开 PowerShell"}) {
+                menu.previewMenu(dir.path());
+                // The terminal rows say so in their tip; no other row
+                // does (a favorite's tip is its path, a command's its text).
+                for (const QVariant& value : menu.entries()) {
+                    const QVariantMap entryRow = value.toMap();
+                    if (entryRow.value(u"text"_s).toString() == FolderMenu::tr(row))
+                        QCOMPARE(entryRow.value(u"tooltip"_s).toString(), administrator);
+                    else
+                        QVERIFY(entryRow.value(u"tooltip"_s).toString() != administrator);
+                }
+                const int action = entry(menu, FolderMenu::tr(row));
+                QVERIFY2(action >= 0, row);
+                menu.trigger(action, modifiers);
+            }
+        }
+        // No modifiers given: as ever, not as administrator.
+        menu.previewMenu(dir.path());
+        menu.trigger(entry(menu, FolderMenu::tr("在此打开命令提示符")));
+        const QString folder = dir.path();
+        QCOMPARE(opened,
+            (QStringList {u"cmd user "_s + folder, u"ps user "_s + folder, u"cmd admin "_s + folder,
+                u"ps admin "_s + folder, u"cmd user "_s + folder}));
     }
 };
 

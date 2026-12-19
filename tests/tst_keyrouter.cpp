@@ -198,6 +198,22 @@ private slots:
         key = {.key = Qt::Key_F5, .modifiers = Qt::NoModifier, .vk = VK_F5};
         QVERIFY(!KeyRouter::wantsKey(key)); // the program's (refresh)
 
+        // The folder menu: Enter plain, and Ctrl+Enter for a terminal as
+        // administrator (GitHub #170); anything else with it is the
+        // program's. The Meta row is hand-built: heldModifiers() never
+        // reports Meta, so it pins the policy only, not a real keyboard.
+        key = {.key = Qt::Key_Return, .modifiers = Qt::NoModifier, .vk = VK_RETURN};
+        QVERIFY(KeyRouter::wantsKey(key, Qt::NoModifier, KeyRouter::Policy::Menu));
+        key.modifiers = Qt::ControlModifier;
+        QVERIFY(KeyRouter::wantsKey(key, Qt::NoModifier, KeyRouter::Policy::Menu));
+        key.modifiers = Qt::ControlModifier | Qt::ShiftModifier;
+        QVERIFY(!KeyRouter::wantsKey(key, Qt::NoModifier, KeyRouter::Policy::Menu));
+        key.modifiers = Qt::ControlModifier | Qt::MetaModifier;
+        QVERIFY(!KeyRouter::wantsKey(key, Qt::NoModifier, KeyRouter::Policy::Menu));
+        // The clipboard keeps Ctrl+Return as it was.
+        key.modifiers = Qt::ControlModifier;
+        QVERIFY(KeyRouter::wantsKey(key, Qt::NoModifier, KeyRouter::Policy::Clipboard));
+
         // Ctrl++ / Ctrl+= / Ctrl+- / Ctrl+0 (main and numpad) route for UI & picture zoom.
         for (const UINT vk : {UINT(VK_OEM_PLUS), UINT(VK_ADD), UINT(VK_OEM_MINUS), UINT(VK_SUBTRACT), UINT('0'), UINT(VK_NUMPAD0)}) {
             key = {.key = Qt::Key_Equal, .modifiers = Qt::ControlModifier, .vk = vk};

@@ -973,10 +973,13 @@ void FolderMenu::populate(const QString& folder, const QStringList& recent, cons
             m_folderActionEntries.append(action(Kind::Search, folder, tr("在“%1”里搜索").arg(nameOf(folder)), {}, u"\uE721"_s));
         if (m_itemCopyPath) // plain text, no quotes (#137); not offered where there is no folder path
             m_folderActionEntries.append(action(Kind::CopyPath, folder, tr("复制路径"), {}, u"\uE8C8"_s));
+        const QString administrator = tr("按住 Ctrl 点，或 Ctrl+Enter，以管理员身份打开");
         if (m_itemCmd)
-            m_folderActionEntries.append(action(Kind::Terminal, folder, tr("在此打开命令提示符"), {}, u"\uE756"_s));
+            m_folderActionEntries.append(
+                action(Kind::Terminal, folder, tr("在此打开命令提示符"), {}, u"\uE756"_s, {}, administrator));
         if (m_itemPowerShell)
-            m_folderActionEntries.append(action(Kind::PowerShell, folder, tr("在此打开 PowerShell"), {}, u"\uE756"_s));
+            m_folderActionEntries.append(
+                action(Kind::PowerShell, folder, tr("在此打开 PowerShell"), {}, u"\uE756"_s, {}, administrator));
         if (m_itemFavorite) {
             if (m_favorites && m_favorites->contains(folder))
                 m_folderActionEntries.append(action(Kind::RemoveFavorite, folder, tr("从收藏夹移除这个文件夹"), {}, u"\uE8D9"_s));
@@ -1078,7 +1081,7 @@ void FolderMenu::startKeys(HWND target)
     KeyRouter::Callbacks callbacks;
     callbacks.key = [this, post](const KeyRouter::Key& key) {
         if (key.press)
-            post([this, key] { emit keyPressed(key.key, key.text); });
+            post([this, key] { emit keyPressed(key.key, key.text, int(key.modifiers)); });
     };
     callbacks.clickedAway = [this, post](HWND) { post([this] { dismiss(); }); };
     callbacks.foregroundChanged = [this, post](HWND window) {
@@ -1128,11 +1131,16 @@ void FolderMenu::dismiss()
     emit hideRequested();
 }
 
-void FolderMenu::trigger(int index)
+bool FolderMenu::administratorKeys(Qt::KeyboardModifiers modifiers)
 {
-    if (index < 0 || index >= static_cast<int>(m_actions.size()))
+    return modifiers == Qt::ControlModifier;
+}
+
+void FolderMenu::trigger(int action, int modifiers)
+{
+    if (action < 0 || action >= static_cast<int>(m_actions.size()))
         return;
-    const Entry entry = m_actions[static_cast<size_t>(index)];
+    const Entry entry = m_actions[static_cast<size_t>(action)];
     if (entry.path.isEmpty() && entry.kind != Kind::Settings)
         return;
     const QString failed = entry.kind == Kind::File ? tr("无法打开“%1”").arg(entry.title)
@@ -1170,11 +1178,15 @@ void FolderMenu::trigger(int index)
             m_favorites->remove(entry.path);
         break;
     case Kind::Terminal:
-        shell::openTerminal(entry.path, done);
+    case Kind::PowerShell: {
+        const bool powerShell = entry.kind == Kind::PowerShell;
+        const bool asAdministrator = administratorKeys(Qt::KeyboardModifiers(modifiers));
+        if (m_terminalOpener)
+            m_terminalOpener(entry.path, powerShell, asAdministrator);
+        else
+            (powerShell ? shell::openPowerShell : shell::openTerminal)(entry.path, done, asAdministrator);
         break;
-    case Kind::PowerShell:
-        shell::openPowerShell(entry.path, done);
-        break;
+    }
     case Kind::Favorite: {
         const auto favoriteIndex = m_favorites ? indexOfFavorite(m_favorites->items(), entry.path) : -1;
         if (favoriteIndex < 0) {

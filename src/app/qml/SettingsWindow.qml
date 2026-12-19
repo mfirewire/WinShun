@@ -7063,7 +7063,7 @@ Window {
                     shown: window.editor.folderMenu
                     title: qsTr("菜单里的操作")
                     description: qsTr("菜单末尾的“在此搜索”“复制路径”“收藏这个文件夹”等；没勾选的不再出现")
-                    keywords: qsTr("文件夹菜单;搜索;复制路径;复制地址;copy path;命令提示符;cmd;PowerShell;收藏;设置;隐藏;search;command prompt;favorites;settings").split(";")
+                    keywords: qsTr("文件夹菜单;搜索;复制路径;复制地址;copy path;命令提示符;cmd;PowerShell;收藏;设置;隐藏;search;command prompt;favorites;settings;管理员;admin").split(";")
 
                     body: Flow {
                         objectName: "folderMenuActionChoices"

@@ -220,7 +220,7 @@ bool checkWindowSearchAndMenu(QQmlEngine* engine, const QDir& output)
         check(height == 36 + (compact ? -6 : 0), style + u": menu density follows the selected size"_s);
         check(window->width() == (compact ? 300 : 360) && window->height() <= 324,
             style + u": compact width and bounded scrolling fit the work area"_s);
-        QMetaObject::invokeMethod(window, "handleKey", Q_ARG(QVariant, Qt::Key_End), Q_ARG(QVariant, QString()));
+        QMetaObject::invokeMethod(window, "handleKey", Q_ARG(QVariant, Qt::Key_End), Q_ARG(QVariant, QString()), Q_ARG(QVariant, 0));
         settle();
         check(window->property("highlighted").toInt() == 24, style + u": keyboard reaches the last item"_s);
         auto* last = find(window->contentItem(), u"folderMenuEntry24"_s);
@@ -234,8 +234,8 @@ bool checkWindowSearchAndMenu(QQmlEngine* engine, const QDir& output)
         menu.previewEntries({QVariantMap {{u"text"_s, u"项目资料"_s}, {u"glyph"_s, u"\uE8B7"_s},
             {u"children"_s, QVariantList {QVariantMap {{u"text"_s, u"年度报告"_s}, {u"glyph"_s, u"\uE8B7"_s}, {u"action"_s, 0}}}}}});
         settle();
-        QMetaObject::invokeMethod(window, "handleKey", Q_ARG(QVariant, Qt::Key_Down), Q_ARG(QVariant, QString()));
-        QMetaObject::invokeMethod(window, "handleKey", Q_ARG(QVariant, Qt::Key_Right), Q_ARG(QVariant, QString()));
+        QMetaObject::invokeMethod(window, "handleKey", Q_ARG(QVariant, Qt::Key_Down), Q_ARG(QVariant, QString()), Q_ARG(QVariant, 0));
+        QMetaObject::invokeMethod(window, "handleKey", Q_ARG(QVariant, Qt::Key_Right), Q_ARG(QVariant, QString()), Q_ARG(QVariant, 0));
         settle();
         auto* column = window->findChild<QQuickWindow*>(u"folderMenuColumn1"_s);
         auto* row = column ? find(column->contentItem(), u"folderMenuEntry0"_s) : nullptr;

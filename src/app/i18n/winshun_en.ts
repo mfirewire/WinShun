@@ -7792,8 +7792,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Whole computer</translation>
     </message>
     <message>
-        <source>文件夹菜单;搜索;复制路径;复制地址;copy path;命令提示符;cmd;PowerShell;收藏;设置;隐藏;search;command prompt;favorites;settings</source>
-        <translation>folder menu;search;copy path;copy address;command prompt;cmd;PowerShell;favorites;settings;hide</translation>
+        <source>文件夹菜单;搜索;复制路径;复制地址;copy path;命令提示符;cmd;PowerShell;收藏;设置;隐藏;search;command prompt;favorites;settings;管理员;admin</source>
+        <translation>folder menu;search;copy path;copy address;command prompt;cmd;PowerShell;favorites;settings;hide;administrator;admin</translation>
     </message>
     <message>
         <source>所有快捷键都在这里；带“去设置”的可以自己改。</source>
@@ -13106,6 +13106,10 @@ Content index: %5</translation>
     <message>
         <source>更多…</source>
         <translation>More…</translation>
+    </message>
+    <message>
+        <source>按住 Ctrl 点，或 Ctrl+Enter，以管理员身份打开</source>
+        <translation>Ctrl+click or Ctrl+Enter: as administrator</translation>
     </message>
     <message>
         <source>在此打开命令提示符</source>
