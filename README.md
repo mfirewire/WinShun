@@ -359,7 +359,7 @@ Nothing is uploaded, there is no update check and no telemetry. It goes online o
 
   A mirror sees the download request's metadata (your IP, which file), but contents are SHA-256-checked, so a mirror cannot change them.
 - **Link titles fetched automatically (on by default)**: copying a link makes WinShun request it to fetch its title (`LinkTitles` on by default; turn it off in settings). Intranet links are requested too, revealing the timing of the copy. Turn it off if you don't want that.
-- **Clipboard history stored in plain text on this PC**: a SQLite database in `data\`, unencrypted; **secret masking is off by default** (`MaskSecrets` off; turn it on in settings). Passwords copied from password managers and from incognito/private browsing windows also enter the history, in plain text, searchable, and included in backups; secret masking is off by default.
+- **Clipboard history stored in plain text on this PC**: a SQLite database in `data\`, unencrypted; **secret masking is off by default** (`MaskSecrets` off; turn it on in settings). Passwords copied from password managers and from incognito/private browsing windows also enter the history, in plain text, searchable, and included in backups.
 - **Site icons and search suggestions**: a site's icon is fetched once when shown; words go to a site only after you type its keyword (can be turned off). The web-search plugin is not bundled; this applies only if you install it locally.
 - **LAN transfer**: bundled and on by default, listening on the LAN (see [Plugins](#plugins)); receiving asks you first, automatic acceptance is off.
 

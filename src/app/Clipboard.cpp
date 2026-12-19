@@ -2485,7 +2485,10 @@ void Clipboard::pastePlainNow(HWND target)
     // read in two goes, so the sequence is sampled either side; if it moved
     // (Qt reading the text can itself trigger delayed rendering), the marks
     // may belong to another copy -- fail closed and keep the paste out of
-    // the histories rather than leak or misattribute them.
+    // the histories rather than leak or misattribute them. The second sample
+    // must come after the marks are read: reading a delayed-rendered mark
+    // can itself take time (and move the sequence), and a copy swapped in
+    // during that read would otherwise pass as unmarked.
     const DWORD sequenceBefore = ::GetClipboardSequenceNumber();
     const QString text = QGuiApplication::clipboard()->text();
     if (text.isEmpty()) {
@@ -2494,7 +2497,8 @@ void Clipboard::pastePlainNow(HWND target)
     }
     ClipWrite write;
     write.text = text;
-    write.keepOutOfHistories = ::GetClipboardSequenceNumber() != sequenceBefore || clipboardAsksNotToBeKept();
+    const bool asksNotToBeKept = clipboardAsksNotToBeKept();
+    write.keepOutOfHistories = ::GetClipboardSequenceNumber() != sequenceBefore || asksNotToBeKept;
     m_target = window;
     startPaste(std::move(write), Into::CurrentProgram, {}, {});
 }
