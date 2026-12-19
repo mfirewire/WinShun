@@ -15595,6 +15595,95 @@ private slots:
         make(uR"(Suite\c.exe)"_s);
         QVERIFY(portableFingerprint({root}) != before);
 
+        // The same with the folder's write time put back, as when a program
+        // is put there within one clock tick of the last change, or with
+        // its time kept: the folder's time alone does not change, and the
+        // fingerprint still must. Each step puts the time back and reads
+        // it back, so the folder's time is provably what it was.
+        const auto dirTime = [](const QString& path, FILETIME& time) {
+            WIN32_FILE_ATTRIBUTE_DATA info {};
+            if (!::GetFileAttributesExW(reinterpret_cast<LPCWSTR>(path.utf16()), GetFileExInfoStandard, &info))
+                return false;
+            time = info.ftLastWriteTime;
+            return true;
+        };
+        const auto setDirTime = [](const QString& path, const FILETIME& time) {
+            const HANDLE handle = ::CreateFileW(reinterpret_cast<LPCWSTR>(path.utf16()), FILE_WRITE_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+            if (handle == INVALID_HANDLE_VALUE)
+                return false;
+            const bool ok = ::SetFileTime(handle, nullptr, nullptr, &time);
+            ::CloseHandle(handle);
+            return ok;
+        };
+        const QString suite = root + uR"(\Suite)"_s;
+        FILETIME suiteTime {};
+        FILETIME readBack {};
+        quint64 fingerprint = 0;
+
+        // Added in a folder in it.
+        QVERIFY(dirTime(suite, suiteTime));
+        fingerprint = portableFingerprint({root});
+        make(uR"(Suite\d.exe)"_s);
+        QVERIFY(setDirTime(suite, suiteTime));
+        QVERIFY(dirTime(suite, readBack));
+        QVERIFY(::CompareFileTime(&readBack, &suiteTime) == 0);
+        QVERIFY(portableFingerprint({root}) != fingerprint);
+
+        // Replaced where it stands, another size.
+        QVERIFY(dirTime(suite, suiteTime));
+        fingerprint = portableFingerprint({root});
+        {
+            QFile file(suite + uR"(\a.exe)"_s);
+            QVERIFY(file.open(QIODevice::Append));
+            QVERIFY(file.write("x") == 1);
+            file.close();
+        }
+        QVERIFY(setDirTime(suite, suiteTime));
+        QVERIFY(dirTime(suite, readBack));
+        QVERIFY(::CompareFileTime(&readBack, &suiteTime) == 0);
+        QVERIFY(portableFingerprint({root}) != fingerprint);
+
+        // Hidden where it stands, and shown again.
+        QVERIFY(dirTime(suite, suiteTime));
+        fingerprint = portableFingerprint({root});
+        QVERIFY(::SetFileAttributesW(reinterpret_cast<LPCWSTR>((suite + uR"(\b.exe)"_s).utf16()),
+            FILE_ATTRIBUTE_HIDDEN));
+        QVERIFY(setDirTime(suite, suiteTime));
+        QVERIFY(dirTime(suite, readBack));
+        QVERIFY(::CompareFileTime(&readBack, &suiteTime) == 0);
+        QVERIFY(portableFingerprint({root}) != fingerprint);
+        QVERIFY(::SetFileAttributesW(reinterpret_cast<LPCWSTR>((suite + uR"(\b.exe)"_s).utf16()),
+            FILE_ATTRIBUTE_NORMAL));
+
+        // Added in the folder itself.
+        FILETIME rootTime {};
+        QVERIFY(dirTime(root, rootTime));
+        fingerprint = portableFingerprint({root});
+        make(u"e.exe"_s);
+        QVERIFY(setDirTime(root, rootTime));
+        QVERIFY(dirTime(root, readBack));
+        QVERIFY(::CompareFileTime(&readBack, &rootTime) == 0);
+        QVERIFY(portableFingerprint({root}) != fingerprint);
+
+        // Moved from one folder in it to another, keeping its time and
+        // size: the records in a row are the same, the folders' are not.
+        const QString zeta = root + uR"(\Zeta)"_s;
+        QVERIFY(QDir().mkpath(zeta));
+        FILETIME zetaTime {};
+        QVERIFY(dirTime(suite, suiteTime));
+        QVERIFY(dirTime(zeta, zetaTime));
+        fingerprint = portableFingerprint({root});
+        QVERIFY(QFile::rename(suite + uR"(\d.exe)"_s, zeta + uR"(\d.exe)"_s));
+        QVERIFY(setDirTime(suite, suiteTime));
+        QVERIFY(setDirTime(zeta, zetaTime));
+        QVERIFY(dirTime(suite, readBack));
+        QVERIFY(::CompareFileTime(&readBack, &suiteTime) == 0);
+        QVERIFY(dirTime(zeta, readBack));
+        QVERIFY(::CompareFileTime(&readBack, &zetaTime) == 0);
+        QVERIFY(portableFingerprint({root}) != fingerprint);
+
         // The list: the Start menu's apps, then the programs it has not;
         // named as the user named them, the hidden ones left out.
         const auto shellApp = [](const QString& name, const QString& id, const QString& target, AppKind kind) {

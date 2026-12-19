@@ -1110,21 +1110,77 @@ Listing listFolder(const QString& folder)
     return out;
 }
 
-// The programs portablePrograms takes of a folder's files: .exe and .lnk,
-// helpers aside; their file names.
+// Whether a file name is a program portablePrograms takes: .exe and .lnk,
+// helpers aside.
+bool isProgramFile(QStringView file)
+{
+    const qsizetype dot = file.lastIndexOf(u'.');
+    if (dot <= 0)
+        return false;
+    const QStringView suffix = file.mid(dot + 1);
+    return (suffix.compare(u"exe", Qt::CaseInsensitive) == 0 || suffix.compare(u"lnk", Qt::CaseInsensitive) == 0)
+        && !portableHelper(file.left(dot));
+}
+
+// The programs portablePrograms takes of a folder's files: their file names.
 QStringList programsOf(const QStringList& files)
 {
     QStringList out;
     for (const QString& file : files) {
-        const qsizetype dot = file.lastIndexOf(u'.');
-        if (dot <= 0)
-            continue;
-        const QStringView suffix = QStringView(file).mid(dot + 1);
-        if ((suffix.compare(u"exe", Qt::CaseInsensitive) == 0 || suffix.compare(u"lnk", Qt::CaseInsensitive) == 0)
-            && !portableHelper(QStringView(file).left(dot)))
+        if (isProgramFile(file))
             out.push_back(file);
     }
     return out;
+}
+
+// A folder's program files into the fingerprint: the folder, how many, and
+// each one's name, write time and size. The folder and the count keep a
+// program moved between folders from leaving the same sequence of records.
+// All of them, not only the ones portablePrograms lists (namedAfter): one
+// it leaves out changing costs a re-read, and no more. Hidden and system
+// files are out, as in listFolder, so hiding a program changes the
+// fingerprint; a link to a program is in, as portablePrograms lists it.
+// The other attributes are not hashed: the archive bit is flipped by
+// backup software and would re-read for nothing. A folder that cannot be
+// read hashes as itself and none, so losing it changes the fingerprint.
+void addProgramFiles(Fnv1a& hash, const QString& dir)
+{
+    if (dir.isEmpty())
+        return;
+    struct ProgramFile {
+        QString name;
+        FILETIME written;
+        quint64 size;
+    };
+    std::vector<ProgramFile> files;
+    const QString pattern = dir + u"\\*";
+    WIN32_FIND_DATAW data;
+    const win32::UniqueFind find(::FindFirstFileExW(reinterpret_cast<LPCWSTR>(pattern.utf16()), FindExInfoBasic, &data,
+        FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH));
+    if (find.valid()) {
+        do {
+            const QString name = QString::fromWCharArray(data.cFileName);
+            if (name == u"." || name == u".."
+                || (data.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)))
+                continue;
+            if (!isProgramFile(name))
+                continue;
+            const quint64 size = (quint64(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
+            files.push_back({name, data.ftLastWriteTime, size});
+        } while (::FindNextFileW(find.get(), &data));
+    }
+    hash.add(dir.utf16(), static_cast<std::size_t>(dir.size()) * sizeof(char16_t));
+    const quint64 count = files.size();
+    hash.add(&count, sizeof count);
+    std::ranges::sort(files, [](const ProgramFile& a, const ProgramFile& b) {
+        const int folded = a.name.compare(b.name, Qt::CaseInsensitive);
+        return folded != 0 ? folded < 0 : a.name.compare(b.name) < 0;
+    });
+    for (const ProgramFile& file : files) {
+        hash.add(file.name.utf16(), static_cast<std::size_t>(file.name.size()) * sizeof(char16_t));
+        hash.add(&file.written, sizeof file.written);
+        hash.add(&file.size, sizeof file.size);
+    }
 }
 
 // Whether a program is the one its folder is named after: "Everything.exe"
@@ -1356,6 +1412,16 @@ quint64 portableFingerprint(const QStringList& folders)
         if (::GetFileAttributesExW(reinterpret_cast<LPCWSTR>((base + u'\\').utf16()), GetFileExInfoStandard, &info))
             hash.add(&info.ftLastWriteTime, sizeof info.ftLastWriteTime);
         addFolderTree(hash, base.toStdWString(), 8); // its folders, not theirs: as deep as portablePrograms looks
+        // And the program files themselves, in the folder and in each folder
+        // in it: the folders' write times alone miss one put there within a
+        // clock tick of the last change, or with its time kept, and one
+        // replaced or hidden where it stands. This runs only when the
+        // fingerprint is due (kProgramsCheckEvery), on a below-normal
+        // thread, and does not stop at kMaxPortablePrograms: a folder of
+        // thousands of folders is enumerated whole each time it is due.
+        addProgramFiles(hash, base);
+        for (const QString& sub : listFolder(base).folders)
+            addProgramFiles(hash, base + u'\\' + sub);
     }
     return hash.value();
 }

@@ -193,8 +193,9 @@ quint64 desktopFingerprint(const QStringList& desktops);
 // program files the user named that are there (UserApps::names; an app's
 // launch path aside).
 AppList userPrograms(const UserApps& user, const QStringList& desktops = {}, const std::stop_token& stop = {});
-// Hash of the write times of `folders` and of the folders in them: changes
-// when a program is added, removed or renamed where portablePrograms looks.
+// Hash of `folders`, the folders in them and the program files in both
+// (name, write time, size): changes when a program is added, removed,
+// renamed, replaced or hidden where portablePrograms looks.
 quint64 portableFingerprint(const QStringList& folders);
 // The apps as Win顺 lists them: `shell`'s, then the `programs` (userPrograms)
 // the Start menu does not have (no desktop app of that program, and for a

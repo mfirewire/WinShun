@@ -225,12 +225,13 @@ jobs:
               Write-Host '===== tst_markdownpreview gate output ====='
               Write-Host (Get-Content 'build/release/tests/markdownpreview.txt' -Raw)
             }
-            # Same for tst_clipremote (F1): its gate failures long went
-            # undiagnosed because only the re-run's output was dumped, and
-            # the re-run passed (a fresh window station, an empty clipboard).
+            # Same for tst_clipremote (F1) and tst_core: their gate failures
+            # long went undiagnosed because only the re-run's output was
+            # dumped, and the re-run passed (a fresh window station, an
+            # empty clipboard; a fingerprint that changed that time).
             $lastTest = 'build/release/Testing/Temporary/LastTest.log'
             if (Test-Path $lastTest) {
-              foreach ($name in 'tst_markdownpreview', 'tst_clipremote') {
+              foreach ($name in 'tst_markdownpreview', 'tst_clipremote', 'tst_core') {
                 Write-Host "===== LastTest.log ($name) ====="
                 $inSection = $false
                 foreach ($line in Get-Content $lastTest) {
