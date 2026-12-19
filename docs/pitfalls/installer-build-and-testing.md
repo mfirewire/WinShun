@@ -9,18 +9,17 @@
 - **向 Qt 子进程/探针写入 Unicode 环境变量**：`qputenv` 经字节接口受 ANSI 代码页影响（CP1252 下中文路径变乱码），而 `SetEnvironmentVariableW` 不更新 Qt 读取的 CRT 环境表 → 统一用 `_wputenv_s` 设置与清理环境变量，并在探针中断言 Qt 能读回相同路径。
 - **会上屏的测试与预览文字不能像乱码**：`tst_foldermenu`、`tst_pinwindow` 等测试和 `--preview-*` 会在用户屏幕上真实弹窗，`QString(90, u'长')` 这类单字重复或无意义填充（「长长长长…」「很长很长很长…」）编码没错，但看上去就是乱码 → 凡是会显示出来的测试数据都用读得通的真实名称（长名用 `tests/tst_foldermenu.cpp` 的 `longFolderName(n)` 这类按长度截取的自然文本）；改完看一眼实际弹出的画面，不只看断言通过。
 
-## 升级、卸载与 Scoop
+## 旧版升级助手兼容、卸载与 Scoop 存量安装
 
-### 应用内升级、便携版与 `RUNASADMIN`
+### 旧版升级助手兼容与 `RUNASADMIN`
 
-- **应用内更新后回到管理员身份（#400）**：`App::elevateOnceUpdated` 原先只要窗口开着就无限静默等待且不记日志 → 逻辑收口至 `update::ElevationWait`：等升级助手最多 10 分钟，结束后无窗即重启，窗口刚关等 2 秒，窗口持续开满 1 分钟则发通知“Win顺 已更新”供点击提权重启（设置开着带 `--settings`）；记录 `elevation-after-update-waiting` 与 `elevation-after-update`，发布前用 `tools/verify-installed-upgrade.ps1 -Mode InApp` 实测完整链路。
+- **应用内更新后回到管理员身份（#400）**：`App::elevateOnceUpdated` 原先只要窗口开着就无限静默等待且不记日志 → 逻辑收口至 `update::ElevationWait`：等升级助手最多 10 分钟，结束后无窗即重启，窗口刚关等 2 秒，窗口持续开满 1 分钟则发通知“Win顺 已更新”供点击提权重启（设置开着带 `--settings`）；记录 `elevation-after-update-waiting` 与 `elevation-after-update`。
 - **便携版管理员直读升级回滚（#274）**：旧版升级助手 `WinShunUpdate.exe` 只等它启动的初始进程建好 `MessageWindow`，新版若启动即自行提权并退出初始进程，旧助手会误判失败并换回旧版 → 新版见到互斥量 `Local\WinShun.Updating` 存在时留在初始进程/原权限完成启动，等助手退出后再由 `App::elevateOnceUpdated` 提权；任何启动自交接逻辑都须顾及外部等待者，且修在助手里的逻辑要到下个版本才生效。
-- **安全软件扫描新下载被当成“安装包没通过检查”（0.48.0 用户反馈）**：下载与 SHA-256 都对，但改名为 `.exe` 的瞬间安全软件会带写/删权限打开它扫描，`HeldFile` 原先只用 `FILE_SHARE_READ` 打开一次，遇 `ERROR_SHARING_VIOLATION` 就判失败、删包并报“没有通过检查” → 新文件的独占打开、改名替换一律经 `update::transientHold()`（`ACCESS_DENIED`/`SHARING_VIOLATION`/`LOCK_VIOLATION`）等最多 `kHoldWait`（30 秒，可被取消）；仍失败、文件不见（被删/隔离）或报 `ERROR_VIRUS_INFECTED`/`DELETED` 时（`blockedOnThisComputer()`）提示“被这台电脑上的程序拦下了”并给“打开下载页”，只有哈希或版本资源真不对才说“没有通过检查”；日志写明 Windows 错误码与实际哈希/版本。同类“刚写完就打开或改名”的代码都要这样等。
-- **`RUNASADMIN` 兼容标记导致错误 740（#68 / #274 / #111）**：`HKCU`/`HKLM\...\AppCompatFlags\Layers` 含 `RUNASADMIN` 时，普通权限 `CreateProcess`/`CreateProcessWithTokenW` 一律报 740 → 安装器 `PrepareToInstall` 先 `RemoveRunAsAdmin`（仅删该词）；升级助手 `start()` 遇 740 回退 `ShellExecuteEx`（用户取消 UAC 返回 `ERROR_CANCELLED` 时保留新版）；必须普通权限运行的自身助手（如拖放圆盘）由 `shell::startUnelevated` 遇 740 且目标在本目录时注入 `__COMPAT_LAYER=RunAsInvoker` + `WINSHUN_AS_INVOKER`，`main()` 首行 `shell::dropInvokerLayer()` 用 `_wputenv_s` 清除两者防传给孙进程（绝不对外部程序套用）。
+- **`RUNASADMIN` 兼容标记导致错误 740（#68 / #274 / #111）**：`HKCU`/`HKLM\...\AppCompatFlags\Layers` 含 `RUNASADMIN` 时，普通权限 `CreateProcess`/`CreateProcessWithTokenW` 一律报 740 → 必须普通权限运行的自身助手（如拖放圆盘）由 `shell::startUnelevated` 遇 740 且目标在本目录时注入 `__COMPAT_LAYER=RunAsInvoker` + `WINSHUN_AS_INVOKER`，`main()` 首行 `shell::dropInvokerLayer()` 用 `_wputenv_s` 清除两者防传给孙进程（绝不对外部程序套用）。（安装器的 `PrepareToInstall`/`RemoveRunAsAdmin` 与升级助手的 740 回退随安装器/应用内更新一并移除，不再有。）
 
-### Scoop 打包与更新
+### Scoop 存量安装
 
-- **Scoop 快捷方式、更新检测与卸载钩子**：`WScript.Shell` 按 ACP 建快捷方式（CP1252 下 `Win顺.lnk` 失败）；`scoop update winshun` 不同步本地 bucket 且遇文件占用报 `skip updating` 退出码仍为 0；更新时也会执行旧清单 `pre_uninstall` → 清单快捷方式名用 ASCII `WinShun`；应用内先跑 `scoop update` 再跑 `scoop update winshun`，以 `current\scoop-manifest.json` 版本变化判成败；清理钩子必须判断 `$cmd -eq 'uninstall'`。
+- **Scoop 快捷方式名用 ASCII**：`WScript.Shell` 按 ACP 建快捷方式（CP1252 下 `Win顺.lnk` 失败）→ 存量 Scoop 清单的快捷方式名用 ASCII `WinShun`。（`scoop update` 检测与卸载钩子随 Scoop bucket 一并移除，不再有。）
 - **Scoop 系统登记路径必须走 `current`**：版本目录在 `scoop cleanup` 后被删除，从版本目录启动时 `GetModuleFileNameW` 返回的是版本路径 → 所有写入注册表/计划任务的路径经 `scoop::stablePath()` 转为 `current` 联接，路径比对用 `scoop::sameCopy()`。
 
 ## 权限分离与索引服务（`WinShunService`）
@@ -33,7 +32,7 @@
 - **启动等待服务期间 `Pass::Volumes` 误清快照**：等待索引服务最多 30 秒期间若来一次 `Pass::Volumes`（插盘/改设置/服务连上）且 `m_volumes` 仍空，`dropStaleRoots` 会删光快照全盘条目 → 快照加载完毕立即落存 `m_volumes`/`m_journals`，并用 pass 起始时的 `previous` 计算 `volumesChanged`。
 - **服务路径本地提权防护（`svcloc::pathProtected`）**：LocalSystem 服务若直接注册于便携目录或用户可写目录，普通用户可替换 exe 或放同名 DLL（如非 KnownDLL 的 `wtsapi32.dll`）实现 SYSTEM 代码执行 → `svcloc::pathProtected` 排除 SYSTEM/Administrators/TrustedInstaller 后只查两级 `svcloc::Role`：`Object`（exe 全写权）、`Parent`（exe 所在目录加禁新建文件/子目录，防 DLL 劫持并拦截 `C:\ProgramData\*` 继承）。上级不查：查 Program Files 和盘根只拦住过权限被手动放开的电脑（#424、#426、#504）。不安全时经 `SHGetKnownFolderPath(FOLDERID_ProgramFiles)`（禁环境变量）复制到 `%ProgramFiles%\WinShun Service`，这个文件夹已存在也直接接管（设所有者与不继承的 DACL，链接则拒绝，免得改到目标），走“读源入内存 → `CREATE_NEW` 临时名 → `MoveFileEx(REPLACE_EXISTING)` 对错误 5/32/33 重试并关闭不带 `FILE_SHARE_DELETE` 的 `QFile` → 复验字节一致”。
 - **服务日志目录抢建联接点提权**：普通用户可在 `%ProgramData%` 下预先建 `WinShun\` 并在 `service.log` 挂联接点，诱导 SYSTEM 写删任意文件 → 建目录走 `svcloc::createProtectedDir`、安装与服务启动时用 `svcloc::secureLogFolder` 收紧已存在弱目录，打开日志一律带 `FILE_FLAG_OPEN_REPARSE_POINT`。
-- **自选目录安装版的身份识别与存量兼容（#104）**：正式版装到用户可写目录（如 `D:\Apps\WinShun`）时服务同样迁往 `%ProgramFiles%\WinShun Service`，仅靠 `svcloc::isWinShunBeside` 判身份或安装器无条件删专用目录会破坏对话框跳转与服务启动 → `--install` 迁移时把主程序路径写入 `ImagePath` 的 `--installed-from`，通用界面能力按 `svcloc::servesDialogNav` 识别（仅 `uiAccess` 保持同目录要求）；安装器 `RemoveServiceFolder` 删除前必核对服务当前 `ImagePath`；存量不安全便携服务启动自检只记日志不拒跑，界面读 SCM `QueryServiceConfigW`（`registeredInUnsafeLocation`）提示一键修复。
+- **自选目录安装版的身份识别与存量兼容（#104）**：正式版装到用户可写目录（如 `D:\Apps\WinShun`）时服务同样迁往 `%ProgramFiles%\WinShun Service`，仅靠 `svcloc::isWinShunBeside` 判身份或安装器无条件删专用目录会破坏对话框跳转与服务启动 → `--install` 迁移时把主程序路径写入 `ImagePath` 的 `--installed-from`，通用界面能力按 `svcloc::servesDialogNav` 识别（仅 `uiAccess` 保持同目录要求）；存量不安全便携服务启动自检只记日志不拒跑，界面读 SCM `QueryServiceConfigW`（`registeredInUnsafeLocation`）提示一键修复。
 
 ## 构建、Qt 升级与依赖打包
 

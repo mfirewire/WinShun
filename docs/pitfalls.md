@@ -23,5 +23,5 @@
 | 索引、存储与网络共享 | [indexing-and-storage.md](pitfalls/indexing-and-storage.md) | NTFS MFT/USN、目录链接/Junction、外接盘、内容索引与直读、`WinShunExtract`、SMB/WebDAV/WSL、Everything 兼容 |
 | 输入、剪贴板、对话框与资源管理器 | [input-dialogs-and-explorer.md](pitfalls/input-dialogs-and-explorer.md) | 双击触发、`WH_KEYBOARD_LL`、前台切换、剪贴板监听/SQLite/`KeyRouter`/粘贴/UIAccess、打开保存对话框、资源管理器/拖放圆盘、任务栏搜索 |
 | 截图、标注、OCR 与录屏 | [capture-ocr-and-recording.md](pitfalls/capture-ocr-and-recording.md) | 多屏/HDR 捕获、遮罩与显卡驱动/TDR、标注与智能打码、贴图、长截图、Media Foundation/WASAPI 录屏、PaddleOCR/WinRT OCR |
-| 插件、MCP 与命令行 | [plugins-mcp-and-cli.md](pitfalls/plugins-mcp-and-cli.md) | 插件沙箱与权限、`WinShunPluginHost`、共享 Qt、stdio 管道与缓存、MCP、`ws.exe` CLI、官方插件专项问题 |
-| 安装升级、构建、编码与测试 | [installer-build-and-testing.md](pitfalls/installer-build-and-testing.md) | UTF-8/BOM/`tst_encoding`、Scoop、`WinShunService`、MSVC/Qt 升级、`IdleTrim`/卡死/崩溃诊断、离屏预览与截图工具、测试链接与递归删除的文件安全 |
+| 插件与本地装回 | [plugins-mcp-and-cli.md](pitfalls/plugins-mcp-and-cli.md) | 插件沙箱与权限、`WinShunPluginHost`、共享 Qt、stdio 管道与缓存、本地装回插件专项问题（MCP/`ws` 节为上游维护参考） |
+| 旧版升级助手兼容、构建、编码与测试 | [installer-build-and-testing.md](pitfalls/installer-build-and-testing.md) | UTF-8/BOM/`tst_encoding`、Scoop 存量安装、`WinShunService`、MSVC/Qt 升级、`IdleTrim`/卡死/崩溃诊断、离屏预览与截图工具、测试链接与递归删除的文件安全 |

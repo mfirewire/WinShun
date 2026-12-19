@@ -7,6 +7,9 @@
 - A5：CommandLine 瘦身为旧 ws PATH 清理（删 add/analyse/probe/toVariant/wsExe 与 Sources/Status 等死面，保留 removeFromUserPath 闭包；withEntry/entryOf 明示为测试面）；scoop::shimsFolder 仅 analyse 用，随之整删（明示选择：整删，不记录保留）。
 - A6：sync 明示 build-only 不进包——CMake/build.ps1/架构与插件文档、sync package README 与 main.cpp 注释统一「选项仅本地构建，ON 只产 WinShunSync.exe，须与 package/plugin.json 组文件夹再添加插件」；Package 步加负断言（包内无 WinShunSync.exe、无 plugins/winshun.sync）。
 - A7：`notifications` 权限双排除——`install::unconfirmed` 与 `Updates::widening`（names+flags）均排除、`confirmedFor` 先过滤再空判（仅 notifications 落 {"none"}），新版本多要它不再触发重新同意（首次启用确认照常）；plugins 文档 toast 段/文件夹菜单/权限表/widening 段改已移除口径；tst_legacyresidue 新增 notificationsNeverWidens 断言。
+- A8：pitfalls 两篇清除已删机制（installer 篇删 transientHold/blockedOnThisComputer/HeldFile、PrepareToInstall/RemoveRunAsAdmin、verify-installed-upgrade、Scoop update/卸载钩子、RemoveServiceFolder，RUNASADMIN 只留 shell 半条；plugins 篇改「插件与本地装回」、inProcess 改 tools-only、MCP/ws 节标上游维护参考、break/explorer-tabs/ocr-search/gestures 标本地装回维护参考、IsoTime 路径修正）与收藏文档（删 `+` 按钮句、分组口径、排顺序只留拖动、删导出句）同步。
+- 记录接受（不修）：P3-7 主题死分支、`scoop::updateCommand`、manifest `ai`/`aiExpose` 字段与命名残留，维持现状。
+- 记录待裁决（未改）：ISSUE_TEMPLATE 引流上游的措辞，待用户裁决，不与上行接受合并。
 
 ## 发版摘要（0.87.0-lean-20261218）
 
