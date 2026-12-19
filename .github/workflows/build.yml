@@ -11,7 +11,7 @@ run-name: ${{ github.event_name == 'workflow_dispatch' && 'Windows build (manual
 on:
   workflow_dispatch:
   push:
-    branches: [lean, 'lean-fix-*']
+    branches: [lean, lean-main, 'lean-fix-*']
 
 concurrency:
   group: build-${{ github.ref }}
