@@ -103,6 +103,25 @@ inline bool pluginSwitchOn(bool bundled, const PluginConfig* config)
     return config ? config->enabled : bundled;
 }
 
+// Whether settings sync can go through the cloud backup plugin the user
+// installed locally (winshun.cloudbackup): it is on and has an address
+// (upstream's throughCloud, restored for the local-install path; the
+// plugin itself is not bundled). No config, off, or no address: no.
+inline bool cloudSyncThrough(const QList<PluginConfig>& plugins)
+{
+    for (const PluginConfig& config : plugins) {
+        if (config.id != QStringLiteral("winshun.cloudbackup") || !config.enabled)
+            continue;
+        for (const auto& setting : config.settings) {
+            if ((setting.first == QStringLiteral("webdavUrl")
+                    || setting.first == QStringLiteral("githubRepo"))
+                && !setting.second.trimmed().isEmpty())
+                return true;
+        }
+    }
+    return false;
+}
+
 // User settings, edited in the settings window and stored as an INI file
 // (%APPDATA%\WinShun\WinShun.ini). Missing keys are written back with
 // their defaults so every option is discoverable in the file.

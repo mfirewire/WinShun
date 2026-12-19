@@ -509,6 +509,28 @@ private slots:
         QVERIFY(ws::pluginSwitchOn(false, &on));
     }
 
+    // A locally installed cloudbackup is a settings-sync place only when
+    // it is on and has an address (cloudSyncThrough).
+    void cloudSyncThroughCloudbackup()
+    {
+        QVERIFY(!ws::cloudSyncThrough({}));
+        ws::PluginConfig cloud;
+        cloud.id = u"winshun.cloudbackup"_s;
+        cloud.settings = {{u"webdavUrl"_s, u"https://example.invalid/dav"_s}};
+        QVERIFY(!ws::cloudSyncThrough({cloud})); // off, address or not
+        cloud.enabled = true;
+        cloud.settings = {};
+        QVERIFY(!ws::cloudSyncThrough({cloud}));
+        cloud.settings = {{u"webdavUrl"_s, u"   "_s}};
+        QVERIFY(!ws::cloudSyncThrough({cloud}));
+        cloud.settings = {{u"webdavUrl"_s, u"https://example.invalid/dav"_s}};
+        QVERIFY(ws::cloudSyncThrough({cloud}));
+        cloud.settings = {{u"githubRepo"_s, u"user/repo"_s}};
+        QVERIFY(ws::cloudSyncThrough({cloud}));
+        cloud.settings = {{u"unrelated"_s, u"https://example.invalid"_s}};
+        QVERIFY(!ws::cloudSyncThrough({cloud}));
+    }
+
     void trayClickActionPreferences()
     {
         QTemporaryDir profile;

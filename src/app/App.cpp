@@ -2391,7 +2391,8 @@ void App::applySettings(bool initial)
     if (m_sync
         && (pluginsListChanged
             || changed([](const Settings& s) { return std::tie(s.settingsSync, s.backupFolder); })))
-        m_sync->configure(m_settings.settingsSync, m_settings.backupFolder, false);
+        m_sync->configure(m_settings.settingsSync, m_settings.backupFolder,
+            cloudSyncThrough(m_settings.plugins));
     m_launcher->setRecordHistory(m_settings.recordHistory);
     m_launcher->setRememberAdmin(m_settings.rememberAdmin);
     m_launcher->setMergeFileScope(m_settings.mergeFileScope);
