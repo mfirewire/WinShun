@@ -216,7 +216,6 @@ private:
 
     void destroyEntry(const WindowKey& key, bool notifyPlugin, bool immediate = false);
     void showWindow(Entry& entry, bool activate, bool initial);
-    static void prepareBackdrop(QQuickWindow* window);
     static QString sizeGroupFor(const QString& pluginId, const QString& windowId);
 
     Options m_options;

@@ -419,32 +419,6 @@ bool isDarkMode()
     return QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
 }
 
-// Before create(): see-through where the window's background is (Theme.qml),
-// for the Mica behind it. And it stays so: the window's color turns opaque
-// while it is inactive, QQuickWindow::setColor() then takes the alpha out of
-// the format, though the swap chain made with it keeps its alpha, and Qt's
-// D3D11 backend logged a warning about that on every resize after.
-void prepareBackdrop(QQuickWindow* window)
-{
-    // Without Mica too (Windows 10) wherever Direct3D draws: a swap chain
-    // without alpha is not scaled, and the frame in which its size and the
-    // window's differ (every time the window grows or shrinks) had the
-    // difference filled black: the box typed open in a folder flashed black
-    // under its rows (GitHub #234). With alpha it is a composition swap
-    // chain, stretched for that frame. The software renderer has none.
-    if (!SystemTheme::backdropAvailable() && QQuickWindow::graphicsApi() != QSGRendererInterface::Direct3D11)
-        return;
-    const auto keepAlpha = [window] {
-        QSurfaceFormat format = window->requestedFormat();
-        if (format.alphaBufferSize() < 8) {
-            format.setAlphaBufferSize(8);
-            window->setFormat(format);
-        }
-    };
-    keepAlpha();
-    QObject::connect(window, &QQuickWindow::colorChanged, window, keepAlpha);
-}
-
 // What is remembered between runs that is not a setting: the windows'
 // spots and sizes, the launcher's last choices.
 QString statePath()
@@ -1497,7 +1471,7 @@ bool App::createWindow()
         format.setSwapInterval(0);
         m_window->setFormat(format);
     }
-    prepareBackdrop(m_window);
+    win::keepAlpha(m_window);
     m_window->create(); // native handle now, so DWM styling applies before the first show
     m_window->installEventFilter(this);
     diagnostics::watchWindow(m_window, u"launcher"_s);
@@ -1643,7 +1617,7 @@ bool App::createClipWindow()
     connect(window, &QQuickWindow::sceneGraphInitialized, this, [] {
         qos::keepCurrentThreadResponsive(); // QSGRenderThread: stay off EcoQoS after long idle
     }, Qt::DirectConnection);
-    prepareBackdrop(window);
+    win::keepAlpha(window);
     window->create();
     window->installEventFilter(this); // the Menu key, pasting into its search box
     styleWindow(window, SystemTheme::backdropAvailable());
@@ -1743,7 +1717,7 @@ QQuickWindow* App::makePreviewWindow(
         delete object;
         return nullptr;
     }
-    prepareBackdrop(window);
+    win::keepAlpha(window);
     window->create();
     styleWindow(window, SystemTheme::backdropAvailable());
     win::setDarkFrame(window, isDarkMode());
@@ -5630,7 +5604,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         applyFolderMenuHotkey(); // ... and the folder menu's
         applyPastePlainHotkey(); // ... and 粘贴为纯文本's
 
-        prepareBackdrop(window); // once: the format is the window's for good
+        win::keepAlpha(window, true); // once: the format is the window's for good
         window->create();
         win::attachIdleGraphics(window, 3s); // return D3D11 staging/command buffers 3s after hide while keeping instant reopen
         window->installEventFilter(this); // pasting into its fields
@@ -6806,7 +6780,7 @@ bool App::createBarWindow()
     // Its list opens and changes length with the rows: on Windows 10 every
     // such resize flashed black for a frame, as the box typed open in a
     // folder did (GitHub #234), until the window had alpha as well.
-    prepareBackdrop(window);
+    win::keepAlpha(window);
     window->create();
     styleWindow(window);
     win::setDarkFrame(window, isDarkMode());
