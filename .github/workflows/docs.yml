@@ -1,0 +1,29 @@
+name: Docs wording
+
+# Docs-only pushes (docs/**/*.md, root *.md) skip the Windows build via
+# paths-ignore in build.yml; this job runs the same wording check the
+# build runs, from the one shared script, so a docs batch still gets a
+# green check in about a minute instead of a full build.
+on:
+  push:
+    branches: [lean, lean-main, 'lean-fix-*']
+    paths: ['docs/**/*.md', '*.md', 'scripts/check-wording.ps1', '.github/workflows/docs.yml']
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  wording:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 1
+      - name: README wording
+        shell: pwsh
+        run: ./scripts/check-wording.ps1
