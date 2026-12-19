@@ -1241,6 +1241,7 @@ bool App::startRuntime(const StartOptions& options, bool firstRun)
             applyClipboardHotkeys();
             applyTaskbarHotkeys();
             applyWinKeyedHotkeys(); // ours, as the user chose them, if Explorer left them
+            renewFolderWatch();
         });
     };
     callbacks.commandReceived = [this](const QString& command) { handleCommand(command); };
@@ -4134,15 +4135,35 @@ void App::applyTaskbar(bool initial)
 
 // 空格预览 (GitHub #637): there while the setting is on. Its window is made the
 // first time Space wants it.
+void App::dropQuickLook()
+{
+    if (!m_quickLook)
+        return;
+    m_quickLook->close();
+    delete m_quickLook->preview()->window(); // before what it shows goes
+    m_quickLook.reset();
+    m_quickLookFrame.reset();
+}
+
+// Explorer crashed and came back: what waits beside its windows (Space
+// preview, typing in folders, the file dialogs' bar) was hooked into the
+// old Explorer and stayed dead until the switches were cycled. Made anew
+// here, in the order the switches would; a preview showing is dropped too.
+void App::renewFolderWatch()
+{
+    qInfo() << "File Explorer started again: the preview, typing in folders and the file dialogs' bar made anew";
+    dropQuickLook();
+    m_typing.reset();
+    applyTypeToSearch(); // its first line remakes the preview
+    m_dialogJump.reset();
+    dropDialogBar();
+    applyDialogs();
+}
+
 void App::applyQuickLook()
 {
     if (!m_settings.spacePreview) {
-        if (m_quickLook) {
-            m_quickLook->close();
-            delete m_quickLook->preview()->window(); // before what it shows goes
-            m_quickLook.reset();
-            m_quickLookFrame.reset();
-        }
+        dropQuickLook();
         return;
     }
     if (m_quickLook)
@@ -6570,6 +6591,15 @@ QString copyOnlyHint(ServiceDialogNav::Reach reach)
 }
 } // namespace
 
+void App::dropDialogBar()
+{
+    if (!m_dialogBar)
+        return;
+    delete m_barWindow;
+    m_dialogBar.reset();
+    updateCompanions();
+}
+
 void App::applyDialogs()
 {
     if (m_settings.dialogBar && !m_dialogBar) {
@@ -6633,11 +6663,8 @@ void App::applyDialogs()
                 m_settingsEditor->setHistoryCount(
                     static_cast<int>(m_history->items().size()) + m_launcher->queryHistoryCount());
         });
-    } else if (!m_settings.dialogBar && m_dialogBar) {
-        delete m_barWindow;
-        m_dialogBar.reset();
-        updateCompanions();
-    }
+    } else if (!m_settings.dialogBar)
+        dropDialogBar();
     if (m_dialogBar) {
         m_dialogBar->setRecordHistory(m_settings.recordHistory);
         m_dialogBar->setFuzzyMode(m_settings.fuzzyMode);

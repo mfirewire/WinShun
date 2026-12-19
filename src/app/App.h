@@ -474,6 +474,8 @@ private:
     void startScreenClip(); // Win+Shift+S, which Explorer gives up with Win+S
     void applyTypeToSearch(); // typing in the Start menu, in Explorer, Ctrl+V there (TypeToSearch), as the settings say
     void applyQuickLook(); // 空格预览, as the settings say (applyTypeToSearch)
+    void dropQuickLook();
+    void renewFolderWatch(); // Explorer started again: what waits beside its windows, made anew
     void tellTypingPreview(); // the hook: whether 空格预览 is up
     void turnOffSpacePreview(); // asked under a preview
     void startMenuTyped(); // typed in the Start menu (TypeToSearch): the launcher over the taskbar
@@ -554,6 +556,7 @@ private:
     void showSettingsAt(const winshunuri::Request& request);
     void applyHotkey();
     void applyDialogs(); // Ctrl+G, the bar and going by themselves in file dialogs
+    void dropDialogBar();
     void applyFolderMenu(); // the menu on a double click in File Explorer (GitHub #22)
     void applyFolderMenuHotkey(); // ... and on its hotkey, anywhere (GitHub #25)
     void applyPastePlainHotkey(); // 粘贴为纯文本 anywhere (GitHub #408)
