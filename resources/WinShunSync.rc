@@ -1,9 +1,11 @@
 #pragma code_page(65001)
 #include <winver.h>
 
-// WinShunSync.exe (src/sync-plugin): the winshun.sync plugin in the plugin
-// library -- the clipboard shared with this user's other PCs and Macs (剪贴板同步,
-// ShunSync v1). Windows Firewall's prompt names the program by its FileDescription.
+// WinShunSync.exe (src/sync-plugin): the winshun.sync plugin, build-only
+// and not bundled -- the option builds it locally, producing only
+// WinShunSync.exe, which must be grouped with package/plugin.json into a
+// folder and added as a plugin (剪贴板同步, ShunSync v1). Windows
+// Firewall's prompt names the program by its FileDescription.
 IDI_ICON1 ICON "app.ico"
 
 VS_VERSION_INFO VERSIONINFO

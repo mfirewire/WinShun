@@ -332,11 +332,10 @@ class Plugin:
         self._notify("winshun/notify", {"text": str(text)})
 
     def toast(self, title, text="", click=None):
-        """A system notification (needs the "notifications" permission;
-        without it the text goes to the launcher's footer). At most one
-        every 2 seconds is shown, the newest of those waiting; keep file
-        names and other private words out: it stays in the Action Center.
-        `click`: effects for a click on it, e.g. [set_query("kw ")]."""
+        """A line in the launcher's footer (this branch has no system
+        notification): `text` is shown, or `title` when `text` is empty.
+        `click` is accepted for older plugins and does nothing. The removed
+        "notifications" permission still parses in old manifests."""
         self._notify("winshun/notify", {"toast": True, "title": str(title), "text": str(text), "click": list(click or [])})
 
     def progress(self, query_id, text):

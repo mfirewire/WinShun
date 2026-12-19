@@ -932,12 +932,10 @@ public:
         notify("winshun/log", Json::Object {{"level", level}, {"text", text}});
     }
     void notifyUser(const std::string& text) { notify("winshun/notify", Json::Object {{"text", text}}); }
-    // A system notification, for when the launcher is not open (the manifest
-    // asks for "notifications"; without it the text goes to the footer).
-    // `click`: what a click on it does, as an action's effects would
-    // (effect::setQuery("kw ") opens the launcher on those words). At most
-    // one every two seconds per plugin: a newer one waiting replaces the one
-    // before it. Leave out what should not stay in the Action Center.
+    // A line in the launcher's footer (this branch has no system
+    // notification): `text` is shown, or `title` when `text` is empty.
+    // `click` is accepted for older plugins and does nothing. The removed
+    // "notifications" permission still parses in old manifests.
     void toast(const std::string& title, const std::string& text, const Effects& click = {})
     {
         Json::Array a;

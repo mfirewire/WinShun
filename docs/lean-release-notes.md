@@ -33,6 +33,7 @@
 - C1（CI 优化轮）：构建缓存只在成功时保存——失败/取消的 run 不再占缓存名额驱逐旧条目，残缺构建树也不再成为下一次恢复的最近候选；后段（wording/打包）失败已存属接受。无用户面变化。
 - C3（CI 优化轮）：纯文档提交（docs/**/*.md、根 *.md）不再跑 Windows 全构建，改跑 ubuntu wording job（约 1 分钟）；wording 检查抽成 scripts/check-wording.ps1 一份，build 与 docs 两边共用。插件 README 与嵌入 exe 的 DEVELOPMENT.md 仍触发全构建；notes-only 收尾提交无该 sha 产物，需产物时 workflow_dispatch 补跑。无用户面变化。
 - C2（CI 优化轮）：CI gate 14 个测试改 ctest -j4 并行——9 个标 RUN_SERIAL 仍独占（剪贴板/核心/真窗口像素/紧 timing），其余 5 个重叠跑；按实测时长串行部分占绝大部分，预计只省约十秒量级，不声称分钟级。Test 步加 configure/build/ctest 三段时间戳。无用户面变化。
+- S1（小待修轮）：SDK（winshun.h/winshun.py/WinShun.psm1）、architecture、ToastPolicy.h 头注释、Sync/Archive/Capture 三处 rc、capture+localsend 注释口径对齐——toast 仍只落启动器底栏、无系统通知，零行为变化；localsend「点这里查看」文案在底栏下 click 不执行的语义问题登记残余，单独处理。
 - 记录接受（不修）：P3-7 主题死分支、`scoop::updateCommand`、manifest `ai`/`aiExpose` 字段与命名残留，维持现状。
 - 记录待裁决（未改）：ISSUE_TEMPLATE 引流上游的措辞，待用户裁决，不与上行接受合并。
 

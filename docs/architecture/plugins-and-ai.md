@@ -32,7 +32,7 @@
 ### 权限确认、动作策略与共享 Qt
 
 - **权限确认与升级挂起**：启用前经 `PluginDialog` 逐项确认，记入 `Confirmed=`；升级新增权限时 `Catalog::setConfirmed` 将插件置入 `awaitingConsent` 直至重新授权。
-- **声明式动作与通知策略**：插件结果的 `open`（item、`open` 效果、`open_item`）由宿主以用户的普通权限照常执行，只看插件是否开着、不按权限拦（和 Everything、Flow Launcher 一样），永不以管理员身份运行插件结果；`ToastPolicy` 强制通知标题带插件名前缀，点击动作仅限白名单行为。
+- **声明式动作与通知策略**：插件结果的 `open`（item、`open` 效果、`open_item`）由宿主以用户的普通权限照常执行，只看插件是否开着、不按权限拦（和 Everything、Flow Launcher 一样），永不以管理员身份运行插件结果；插件 `toast` 只落启动器底栏（正文为空时用标题），`click` 不执行，`notifications` 权限已移除（旧清单仍可解析、不触发重新同意），无插件名前缀/截断/清洗。
 - **共享宿主 Qt 模式**：带 Qt Quick 界面的官方插件拆为“无 Qt 启动器 `*.exe` + 业务 DLL（`*App.dll` / `*Editor.dll`）”，经 `WS_APP_DIR` 加载宿主 Qt/PDFium/ONNX/OCR，QML 编译为 `--only-bytecode` 并由 `minWinShun` 锁定兼容版本。
 - **随包与本地安装**：随包 4 个插件在 `<安装目录>\plugins`，无配置时默认启用（出厂预授权，capture 提权、localsend 监听网络，README 明示；截图热键不预置、手动设置）。没有插件库：其他插件由用户从文件夹/zip 本地安装到用户插件目录（`%LOCALAPPDATA%\WinShun\plugins` 或便携 `data\plugins`），同 ID 用户目录优先；无后台静默更新，升级靠再次本地安装替换。
 

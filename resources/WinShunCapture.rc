@@ -2,7 +2,7 @@
 #include <winver.h>
 
 // WinShunCapture.exe (src/capture-plugin): the winshun.capture plugin that
-// is in the plugin library -- the screenshot and screen recording (截图与录屏).
+// comes with Win顺 -- the screenshot and screen recording (截图与录屏).
 // Qt gives the windows of WinShunCaptureApp.dll the exe's IDI_ICON1: the
 // taskbar shows Win顺's icon, not the generic one.
 IDI_ICON1 ICON "app.ico"

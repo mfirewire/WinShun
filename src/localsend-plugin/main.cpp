@@ -6,7 +6,7 @@
 // Receiving: an HTTPS server on the networks where that is allowed
 // (private and domain networks and this PC's own hotspot; a public network
 // once the user says so in the 传 list, remembered by network), each
-// transfer asked about (a system notification, the 传 list's first row).
+// transfer asked about (a footer line, the 传 list's first row).
 // Sending: 传 lists the devices found; Enter sends what is in the box, the
 // files chosen with "用局域网发送…" on Win顺's result menu, or the files
 // copied in Explorer. While 传 is open its rows are asked for again now and
@@ -758,8 +758,8 @@ void LocalSendPlugin::onAsked(const IncomingRequest& r)
         return;
     }
     refresh(); // the receiver had it stored for pending() before it told
-    // Who, how many, how much: never the names (a notification stays in the
-    // Action Center). Our words first, the name after them and cut short
+    // Who, how many, how much: never the names (the footer line is all a
+    // toast shows now). Our words first, the name after them and cut short
     // (titled()): a name never reads as the start of the title.
     const std::string title = titled(chinese() ? "想发给你 " + filesText(r.files.size()) : "Wants to send " + filesText(r.files.size()),
         r.sender.alias);

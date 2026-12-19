@@ -1,11 +1,11 @@
 #pragma once
 
-// A plugin's system notification as Win顺 shows it (GitHub #113). Its title
-// begins with the plugin's name, which the plugin cannot leave out or
-// disguise, so it never passes for one of Win顺's own. A click on it may do
-// only what cannot surprise: open the plugin's own list, open a plain local
-// file or folder (the open policy still holds when it is done), and copy,
-// with the clipboard:write permission. Pure, for tst_plugin.
+// Toast helpers kept from the system-notification design (GitHub #113):
+// lean has no system notification -- a plugin's toast only reaches the
+// launcher's footer (Host::onToast), with no plugin-name prefix and no
+// click. toastTitle/toastClick/toastName have no production caller (only
+// tst_plugin asserts them); toastWords is reused by PluginUiManager and
+// PluginUiSpec, plainLocalPath by Launcher. Pure, for tst_plugin.
 
 #include "Items.h"
 

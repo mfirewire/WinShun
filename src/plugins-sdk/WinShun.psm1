@@ -213,11 +213,10 @@ function Send-WinShunNotify {
 
 function Send-WinShunToast {
     <#
-    A system notification (needs the "notifications" permission; without it
-    the text goes to the launcher's footer). At most one every 2 seconds is
-    shown, the newest of those waiting; keep file names and other private
-    words out: it stays in the Action Center. -Click: effects for a click on
-    it (New-WinShunEffect), e.g. -SetQuery 'kw '.
+    A line in the launcher's footer (this branch has no system
+    notification): -Text is shown, or -Title when -Text is empty. -Click is
+    accepted for older plugins and does nothing. The removed
+    "notifications" permission still parses in old manifests.
     #>
     param([Parameter(Mandatory = $true, Position = 0)] [string] $Title, [string] $Text = '', [array] $Click = @())
     Send-WinShunNotification 'winshun/notify' @{ toast = $true; title = $Title; text = $Text; click = @($Click) }

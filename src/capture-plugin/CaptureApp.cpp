@@ -1796,7 +1796,7 @@ void CaptureApp::captureOcrThen(const QImage& image, double dpr, const QRect& wh
         const QString message = !error.isEmpty() ? CaptureApp::tr("识别失败：%1").arg(error)
                                                  : CaptureApp::tr("图片里没有找到文字。");
         if (then == OcrThen::Bubble) {
-            // Said in the card, not a toast: a toast stays in the Action Center, the words too.
+            // Said in the card, not a toast: a toast is only a footer line, gone in seconds.
             if (text.trimmed().isEmpty()) {
                 self->m_quickOcrImage = {};
                 self->showOcrBubble(u"none"_s, {}, message);
