@@ -1,5 +1,7 @@
 #include "platform/IniStore.h"
 
+#include "FileHold.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
@@ -133,6 +135,34 @@ private slots:
             here = here || pid == ::GetCurrentProcessId();
         QVERIFY2(here, "the holders do not have this process");
         QVERIFY(waits.back().waitedMs >= 1500);
+    }
+
+    // The file itself held unreadable by another program as a single key
+    // is written (the Panel keys beside the settings): the writer waits
+    // for it to be readable before making its QSettings, so the sync
+    // cannot write an empty cache plus the one key over the rest.
+    void heldFileWaitsAndKeepsTheRest()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString file = dir.filePath(u"WinShun.ini"_s);
+        {
+            QSettings before(file, QSettings::IniFormat);
+            before.setValue(u"Launcher/Hotkey"_s, u"Ctrl+Space"_s);
+            before.setValue(u"Panel/Columns"_s, u"name:280"_s);
+            before.sync();
+            QCOMPARE(before.status(), QSettings::NoError);
+        }
+        FileHold hold(file);
+        QVERIFY(hold.held());
+        ini::write(file, [](QSettings& s) { s.setValue(u"Panel/SidebarVisible"_s, false); });
+        QVERIFY(!ini::flush(file, 300ms)); // still held: not written yet
+        hold.let();
+        QVERIFY(ini::flush(file, 5s));
+        const QSettings disk(file, QSettings::IniFormat);
+        QCOMPARE(disk.value(u"Panel/SidebarVisible"_s).toBool(), false);
+        QCOMPARE(disk.value(u"Launcher/Hotkey"_s).toString(), u"Ctrl+Space"_s);
+        QCOMPARE(disk.value(u"Panel/Columns"_s).toString(), u"name:280"_s);
     }
 
     // A lock file left behind (its process ended, or its deletion did not

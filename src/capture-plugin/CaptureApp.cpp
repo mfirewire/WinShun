@@ -2252,6 +2252,20 @@ void CaptureApp::applyPinKeep()
         return;
     capture::pinkeep::Store store(folder);
     store.load();
+    if (store.held()) {
+        // Not latched, and looked at again once it is let go: the old pins
+        // still come back (or go, when off) this run, not the next.
+        m_pinKeepLooked.reset();
+        if (!m_pinKeepRetry) {
+            m_pinKeepRetry = true;
+            QTimer::singleShot(2000, this, [this] {
+                m_pinKeepRetry = false;
+                m_pinKeepLooked.reset(); // a settings change meanwhile may have latched it again
+                applyPinKeep();
+            });
+        }
+        return;
+    }
     if (!keep)
         store.clear();
     else if (!store.items().isEmpty())

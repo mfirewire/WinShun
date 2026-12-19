@@ -293,7 +293,8 @@ public:
     FavoritesFile contents() const { return {m_items, m_order, m_groups}; }
     void replaceAll(const FavoritesFile& file);
     // A newer Win顺's file, or one held by another program (HeldFile.h; read
-    // again soon): shown as none and left alone.
+    // again soon): the file is left alone meanwhile. What is added while it
+    // is held is shown, and merged in and saved at the re-read.
     bool readOnly() const noexcept { return m_readOnly || m_held; }
     bool held() const noexcept { return m_held; }
     // load() could not read the file and set it aside: what is listed since

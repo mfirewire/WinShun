@@ -44,7 +44,10 @@ using LockReporter = std::function<void(const LockWait&)>;
 void setLockReporter(LockReporter reporter);
 
 // `change` on a QSettings of `file`, on the writer thread, after every change
-// asked for before it; `done` (optional) has the status there as well.
+// asked for before it; `done` (optional) has the status there as well. A file
+// another program holds unreadable (HeldFile.h) is waited for up to 5 s
+// before the QSettings is made, so its cache is the file; held past that,
+// the change is dropped with AccessError and the file left as it was.
 void write(const QString& file, std::function<void(QSettings&)> change,
     std::function<void(QSettings::Status)> done = {});
 

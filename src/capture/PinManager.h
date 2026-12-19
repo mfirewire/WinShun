@@ -200,6 +200,7 @@ private:
     void keepSoon(); // something of a pin changed: looked at in a moment
     void syncKept(); // every pin's state into the store, a changed content to its files
     void drainKept(); // what the threads finished
+    void restoreLater(std::function<void()> done); // the list was held: restoreKept again in a moment
     void bringBack(const pinkeep::Item& item, pinkeep::Content content);
     void wake(PinWindow* pin); // a pin that came back is used: its words are read now
     void showMenu(PinWindow* pin, POINT at);
@@ -244,6 +245,7 @@ private:
     std::function<void()> m_restored;
     int m_restoring = 0; // pins still being read back
     bool m_restoreAsked = false;
+    bool m_restoreRetry = false; // a restoreLater() is coming
     bool m_ending = false;
 };
 

@@ -84,9 +84,12 @@ public:
     static bool present(const QString& folder);
     // What index.json names, less what has no picture any more; files of
     // ours that it does not name (a write cut short) are taken away. One
-    // held by another program (HeldFile.h): none this time, and neither the
-    // list nor the files are touched, for the next start.
+    // held by another program (HeldFile.h): none of the old pins this
+    // time, and neither the list nor the files are touched; pins made
+    // meanwhile are merged in at the first load or save after it is let
+    // go, their files protected from the cleanup meanwhile.
     void load();
+    bool held() const { return m_held; } // load() found the list held
     const QList<Item>& items() const { return m_items; }
     const Item* find(quint64 id) const;
 
@@ -110,6 +113,7 @@ public:
 
 private:
     bool m_held = false; // see load()
+    bool m_cleared = false; // clear() was asked: save() does not merge a held list back in
     void removeFiles(const Files& files) const;
     bool removeOwn(const QString& path) const;
 

@@ -328,7 +328,8 @@ private slots:
         QVERIFY(empty.items().isEmpty());
     }
 
-    // The list held by another program as it is read: the pictures stay, and come back the next time.
+    // The list held by another program as it is read: the pictures stay; a
+    // pin made meanwhile joins the list once it is let go, and both come back.
     void heldIndexKeepsThePictures()
     {
         QTemporaryDir temp;
@@ -345,17 +346,21 @@ private slots:
         QVERIFY(hold.held());
         pinkeep::Store store(folder);
         store.load();
-        QVERIFY(store.items().isEmpty());
-        hold.let();
-        QCOMPARE(names(folder), before);
-        c.picture = sample({50, 20}, Qt::blue); // a pin of this run: beside the old ones, not over them
+        QVERIFY(store.items().isEmpty() && store.held());
+        c.picture = sample({50, 20}, Qt::blue); // a pin of this run, while held: beside the old ones, not over them
         QVERIFY(keep(store, s, c));
-        store.save();
+        QVERIFY(names(folder).size() > before.size()); // its picture is on disk, the list not yet
+        hold.let();
+        store.save(); // let go: the list is read and the new pin merged in
+        QVERIFY(!store.held());
         pinkeep::Store again(folder);
         again.load();
-        QCOMPARE(again.items().size(), 1);
+        QCOMPARE(again.items().size(), 2); // the old pin and this run's, neither deleted as unnamed
         QCOMPARE(again.items().first().size, QSize(40, 30));
         QVERIFY(samePixels(QImage(again.items().first().files.picture), sample({40, 30}, Qt::red)));
+        QCOMPARE(again.items().last().size, QSize(50, 20));
+        QVERIFY(samePixels(QImage(again.items().last().files.picture), sample({50, 20}, Qt::blue)));
+        QVERIFY(again.items().first().id != again.items().last().id);
     }
 
     // A pin stays where it was while enough of it shows; else onto the nearest monitor.

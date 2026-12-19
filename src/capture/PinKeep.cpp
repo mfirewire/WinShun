@@ -121,6 +121,25 @@ bool Store::present(const QString& folder)
 
 void Store::load()
 {
+    // Pins made while the list was held are not in it: kept aside, their
+    // files protected from the unnamed-file cleanup below, and merged in
+    // once the list can be read, so a pin of this run is not deleted at
+    // the next start for want of a list entry. (Held to the end of the
+    // run, or a crash first: still not in the list, as the notes say.)
+    QList<Item> pending;
+    quint64 pendingNextId = 1;
+    quint64 pendingNextFile = 1;
+    // While held, all of them; otherwise only a pin whose picture is not
+    // written yet, which the list on disk cannot name either (a restore
+    // retry after save() merged must not lose it).
+    for (const Item& item : std::as_const(m_items)) {
+        if (m_held || item.files.picture.isEmpty())
+            pending.append(item);
+    }
+    if (!m_items.isEmpty()) { // ids of pins on screen are never counted again
+        pendingNextId = m_nextId;
+        pendingNextFile = m_nextFile;
+    }
     m_items.clear();
     m_nextId = 1;
     m_nextFile = 1;
@@ -129,6 +148,10 @@ void Store::load()
     const QString indexPath = dir.filePath(QLatin1StringView(kIndex));
     m_held = fileHeld(QDir::toNativeSeparators(indexPath).toStdWString(), std::chrono::seconds(2));
     if (m_held) {
+        m_items = pending;
+        m_nextId = pendingNextId;
+        m_nextFile = pendingNextFile;
+        m_dirty = std::ranges::any_of(m_items, [](const Item& item) { return !item.files.picture.isEmpty(); });
         qWarning().noquote() << u"PinKeep: another program holds %1, the pins are kept for the next start"_s.arg(indexPath);
         return;
     }
@@ -199,12 +222,29 @@ void Store::load()
         m_items.append(std::move(item));
     }
     m_nextId = std::max(m_nextId, quint64(root.value(u"nextId"_s).toInteger()));
-    m_nextFile = std::max(m_nextFile, quint64(root.value(u"nextFile"_s).toInteger()));
+    m_nextFile = std::max({m_nextFile, quint64(root.value(u"nextFile"_s).toInteger()), pendingNextFile});
+    for (const Item& item : std::as_const(pending)) {
+        for (const QString& kept : {item.files.picture, item.files.translated, item.files.project, item.files.text, item.files.words}) {
+            if (!kept.isEmpty())
+                named.append(QFileInfo(kept).fileName());
+        }
+    }
     // A content written whose list was not (the process ended between), or a
     // pin whose picture is gone: files of ours nothing names.
     for (const QString& name : dir.entryList(QDir::Files | QDir::NoSymLinks | QDir::Hidden)) {
         if (ownName(name) && !named.contains(name, Qt::CaseInsensitive))
             removeOwn(dir.filePath(name));
+    }
+    // The pins of this run join the list. Their ids are the manager's, so
+    // they stay; a list entry with the same id (counted from 1 again
+    // while held) is renumbered, nobody on screen holds it yet.
+    m_nextId = std::max(m_nextId, pendingNextId);
+    for (Item& item : pending) {
+        if (Item* clash = const_cast<Item*>(find(item.id)))
+            clash->id = m_nextId++;
+        m_nextId = std::max(m_nextId, item.id + 1);
+        m_dirty = m_dirty || !item.files.picture.isEmpty();
+        m_items.append(std::move(item));
     }
     save();
 }
@@ -295,6 +335,7 @@ bool Store::remove(quint64 id)
 
 void Store::clear()
 {
+    m_cleared = true; // save() must not read the held list back in (see there)
     QList<Item> gone = std::exchange(m_items, {});
     m_dirty = m_dirty || std::ranges::any_of(gone, [](const Item& item) { return !item.files.picture.isEmpty(); });
     save();
@@ -324,7 +365,16 @@ bool Store::removeOwn(const QString& path) const
 
 void Store::save()
 {
-    if (!m_dirty || m_held)
+    if (m_held) {
+        // Let go since load()? Read and merge now (load() saves), rather
+        // than wait for a change that may not come before the run ends.
+        // Not after clear(): what was kept is being deleted, not merged.
+        const QString indexPath = QDir(m_folder).filePath(QLatin1StringView(kIndex));
+        if (!m_cleared && !fileHeld(QDir::toNativeSeparators(indexPath).toStdWString(), std::chrono::milliseconds(0)))
+            load();
+        return;
+    }
+    if (!m_dirty)
         return;
     QJsonArray items;
     for (const Item& item : std::as_const(m_items)) {

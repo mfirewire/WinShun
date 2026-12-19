@@ -784,6 +784,17 @@ Favorites::Favorites(QString filePath, QString pinsFile, QObject* parent)
 
 void Favorites::load()
 {
+    // What was added while the file was held is not in it yet: kept aside,
+    // shown meanwhile, and merged in below once the file can be read, so
+    // an add during the hold is not a false success that vanishes at the
+    // re-read. (Still held at the end, or the program ends first: not
+    // saved, as the release notes say.)
+    FavoriteList pending;
+    FavoriteGroupList pendingGroups;
+    if (m_held) {
+        pending = m_items;
+        pendingGroups = m_groups;
+    }
     m_items.clear();
     m_groups.clear();
     m_order = {};
@@ -792,6 +803,8 @@ void Favorites::load()
     const bool again = m_held;
     m_held = fileHeld(QDir::toNativeSeparators(m_filePath).toStdWString(), again ? 0ms : 1000ms);
     if (m_held) {
+        m_items = pending;
+        m_groups = pendingGroups;
         if (!again)
             qWarning("WinShun: another program holds the favorites file, read again soon");
         QTimer::singleShot(2s, this, &Favorites::load);
@@ -827,6 +840,14 @@ void Favorites::load()
         save();
         if (!QFile::rename(m_pinsFile, m_pinsFile + u".migrated"_s))
             qWarning("WinShun: %ls taken into the favorites but not renamed", qUtf16Printable(m_pinsFile));
+    }
+    if (!pending.isEmpty() || !pendingGroups.isEmpty()) {
+        // The file's own entries win a path both have (re-added while it
+        // was held, unseen); the rest are added and saved by merge().
+        if (!m_readOnly)
+            merge(pending, pendingGroups);
+        else
+            qWarning("WinShun: favorites added while the file was held could not be kept, it is a newer WinShun's");
     }
     emit changed();
 }

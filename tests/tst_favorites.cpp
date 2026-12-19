@@ -878,12 +878,19 @@ private slots:
         Favorites store(path);
         store.load();
         QVERIFY(store.items().isEmpty() && store.readOnly()); // sync takes nothing for removed
-        hold.let();
-        store.add(folder(u"D:\\c"_s));
+        // Added while held: shown, not written over the held file, and
+        // still there after the re-read tick while it is still held.
+        QVERIFY(store.add(folder(u"D:\\c"_s)) && store.add(folder(u"D:\\d"_s)));
         QCOMPARE(readAll(path), had);
-        QTRY_COMPARE_WITH_TIMEOUT(store.items().size(), 2, 10'000);
-        QVERIFY(store.add(folder(u"D:\\c"_s)));
-        QCOMPARE(readFavoritesFile(readAll(path))->favorites.size(), 3);
+        QTest::qWait(2500); // the 2 s re-read, still held
+        QCOMPARE(store.items().size(), 2);
+        QCOMPARE(readAll(path), had);
+        hold.let();
+        // Merged into what the file had, and saved: no false success.
+        QTRY_COMPARE_WITH_TIMEOUT(store.items().size(), 4, 10'000);
+        QVERIFY(store.contains(u"D:\\a") && store.contains(u"D:\\c") && store.contains(u"D:\\d"));
+        QCOMPARE(readFavoritesFile(readAll(path))->favorites.size(), 4);
+        QVERIFY(!store.add(folder(u"D:\\c"_s))); // already there now
 
         // The recent choices the same, without the second reading.
         const QString recent = dir.filePath(u"recent.txt"_s);

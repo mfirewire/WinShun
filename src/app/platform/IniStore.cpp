@@ -1,5 +1,7 @@
 #include "IniStore.h"
 
+#include "../../core/HeldFile.h"
+
 #include <QDebug>
 #include <QDir>
 #include <QElapsedTimer>
@@ -175,13 +177,37 @@ private:
             }
             const QString& file = batch.front().file;
             waitForLock(file);
-            QSettings::Status status = QSettings::NoError;
-            {
+            // The file itself held by another program that lets nobody read
+            // it (HeldFile.h): a QSettings made now caches nothing, and if
+            // the hold ends before its sync, the sync may write that empty
+            // cache plus this batch over everything else in the file (the
+            // Panel keys beside the settings, say). Wait for it to be
+            // readable first, a while; still held then, this batch is
+            // dropped (AccessError to whoever asked) and the file is left
+            // as it was. Every ini::write goes through here, so the
+            // single-key writes need no guard of their own.
+            QSettings::Status status = QSettings::AccessError;
+            const std::wstring path = QDir::toNativeSeparators(file).toStdWString();
+            const auto until = std::chrono::steady_clock::now() + 5s;
+            for (;;) {
+                const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    until - std::chrono::steady_clock::now());
+                if (fileHeld(path, std::max(left, std::chrono::milliseconds(0))))
+                    break; // held past the wait: dropped, as above
                 QSettings settings(file, QSettings::IniFormat);
+                if (settings.status() == QSettings::AccessError && QFileInfo::exists(file)) {
+                    // Taken again between the probe and the reading: its
+                    // cache is not the file. Again, while the wait lasts.
+                    if (std::chrono::steady_clock::now() >= until)
+                        break;
+                    std::this_thread::sleep_for(50ms);
+                    continue;
+                }
                 for (Job& job : batch)
                     job.change(settings);
                 settings.sync();
                 status = settings.status();
+                break;
             }
             if (status != QSettings::NoError)
                 qWarning().noquote() << "Could not write" << QFileInfo(file).fileName() << "status" << int(status);

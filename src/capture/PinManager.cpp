@@ -1067,9 +1067,12 @@ void PinManager::syncKept()
 {
     if (!m_store || m_ending)
         return;
-    if (!m_restoreAsked) { // nobody asked for the pins from before: they stay in the list, for the next start
-        m_restoreAsked = true;
+    if (!m_restoreAsked && !m_restoreRetry) { // nobody asked for the pins from before: they stay in the list, for the next start
         m_store->load();
+        if (m_store->held())
+            restoreLater({}); // held: not latched, asked again once it is let go
+        else
+            m_restoreAsked = true;
     }
     for (const auto& owned : m_pins) {
         PinWindow* pin = owned.get();
@@ -1162,16 +1165,41 @@ void PinManager::drainKept()
         keepSoon();
 }
 
-void PinManager::restoreKept(std::function<void()> done)
+void PinManager::restoreLater(std::function<void()> done)
 {
-    if (!m_store || m_restoreAsked) {
+    if (m_restoreRetry) {
         if (done)
             done();
         return;
     }
-    m_restoreAsked = true;
+    m_restoreRetry = true;
+    QTimer::singleShot(2000, this, [this, done = std::move(done)] {
+        m_restoreRetry = false;
+        restoreKept(done);
+    });
+}
+
+void PinManager::restoreKept(std::function<void()> done)
+{
+    if (!m_store || m_restoreAsked || m_restoreRetry) {
+        if (done)
+            done();
+        return;
+    }
     m_store->load();
-    const QList<pinkeep::Item> items = m_store->items();
+    if (m_store->held()) { // not latched: the old pins come back once it is let go, this run
+        restoreLater(std::move(done));
+        return;
+    }
+    m_restoreAsked = true;
+    // Not the pins of this run, merged into the list after a hold: those
+    // are on the screen already (m_kept has them).
+    QList<pinkeep::Item> items;
+    for (const pinkeep::Item& item : m_store->items()) {
+        const bool onScreen = std::ranges::any_of(m_kept, [&](const auto& kept) { return kept.second.id == item.id; });
+        if (!onScreen)
+            items.append(item);
+    }
     if (items.isEmpty()) {
         if (done)
             done();

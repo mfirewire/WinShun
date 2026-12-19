@@ -257,6 +257,7 @@ private:
     capture::PinWindow* m_groupPromptMovePin = nullptr;
     bool m_persistingPinGroups = false;
     std::optional<bool> m_pinKeepLooked; // applyPinKeep: the folder was looked at for this setting
+    bool m_pinKeepRetry = false; // applyPinKeep: the list was held, looked at again in a moment
     std::unique_ptr<RawClicks> m_clicks; // while a recording shows the clicks
     QStringList m_reportedHotkeys; // what Win顺 was told it holds (applyHotkeys)
     bool m_hostHotkeys = false;
