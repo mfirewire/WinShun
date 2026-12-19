@@ -184,8 +184,9 @@ jobs:
           # document functions run, in the subset step below.
           # tst_favorites/tst_settingssync are build-only too (F1, held
           # files): only their held-file functions run, in the subset steps
-          # below; the full suites stay device-side.
-          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core tst_ocr tst_capture tst_archivepreview tst_archive tst_encoding tst_contentdetails tst_favorites tst_settingssync
+          # below; the full suites stay device-side. Same for
+          # tst_pinkeep/tst_clothesline/tst_queryhistory/tst_tools (F2).
+          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core tst_ocr tst_capture tst_archivepreview tst_archive tst_encoding tst_contentdetails tst_favorites tst_settingssync tst_pinkeep tst_clothesline tst_queryhistory tst_tools
           if ($LASTEXITCODE) { throw 'test build failed' }
           # The gate is exactly these 14 (incl. the settings-search probe,
           # Chinese and English, audit C P3-6): a renamed/removed add_test
@@ -333,12 +334,13 @@ jobs:
           }
           Write-Host 'legacy document subset ok: 4 passed, 0 failed, 0 skipped'
 
-      # Held-file subset (F1, 4bea6ee6 part): tst_favorites is not in the
-      # gate, but its held-favorites case runs here. Totals are exactly
+      # Held-file subset (F1+F2, 4bea6ee6 part): tst_favorites is not in
+      # the gate, but its held-favorites case (with the F2 History part)
+      # runs here. Totals are exactly
       # 3 passed / 0 failed / 0 skipped: QtTest's own initTestCase and
       # cleanupTestCase (both counted) plus the one function, which has
       # no data rows.
-      - name: Held-file subset F1 (tst_favorites)
+      - name: Held-file subset F1+F2 (tst_favorites)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -352,7 +354,7 @@ jobs:
           if ([int]$Matches[1] -ne 3 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
             throw "tst_favorites subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 3/0/0"
           }
-          Write-Host 'held-file subset F1 (tst_favorites) ok: 3 passed, 0 failed, 0 skipped'
+          Write-Host 'held-file subset F1+F2 (tst_favorites) ok: 3 passed, 0 failed, 0 skipped'
 
       # Held-file subset (F1, 4bea6ee6 part): tst_settingssync is not in
       # the gate, but its held-files case runs here. Totals are exactly
@@ -374,6 +376,92 @@ jobs:
             throw "tst_settingssync subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 3/0/0"
           }
           Write-Host 'held-file subset F1 (tst_settingssync) ok: 3 passed, 0 failed, 0 skipped'
+
+      # Held-file subset (F2, 4bea6ee6 part): tst_pinkeep is not in the gate,
+      # but its held-file case runs here. Totals are exactly 3 passed /
+      # 0 failed / 0 skipped: QtTest's own initTestCase and
+      # cleanupTestCase (both counted) plus the one function, which has
+      # no data rows.
+      - name: Held-file subset F2 (tst_pinkeep)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:QTDIR\bin;$env:PATH"
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          & build/release/tst_pinkeep.exe -o pinkeep-subset.txt,txt heldIndexKeepsThePictures
+          $code = $LASTEXITCODE
+          $body = Get-Content pinkeep-subset.txt -Raw
+          Write-Host $body
+          if ($code -ne 0) { throw "tst_pinkeep subset exited $code" }
+          if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_pinkeep subset output' }
+          if ([int]$Matches[1] -ne 3 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_pinkeep subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 3/0/0"
+          }
+          Write-Host 'held-file subset F2 (tst_pinkeep) ok: 3 passed, 0 failed, 0 skipped'
+
+      # Held-file subset (F2, 4bea6ee6 part): tst_clothesline is not in the gate,
+      # but its held-file case runs here. Totals are exactly 3 passed /
+      # 0 failed / 0 skipped: QtTest's own initTestCase and
+      # cleanupTestCase (both counted) plus the one function, which has
+      # no data rows.
+      - name: Held-file subset F2 (tst_clothesline)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:QTDIR\bin;$env:PATH"
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          & build/release/tst_clothesline.exe -o clothesline-subset.txt,txt aHeldIndexIsNotAnEmptyLine
+          $code = $LASTEXITCODE
+          $body = Get-Content clothesline-subset.txt -Raw
+          Write-Host $body
+          if ($code -ne 0) { throw "tst_clothesline subset exited $code" }
+          if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_clothesline subset output' }
+          if ([int]$Matches[1] -ne 3 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_clothesline subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 3/0/0"
+          }
+          Write-Host 'held-file subset F2 (tst_clothesline) ok: 3 passed, 0 failed, 0 skipped'
+
+      # Held-file subset (F2, 4bea6ee6 part): tst_queryhistory is not in the gate,
+      # but its held-file case runs here. Totals are exactly 3 passed /
+      # 0 failed / 0 skipped: QtTest's own initTestCase and
+      # cleanupTestCase (both counted) plus the one function, which has
+      # no data rows.
+      - name: Held-file subset F2 (tst_queryhistory)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:QTDIR\bin;$env:PATH"
+          & build/release/tst_queryhistory.exe -o queryhistory-subset.txt,txt heldFileIsNotEmpty
+          $code = $LASTEXITCODE
+          $body = Get-Content queryhistory-subset.txt -Raw
+          Write-Host $body
+          if ($code -ne 0) { throw "tst_queryhistory subset exited $code" }
+          if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_queryhistory subset output' }
+          if ([int]$Matches[1] -ne 3 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_queryhistory subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 3/0/0"
+          }
+          Write-Host 'held-file subset F2 (tst_queryhistory) ok: 3 passed, 0 failed, 0 skipped'
+
+      # Held-file subset (F2, 4bea6ee6 part): tst_tools is not in the gate,
+      # but its held-file case runs here. Totals are exactly 3 passed /
+      # 0 failed / 0 skipped: QtTest's own initTestCase and
+      # cleanupTestCase (both counted) plus the one function, which has
+      # no data rows.
+      - name: Held-file subset F2 (tst_tools)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:QTDIR\bin;$env:PATH"
+          & build/release/tst_tools.exe -o tools-subset.txt,txt calcHistory
+          $code = $LASTEXITCODE
+          $body = Get-Content tools-subset.txt -Raw
+          Write-Host $body
+          if ($code -ne 0) { throw "tst_tools subset exited $code" }
+          if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_tools subset output' }
+          if ([int]$Matches[1] -ne 3 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_tools subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 3/0/0"
+          }
+          Write-Host 'held-file subset F2 (tst_tools) ok: 3 passed, 0 failed, 0 skipped'
 
       # AVX2 containment (P2a): the _mm256 intrinsics live only in the four
       # __declspec(noinline) *Avx2 functions in TextUtil.cpp, dispatched after

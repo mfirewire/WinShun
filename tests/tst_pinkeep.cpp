@@ -1,4 +1,5 @@
 #include "PinKeep.h"
+#include "FileHold.h"
 #include "PinManager.h"
 #include "RoundedCorners.h"
 
@@ -325,6 +326,36 @@ private slots:
         pinkeep::Store empty(folder);
         empty.load();
         QVERIFY(empty.items().isEmpty());
+    }
+
+    // The list held by another program as it is read: the pictures stay, and come back the next time.
+    void heldIndexKeepsThePictures()
+    {
+        QTemporaryDir temp;
+        const QString folder = temp.filePath(u"pins"_s);
+        pinkeep::State s;
+        pinkeep::Content c;
+        c.picture = sample({40, 30}, Qt::red);
+        {
+            pinkeep::Store store(folder);
+            QVERIFY(keep(store, s, c));
+        }
+        const QStringList before = names(folder);
+        FileHold hold(QDir(folder).filePath(u"index.json"_s));
+        QVERIFY(hold.held());
+        pinkeep::Store store(folder);
+        store.load();
+        QVERIFY(store.items().isEmpty());
+        hold.let();
+        QCOMPARE(names(folder), before);
+        c.picture = sample({50, 20}, Qt::blue); // a pin of this run: beside the old ones, not over them
+        QVERIFY(keep(store, s, c));
+        store.save();
+        pinkeep::Store again(folder);
+        again.load();
+        QCOMPARE(again.items().size(), 1);
+        QCOMPARE(again.items().first().size, QSize(40, 30));
+        QVERIFY(samePixels(QImage(again.items().first().files.picture), sample({40, 30}, Qt::red)));
     }
 
     // A pin stays where it was while enough of it shows; else onto the nearest monitor.

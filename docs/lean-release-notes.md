@@ -17,6 +17,7 @@
 - RW1（RTF/隐私轮审计返工，A 面 P2）：纯文本粘贴（pastePlainNow）的剪贴板序列复核改到读完隐私标记之后采样——延迟渲染的标记读取期间剪贴板被换成无标记复制时，旧文本不再漏带三标记进 Win+V/云剪贴板，改为 fail-closed。README 英文遮罩重复句清理。残余明示（审计 P3 记录接受）：空白+OLE 图片被拒/超时会记一条空白条目垫底（非 OLE 路径走 askAgain 不记）；无文本、无 Art、无图片的 html 空表不记录（Excel/Word/PowerPoint 来源都带文本或 Art，命中面小）。
 - RW2（RTF/隐私轮审计返工，B 面 P2×2）：旧 doc/xls/ppt 解析上限封口——CFB 的 DIFAT 链长度以文件扇区数封顶且自环即拒（构造文件此前可让提取进程空转到超时，v9 存量重读会集中触发）；Word 字段嵌套封顶 64 层、in-code 判定改计数 O(1)（深嵌套构造文档此前 CPU 二次增长、内存无上限，超限字段按 in-code 处理不泄漏字段代码，真实文档嵌套远不及此）；Word 6/95 文本改 64KiB 分块解码、写满即停（整 piece 先解码的内存放大消除，双字节字符不跨块切断）。tst_core 新增自环 DIFAT 与深字段嵌套构造用例入 gate。正常文件提取结果不变。
 - F1（上游引入轮）：文件被别的程序占用（杀毒、备份、网盘）不再当成空文件——主设置、截图设置、收藏与同步记录读不到时不写回默认值/空内容，释放后自动重读（上游 4bea6ee6 部分移植；贴图清单等其余文件随 F2/F3）。占用期间在设置页改的设置不保存，释放重读后以文件为准，被吞的修改回退也不恢复；多份文件同时被占用时启动可能慢数秒。gate 14 不变，tst_favorites/tst_settingssync 入构建清单、held 用例入 subset（Totals 各 3）。
+- F2（上游引入轮）：贴图清单、晾衣绳清单、最近使用、输入历史、对话框规则与计算历史同样不再把被占用当成空——清单读不到时不删图片、不覆盖原文件，释放后下次启动/下次挂图照常读回（上游 4bea6ee6 部分移植；晾衣绳上游 corrupt 备份逻辑不取，DialogRuleStore 无独立用例、History 经 tst_favorites 段覆盖）；占用期间新贴的图另起名不覆盖旧图，晾衣绳占用期间挂的新图不挂。gate 14 不变，tst_pinkeep/tst_clothesline/tst_queryhistory/tst_tools 入构建清单、held 用例入 subset（Totals 各 3，tst_favorites 同 step 补 History 段 Totals 不变）。
 - 记录接受（不修）：P3-7 主题死分支、`scoop::updateCommand`、manifest `ai`/`aiExpose` 字段与命名残留，维持现状。
 - 记录待裁决（未改）：ISSUE_TEMPLATE 引流上游的措辞，待用户裁决，不与上行接受合并。
 

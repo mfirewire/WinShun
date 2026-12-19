@@ -884,6 +884,20 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(store.items().size(), 2, 10'000);
         QVERIFY(store.add(folder(u"D:\\c"_s)));
         QCOMPARE(readFavoritesFile(readAll(path))->favorites.size(), 3);
+
+        // The recent choices the same, without the second reading.
+        const QString recent = dir.filePath(u"recent.txt"_s);
+        History history(recent, 10);
+        history.record(u"D:\\a"_s, 1000);
+        FileHold holdRecent(recent);
+        QVERIFY(holdRecent.held());
+        History later(recent, 10);
+        later.load();
+        holdRecent.let();
+        later.record(u"D:\\b"_s, 2000);
+        History again(recent, 10);
+        again.load();
+        QVERIFY(again.items().contains(u"D:\\a"_s));
     }
 
     // A newer Win顺's file: read-only until that one runs again.

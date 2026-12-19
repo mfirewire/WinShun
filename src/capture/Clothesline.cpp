@@ -1,5 +1,6 @@
 #include "Clothesline.h"
 
+#include "../core/HeldFile.h"
 #include "Geometry.h"
 
 #include <QDateTime>
@@ -280,13 +281,17 @@ Store::Store(QString folder)
 {
 }
 
-void Store::load()
+bool Store::load()
 {
     m_items.clear();
     m_next = 1;
-    QFile file(QDir(m_folder).filePath(QLatin1StringView(kIndex)));
+    const QString indexPath = QDir(m_folder).filePath(QLatin1StringView(kIndex));
+    m_held = fileHeld(QDir::toNativeSeparators(indexPath).toStdWString(), std::chrono::seconds(1));
+    if (m_held)
+        return false;
+    QFile file(indexPath);
     if (!file.open(QIODevice::ReadOnly))
-        return;
+        return true;
     const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
     file.close();
     const QDir dir(m_folder);
@@ -333,6 +338,7 @@ void Store::load()
     }
     if (changed)
         save();
+    return true;
 }
 
 const Item* Store::find(quint64 id) const
@@ -487,6 +493,8 @@ bool Store::removeOwn(const QString& path) const
 
 void Store::save() const
 {
+    if (m_held)
+        return;
     QDir().mkpath(m_folder);
     QJsonArray items;
     for (const Item& item : m_items) {
