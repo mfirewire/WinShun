@@ -2426,7 +2426,8 @@ private slots:
                 // does (a favorite's tip is its path, a command's its text).
                 for (const QVariant& value : menu.entries()) {
                     const QVariantMap entryRow = value.toMap();
-                    if (entryRow.value(u"text"_s).toString() == FolderMenu::tr(row))
+                    const QString text = entryRow.value(u"text"_s).toString();
+                    if (text == FolderMenu::tr("在此打开命令提示符") || text == FolderMenu::tr("在此打开 PowerShell"))
                         QCOMPARE(entryRow.value(u"tooltip"_s).toString(), administrator);
                     else
                         QVERIFY(entryRow.value(u"tooltip"_s).toString() != administrator);
