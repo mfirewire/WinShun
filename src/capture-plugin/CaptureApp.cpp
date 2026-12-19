@@ -2235,7 +2235,7 @@ capture::PinManager& CaptureApp::pins()
 // [Capture] PinKeep (GitHub #629): the pins on the screen are kept in the
 // plugin's data and come back when Win顺 starts again. The manager is made at
 // the start only when some are waiting there; off, what was kept is deleted.
-void CaptureApp::applyPinKeep()
+void CaptureApp::applyPinKeep(bool retry)
 {
     const QString folder = QDir(m_dataDir).filePath(u"pins"_s);
     const bool keep = m_settings.options().pinKeep;
@@ -2251,7 +2251,7 @@ void CaptureApp::applyPinKeep()
     if (std::exchange(m_pinKeepLooked, keep) == keep || !capture::pinkeep::Store::present(folder))
         return;
     capture::pinkeep::Store store(folder);
-    store.load();
+    store.load(retry ? std::chrono::milliseconds(0) : std::chrono::seconds(2)); // a retry does not freeze the GUI
     if (store.held()) {
         // Not latched, and looked at again once it is let go: the old pins
         // still come back (or go, when off) this run, not the next.
@@ -2261,7 +2261,7 @@ void CaptureApp::applyPinKeep()
             QTimer::singleShot(2000, this, [this] {
                 m_pinKeepRetry = false;
                 m_pinKeepLooked.reset(); // a settings change meanwhile may have latched it again
-                applyPinKeep();
+                applyPinKeep(true);
             });
         }
         return;

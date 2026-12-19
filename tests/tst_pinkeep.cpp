@@ -347,6 +347,10 @@ private slots:
         pinkeep::Store store(folder);
         store.load();
         QVERIFY(store.items().isEmpty() && store.held());
+        QElapsedTimer retry;
+        retry.start();
+        store.load(std::chrono::milliseconds(0)); // the retry's probe: still held, and no wait on the GUI thread
+        QVERIFY(store.held() && retry.elapsed() < 1000);
         c.picture = sample({50, 20}, Qt::blue); // a pin of this run, while held: beside the old ones, not over them
         QVERIFY(keep(store, s, c));
         QVERIFY(names(folder).size() > before.size()); // its picture is on disk, the list not yet

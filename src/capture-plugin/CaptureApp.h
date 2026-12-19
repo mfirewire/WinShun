@@ -167,7 +167,7 @@ private:
     void editPin(capture::PinWindow* pin);
     void showSettings();
     void persistPinGroups();
-    void applyPinKeep();
+    void applyPinKeep(bool retry = false); // retry: the list was held, asked again without waiting
     capture::PinGroupStore effectivePinGroups() const;
     void cyclePinGroup();
     void promptNewPinGroup(capture::PinWindow* moveTarget = nullptr);

@@ -119,7 +119,7 @@ bool Store::present(const QString& folder)
     return QFileInfo(QDir(folder).filePath(QLatin1StringView(kIndex))).isFile();
 }
 
-void Store::load()
+void Store::load(std::chrono::milliseconds patience)
 {
     // Pins made while the list was held are not in it: kept aside, their
     // files protected from the unnamed-file cleanup below, and merged in
@@ -146,13 +146,14 @@ void Store::load()
     m_dirty = false;
     const QDir dir(m_folder);
     const QString indexPath = dir.filePath(QLatin1StringView(kIndex));
-    m_held = fileHeld(QDir::toNativeSeparators(indexPath).toStdWString(), std::chrono::seconds(2));
+    m_held = fileHeld(QDir::toNativeSeparators(indexPath).toStdWString(), patience);
     if (m_held) {
         m_items = pending;
         m_nextId = pendingNextId;
         m_nextFile = pendingNextFile;
         m_dirty = std::ranges::any_of(m_items, [](const Item& item) { return !item.files.picture.isEmpty(); });
-        qWarning().noquote() << u"PinKeep: another program holds %1, the pins are kept for the next start"_s.arg(indexPath);
+        if (patience.count() > 0) // a retry does not say it again every time
+            qWarning().noquote() << u"PinKeep: another program holds %1, the pins are kept for the next start"_s.arg(indexPath);
         return;
     }
     QFile file(indexPath);
@@ -371,7 +372,7 @@ void Store::save()
         // Not after clear(): what was kept is being deleted, not merged.
         const QString indexPath = QDir(m_folder).filePath(QLatin1StringView(kIndex));
         if (!m_cleared && !fileHeld(QDir::toNativeSeparators(indexPath).toStdWString(), std::chrono::milliseconds(0)))
-            load();
+            load(std::chrono::milliseconds(0)); // just probed: taken again meanwhile is not waited for
         return;
     }
     if (!m_dirty)

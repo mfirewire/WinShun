@@ -1186,7 +1186,9 @@ void PinManager::restoreKept(std::function<void()> done)
             done();
         return;
     }
-    m_store->load();
+    // Held already: this is the retry, and it does not wait on the GUI
+    // thread; still held, it only asks again in a moment.
+    m_store->load(m_store->held() ? std::chrono::milliseconds(0) : std::chrono::seconds(2));
     if (m_store->held()) { // not latched: the old pins come back once it is let go, this run
         restoreLater(std::move(done));
         return;

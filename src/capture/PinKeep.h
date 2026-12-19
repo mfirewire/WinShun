@@ -10,6 +10,7 @@
 #include <QSize>
 #include <QString>
 
+#include <chrono>
 #include <vector>
 
 namespace ws::capture::pinkeep {
@@ -87,8 +88,11 @@ public:
     // held by another program (HeldFile.h): none of the old pins this
     // time, and neither the list nor the files are touched; pins made
     // meanwhile are merged in at the first load or save after it is let
-    // go, their files protected from the cleanup meanwhile.
-    void load();
+    // go, their files protected from the cleanup meanwhile. `patience` is
+    // how long a held list is waited for: the first look waits a moment,
+    // a retry asks with none, so a list held for good does not freeze the
+    // GUI thread for the wait every retry.
+    void load(std::chrono::milliseconds patience = std::chrono::seconds(2));
     bool held() const { return m_held; } // load() found the list held
     const QList<Item>& items() const { return m_items; }
     const Item* find(quint64 id) const;
