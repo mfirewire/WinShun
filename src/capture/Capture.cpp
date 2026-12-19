@@ -502,11 +502,11 @@ Capture::~Capture()
     destroyOverlays();
 }
 
-Grabber& Capture::grabber()
+const std::shared_ptr<Grabber>& Capture::grabber()
 {
     if (!m_grabber)
-        m_grabber = std::make_unique<Grabber>();
-    return *m_grabber;
+        m_grabber = std::make_shared<Grabber>();
+    return m_grabber;
 }
 
 void Capture::setKeepLast(bool on)
@@ -969,7 +969,7 @@ void Capture::start(QuickPurpose purpose)
     m_fullScreen = nullptr;
     m_fullScreenSent = false;
     m_fullScreenMs = -1;
-    m_shots = grabber().grab(&m_grabReport, m_hdrFile);
+    m_shots = grabber()->grab(&m_grabReport, m_hdrFile);
     if (m_includeCursor)
         drawCursorInShots();
     m_grabMs = m_clock.elapsed();
@@ -2289,7 +2289,7 @@ void Capture::findFlyout()
     QRect region;
     int grabs = 0;
     for (QRect last; clock.elapsed() < kFlyoutSettleMs; last = region) {
-        std::vector<Grabber::Shot> again = grabber().grab();
+        std::vector<Grabber::Shot> again = grabber()->grab();
         ++grabs;
         const auto after = std::ranges::find(again, m_flyoutMonitor, &Grabber::Shot::monitor);
         if (after == again.end())
@@ -2345,7 +2345,7 @@ void Capture::hideAll()
     if (const std::optional<LongRegion> region = std::exchange(m_longRegion, std::nullopt)) {
         if (m_callbacks.longStarting)
             m_callbacks.longStarting();
-        longCapture().start(region->rect, region->monitor, region->dpr);
+        longCapture().start(region->rect, region->monitor, region->dpr, grabber());
     }
 }
 
@@ -2402,7 +2402,7 @@ LongCapture& Capture::longCapture()
                 m_callbacks.ended();
         };
         hooks.graphicsReleased = m_callbacks.graphicsReleased;
-        m_long = std::make_unique<LongCapture>(m_engine, grabber(), std::move(hooks));
+        m_long = std::make_unique<LongCapture>(m_engine, std::move(hooks));
     }
     return *m_long;
 }
