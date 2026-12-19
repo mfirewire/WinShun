@@ -159,8 +159,11 @@ std::vector<Item> saveClipboard(bool& ok)
     return items;
 }
 
-// Put on the clipboard with the formats that keep it out of every history
-// (Windows' own, Win顺's that runs): ClipboardWatcher's WINSHUN_TEST_NO_CLIP_HISTORY.
+// Put on the clipboard with the formats that keep it out of every history:
+// the three marks for Windows' history, the cloud clipboard and monitors,
+// and this computer's own mark (id 0) for the WinShun that runs. The one
+// under test records a copy carrying WinShun.Test.Copy all the same
+// (ClipboardWatcher::read); a restored clipboard keeps its own mark's id.
 bool putOnClipboard(const std::vector<Item>& items)
 {
     if (!openClipboard())
@@ -181,11 +184,20 @@ bool putOnClipboard(const std::vector<Item>& items)
             ok = false;
         }
     };
-    for (const Item& item : items)
+    const UINT ownMark = ::RegisterClipboardFormatW(ownClipboardMarkName().c_str());
+    bool hasOwnMark = false;
+    for (const Item& item : items) {
+        hasOwnMark = hasOwnMark || item.format == ownMark;
         add(item.format, item.data.constData(), static_cast<std::size_t>(item.data.size()));
+    }
     const DWORD zero = 0;
     add(::RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing"), &zero, sizeof zero);
     add(::RegisterClipboardFormatW(L"CanIncludeInClipboardHistory"), &zero, sizeof zero);
+    add(::RegisterClipboardFormatW(L"CanUploadToCloudClipboard"), &zero, sizeof zero);
+    if (!hasOwnMark) {
+        const qint64 id = 0;
+        add(ownMark, &id, sizeof id);
+    }
     ::CloseClipboard();
     return ok;
 }
@@ -425,7 +437,7 @@ bool checkPastePlain(App&, const QStringList&, const QDir& output)
     if (changed) {
         bool savedAgain = false;
         report.insert(u"clipboard_restored"_s, restored);
-        report.insert(u"clipboard_formats_after"_s, static_cast<int>(saveClipboard(savedAgain).size())); // + the two marks
+        report.insert(u"clipboard_formats_after"_s, static_cast<int>(saveClipboard(savedAgain).size())); // + the four marks
         check(restored, "the clipboard as it was could not be put back");
     }
     QFile::remove(scriptPath);

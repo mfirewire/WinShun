@@ -16,6 +16,9 @@
 
 #include <QDir>
 #include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QScopeGuard>
 #include <QFile>
 #include <QImage>
 #include <QProcess>
@@ -691,6 +694,86 @@ private slots:
         other.offerMarked(u"mine"_s, mark, 7);
         QTRY_COMPARE(heard.ids(), QList<qint64> {7});
         QVERIFY(heard.texts().isEmpty());
+    }
+
+    // Privacy marks (private browsing, password managers) no longer stop a
+    // copy being recorded: each mark, and CanInclude holding 1, is kept.
+    void privacyMarkedCopiesAreRecorded()
+    {
+        Owner browser;
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        const QByteArray zero(sizeof(DWORD), '\0');
+        const QByteArray one = QByteArray(1, '\1') + QByteArray(3, '\0');
+        browser.offerFormats(u"from a private window"_s, {{u"ExcludeClipboardContentFromMonitorProcessing"_s, zero}});
+        browser.offerFormats(u"viewer ignore"_s, {{u"Clipboard Viewer Ignore"_s, zero}});
+        browser.offerFormats(u"not for history"_s, {{u"CanIncludeInClipboardHistory"_s, zero}});
+        browser.offerFormats(u"not for the cloud"_s, {{u"CanUploadToCloudClipboard"_s, zero}});
+        browser.offerFormats(u"for history"_s, {{u"CanIncludeInClipboardHistory"_s, one}});
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts(),
+            (QStringList {u"from a private window"_s, u"viewer ignore"_s, u"not for history"_s, u"not for the cloud"_s,
+                u"for history"_s}),
+            5000);
+    }
+
+    // A live test's copy (own mark id 0 + WinShun.Test.Copy): the WinShun
+    // that runs, without WINSHUN_TEST_NO_CLIP_HISTORY, skips it as its own
+    // write; the one under test, with the variable set, records it.
+    void testCopyMarkKeepsRunningInstanceOut()
+    {
+        const bool hadEnv = qEnvironmentVariableIsSet("WINSHUN_TEST_NO_CLIP_HISTORY");
+        const QByteArray oldEnv = qgetenv("WINSHUN_TEST_NO_CLIP_HISTORY");
+        const auto restoreEnv = qScopeGuard([hadEnv, oldEnv] {
+            if (hadEnv)
+                qputenv("WINSHUN_TEST_NO_CLIP_HISTORY", oldEnv);
+            else
+                qunsetenv("WINSHUN_TEST_NO_CLIP_HISTORY");
+        });
+        qunsetenv("WINSHUN_TEST_NO_CLIP_HISTORY");
+        Owner test;
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        const QString own = QString::fromStdWString(ownClipboardMarkName());
+        const auto offer = [&] {
+            test.offerFormats(u"a live test's copy"_s, {{own, QByteArray(8, '\0')}, {u"WinShun.Test.Copy"_s, QByteArray(1, '\1')}});
+        };
+        offer();
+        QTest::qWait(700);
+        QVERIFY(heard.texts().isEmpty());
+        const QJsonArray reads = watcher.diagnosticStatus()[u"recent_reads"_s].toArray();
+        QVERIFY(!reads.isEmpty());
+        QCOMPARE(reads.last().toObject()[u"outcome"_s].toString(), u"own-write"_s);
+        qputenv("WINSHUN_TEST_NO_CLIP_HISTORY", "1");
+        offer(); // offered again: a new sequence, or the watcher takes it for read
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts(), QStringList {u"a live test's copy"_s}, 5000);
+    }
+
+    // A masked entry pasted is written with the three marks that keep it
+    // out of Windows' history, the cloud clipboard and monitors (and no
+    // Viewer Ignore); an ordinary paste carries none of them.
+    void maskedPasteKeepsOutOfHistories()
+    {
+        Owner other;
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        const QByteArray zero(sizeof(DWORD), '\0');
+        std::atomic<int> written = -1;
+        watcher.write({.text = u"a masked secret"_s, .keepOutOfHistories = true},
+            [&](auto sequence) { written = sequence ? 1 : 0; });
+        QTRY_COMPARE(written.load(), 1);
+        QCOMPARE(clipboardData(u"ExcludeClipboardContentFromMonitorProcessing"_s).first(4), zero);
+        QCOMPARE(clipboardData(u"CanIncludeInClipboardHistory"_s).first(4), zero);
+        QCOMPARE(clipboardData(u"CanUploadToCloudClipboard"_s).first(4), zero);
+        QVERIFY(clipboardData(u"Clipboard Viewer Ignore"_s).isEmpty());
+        written = -1;
+        watcher.write({.text = u"ordinary words"_s}, [&](auto sequence) { written = sequence ? 1 : 0; });
+        QTRY_COMPARE(written.load(), 1);
+        QVERIFY(clipboardData(u"ExcludeClipboardContentFromMonitorProcessing"_s).isEmpty());
+        QVERIFY(clipboardData(u"CanIncludeInClipboardHistory"_s).isEmpty());
+        QVERIFY(clipboardData(u"CanUploadToCloudClipboard"_s).isEmpty());
     }
 };
 

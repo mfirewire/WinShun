@@ -30,7 +30,7 @@
 - **快捷指令借用剪贴板**：`selected_text(copy: true)` 快照后确认剪贴板和目标窗口仍有效才模拟复制。读取确认所有者属于目标进程，放回时在剪贴板锁内复核借来的序列号与所有者。监听等借用结束后只跳过借用产生的版本，新复制可照常收录。
 - 文本超过 **65,536 个 UTF-16 码元**时，历史只保存纯文字。请求 HTML、RTF 或 OLE 对象可能让来源应用在界面线程上同步生成整份内容。字节上限只能在生成后检查，因此先用文字长度判断是否请求这些格式。
 - Word 的文档选区即使只有少量文字，也可能为大量图片生成数百 MiB 的 RTF。剪贴板所有者为 `WINWORD.EXE` 且提供文字时，历史只收录纯文字。带 MathML 的独立公式和独立图片继续走原有格式读取。Win顺 监听时只读系统剪贴板，直接 `Ctrl+V` 可使用 Word 提供的原始格式。
-- **隐私标记**：忽略 `ExcludeClipboardContentFromMonitorProcessing`、`Clipboard Viewer Ignore`（免开剪贴板）与 `CanIncludeInClipboardHistory == 0`，支持进程黑名单。
+- **隐私标记**：`ExcludeClipboardContentFromMonitorProcessing`、`Clipboard Viewer Ignore`、`CanIncludeInClipboardHistory == 0`、`CanUploadToCloudClipboard == 0` 均不拦记录（带标记的复制照记，明文入 SQLite），标记只进诊断 recent_reads 的格式表；进程黑名单仍在（下一批删）。出站反向保留：masked 条目粘贴与 pastePlainNow 传播时写三标记 0 挡 Win+V/云/监控，sync 插件外发过滤保留。
 
 ### 2.2 异步写库与 SQLite（`ClipStore`）
 

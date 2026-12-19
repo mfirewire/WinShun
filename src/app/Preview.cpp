@@ -14621,8 +14621,7 @@ bool checkClipboardLinkPage(QQmlEngine* engine, const QDir& output, const QStrin
 // keyboard is on, as in the preview beside the list (#375). Real QML and a
 // temporary history. Ctrl+C is the last step: its copy is read back from
 // the history, which it goes into at once, and the check returns before the
-// clipboard would be written (the copies marked as a test's meanwhile, so
-// that no history would record them even so).
+// clipboard would be written, so no other history can see the copy.
 bool checkClipboardHoverCopy(QQmlEngine* engine, const QDir& output)
 {
     qputenv("WINSHUN_TEST_NO_CLIP_HISTORY", "1");

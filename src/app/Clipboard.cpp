@@ -1572,6 +1572,12 @@ ClipWrite Clipboard::writeFor(
     const std::vector<const Clip*>& clips, bool plainText, QString* problem, HWND target) const
 {
     ClipWrite write;
+    // Any masked entry among them keeps the whole paste out of Windows'
+    // history, the cloud clipboard and monitors -- decided here, before
+    // the Explorer image export below returns early. (The animated-export
+    // failure further down returns an empty write and writes nothing, so
+    // losing the flag there has no consequence.)
+    write.keepOutOfHistories = std::ranges::any_of(clips, [](const Clip* clip) { return clip->masked; });
     if (!clips.empty() && !plainText && filemanager::kindOf(target) == filemanager::Kind::Explorer
         && std::ranges::all_of(clips, [](const Clip* clip) { return clip->kind == ClipKind::Image; })) {
         const auto exported = clipfiles::images(*m_store, clips, m_dragFolder, tr("剪贴板图片"));
@@ -2406,6 +2412,13 @@ void Clipboard::pastePlainNow(HWND target)
     if (!window || !paste::isForeground(window))
         return;
     // The plain text a copy always carries beside its HTML or RTF (CF_UNICODETEXT).
+    // No entry identity here, so a masked entry cannot be looked up: the
+    // source copy's own marks are propagated instead. Text and marks are
+    // read in two goes, so the sequence is sampled either side; if it moved
+    // (Qt reading the text can itself trigger delayed rendering), the marks
+    // may belong to another copy -- fail closed and keep the paste out of
+    // the histories rather than leak or misattribute them.
+    const DWORD sequenceBefore = ::GetClipboardSequenceNumber();
     const QString text = QGuiApplication::clipboard()->text();
     if (text.isEmpty()) {
         emit quickPasteFailed(tr("剪贴板里没有文字，无法粘贴为纯文本"));
@@ -2413,6 +2426,7 @@ void Clipboard::pastePlainNow(HWND target)
     }
     ClipWrite write;
     write.text = text;
+    write.keepOutOfHistories = ::GetClipboardSequenceNumber() != sequenceBefore || clipboardAsksNotToBeKept();
     m_target = window;
     startPaste(std::move(write), Into::CurrentProgram, {}, {});
 }

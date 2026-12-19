@@ -8614,8 +8614,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Refresh drives</translation>
     </message>
     <message>
-        <source>关闭后停止监听并释放历史缓存，已有记录保留在本机。密码管理器复制的密码不会被记录</source>
-        <translation>Disabling stops monitoring and releases the history cache. Saved entries stay on this PC. Passwords copied by password managers are excluded.</translation>
+        <source>关闭后停止监听并释放历史缓存，已有记录保留在本机。带隐私标记的复制（无痕浏览等）也会记录；『不记录这些程序』名单里的程序仍不记录</source>
+        <translation>Disabling stops monitoring and releases the history cache. Saved entries stay on this PC. Copies carrying privacy marks (private browsing and the like) are kept too; programs on the left-out list are still not kept.</translation>
     </message>
     <message>
         <source>已关闭，历史记录保留在本机；开启后显示条数</source>

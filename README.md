@@ -153,7 +153,7 @@
 
   镜像站能看到下载请求的元数据（你的 IP、取了哪个文件），但文件内容靠 SHA-256 校验，镜像改不了内容。
 - **链接标题自动抓取（默认开）**：复制一个链接时，Win顺 会自动请求这个链接抓标题（`LinkTitles` 默认开，可在设置里关）；内网链接也会被访问，抓取会暴露“刚复制了这个链接”的时序。不想被抓就关掉。
-- **剪贴板历史明文存本机**：历史存在 `data\` 里的 SQLite 数据库，明文、无加密；**敏感内容遮罩默认关**（`MaskSecrets` 默认关，可在设置里开），密码类内容默认会原样进历史。密码管理器进程在排除名单内。
+- **剪贴板历史明文存本机**：历史存在 `data\` 里的 SQLite 数据库，明文、无加密；**敏感内容遮罩默认关**（`MaskSecrets` 默认关，可在设置里开），密码类内容默认会原样进历史；带隐私标记的复制（无痕浏览等）也记录，名单内的程序除外。密码管理器进程在排除名单内。
 - **网站图标与搜索建议**：显示网页搜索结果时取一次网站图标；只有在网站关键词后打字时才把字发给那个网站取建议（可关）。网页搜索插件本分支不随包，本地装了才有。
 - **局域网传输**：随包默认启用，在局域网监听（见[插件](#插件)）；接收默认要你确认，自动接收默认关。
 
@@ -359,7 +359,7 @@ Nothing is uploaded, there is no update check and no telemetry. It goes online o
 
   A mirror sees the download request's metadata (your IP, which file), but contents are SHA-256-checked, so a mirror cannot change them.
 - **Link titles fetched automatically (on by default)**: copying a link makes WinShun request it to fetch its title (`LinkTitles` on by default; turn it off in settings). Intranet links are requested too, revealing the timing of the copy. Turn it off if you don't want that.
-- **Clipboard history stored in plain text on this PC**: a SQLite database in `data\`, unencrypted; **secret masking is off by default** (`MaskSecrets` off; turn it on in settings), so password-like content enters history as-is by default. Password-manager processes are on the exclusion list.
+- **Clipboard history stored in plain text on this PC**: a SQLite database in `data\`, unencrypted; **secret masking is off by default** (`MaskSecrets` off; turn it on in settings), so password-like content enters history as-is by default; copies carrying privacy marks (private browsing and the like) are kept too, except from programs on the list. Password-manager processes are on the exclusion list.
 - **Site icons and search suggestions**: a site's icon is fetched once when shown; words go to a site only after you type its keyword (can be turned off). The web-search plugin is not bundled; this applies only if you install it locally.
 - **LAN transfer**: bundled and on by default, listening on the LAN (see [Plugins](#plugins)); receiving asks you first, automatic acceptance is off.
 

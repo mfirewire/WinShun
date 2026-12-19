@@ -1,4 +1,4 @@
-## 未发版（审计 A 修复）
+## 未发版（审计 A 修复 + 隐私/空内容/RTF 轮）
 
 - A1：设置页截图/代理文案与截图翻译提示改走“添加插件”口径，代理说明改实际联网面（模型下载、站点图标、搜索建议、链接标题抓取）；wording gate 扩到 SettingsWindow.qml 与 CaptureOcr.cpp 禁“去插件库/插件库里”。
 - A2：使用说明与 features.en 插件口径纠正——kill 移入不随包、局域网传输与压缩包搜索移入随包默认启用，压缩包/发送到段落同步随包口径。
@@ -8,6 +8,7 @@
 - A6：sync 明示 build-only 不进包——CMake/build.ps1/架构与插件文档、sync package README 与 main.cpp 注释统一「选项仅本地构建，ON 只产 WinShunSync.exe，须与 package/plugin.json 组文件夹再添加插件」；Package 步加负断言（包内无 WinShunSync.exe、无 plugins/winshun.sync）。
 - A7：`notifications` 权限双排除——`install::unconfirmed` 与 `Updates::widening`（names+flags）均排除、`confirmedFor` 先过滤再空判（仅 notifications 落 {"none"}），新版本多要它不再触发重新同意（首次启用确认照常）；plugins 文档 toast 段/文件夹菜单/权限表/widening 段改已移除口径；tst_legacyresidue 新增 notificationsNeverWidens 断言。
 - A8：pitfalls 两篇清除已删机制（installer 篇删 transientHold/blockedOnThisComputer/HeldFile、PrepareToInstall/RemoveRunAsAdmin、verify-installed-upgrade、Scoop update/卸载钩子、RemoveServiceFolder，RUNASADMIN 只留 shell 半条；plugins 篇改「插件与本地装回」、inProcess 改 tools-only、MCP/ws 节标上游维护参考、break/explorer-tabs/ocr-search/gestures 标本地装回维护参考、IsoTime 路径修正）与收藏文档（删 `+` 按钮句、分组口径、排顺序只留拖动、删导出句）同步。
+- P1（隐私/空内容轮）：剪贴板隐私标记不再拦记录——`ExcludeClipboardContentFromMonitorProcessing`、`Clipboard Viewer Ignore`、`CanIncludeInClipboardHistory == 0`、`CanUploadToCloudClipboard == 0` 的复制（无痕浏览等）照常记录，标记只进诊断格式表。**中间态：『不记录这些程序』名单仍在（名单内程序仍不记录），本批不可单独发版**，与 P2 成对。带标记内容明文入本机历史 SQLite、可搜索、进备份；敏感内容自动遮罩默认关。普通粘贴仍进 Win+V；masked（已遮住）条目粘贴时写三标记 0，不进 Win+V/云剪贴板/剪贴板监控；纯文本粘贴（pastePlainNow）传播来源复制的标记（来源没带标记的密码仍会进 Win+V）。诊断包的剪贴板元数据（来源程序文件名、格式 ID/已知格式名、Unicode 文本字节数与 UTF-16 长度即密码长度、序列号、读取结果，不含正文）对带标记内容同样采集，诊断包只在主动导出时离开本机。sync 插件不随包；本地装回 sync 的机器上，密码管理器内容仍不同步（跨设备外发过滤保留），本机历史照记。live 测试隔离改用本机 own mark（id 0）+三标记，清理留哨兵不裸清空；docs/validation 下历史 harness 的隔离口径已失效，今后 live 测试须带 own mark。回退须与 P2 成对逆序，已记录的带标记条目不会被回退清除。
 - 记录接受（不修）：P3-7 主题死分支、`scoop::updateCommand`、manifest `ai`/`aiExpose` 字段与命名残留，维持现状。
 - 记录待裁决（未改）：ISSUE_TEMPLATE 引流上游的措辞，待用户裁决，不与上行接受合并。
 

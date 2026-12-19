@@ -7663,7 +7663,7 @@ Window {
                 SettingRow {
                     title: qsTr("记录剪贴板历史")
                     keywords: qsTr("剪切板;复制;历史;clipboard").split(";")
-                    description: qsTr("关闭后停止监听并释放历史缓存，已有记录保留在本机。密码管理器复制的密码不会被记录")
+                    description: qsTr("关闭后停止监听并释放历史缓存，已有记录保留在本机。带隐私标记的复制（无痕浏览等）也会记录；『不记录这些程序』名单里的程序仍不记录")
 
                     ToggleSwitch {
                         dpr: window.dpr

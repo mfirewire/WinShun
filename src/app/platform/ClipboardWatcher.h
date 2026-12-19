@@ -16,6 +16,7 @@
 #include <functional>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <thread>
 #include <unordered_map>
 
@@ -43,6 +44,10 @@ struct ClipWrite {
     // moves to the top instead of a new one being added. 0 for several
     // entries joined, which are not recorded at all.
     qint64 id = 0;
+    // A masked entry pasted (or a plain paste of a copy that asked not to
+    // be kept): written with the three marks that keep it out of Windows'
+    // history, the cloud clipboard and clipboard monitors.
+    bool keepOutOfHistories = false;
 
     bool empty() const
     {
@@ -58,10 +63,10 @@ struct ClipWrite {
 // picture of the cells, Word converts to RTF); that, and turning pictures
 // into PNG, never holds up the GUI.
 //
-// Skipped: what password managers and Windows mark as not for clipboard
-// history or monitoring (ExcludeClipboardContentFromMonitorProcessing,
-// CanIncludeInClipboardHistory = 0, Clipboard Viewer Ignore), copies from
-// the excluded programs, what this class wrote itself on this computer (see
+// Copies carrying privacy marks (private browsing and the like) are
+// recorded all the same; the marks go only into the diagnostics. Copies
+// from the excluded programs are still skipped (that list goes in the next
+// batch). Skipped too: what this class wrote itself on this computer (see
 // ClipWrite::id), and text a remote-desktop sync garbled into the ANSI bytes
 // read as UTF-16 right after a copy (ClipMisread.h, GitHub #181).
 //
@@ -90,6 +95,18 @@ struct ClipWrite {
 // picture, drawn from its metafile if there is no other, together with the
 // formats that paste it back as one (ClipCapture::formats; GitHub #58) and
 // its text, if it has some, which the search finds it by.
+// The name of the mark this computer's WinShun puts on what it writes
+// (ClipWrite::id), for a probe or a test that must keep a running WinShun
+// out of its own copy: written with id 0, that copy is skipped as our own.
+std::wstring ownClipboardMarkName();
+
+// Whether what is on the clipboard now asks not to be kept: an Exclude or
+// Viewer Ignore mark, or CanIncludeInClipboardHistory /
+// CanUploadToCloudClipboard holding 0. Anything that cannot be read counts
+// as asking (fail-closed: the marks only keep a paste out of Windows'
+// history, the cloud clipboard and monitors, never out of its target).
+bool clipboardAsksNotToBeKept();
+
 class ClipboardWatcher {
 public:
     struct Options {

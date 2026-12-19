@@ -86,10 +86,12 @@ constexpr qsizetype kMaxMisreadChars = 64 * 1024; // longer text is not kept to 
 constexpr std::chrono::seconds kMisreadWindow {5};
 constexpr qsizetype kMaxDiagnosticFormats = 64;
 
+} // namespace
+
 // "WinShun.ClipboardEntry.<this computer>": Remote Desktop brings another
 // computer's formats along, and the mark of its Win顺 is not a write of this
 // one's (the copy went unrecorded, and another entry of the history moved up).
-std::wstring ownMarkName()
+std::wstring ownClipboardMarkName()
 {
     wchar_t id[128] {};
     DWORD bytes = sizeof id;
@@ -107,6 +109,8 @@ std::wstring ownMarkName()
     ::swprintf_s(name, L"WinShun.ClipboardEntry.%016llx", static_cast<unsigned long long>(hash));
     return name;
 }
+
+namespace {
 
 struct Formats {
     UINT html = ::RegisterClipboardFormatW(L"HTML Format");
@@ -130,11 +134,14 @@ struct Formats {
     // Chrome, Edge and every program built on Chromium, and Firefox.
     UINT chromiumData = ::RegisterClipboardFormatW(L"Chromium Web Custom MIME Data Format");
     UINT firefoxData = ::RegisterClipboardFormatW(L"application/x-moz-custom-clipdata");
-    // Not for clipboard history (Windows' own documented formats).
+    // The source's own marks saying not for history (Windows' documented
+    // formats): diagnostics only, they no longer stop a copy being recorded.
+    // Written back out with a masked entry's paste (keepOutOfHistories).
     UINT excludeMonitoring = ::RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
     UINT canIncludeInHistory = ::RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
+    UINT canUploadToCloud = ::RegisterClipboardFormatW(L"CanUploadToCloudClipboard");
     UINT viewerIgnore = ::RegisterClipboardFormatW(L"Clipboard Viewer Ignore");
-    UINT ours = ::RegisterClipboardFormatW(ownMarkName().c_str()); // see ClipWrite::id
+    UINT ours = ::RegisterClipboardFormatW(ownClipboardMarkName().c_str()); // see ClipWrite::id
     UINT testCopy = ::RegisterClipboardFormatW(L"WinShun.Test.Copy"); // see ClipboardWatcher::read
 };
 
@@ -171,7 +178,8 @@ QJsonArray diagnosticFormats(const Formats& f, bool& truncated, DWORD& error)
         {f.officeTable, "Art::Table ClipFormat"},
         {f.wpsDocument, "Kingsoft WPS 9.0 Format"}, {f.chromiumData, "Chromium Web Custom MIME Data Format"},
         {f.firefoxData, "application/x-moz-custom-clipdata"}, {f.excludeMonitoring, "ExcludeClipboardContentFromMonitorProcessing"},
-        {f.canIncludeInHistory, "CanIncludeInClipboardHistory"}, {f.viewerIgnore, "Clipboard Viewer Ignore"},
+        {f.canIncludeInHistory, "CanIncludeInClipboardHistory"}, {f.canUploadToCloud, "CanUploadToCloudClipboard"},
+        {f.viewerIgnore, "Clipboard Viewer Ignore"},
         {f.ours, "WinShun.ClipboardEntry"},
     };
     QJsonArray result;
@@ -758,6 +766,40 @@ HGLOBAL globalDib(const BITMAPINFOHEADER* header, std::size_t headerSize, const 
 
 } // namespace
 
+bool clipboardAsksNotToBeKept()
+{
+    const UINT exclude = ::RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
+    const UINT viewerIgnore = ::RegisterClipboardFormatW(L"Clipboard Viewer Ignore");
+    if (::IsClipboardFormatAvailable(exclude) || ::IsClipboardFormatAvailable(viewerIgnore))
+        return true;
+    const UINT flags[] = {::RegisterClipboardFormatW(L"CanIncludeInClipboardHistory"),
+        ::RegisterClipboardFormatW(L"CanUploadToCloudClipboard")};
+    if (!::IsClipboardFormatAvailable(flags[0]) && !::IsClipboardFormatAvailable(flags[1]))
+        return false;
+    if (!::OpenClipboard(nullptr))
+        return true; // fail-closed (see the header)
+    bool asks = false;
+    for (const UINT flag : flags) {
+        if (!::IsClipboardFormatAvailable(flag))
+            continue;
+        const HANDLE handle = ::GetClipboardData(flag);
+        const void* data = handle && ::GlobalSize(handle) >= sizeof(DWORD) ? ::GlobalLock(handle) : nullptr;
+        if (!data) {
+            asks = true; // no handle, a short one, or one that will not lock
+            break;
+        }
+        DWORD value = 1;
+        std::memcpy(&value, data, sizeof value);
+        ::GlobalUnlock(handle);
+        if (value == 0) {
+            asks = true;
+            break;
+        }
+    }
+    ::CloseClipboard();
+    return asks;
+}
+
 struct ClipboardWatcher::WriteJob {
     ClipWrite data;
     std::function<void(std::optional<DWORD>)> done;
@@ -1119,15 +1161,20 @@ void ClipboardWatcher::read()
         options = m_options;
     }
     const Formats& f = formats();
+    // A live test's own copy (WINSHUN_TEST_NO_CLIP_HISTORY, --duplicates-check):
+    // it carries this computer's own mark with id 0, so the WinShun that runs
+    // (no such variable) skips it as its own write, and the one under test
+    // records it all the same, as the copy of a program that it stands for.
+    const bool testCopy = ::IsClipboardFormatAvailable(f.testCopy) && qEnvironmentVariableIsSet("WINSHUN_TEST_NO_CLIP_HISTORY");
     // Our own write, put back by another program (one that restores the
     // clipboard after using it). Our writes themselves are not read back.
-    const bool ours = ::IsClipboardFormatAvailable(f.ours);
+    const bool ours = ::IsClipboardFormatAvailable(f.ours) && !testCopy;
     // The copy held back goes now, one way or the other: this is the next
     // change. Made by a program in the background, neither the one that made
     // that copy nor this one, it is a program putting back what it borrowed
     // the clipboard from (有道词典's 划词, which owns its write): that copy was
     // its, never the user's. Before the checks below: what it puts back may
-    // be marked or excluded, or Win顺's own (a paste from the history).
+    // be excluded, or Win顺's own (a paste from the history).
     if (m_held) {
         const DWORD writer = windowProcess(::GetClipboardOwner());
         const bool putBack = writer != 0 && writer != m_held->writer && writer != ::GetCurrentProcessId()
@@ -1135,17 +1182,9 @@ void ClipboardWatcher::read()
         diagnostic[u"held_copy"_s] = putBack ? u"dropped"_s : u"recorded"_s;
         releaseHeld(!putBack);
     }
-    // Not for the history: passwords and the like. Known without opening
-    // the clipboard, which would get in their way.
-    // A live test's own copy (WINSHUN_TEST_NO_CLIP_HISTORY, --duplicates-check):
-    // marked to stay out of Windows' history and of the Win顺 that runs, and
-    // recorded here all the same, as the copy of a program that it stands for.
-    const bool testCopy = ::IsClipboardFormatAvailable(f.testCopy) && qEnvironmentVariableIsSet("WINSHUN_TEST_NO_CLIP_HISTORY");
-    if (!ours
-        && (!options.record
-            || (!testCopy && (::IsClipboardFormatAvailable(f.excludeMonitoring) || ::IsClipboardFormatAvailable(f.viewerIgnore))))) {
+    if (!ours && !options.record) {
         m_lastSequence = sequence;
-        diagnostic[u"outcome"_s] = options.record ? u"monitoring-excluded"_s : u"disabled"_s;
+        diagnostic[u"outcome"_s] = u"disabled"_s;
         return;
     }
     diagnostic[u"owner_pid_before"_s] = static_cast<qint64>(windowProcess(::GetClipboardOwner()));
@@ -1221,17 +1260,6 @@ void ClipboardWatcher::read()
             m_callbacks.reused(value);
         return;
     }
-    if (::IsClipboardFormatAvailable(f.canIncludeInHistory)) {
-        const QByteArray flag = readBytes(f.canIncludeInHistory, 64);
-        DWORD value = 1;
-        if (flag.size() >= static_cast<qsizetype>(sizeof value))
-            std::memcpy(&value, flag.constData(), sizeof value);
-        if (value == 0 && !testCopy) {
-            diagnostic[u"outcome"_s] = u"history-excluded"_s;
-            return;
-        }
-    }
-
     bool formatsTruncated = false;
     DWORD formatsError = ERROR_SUCCESS;
     diagnostic[u"formats"_s] = diagnosticFormats(f, formatsTruncated, formatsError);
@@ -1627,12 +1655,18 @@ std::optional<DWORD> ClipboardWatcher::writeNow(const ClipWrite& data)
         v5.bV5Intent = LCS_GM_IMAGES;
         addDib(CF_DIBV5, &v5, sizeof v5);
     }
-    // WINSHUN_TEST_NO_CLIP_HISTORY (live tests): Windows' own history (25 items,
-    // the oldest pushed out by every copy) and our watcher leave this copy alone.
-    if (qEnvironmentVariableIsSet("WINSHUN_TEST_NO_CLIP_HISTORY")) {
+    // A masked entry pasted, and a live test's copy under
+    // WINSHUN_TEST_NO_CLIP_HISTORY: kept out of Windows' history (25 items,
+    // the oldest pushed out by every copy), the cloud clipboard and other
+    // clipboard monitors. Exclude does not stop the paste target reading
+    // the text; it asks monitors and histories to pass it by. No Viewer
+    // Ignore: WinShun itself goes by its own mark, and the three marks
+    // cover Windows' history, cloud and monitoring.
+    if (data.keepOutOfHistories || qEnvironmentVariableIsSet("WINSHUN_TEST_NO_CLIP_HISTORY")) {
         const DWORD zero = 0;
-        add(::RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing"), &zero, sizeof zero);
-        add(::RegisterClipboardFormatW(L"CanIncludeInClipboardHistory"), &zero, sizeof zero);
+        add(f.excludeMonitoring, &zero, sizeof zero);
+        add(f.canIncludeInHistory, &zero, sizeof zero);
+        add(f.canUploadToCloud, &zero, sizeof zero);
     }
     // Ours: its entry moves up instead of being added again (none for a
     // joined paste, which is not recorded).

@@ -62,6 +62,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
 #include <cstring>
 #include <functional>
 #include <memory>
@@ -6852,6 +6853,27 @@ private slots:
                 if (const HGLOBAL zero = ::GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DWORD)); zero && !::SetClipboardData(::RegisterClipboardFormatW(name), zero))
                     ::GlobalFree(zero);
             }
+            // This computer's own mark with id 0, so a running WinShun skips
+            // the copy as its own write (privacy marks no longer stop it).
+            // The name is ownClipboardMarkName()'s (ClipboardWatcher.cpp),
+            // recomputed here: this target does not link that file. A wrong
+            // name would only let a live run's history take one test entry.
+            wchar_t machine[128] {};
+            DWORD bytes = sizeof machine;
+            if (::RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Cryptography", L"MachineGuid",
+                    RRF_RT_REG_SZ, nullptr, machine, &bytes)
+                != ERROR_SUCCESS) {
+                DWORD length = static_cast<DWORD>(std::size(machine));
+                ::GetComputerNameW(machine, &length);
+            }
+            std::uint64_t hash = 14695981039346656037ull; // FNV-1a, as there
+            for (const wchar_t* c = machine; *c; ++c)
+                hash = (hash ^ static_cast<std::uint16_t>(*c)) * 1099511628211ull;
+            wchar_t mark[64] {};
+            ::swprintf_s(mark, L"WinShun.ClipboardEntry.%016llx", static_cast<unsigned long long>(hash));
+            if (const HGLOBAL id = ::GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(qint64));
+                id && !::SetClipboardData(::RegisterClipboardFormatW(mark), id))
+                ::GlobalFree(id);
         };
         std::optional<std::wstring> savedText;
         QVERIFY(open());

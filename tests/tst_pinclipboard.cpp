@@ -410,32 +410,39 @@ private slots:
         QVERIFY(!json.contains(QCoreApplication::applicationDirPath().toUtf8()));
     }
 
-    void watcherDiagnosticsRespectPrivacyFlags_data()
+    void watcherRecordsDespitePrivacyFlags_data()
     {
         QTest::addColumn<QString>("format");
-        QTest::addColumn<QString>("outcome");
-        QTest::newRow("excluded-monitoring") << u"ExcludeClipboardContentFromMonitorProcessing"_s << u"monitoring-excluded"_s;
-        QTest::newRow("viewer-ignore") << u"Clipboard Viewer Ignore"_s << u"monitoring-excluded"_s;
-        QTest::newRow("excluded-history") << u"CanIncludeInClipboardHistory"_s << u"history-excluded"_s;
+        QTest::newRow("excluded-monitoring") << u"ExcludeClipboardContentFromMonitorProcessing"_s;
+        QTest::newRow("viewer-ignore") << u"Clipboard Viewer Ignore"_s;
+        QTest::newRow("excluded-history") << u"CanIncludeInClipboardHistory"_s;
+        QTest::newRow("excluded-cloud") << u"CanUploadToCloudClipboard"_s;
     }
 
-    void watcherDiagnosticsRespectPrivacyFlags()
+    // Privacy marks no longer stop a copy being recorded; they are only
+    // named in the diagnostics' format table.
+    void watcherRecordsDespitePrivacyFlags()
     {
         QFETCH(QString, format);
-        QFETCH(QString, outcome);
         std::atomic<int> captures = 0;
-        ClipboardWatcher watcher({}, {.captured = [&](ClipCapture) { ++captures; }});
+        QString capturedText;
+        std::mutex mutex;
+        ClipboardWatcher watcher({}, {.captured = [&](ClipCapture capture) {
+                                          const std::lock_guard lock(mutex);
+                                          capturedText = capture.text;
+                                          ++captures;
+                                      }});
         watcher.setOptions({true, false});
         QTRY_VERIFY_WITH_TIMEOUT(watcher.listening(), 2000);
-        writeFormats({{CF_UNICODETEXT, unicodeBytes(u"PRIVATE_PASSWORD_DO_NOT_READ"_s)},
+        writeFormats({{CF_UNICODETEXT, unicodeBytes(u"PRIVATE_PASSWORD_NOW_READ"_s)},
             {::RegisterClipboardFormatW(qUtf16Printable(format)), QByteArray(sizeof(DWORD), '\0')}});
-        QTRY_COMPARE_WITH_TIMEOUT(watcher.diagnosticStatus()[u"read_attempts"_s].toInteger(), 1, 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(captures.load(), 1, 3000);
+        {
+            const std::lock_guard lock(mutex);
+            QCOMPARE(capturedText, u"PRIVATE_PASSWORD_NOW_READ"_s);
+        }
         const auto event = watcher.diagnosticStatus()[u"recent_reads"_s].toArray().last().toObject();
-        QCOMPARE(event[u"outcome"_s].toString(), outcome);
-        QVERIFY(!event.contains(u"unicode_text"_s));
-        QVERIFY(!event.contains(u"formats"_s));
-        QVERIFY(!event.contains(u"source_exe"_s));
-        QCOMPARE(captures.load(), 0);
+        QCOMPARE(event[u"outcome"_s].toString(), u"captured"_s);
     }
 
     void watcherDiagnosticsKeepOnlyTheOutcomeForExcludedApps()
@@ -1467,9 +1474,13 @@ private slots:
 // A Qt program that copied a picture (QtCopy), until its stdin is closed
 // (a minute at most). For a live test on the real clipboard:
 // WINSHUN_PIN_TEST_QT_COPY_MARKED marks it as a test's copy, kept out of
-// Windows' history and of any Win顺 but the test's own
-// (WINSHUN_TEST_NO_CLIP_HISTORY); WINSHUN_PIN_TEST_QT_COPY_SAVE names a PNG
-// to save the picture to, to compare the history's with.
+// Windows' history and the cloud clipboard by the three marks and out of
+// the Win顺 that runs by this computer's own mark (id 0); the test's own
+// (WINSHUN_TEST_NO_CLIP_HISTORY) records it by WinShun.Test.Copy.
+// WINSHUN_PIN_TEST_QT_COPY_SAVE names a PNG to save the picture to, to
+// compare the history's with. On the way out it leaves a sentinel (the
+// three marks and the own mark, no Test.Copy) instead of clearing: an
+// emptied clipboard is itself recorded as an empty entry.
 int qtCopy(int argc, char** argv)
 {
     QGuiApplication app(argc, argv);
@@ -1483,6 +1494,8 @@ int qtCopy(int argc, char** argv)
         for (const QLatin1StringView name : {"ExcludeClipboardContentFromMonitorProcessing"_L1,
                  "CanIncludeInClipboardHistory"_L1, "CanUploadToCloudClipboard"_L1})
             copy->setData(format(name), QByteArray(4, '\0'));
+        copy->setData(u"application/x-qt-windows-mime;value=\"%1\""_s.arg(QString::fromStdWString(ownClipboardMarkName())),
+            QByteArray(8, '\0'));
         copy->setData(format("WinShun.Test.Copy"_L1), QByteArray(1, '\1'));
     }
     QGuiApplication::clipboard()->setMimeData(copy);
@@ -1499,7 +1512,27 @@ int qtCopy(int argc, char** argv)
     QTimer poll;
     QObject::connect(&poll, &QTimer::timeout, &app, [&running] {
         if (done || running.elapsed() > 60'000) {
-            QGuiApplication::clipboard()->clear(); // never left to OLE to draw it all
+            // The sentinel, in plain clipboard memory so it outlives this
+            // process: never left to OLE to draw it all, and never a bare
+            // clear, which a running WinShun records as an empty entry.
+            if (::OpenClipboard(nullptr)) {
+                ::EmptyClipboard();
+                const auto put = [](UINT format, const void* data, std::size_t size) {
+                    if (const HGLOBAL memory = ::GlobalAlloc(GMEM_MOVEABLE, size)) {
+                        std::memcpy(::GlobalLock(memory), data, size);
+                        ::GlobalUnlock(memory);
+                        if (!::SetClipboardData(format, memory))
+                            ::GlobalFree(memory);
+                    }
+                };
+                const DWORD zero = 0;
+                for (const wchar_t* name : {L"ExcludeClipboardContentFromMonitorProcessing",
+                         L"CanIncludeInClipboardHistory", L"CanUploadToCloudClipboard"})
+                    put(::RegisterClipboardFormatW(name), &zero, sizeof zero);
+                const qint64 id = 0;
+                put(::RegisterClipboardFormatW(ownClipboardMarkName().c_str()), &id, sizeof id);
+                ::CloseClipboard();
+            }
             QCoreApplication::quit();
         }
     });
