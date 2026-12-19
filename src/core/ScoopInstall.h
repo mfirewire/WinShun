@@ -39,10 +39,6 @@ QString stablePath(const QString& path);
 // version folder, one through "current"), without regard to case.
 bool sameCopy(const QString& a, const QString& b);
 
-// <root>\shims for a path inside <root>\apps\<name>\...; empty for any other. Scoop
-// puts a shim of each `bin` entry there (ws.exe) and that folder on the PATH.
-QString shimsFolder(const QString& path);
-
 // "scoop update winshun" (with -g when global).
 QString updateCommand(const Install& install);
 

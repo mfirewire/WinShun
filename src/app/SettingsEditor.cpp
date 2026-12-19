@@ -15,7 +15,6 @@
 #include "ClipImport.h"
 #include "CopyQFiles.h"
 #include "ScoopInstall.h"
-#include "CommandLine.h"
 #include "Crawler.h"
 #include "FavoritesSettings.h"
 #include "UserAppsSettings.h"

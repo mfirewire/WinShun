@@ -1,29 +1,24 @@
 #pragma once
 
-// The command line ws as the settings page saw it
-// it: where ws.exe is, whether its folder is on the PATH, whether another
-// program called ws comes first, and putting the folder on the user's PATH.
-// The PATH is read from the registry, not from this program's environment
-// (which is as old as this program's start); the system list first, then the
-// user's, the order Windows joins them in.
+// Taking the old ws command line's folder back off the user's PATH: ws is
+// gone from this branch, but a copy that once put <install>\bin on the
+// user's PATH (and noted the entry it wrote) still has it taken out on
+// uninstall (UninstallCleanup). The PATH is read from the registry, not
+// from this program's environment (which is as old as this program's
+// start).
 
 #include <QString>
 #include <QStringList>
-#include <QVariantMap>
 
 #include <windows.h>
 
-#include <functional>
 #include <string>
 
 namespace ws::cli {
 
-// <the folder of this program>\bin, native separators: ws.exe lives alone in
-// it, and it is the only folder that goes on the PATH (the install folder
-// holds Qt's DLLs, which other programs would pick up from the PATH).
+// <the folder of this program>\bin, native separators: where ws.exe lived,
+// and the folder that was put on the PATH.
 QString binFolder();
-// ws.exe in `bin`; empty when it is not there.
-QString wsExe(const QString& bin);
 
 // ---- a PATH as text: entries between ';', as the registry keeps them ----
 
@@ -32,6 +27,7 @@ QString wsExe(const QString& bin);
 // quotes stay as written, so that joining the list with ';' gives `path` back.
 QStringList splitPath(const QString& path);
 // How `folder` is written on a PATH: native separators, in quotes when its name holds a ';'.
+// (Kept as test surface: tst_legacyresidue pins the PATH text rules.)
 QString entryOf(const QString& folder);
 
 // An entry made comparable: unquoted, %VAR% expanded, native separators, no
@@ -43,6 +39,7 @@ bool sameFolder(const QString& a, const QString& b);
 bool hasEntry(const QString& path, const QString& folder);
 // `path` with `folder` at the end, unless an entry names it already. Every
 // other character stays as it was (quotes, %VAR%, empty entries).
+// (Kept as test surface, like entryOf.)
 QString withEntry(const QString& path, const QString& folder);
 // Whether an entry reads exactly `entry` (character for character, not
 // another spelling of the same folder).
@@ -55,8 +52,6 @@ QString withoutExactEntry(const QString& path, const QString& entry);
 
 // Where the lists are. Replaced in the tests, which must not touch the real ones.
 struct Locations {
-    HKEY systemRoot = HKEY_LOCAL_MACHINE;
-    std::wstring systemKey = L"SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment";
     HKEY userRoot = HKEY_CURRENT_USER;
     std::wstring userKey = L"Environment";
     // The folder WinShun itself put on the user's PATH is noted here (value
@@ -78,9 +73,9 @@ struct RawValue {
     bool present = false;
     DWORD error = 0;
 };
-// `betweenReads` runs between asking the size and reading (the tests grow the
-// value there); the read starts over when the value outgrew its buffer.
-RawValue readValue(HKEY root, const std::wstring& key, const wchar_t* name, const std::function<void()>& betweenReads = {});
+// The read starts over when the value outgrew its buffer between asking
+// the size and reading it.
+RawValue readValue(HKEY root, const std::wstring& key, const wchar_t* name);
 // Writes the value with `type` (a key that is not there is made); the Win32 error, 0 when it worked.
 DWORD writeValue(HKEY root, const std::wstring& key, const wchar_t* name, const QString& text, DWORD type);
 // Deletes the value; true when it is gone (or was not there).
@@ -88,46 +83,8 @@ bool deleteValue(HKEY root, const std::wstring& key, const wchar_t* name);
 // Deletes the key when nothing is in it (no values, no subkeys); true when it is gone.
 bool deleteKeyIfEmpty(HKEY root, const std::wstring& key);
 
-// What the analysis needs, read from the registry (readSources) or made up (tests).
-struct Sources {
-    QString systemPath; // raw
-    QString userPath; // raw
-    QStringList pathExt; // ".COM", ".EXE" ...: what a name without an extension may be completed with
-    // The entry exactly as WinShun wrote it on the user's PATH (entryOf), if it did.
-    QString recorded;
-    DWORD pathError = 0; // a PATH that could not be read (RawValue::error), the first: its text above is empty
-};
-Sources readSources(const Locations& where = {});
+// ---- taking the old ws folder off the user's PATH ----
 
-struct Status {
-    enum class Where { None, System, User };
-    QString bin; // native
-    QString exe; // ws.exe in it; empty when it is not there
-    Where where = Where::None; // which list names bin (system first)
-    bool removable = false; // the user's list names bin and WinShun put it there
-    QString shadow; // another program called ws that comes first on the PATH (with ours not on it yet: any); its path
-    DWORD pathError = 0; // a PATH list could not be read (Sources::pathError): what is said of the PATH may be incomplete
-
-    bool onPath() const noexcept { return where != Where::None; }
-};
-// `exists`: whether a file is there (the disk, off the GUI thread: a PATH
-// entry may be a drive that is gone, or a share).
-Status analyse(const QString& bin, const Sources& sources, const std::function<bool(const QString&)>& exists);
-Status probe(const Locations& where = {}); // the registry and the disk, for a worker thread
-QVariantMap toVariant(const Status& status); // for QML: {bin, exe, exeFound, onPath, where ("system" | "user" | ""), removable, shadow, pathError}
-
-// ---- putting bin on the user's PATH, and taking it off again ----
-
-// Appends bin to the user's PATH. No change, and nothing noted as WinShun's,
-// when the system's list or the user's names it already (the installer's, or
-// the user's own). The entry is noted first (a failed note stops everything),
-// then the PATH is read again just before it is written, and written only if
-// no one changed it meanwhile; a copy of WinShun moved elsewhere takes its old
-// entry along (the noted one, if it is still there). A PATH that cannot be
-// read as text (another registry type, no access) is left exactly as it is,
-// and its error comes back. The Win32 error; 0 when it worked.
-// Telling the other programs (WM_SETTINGCHANGE "Environment") is up to the caller.
-DWORD addToUserPath(const QString& bin, const Locations& where = {});
 // Takes out the entry WinShun put there (the noted one, character for
 // character), nothing else. ERROR_NOT_FOUND when it did not put `bin` there; a
 // PATH that cannot be read comes back as its error, the note untouched.

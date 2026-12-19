@@ -43,7 +43,6 @@
 #include "Placement.h"
 #include "PointerAfterKeys.h"
 #include "SystemCatalog.h"
-#include "CommandLine.h"
 #include "FavoritesSettings.h"
 #include "FileIconProvider.h"
 #include "FilePreview.h"

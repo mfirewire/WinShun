@@ -132,13 +132,6 @@ bool sameCopy(const QString& a, const QString& b)
     return stablePath(a).compare(stablePath(b), Qt::CaseInsensitive) == 0;
 }
 
-QString shimsFolder(const QString& path)
-{
-    const QStringList parts = clean(path).split(u'\\', Qt::SkipEmptyParts);
-    const std::optional<int> at = appsIndex(parts);
-    return at ? parts.mid(0, *at).join(u'\\') + u"\\shims"_s : QString();
-}
-
 QString updateCommand(const Install& install)
 {
     return u"scoop update "_s + install.name + (install.global ? u" -g"_s : QString());
