@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <unordered_set>
 
 namespace ws::extract {
 
@@ -103,8 +104,8 @@ bool Cfb::load()
 
     const std::uint64_t sectorSize = std::uint64_t {1} << m_shift;
     const std::uint64_t fileSectors = m_source.size() / sectorSize + 1;
-    if (fatSectors > fileSectors)
-        return false;
+    if (fatSectors > fileSectors || difatSectors > fileSectors)
+        return false; // neither chain can be longer than the file
 
     // Which sectors hold the FAT: 109 in the header, the rest in a chain of DIFAT sectors.
     std::vector<std::uint32_t> fatAt;
@@ -118,9 +119,12 @@ bool Cfb::load()
     }
     std::string sector(static_cast<std::size_t>(sectorSize), '\0');
     const std::size_t perSector = static_cast<std::size_t>(sectorSize / 4);
+    std::unordered_set<std::uint32_t> difatSeen;
     for (std::uint32_t k = 0; k < difatSectors && fatAt.size() < fatSectors; ++k) {
         if (difat == kEndOfChain || difat == kNoStream)
             break;
+        if (!difatSeen.insert(difat).second)
+            return false; // the DIFAT chain loops back on itself
         if (difat >= fileSectors
             || !m_source.readExact((std::uint64_t {difat} + 1) << m_shift, sector.data(), sector.size()))
             return false;

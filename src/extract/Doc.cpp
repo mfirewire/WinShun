@@ -40,6 +40,13 @@ constexpr char16_t kCp1252High[32] = {0x20AC, 0xFFFD, 0x201A, 0x0192, 0x201E, 0x
 
 // Word's special characters, and fields: { code \x14 result } where only the
 // result shows (the code is like "HYPERLINK http://..." or "PAGE").
+// Field nesting is capped: a crafted document can repeat 0x13 without bound
+// (pieces may point at the same bytes again), and field characters produce
+// no output, so the writer never fills to stop it. Begins past the cap are
+// counted, not stacked, and count as in-code until their ends arrive --
+// separators inside the overflow are ignored, so a field nested deeper than
+// the cap shows nothing rather than leaking its code. Real fields nest a
+// few deep at most.
 class WordChars {
 public:
     explicit WordChars(Writer& out)
@@ -51,15 +58,27 @@ public:
     {
         switch (c) {
         case 0x13: // field begin
-            m_fields.push_back(true); // in its code
+            if (m_fields.size() < kMaxFieldDepth) {
+                m_fields.push_back(true); // in its code
+                ++m_codeDepth;
+            } else {
+                ++m_overflow;
+            }
             return;
         case 0x14: // field separator: the result follows
-            if (!m_fields.empty())
+            if (m_overflow == 0 && !m_fields.empty() && m_fields.back()) {
                 m_fields.back() = false;
+                --m_codeDepth;
+            }
             return;
         case 0x15: // field end
-            if (!m_fields.empty())
+            if (m_overflow > 0) {
+                --m_overflow;
+            } else if (!m_fields.empty()) {
+                if (m_fields.back())
+                    --m_codeDepth;
                 m_fields.pop_back();
+            }
             return;
         default:
             break;
@@ -100,21 +119,20 @@ public:
     void resetStory()
     {
         m_fields.clear();
+        m_codeDepth = 0;
+        m_overflow = 0;
         m_out.newline();
     }
 
 private:
-    bool inCode() const
-    {
-        for (const bool code : m_fields) {
-            if (code)
-                return true;
-        }
-        return false;
-    }
+    bool inCode() const { return m_overflow > 0 || m_codeDepth > 0; }
+
+    static constexpr std::size_t kMaxFieldDepth = 64;
 
     Writer& m_out;
     std::vector<bool> m_fields; // open fields, innermost last: still in the code?
+    std::size_t m_codeDepth = 0; // of m_fields, how many are still in their code
+    std::size_t m_overflow = 0; // begins past the cap, awaiting their ends
 };
 
 unsigned codePageForLid(std::uint16_t lid, unsigned fallback) noexcept
@@ -149,11 +167,27 @@ Status extractDoc95(const std::string& word, Writer& out, unsigned fallbackCodeP
         if (offset >= word.size() || count == 0)
             return;
         const std::size_t avail = std::min<std::size_t>(count, word.size() - offset);
-        const std::u16string decoded = decodeCodePage(std::string_view(word).substr(offset, avail), cp);
-        for (const char16_t c : decoded) {
-            if (out.full())
-                break;
-            text.put(c);
+        // Decode in chunks: a piece can span the whole stream, and decoding
+        // it whole first would hold a second copy of it (wider, in UTF-16)
+        // even when the writer is nearly full. Chunks end on a character
+        // boundary for double-byte code pages.
+        constexpr std::size_t kChunk = 64u << 10;
+        for (std::size_t done = 0; done < avail && !out.full();) {
+            std::size_t n = std::min(kChunk, avail - done);
+            if (done + n < avail) { // n is kChunk here, so trimming keeps it positive
+                std::size_t k = 0;
+                while (k < n)
+                    k += ::IsDBCSLeadByteEx(cp, static_cast<BYTE>(word[offset + done + k])) ? 2 : 1;
+                if (k > n)
+                    n -= 1; // the last byte starts a double-byte character
+            }
+            const std::u16string decoded = decodeCodePage(std::string_view(word).substr(offset + done, n), cp);
+            for (const char16_t c : decoded) {
+                if (out.full())
+                    break;
+                text.put(c);
+            }
+            done += n;
         }
     };
     if ((flags & 0x0004) == 0) {

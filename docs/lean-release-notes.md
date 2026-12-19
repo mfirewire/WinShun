@@ -15,6 +15,7 @@
 - R2（RTF 轮）：内容索引状态 v8→v9，升级首轮把存量旧 doc/xls 类（doc/dot/wps/wpt/xls/xlt/et/ett，非 large）标 dirty 重读一遍（一次性，网络共享同样，建议接电源/闲时），之后不再重提；伪装 RTF/MHTML 的旧 doc 由此自动可搜。提取结果按扩展名×状态计数进诊断（只有扩展名+计数，无文件名）；`content-document-outcomes` 事件只在某轮有 non-ok 结果时才发，全部重读成功时无此事件属预期。回退到旧版后 v9 状态读不了，内容索引重建一轮（文件索引不丢）。
 - R3（RTF 轮）：原生 .rtf 进文档集（扩展名表 29→30，随「搜索文档」开关默认开，内容索引体积随 rtf 存量涨）；空格预览有 handler 走 handler、无 handler 直显提取文本不弹缺 Office 横幅；设置›搜索文档文案含 RTF（中英）。semantic 插件与俄语翻译不带回。回退后已索引 rtf 文本留在索引，扩展名表回 29 后不再新读。
 - RW1（RTF/隐私轮审计返工，A 面 P2）：纯文本粘贴（pastePlainNow）的剪贴板序列复核改到读完隐私标记之后采样——延迟渲染的标记读取期间剪贴板被换成无标记复制时，旧文本不再漏带三标记进 Win+V/云剪贴板，改为 fail-closed。README 英文遮罩重复句清理。残余明示（审计 P3 记录接受）：空白+OLE 图片被拒/超时会记一条空白条目垫底（非 OLE 路径走 askAgain 不记）；无文本、无 Art、无图片的 html 空表不记录（Excel/Word/PowerPoint 来源都带文本或 Art，命中面小）。
+- RW2（RTF/隐私轮审计返工，B 面 P2×2）：旧 doc/xls/ppt 解析上限封口——CFB 的 DIFAT 链长度以文件扇区数封顶且自环即拒（构造文件此前可让提取进程空转到超时，v9 存量重读会集中触发）；Word 字段嵌套封顶 64 层、in-code 判定改计数 O(1)（深嵌套构造文档此前 CPU 二次增长、内存无上限，超限字段按 in-code 处理不泄漏字段代码，真实文档嵌套远不及此）；Word 6/95 文本改 64KiB 分块解码、写满即停（整 piece 先解码的内存放大消除，双字节字符不跨块切断）。tst_core 新增自环 DIFAT 与深字段嵌套构造用例入 gate。正常文件提取结果不变。
 - 记录接受（不修）：P3-7 主题死分支、`scoop::updateCommand`、manifest `ai`/`aiExpose` 字段与命名残留，维持现状。
 - 记录待裁决（未改）：ISSUE_TEMPLATE 引流上游的措辞，待用户裁决，不与上行接受合并。
 

@@ -18481,6 +18481,89 @@ private slots:
         }
     }
 
+    void extractCfbDifatLoopIsCapped()
+    {
+        // A valid Word 6.0/95 document, then the same file with a DIFAT chain
+        // appended that points at itself. Uncapped, the header's difatSectors
+        // (0xFFFFFFFF) with FREESECT entries would spin on that one sector
+        // billions of times; the chain must be capped by the file's sector
+        // count and refused when it loops, however plausible its entries look.
+        QByteArray word(0x1000, '\0');
+        const auto put16 = [&](QByteArray& b, int at, quint16 v) { std::memcpy(b.data() + at, &v, 2); };
+        const auto put32 = [&](QByteArray& b, qsizetype at, quint32 v) { std::memcpy(b.data() + at, &v, 4); };
+        put16(word, 0, 0xA5DC);
+        put16(word, 2, 0x0068);
+        put16(word, 6, 0x0804);
+        const QByteArray body = encode(u"正文\r"_s, 936);
+        put32(word, 0x18, 0x200);
+        put32(word, 0x1C, 0x200u + static_cast<quint32>(body.size()));
+        std::memcpy(word.data() + 0x200, body.constData(), static_cast<std::size_t>(body.size()));
+        const QByteArray base = makeCfb({{u"WordDocument", word}});
+        QCOMPARE(extractBytes(base).status, extract::Status::Ok);
+        QCOMPARE(base.size() % 512, 0);
+
+        // Append one sector as the DIFAT chain head, claiming 4 FAT sectors
+        // that only the chain can supply (the header's 109 slots are emptied).
+        const auto withDifat = [&](quint32 difatSectors, quint32 firstEntry) {
+            QByteArray doc = base + QByteArray(512, '\xFF'); // FREESECT entries
+            const auto appended = static_cast<quint32>(base.size() / 512 - 1);
+            put32(doc, doc.size() - 4, appended); // next DIFAT sector: itself
+            put32(doc, doc.size() - 512, firstEntry);
+            put32(doc, 0x2C, 4); // fatSectors
+            put32(doc, 0x44, appended); // first DIFAT sector
+            put32(doc, 0x48, difatSectors);
+            for (int k = 0; k < 109; ++k)
+                put32(doc, 0x4C + 4 * k, 0xFFFFFFFF);
+            return doc;
+        };
+        // difatSectors far past the file: refused by the cap, not spun on.
+        QCOMPARE(extractBytes(withDifat(0xFFFFFFFF, 0xFFFFFFFF)).status, extract::Status::Broken);
+        // Within the cap but self-looping, its one entry naming the real FAT
+        // sector (the last sector makeCfb wrote): without the loop guard the
+        // chain would supply that sector four times and extraction would
+        // succeed, so Broken here pins the guard itself.
+        const auto fatSector = static_cast<quint32>(base.size() / 512 - 2);
+        const auto fileSectors = static_cast<quint32>((base.size() + 512) / 512 + 1);
+        QCOMPARE(extractBytes(withDifat(fileSectors, fatSector)).status, extract::Status::Broken);
+    }
+
+    void extractDocDeepFieldsAreCapped()
+    {
+        // 100k nested field begins with 100k characters inside them: uncapped,
+        // the field stack grows without bound and every character rescans it
+        // (quadratic). Capped, the inside stays hidden, the ends unwind, and
+        // the text after shows. A separator inside the overflow must not
+        // reveal the code either.
+        std::u16string text = u"前\r";
+        text += std::u16string(100000, char16_t {0x13});
+        text += std::u16string(100000, u'x');
+        text += std::u16string(100000, char16_t {0x15});
+        text += u"后\r";
+        text += std::u16string(100, char16_t {0x13});
+        text += char16_t {0x14};
+        text += u"HIDDEN";
+        text += std::u16string(100, char16_t {0x15});
+        text += u"SHOWN\r";
+        QByteArray word(0x800 + static_cast<qsizetype>(text.size()) * 2, '\0');
+        const auto put16 = [&](int at, quint16 v) { std::memcpy(word.data() + at, &v, 2); };
+        const auto put32 = [&](int at, quint32 v) { std::memcpy(word.data() + at, &v, 4); };
+        put16(0, 0xA5EC);
+        put16(2, 0xC1);
+        put16(0x0A, 0x0200); // the table stream is 1Table
+        put16(0x20, 14);
+        put16(0x3E, 22);
+        put16(0x98, 0x5D);
+        std::memcpy(word.data() + 0x800, text.data(), text.size() * 2);
+        const auto n = static_cast<quint32>(text.size());
+        const QByteArray plc = le32(0) + le32(n) + le16({0}) + le32(0x800) + le16({0});
+        const QByteArray clx = QByteArray(1, '\x02') + le32(static_cast<quint32>(plc.size())) + plc;
+        put32(0x1A2, 0);
+        put32(0x1A6, static_cast<quint32>(clx.size()));
+        const Extracted out = extractBytes(makeCfb({{u"WordDocument", word}, {u"1Table", clx}}));
+        QCOMPARE(out.status, extract::Status::Ok);
+        QCOMPARE(QString::fromUtf8(out.text.text), u"前\n后\nSHOWN\n"_s);
+    }
+
     void extractRtfDoc()
     {
         // RTF saved as ".doc": GBK hex escapes (\'xx), Unicode escapes (\uN with
