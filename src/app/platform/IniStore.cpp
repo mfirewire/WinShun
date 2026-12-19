@@ -190,6 +190,8 @@ private:
             const std::wstring path = QDir::toNativeSeparators(file).toStdWString();
             const auto until = std::chrono::steady_clock::now() + 5s;
             for (;;) {
+                if (QFileInfo(file).isDir())
+                    break; // a directory in its place: not held, never writable, fail at once
                 const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
                     until - std::chrono::steady_clock::now());
                 if (fileHeld(path, std::max(left, std::chrono::milliseconds(0))))
