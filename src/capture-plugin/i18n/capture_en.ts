@@ -3449,8 +3449,8 @@ The unfinished recording is kept at: %1</translation>
         <translation>%1. Set it up, then choose Translate again.</translation>
     </message>
     <message>
-        <source>需要插件库里的“翻译”插件，装好后再点“翻译”。</source>
-        <translation>This needs the Translate plugin from the plugin library. Install it, then choose Translate again.</translation>
+        <source>需要“翻译”插件，用“插件”页的“添加插件”装上后再点“翻译”。</source>
+        <translation>This needs the Translate plugin. Install it with “Add plugin” on the Plugins page, then choose Translate again.</translation>
     </message>
     <message>
         <source>翻译插件关着，打开后再点“翻译”。</source>

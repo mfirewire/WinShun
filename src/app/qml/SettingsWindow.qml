@@ -2546,9 +2546,9 @@ Window {
                     readonly property var modes: ["system", "none", "manual"]
 
                     title: qsTr("网络代理")
-                    keywords: qsTr("代理;翻墙;梯子;科学上网;Clash;v2ray;GitHub;连不上;超时;插件库;更新;网络;proxy;vpn;timeout").split(";")
+                    keywords: qsTr("代理;翻墙;梯子;科学上网;Clash;v2ray;GitHub;连不上;超时;网络;proxy;vpn;timeout").split(";")
                     tip: qsTr("“跟随系统”用 Windows 设置里的代理（包括自动检测和 PAC 脚本）；用代理软件时，打开它的“系统代理”就行，或者手动填地址")
-                    description: qsTr("插件库、检查更新等联网都走这里，一般选“跟随系统”就行")
+                    description: qsTr("模型下载、站点图标、搜索建议、链接标题抓取等联网都走这里，一般选“跟随系统”就行")
                     bodyShown: manual
 
                     ScopeTabs {
@@ -3090,7 +3090,7 @@ Window {
                     title: qsTr("截图的快捷键")
                     keywords: qsTr("截图;截屏;快捷键;热键;F1;PrtScn;PixPin;Snipaste;screenshot").split(";")
                     values: window.editor.screenshotHotkeys
-                    description: !window.editor.screenshotInstalled ? qsTr("截图是可选插件：在“插件”的插件库里安装，再录一个快捷键，例如 F1")
+                    description: !window.editor.screenshotInstalled ? qsTr("截图是可选插件：用“插件”页的“添加插件”装上，再录一个快捷键，例如 F1")
                                : !window.editor.screenshotHistory ? qsTr("截图插件还没打开：在“插件”的截图卡片上打开，再录一个快捷键，例如 F1")
                                : window.editor.screenshotHotkeys.length > 0 ? qsTr("现在是 %1，在“插件”的截图卡片上改；贴图等其他快捷键也在那里").arg(window.editor.screenshotHotkeys.join(" / "))
                                : qsTr("还没设，在“插件”的截图卡片上录一个，例如 F1；贴图等其他快捷键也在那里")
@@ -3098,7 +3098,7 @@ Window {
                     FlatButton {
                         dpr: window.dpr
                         objectName: "captureHotkeyButton"
-                        text: window.editor.screenshotInstalled ? qsTr("去设置") : qsTr("去插件库")
+                        text: window.editor.screenshotInstalled ? qsTr("去设置") : qsTr("去插件页")
                         onClicked: window.showCaptureCard()
                     }
                 }

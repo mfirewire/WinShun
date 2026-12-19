@@ -440,6 +440,15 @@ jobs:
               throw "$src has an empty queued lambda (a swallowed notice?)"
             }
           }
+          # Settings/capture wording (audit A P2-1): no route to the removed
+          # plugin library in these two user-facing sources. Scope is only
+          # these files; comments/.ts/example values elsewhere are not scanned.
+          foreach ($src in 'src/app/qml/SettingsWindow.qml', 'src/capture/CaptureOcr.cpp') {
+            $code = Get-Content $src -Raw
+            foreach ($banned in '去插件库', '插件库里') {
+              if ($code.Contains($banned)) { throw "$src still routes to the plugin library: $banned" }
+            }
+          }
           Write-Host 'README wording ok'
 
       - name: Package

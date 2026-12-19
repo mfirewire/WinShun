@@ -3489,7 +3489,7 @@ int runSettings(const QStringList& args)
             QString description, button, keys0;
         };
         const Case cases[] = {
-            {"not-installed", false, false, {}, u"可选插件"_s, u"去插件库"_s, {}},
+            {"not-installed", false, false, {}, u"可选插件"_s, u"去插件页"_s, {}},
             {"off", true, false, {}, u"插件还没打开"_s, u"去设置"_s, {}},
             {"no-key", true, true, {}, u"还没设"_s, u"去设置"_s, {}},
             {"key", true, true, {u"F1"_s, u"Ctrl+Alt+F2"_s}, u"现在是 F1 / Ctrl+Alt+F2"_s, u"去设置"_s, u"F1 / Ctrl+Alt+F2"_s},

@@ -7776,16 +7776,16 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Search bar · %1</translation>
     </message>
     <message>
-        <source>截图是可选插件：在“插件”的插件库里安装，再录一个快捷键，例如 F1</source>
-        <translation>Screen capture is an optional plugin: install it from the plugin library under Plugins, then record a shortcut, such as F1</translation>
+        <source>截图是可选插件：用“插件”页的“添加插件”装上，再录一个快捷键，例如 F1</source>
+        <translation>Screen capture is an optional plugin: install it with “Add plugin” on the Plugins page, then record a shortcut, such as F1</translation>
     </message>
     <message>
         <source>截图插件还没打开：在“插件”的截图卡片上打开，再录一个快捷键，例如 F1</source>
         <translation>The screen capture plugin isn’t turned on: turn it on on its card under Plugins, then record a shortcut, such as F1</translation>
     </message>
     <message>
-        <source>去插件库</source>
-        <translation>Go to plugin library</translation>
+        <source>去插件页</source>
+        <translation>Go to Plugins page</translation>
     </message>
     <message>
         <source>在 Directory Opus 里搜索的范围</source>
@@ -8626,12 +8626,12 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Network proxy</translation>
     </message>
     <message>
-        <source>代理;翻墙;梯子;科学上网;Clash;v2ray;GitHub;连不上;超时;插件库;更新;网络;proxy;vpn;timeout</source>
-        <translation>proxy;vpn;clash;v2ray;github;cannot connect;timeout;plugin library;update;network</translation>
+        <source>代理;翻墙;梯子;科学上网;Clash;v2ray;GitHub;连不上;超时;网络;proxy;vpn;timeout</source>
+        <translation>proxy;vpn;clash;v2ray;github;cannot connect;timeout;network</translation>
     </message>
     <message>
-        <source>插件库、检查更新等联网都走这里，一般选“跟随系统”就行</source>
-        <translation>Used by the plugin library, update checks and the like; &quot;Follow system&quot; is usually right</translation>
+        <source>模型下载、站点图标、搜索建议、链接标题抓取等联网都走这里，一般选“跟随系统”就行</source>
+        <translation>Used by model downloads, site icons, search suggestions and link-title fetching; &quot;Follow system&quot; is usually right</translation>
     </message>
     <message>
         <source>“跟随系统”用 Windows 设置里的代理（包括自动检测和 PAC 脚本）；用代理软件时，打开它的“系统代理”就行，或者手动填地址</source>

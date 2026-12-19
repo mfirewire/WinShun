@@ -1,3 +1,7 @@
+## 未发版（审计 A 修复）
+
+- A1：设置页截图/代理文案与截图翻译提示改走“添加插件”口径，代理说明改实际联网面（模型下载、站点图标、搜索建议、链接标题抓取）；wording gate 扩到 SettingsWindow.qml 与 CaptureOcr.cpp 禁“去插件库/插件库里”。
+
 ## 发版摘要（0.87.0-lean-20261218）
 
 - 性能移植（上游 v0.98.0）：AVX2/SSE2 搜索加速与 SearchAccel、前缀缓存、正则预过滤；索引冷热分层（3.14M 条目上游实测私有内存约 −16 MB）与 ResultModel 角色 diff；240Hz 剪贴板/启动器滚动与缩略图管线；设置页搜索批处理、applySettings diff-gate、D3D11 idle trim。tst_core/tst_capture 入 CI gate（14）。
