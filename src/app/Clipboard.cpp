@@ -1568,6 +1568,42 @@ void Clipboard::cycleSeparator()
     emit separatorChanged();
 }
 
+namespace {
+
+// Entries with no words to export or paste as text: an empty entry, and
+// one whose content is only its rich formats (HTML/RTF, or a program's
+// own formats alone). Whitespace is words of a kind and goes as it is.
+bool wordless(const Clip& clip)
+{
+    return clip.kind == ClipKind::Text && clip.text.isEmpty();
+}
+bool richOnly(const Clip& clip)
+{
+    return wordless(clip) && (clip.html || clip.rtf || clip.formats);
+}
+
+// The entries of `clips` that can go out as files, wordless ones left
+// out; how many were left out, and whether any of them was rich-only.
+// Empty result with a count: nothing to send, and why is the caller's
+// to say (an empty entry, or no text to paste).
+std::vector<const Clip*> exportable(const std::vector<const Clip*>& clips, int& skipped, bool& anyRichOnly)
+{
+    std::vector<const Clip*> kept;
+    skipped = 0;
+    anyRichOnly = false;
+    for (const Clip* clip : clips) {
+        if (wordless(*clip)) {
+            ++skipped;
+            anyRichOnly = anyRichOnly || richOnly(*clip);
+        } else {
+            kept.push_back(clip);
+        }
+    }
+    return kept;
+}
+
+} // namespace
+
 ClipWrite Clipboard::writeFor(
     const std::vector<const Clip*>& clips, bool plainText, QString* problem, HWND target) const
 {
@@ -1643,12 +1679,21 @@ ClipWrite Clipboard::writeFor(
                 write.rtf = std::move(payload.rtf);
                 write.formats = std::move(payload.formats); // WPS's own copy (GitHub #367)
             }
+            if (write.text.isEmpty() && write.html.isEmpty() && write.rtf.isEmpty() && write.formats.isEmpty())
+                *problem = richOnly(c) ? tr("这一条没有可粘贴的文字") : tr("空条目，没有可粘贴的内容");
             break;
         }
         }
         return write;
     }
     // Several: one paste of all of them, in the order they were picked.
+    // All of them wordless: no separator pasted in their place.
+    if (std::ranges::all_of(clips, [](const Clip* clip) { return wordless(*clip); })) {
+        *problem = std::ranges::any_of(clips, [](const Clip* clip) { return richOnly(*clip); })
+            ? tr("这一条没有可粘贴的文字")
+            : tr("空条目，没有可粘贴的内容");
+        return write;
+    }
     const ClipBundle joined = bundle(clips, [this](const Clip& c) { return m_store->payload(c.id).text; }, separator());
     if (!joined.files.isEmpty()) {
         if (plainText)
@@ -1907,11 +1952,14 @@ void Clipboard::pasteClips(const std::vector<const Clip*>& clips, bool other)
         ClipWrite write = writeFor(clips, true, &problem);
         m_fieldText = m_field.oneLine ? textfield::oneLine(write.text) : write.text;
         if (m_fieldText.isEmpty()) {
-            flash(tr("%1里只能粘贴文字").arg(m_field.name));
+            // An empty or rich-only entry says so; a picture or files are
+            // what a field of Win顺's own cannot take.
+            flash(problem.isEmpty() ? tr("%1里只能粘贴文字").arg(m_field.name) : problem);
             return;
         }
         if (!plainText) {
-            if (ClipWrite formatted = writeFor(clips, false, &problem); !formatted.empty())
+            QString formattedProblem;
+            if (ClipWrite formatted = writeFor(clips, false, &formattedProblem); !formatted.empty())
                 write = std::move(formatted);
         }
         startPaste(std::move(write), Into::Field, std::move(touched), {});
@@ -2087,7 +2135,15 @@ void Clipboard::dragOut(int row)
         endSteps();
         emit holdInterrupted();
     }
-    const std::vector<const Clip*> clips = targets(row);
+    int skipped = 0;
+    bool anyRichOnly = false;
+    const std::vector<const Clip*> clips = exportable(targets(row), skipped, anyRichOnly);
+    if (clips.empty()) {
+        flash(anyRichOnly ? tr("这一条没有可粘贴的文字") : tr("空条目，没有可粘贴的内容"));
+        return;
+    }
+    if (skipped)
+        flash(tr("其中 %Ln 条没有文字，已跳过", nullptr, skipped));
     const bool onlyImages = std::ranges::all_of(clips, [](const Clip* c) { return c->kind == ClipKind::Image; });
     QStringList paths;
     bool exported = true;
@@ -2149,9 +2205,15 @@ void Clipboard::saveAsFiles(int row, bool merged)
 {
     if (m_saving)
         return;
-    const std::vector<const Clip*> clips = targets(row);
-    if (clips.empty())
+    int skipped = 0;
+    bool anyRichOnly = false;
+    const std::vector<const Clip*> clips = exportable(targets(row), skipped, anyRichOnly);
+    if (clips.empty()) {
+        flash(anyRichOnly ? tr("这一条没有可粘贴的文字") : tr("空条目，没有可粘贴的内容"));
         return;
+    }
+    if (skipped)
+        flash(tr("其中 %Ln 条没有文字，已跳过", nullptr, skipped));
     clipfiles::Plan plan
         = clipfiles::plan(*m_store, clips, QLocale().language() == QLocale::English, merged, separator());
     if (plan.files.empty()) {
@@ -2205,14 +2267,20 @@ void Clipboard::sendLan(int row)
     }
     if (m_sending)
         return;
-    const auto clips = targets(row);
-    if (clips.empty())
+    int skipped = 0;
+    bool anyRichOnly = false;
+    const auto clips = exportable(targets(row), skipped, anyRichOnly);
+    if (clips.empty()) {
+        flash(anyRichOnly ? tr("这一条没有可粘贴的文字") : tr("空条目，没有可粘贴的内容"));
         return;
+    }
     if (std::ranges::any_of(clips, [this](const Clip* c) { return c->kind == ClipKind::Image && m_store->imagePending(c->id); })) {
         flash(tr("图片还在保存，请稍后再试"));
         return;
     }
     const auto plan = clipfiles::planSend(*m_store, clips, QLocale().language() == QLocale::English, separator());
+    if (skipped)
+        flash(tr("其中 %Ln 条没有文字，已跳过", nullptr, skipped));
     if (!plan.text.isEmpty()) {
         emit lanSendRequested(plan.text, {});
         return;

@@ -22744,6 +22744,58 @@ private slots:
     }
 
     // GitHub #52: what the SCM says about the index service, told apart.
+
+    // Empty and whitespace-only copies are always the one entry, even
+    // keeping duplicates; a rich blank (a blank table) is its own entry
+    // and never merges with the plain blank of the same text, either way
+    // round, in or out of the same-copy window.
+    void blankCopiesAlwaysDedupe()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        ClipStore store(dir.path());
+        QVERIFY(store.open(1000));
+        store.setKeepsDuplicates(true);
+        const auto add = [&store](const QString& text, qint64 at, const QByteArray& html = {}) {
+            return store.add({.kind = ClipKind::Text, .text = text, .html = html}, at);
+        };
+        const qint64 empty = add(u""_s, 1000);
+        QCOMPARE(add(u""_s, 3000), empty);
+        QCOMPARE(store.clips().size(), std::size_t(1));
+        const qint64 spaces = add(u" \n"_s, 4000);
+        QCOMPARE(add(u" \n"_s, 6000), spaces);
+        QCOMPARE(store.clips().size(), std::size_t(2));
+        QCOMPARE(store.clips().front().id, spaces); // copied again: to the top
+        // Ordinary words still duplicate.
+        const qint64 words = add(u"words"_s, 7000);
+        const qint64 wordsAgain = add(u"words"_s, 9000);
+        QVERIFY(wordsAgain != words);
+        QCOMPARE(store.clips().size(), std::size_t(4));
+        // Plain blank, then the blank table of the same text: two entries,
+        // the plain one unpolluted.
+        const qint64 plain = add(u" \t"_s, 10000);
+        const qint64 table = add(u" \t"_s, 12000, "<table></table>");
+        QVERIFY(table != plain);
+        QCOMPARE(store.clips().size(), std::size_t(6));
+        QVERIFY(!store.clip(plain)->html);
+        QVERIFY(store.clip(table)->html);
+        // The plain one again merges with the plain one, past the table.
+        QCOMPARE(add(u" \t"_s, 14000), plain);
+        QCOMPARE(store.clips().size(), std::size_t(6));
+        QCOMPARE(store.clips().front().id, plain);
+        // The table again, outside the window: a duplicate of its own.
+        const qint64 tableAgain = add(u" \t"_s, 16000, "<table></table>");
+        QVERIFY(tableAgain != table && tableAgain != plain);
+        QCOMPARE(store.clips().size(), std::size_t(7));
+        // Inside the window, same richness merges; the plain one after it
+        // still finds the plain entry, not the table at the front.
+        QCOMPARE(add(u" \t"_s, 16100, "<table></table>"), tableAgain);
+        QCOMPARE(store.clips().size(), std::size_t(7));
+        QCOMPARE(add(u" \t"_s, 16200), plain);
+        QCOMPARE(store.clips().size(), std::size_t(7));
+        QVERIFY(!store.clip(plain)->html);
+    }
+
     void serviceStateFromScm()
     {
         using ntfs::ServiceState;

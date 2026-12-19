@@ -894,15 +894,30 @@ qint64 ClipStore::add(const ClipCapture& capture, qint64 now)
     // Keeping duplicates, every copy is an entry of its own; only the newest
     // one written again within kSameCopyMs is that copy still. What was on
     // the clipboard as the history started is never a copy at all.
+    // An empty or whitespace-only copy with no rich formats is always the
+    // one entry, duplicates kept or not, and only ever merges with an
+    // entry as plain as itself: the hash is kind and text alone, so a
+    // plain blank and a blank table would otherwise pollute each other.
+    const bool captureRich = !capture.html.isEmpty() || !capture.rtf.isEmpty() || !capture.formats.isEmpty()
+        || !capture.look.isEmpty();
+    const bool alwaysDedupe = capture.kind == ClipKind::Text && capture.text.trimmed().isEmpty() && !captureRich;
     const auto sameCopy = [&] {
         if (m_clips.empty() || m_clips.front().hash != hash)
             return false;
+        if (capture.text.trimmed().isEmpty()) {
+            const Clip& front = m_clips.front();
+            if ((front.html || front.rtf || front.formats || front.look) != captureRich)
+                return false; // a plain blank and a rich one are two copies
+        }
         const qint64 since = now - m_clips.front().used;
         return since >= 0 && since < kSameCopyMs;
     };
-    const auto same = m_keepsDuplicates && !capture.initial
-        ? (sameCopy() ? m_clips.begin() : m_clips.end())
-        : std::ranges::find(m_clips, hash, &Clip::hash);
+    const auto same = alwaysDedupe
+        ? std::ranges::find_if(m_clips, [&](const Clip& clip) {
+              return clip.hash == hash && !clip.html && !clip.rtf && !clip.formats && !clip.look;
+          })
+        : m_keepsDuplicates && !capture.initial ? (sameCopy() ? m_clips.begin() : m_clips.end())
+                                                 : std::ranges::find(m_clips, hash, &Clip::hash);
     if (same != m_clips.end() && capture.initial)
         return same->id; // listed already, and not copied just now
     if (same != m_clips.end()) {

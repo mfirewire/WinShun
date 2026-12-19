@@ -355,6 +355,14 @@ private slots:
         ClipCapture wordCells = text(u"\t\t\r\n\t\t\r\n"_s); // Word's, RTF only (#729)
         wordCells.rtf = "{\\rtf1\\trowd\\cellx1000\\cell\\row}";
         const qint64 wordBlank = store.add(wordCells, kStart + 7);
+        // Rich formats alone, then nothing, then whitespace: three titles.
+        // The rich one first, or the plain empty entry (same hash) is the
+        // one it would merge into and take its HTML.
+        ClipCapture richOnly = text(u""_s);
+        richOnly.html = "<p>words</p>";
+        const qint64 rich = store.add(richOnly, kStart + 8);
+        const qint64 empty = store.add(text(u""_s), kStart + 9);
+        const qint64 spaces = store.add(text(u"  \n"_s), kStart + 10);
 
         ClipModel model(&store);
         model.setRows(store.find({}), {});
@@ -375,6 +383,12 @@ private slots:
         QCOMPARE(spoken(blank), u"空白表格"_s);
         QCOMPARE(title(wordBlank), u"空白表格"_s);
         QCOMPARE(spoken(wordBlank), u"空白表格"_s);
+        QCOMPARE(title(rich), u"（富文本）"_s);
+        QCOMPARE(spoken(rich), u"（富文本）"_s);
+        QCOMPARE(title(empty), u"（空）"_s);
+        QCOMPARE(spoken(empty), u"（空）"_s);
+        QCOMPARE(title(spaces), u"（空）"_s);
+        QCOMPARE(spoken(spaces), u"（空）"_s);
 
         // A search marks the words found in the title, not in what is said.
         model.setRows(store.find({}), u"待办"_s);

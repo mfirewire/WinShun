@@ -519,11 +519,15 @@ QString ClipModel::title(const Clip& clip, bool marked) const
             line = (from > firstChar ? u"…"_s : QString()) + oneLine(text.mid(from));
         }
     }
-    // Words that are all blank, with a page behind them: a table copied with
-    // its cells empty (ClipboardWatcher, GitHub #729), from PowerPoint (HTML)
-    // or Word (RTF).
-    if (line.isEmpty() && (clip.html || clip.rtf))
+    // No words to list it by: rich formats alone (a page's HTML with no
+    // text), a table copied with its cells empty (ClipboardWatcher,
+    // GitHub #729; its text is tabs or a space), or nothing at all.
+    if (line.isEmpty() && clip.text.isEmpty() && (clip.html || clip.rtf))
+        return tr("（富文本）");
+    if (line.isEmpty() && !clip.text.isEmpty() && (clip.html || clip.rtf))
         return tr("空白表格");
+    if (line.isEmpty())
+        return tr("（空）");
     return mark(line);
 }
 

@@ -8379,12 +8379,12 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>duplicate;dedupe;merge;copy again;copied twice;allow duplicates;Ditto;repeat</translation>
     </message>
     <message>
-        <source>同样的内容再复制一次，也记成新的一条；关闭时只留一条，移到最前</source>
-        <translation>Copying the same content again adds a new entry; when off, only one is kept and moved to the top</translation>
+        <source>同样的内容再复制一次，也记成新的一条；关闭时只留一条，移到最前。纯空白和空内容除外，始终只留一条</source>
+        <translation>Copying the same content again adds a new entry; when off, only one is kept and moved to the top. Whitespace-only and empty copies are the exception: always one entry</translation>
     </message>
     <message>
-        <source>连着复制同样的内容也各记一条。只有半秒内的重复才算同一次复制（有的程序复制一次会写两遍剪贴板）。从剪贴板里粘贴出去不算复制，不会多出一条</source>
-        <translation>Copying the same content twice in a row adds an entry each time. Only a repeat within half a second counts as the same copy (some programs write the clipboard twice for one copy). Pasting from the clipboard is not a copy and adds no entry</translation>
+        <source>连着复制同样的内容也各记一条。只有半秒内的重复才算同一次复制（有的程序复制一次会写两遍剪贴板）。从剪贴板里粘贴出去不算复制，不会多出一条。纯空白和空内容始终只留一条</source>
+        <translation>Copying the same content twice in a row adds an entry each time. Only a repeat within half a second counts as the same copy (some programs write the clipboard twice for one copy). Pasting from the clipboard is not a copy and adds no entry. Whitespace-only and empty copies are always one entry</translation>
     </message>
     <message>
         <source>简洁样式</source>
@@ -9086,8 +9086,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>The tab the clipboard shows each time it opens; right-click a tab to set it there too</translation>
     </message>
     <message>
-        <source>重新复制同样的内容仍会排到最前（开着“保留重复项”时是在最前新记一条）。粘贴过的条目右下角带蓝色对勾，也不会因“保留天数”到期而被删</source>
-        <translation>Recopying the same content will still bring it to the top (with “Keep duplicates” on, as a new entry there). Pasted items show a blue checkmark in the bottom-right corner and will not be deleted when retention days expire</translation>
+        <source>重新复制同样的内容仍会排到最前（开着“保留重复项”时是在最前新记一条；纯空白和空内容始终只留一条）。粘贴过的条目右下角带蓝色对勾，也不会因“保留天数”到期而被删</source>
+        <translation>Recopying the same content will still bring it to the top (with “Keep duplicates” on, as a new entry there; whitespace-only and empty copies are always one entry). Pasted items show a blue checkmark in the bottom-right corner and will not be deleted when retention days expire</translation>
     </message>
     <message>
         <source>按住修饰键每按一次往下选一条，松开粘贴</source>
@@ -11467,6 +11467,14 @@ Double-click grip: expand/collapse search panel</translation>
         <source>空白表格</source>
         <translation>Blank table</translation>
     </message>
+    <message>
+        <source>（空）</source>
+        <translation>(empty)</translation>
+    </message>
+    <message>
+        <source>（富文本）</source>
+        <translation>(rich text only)</translation>
+    </message>
 </context>
 <context>
     <name>ws::Clipboard</name>
@@ -11640,6 +11648,21 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>图片没有可以粘贴的文字</source>
         <translation>A picture has no text to paste</translation>
+    </message>
+    <message>
+        <source>空条目，没有可粘贴的内容</source>
+        <translation>Empty entry — nothing to paste</translation>
+    </message>
+    <message>
+        <source>这一条没有可粘贴的文字</source>
+        <translation>This entry has no text to paste</translation>
+    </message>
+    <message numerus="yes">
+        <source>其中 %Ln 条没有文字，已跳过</source>
+        <translation>
+            <numerusform>%Ln selected entries have no text and were skipped</numerusform>
+            <numerusform>%Ln selected entries have no text and were skipped</numerusform>
+        </translation>
     </message>
     <message>
         <source>这些文件已经不存在了</source>

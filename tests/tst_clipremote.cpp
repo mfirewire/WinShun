@@ -14,6 +14,7 @@
 
 #include "CfHtml.h"
 
+#include <QBuffer>
 #include <QDir>
 #include <QGuiApplication>
 #include <QJsonArray>
@@ -26,6 +27,9 @@
 #include <QTest>
 
 #include <atomic>
+#include <map>
+#include <optional>
+#include <tuple>
 #include <cstdio>
 #include <cstring>
 #include <latch>
@@ -134,28 +138,83 @@ public:
         });
     }
 
-    // Text with other formats beside it, each by its registered name.
-    void offerFormats(const QString& text, const std::vector<std::pair<QString, QByteArray>>& formats)
+    // Text with other formats beside it, each by its registered name; a
+    // bitmap and a metafile beside it too, when given.
+    void offerFormats(const QString& text, const std::vector<std::pair<QString, QByteArray>>& formats,
+        const QByteArray& dib = {}, const QByteArray& emfBits = {})
     {
         run([&] {
             setText(text);
             for (const auto& [name, data] : formats)
                 ::SetClipboardData(formatNamed(name), globalOf(data.constData(), static_cast<std::size_t>(data.size())));
+            if (!dib.isEmpty())
+                ::SetClipboardData(CF_DIB, globalOf(dib.constData(), static_cast<std::size_t>(dib.size())));
+            if (!emfBits.isEmpty())
+                ::SetClipboardData(CF_ENHMETAFILE,
+                    ::SetEnhMetaFileBits(static_cast<UINT>(emfBits.size()), reinterpret_cast<const BYTE*>(emfBits.constData())));
         });
     }
 
     // Only these formats, no text: by registered name, or a standard one's number.
-    void offerOnly(const std::vector<std::pair<QString, QByteArray>>& formats, const QByteArray& dib = {})
+    void offerOnly(const std::vector<std::pair<QString, QByteArray>>& formats, const QByteArray& dib = {},
+        const QByteArray& emfBits = {})
     {
         run([&] {
             for (const auto& [name, data] : formats)
                 ::SetClipboardData(formatNamed(name), globalOf(data.constData(), static_cast<std::size_t>(data.size())));
             if (!dib.isEmpty())
                 ::SetClipboardData(CF_DIB, globalOf(dib.constData(), static_cast<std::size_t>(dib.size())));
+            if (!emfBits.isEmpty())
+                ::SetClipboardData(CF_ENHMETAFILE,
+                    ::SetEnhMetaFileBits(static_cast<UINT>(emfBits.size()), reinterpret_cast<const BYTE*>(emfBits.constData())));
+        });
+    }
+
+    // Some of it now, some offered without its data: each delayed format
+    // (a registered name, or a standard one's number as its name's digits
+    // are not used -- pass the number through `delayed` as a UINT) is
+    // refused `refusals` times when asked, then given. Memory formats
+    // only; a metafile is a handle and is not delayed here.
+    void offerDelayed(const std::optional<QString>& text,
+        const std::vector<std::pair<QString, QByteArray>>& immediate,
+        const std::vector<std::tuple<UINT, QByteArray, int>>& delayed)
+    {
+        run([&] {
+            if (text)
+                setText(*text);
+            for (const auto& [name, data] : immediate)
+                ::SetClipboardData(formatNamed(name), globalOf(data.constData(), static_cast<std::size_t>(data.size())));
+            m_delayed.clear();
+            m_askedFor.clear();
+            for (const auto& [format, data, refusals] : delayed) {
+                m_delayed[format] = {data, refusals};
+                ::SetClipboardData(format, nullptr);
+            }
+        });
+    }
+
+    // An empty file list, with a text beside it when given.
+    void offerEmptyHDrop(const std::optional<QString>& text = std::nullopt)
+    {
+        run([&] {
+            if (text)
+                setText(*text);
+            // DROPFILES with no file after it: the double zero ends the list.
+            QByteArray drop(static_cast<qsizetype>(sizeof(DROPFILES)) + 2 * static_cast<qsizetype>(sizeof(wchar_t)), '\0');
+            auto* files = reinterpret_cast<DROPFILES*>(drop.data());
+            files->pFiles = sizeof(DROPFILES);
+            files->fWide = TRUE;
+            ::SetClipboardData(CF_HDROP, globalOf(drop.constData(), static_cast<std::size_t>(drop.size())));
         });
     }
 
     int asked() const { return m_asked.load(); }
+    int askedFor(UINT format) const
+    {
+        const std::lock_guard lock(m_askedMutex);
+        const auto it = m_askedFor.find(format);
+        return it == m_askedFor.end() ? 0 : it->second;
+    }
 
 private:
     static constexpr UINT kRun = WM_APP + 1;
@@ -184,6 +243,19 @@ private:
                     --self->m_refusals;
                 else
                     setText(self->m_text);
+            } else if (self) {
+                const auto it = self->m_delayed.find(static_cast<UINT>(wParam));
+                if (it != self->m_delayed.end()) {
+                    {
+                        const std::lock_guard lock(self->m_askedMutex);
+                        ++self->m_askedFor[static_cast<UINT>(wParam)];
+                    }
+                    if (it->second.second > 0)
+                        --it->second.second;
+                    else
+                        ::SetClipboardData(static_cast<UINT>(wParam),
+                            globalOf(it->second.first.constData(), static_cast<std::size_t>(it->second.first.size())));
+                }
             }
             return 0;
         case WM_DESTROY:
@@ -199,12 +271,16 @@ private:
     QString m_text; // the owner's thread's
     int m_refusals = 0;
     std::atomic<int> m_asked = 0;
+    std::map<UINT, std::pair<QByteArray, int>> m_delayed; // the owner's thread's
+    mutable std::mutex m_askedMutex;
+    std::map<UINT, int> m_askedFor;
 };
 
 // What the watcher was told.
 struct Heard {
     std::mutex mutex;
     QStringList captured;
+    QList<ClipCapture> all;
     ClipCapture last;
     QList<qint64> reused;
 
@@ -214,6 +290,7 @@ struct Heard {
                     [this](ClipCapture capture) {
                         const std::lock_guard lock(mutex);
                         captured.append(capture.text);
+                        all.append(capture);
                         last = std::move(capture);
                     },
             .reused =
@@ -232,7 +309,62 @@ struct Heard {
         const std::lock_guard lock(mutex);
         return reused;
     }
+    QList<ClipCapture> captures()
+    {
+        const std::lock_guard lock(mutex);
+        return all;
+    }
 };
+
+// A 4x3 red bitmap as CF_DIB, and as PNG bytes.
+QByteArray dibBytes()
+{
+    QImage image(4, 3, QImage::Format_RGB32);
+    image.fill(Qt::red);
+    BITMAPINFOHEADER header {sizeof(BITMAPINFOHEADER), 4, -3, 1, 32, BI_RGB};
+    QByteArray dib(reinterpret_cast<const char*>(&header), sizeof header);
+    dib.append(reinterpret_cast<const char*>(image.constBits()), image.sizeInBytes());
+    return dib;
+}
+
+QByteArray pngBytes()
+{
+    QImage image(4, 3, QImage::Format_RGB32);
+    image.fill(Qt::red);
+    QByteArray png;
+    QBuffer buffer(&png);
+    buffer.open(QIODevice::WriteOnly);
+    image.save(&buffer, "PNG");
+    return png;
+}
+
+// A metafile with a black box in it (as tst_clipimport's), as its bits.
+QByteArray emfBytes()
+{
+    const RECT frame {0, 0, 5000, 2000}; // 50 x 20 mm
+    HDC dc = ::CreateEnhMetaFileW(nullptr, nullptr, &frame, nullptr);
+    if (!dc)
+        return {};
+    const double perMm = static_cast<double>(::GetDeviceCaps(dc, HORZRES)) / ::GetDeviceCaps(dc, HORZSIZE);
+    const double perMmY = static_cast<double>(::GetDeviceCaps(dc, VERTRES)) / ::GetDeviceCaps(dc, VERTSIZE);
+    const RECT box {static_cast<LONG>(20 * perMm), static_cast<LONG>(8 * perMmY), static_cast<LONG>(30 * perMm),
+        static_cast<LONG>(12 * perMmY)};
+    ::FillRect(dc, &box, static_cast<HBRUSH>(::GetStockObject(BLACK_BRUSH)));
+    HENHMETAFILE emf = ::CloseEnhMetaFile(dc);
+    if (!emf)
+        return {};
+    QByteArray bits(static_cast<qsizetype>(::GetEnhMetaFileBits(emf, 0, nullptr)), Qt::Uninitialized);
+    ::GetEnhMetaFileBits(emf, static_cast<UINT>(bits.size()), reinterpret_cast<BYTE*>(bits.data()));
+    ::DeleteEnhMetaFile(emf);
+    return bits;
+}
+
+// The watcher's last read's outcome, from its diagnostics.
+QString lastOutcome(ClipboardWatcher& watcher)
+{
+    const QJsonArray reads = watcher.diagnosticStatus()[u"recent_reads"_s].toArray();
+    return reads.isEmpty() ? QString() : reads.last().toObject()[u"outcome"_s].toString();
+}
 
 // The name of the mark this computer's Win顺 puts on what it writes.
 std::wstring ownMark()
@@ -756,6 +888,276 @@ private slots:
         qputenv("WINSHUN_TEST_NO_CLIP_HISTORY", "1");
         offer(); // offered again: a new sequence, or the watcher takes it for read
         QTRY_COMPARE_WITH_TIMEOUT(heard.texts(), QStringList {u"a live test's copy"_s}, 5000);
+    }
+
+
+    // Whitespace copied is a copy: kept as it was copied.
+    void whitespaceCopyIsRecorded()
+    {
+        Owner other;
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        other.offerFormats(u"  \n\t "_s, {});
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts(), QStringList {u"  \n\t "_s}, 5000);
+        QCOMPARE(heard.captures().last().kind, ClipKind::Text);
+    }
+
+    // An empty text, and nothing beside it: an empty entry.
+    void emptyTextCopyIsRecorded()
+    {
+        Owner other;
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        other.offerFormats(u""_s, {});
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts(), QStringList {u""_s}, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(lastOutcome(watcher), u"captured-empty"_s, 5000);
+    }
+
+    // An empty text offered but never given is not an empty copy.
+    void emptyTextRefusedIsNotRecorded()
+    {
+        Owner remote;
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        remote.offerLater(u""_s, 1000);
+        QTRY_COMPARE_WITH_TIMEOUT(lastOutcome(watcher), u"not-given"_s, 9000);
+        QVERIFY(heard.texts().isEmpty());
+    }
+
+    // The clipboard emptied (a password manager after itself): an empty
+    // entry, each time it is emptied from something.
+    void emptyClipboardIsRecordedOnce()
+    {
+        Owner other;
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        other.offerFormats(u"before"_s, {});
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts(), QStringList {u"before"_s}, 5000);
+        clearClipboard();
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts(), (QStringList {u"before"_s, u""_s}), 5000);
+        other.offerFormats(u"x"_s, {});
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts(), (QStringList {u"before"_s, u""_s, u"x"_s}), 5000);
+        clearClipboard();
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts(), (QStringList {u"before"_s, u""_s, u"x"_s, u""_s}), 5000);
+    }
+
+    // Empty already when the history starts: not a copy, nothing recorded.
+    void initialEmptyClipboardIsNotRecorded()
+    {
+        clearClipboard();
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        QTest::qWait(700);
+        QVERIFY(heard.texts().isEmpty());
+    }
+
+    // Whitespace already there when it starts is content, and recorded.
+    void initialWhitespaceIsRecorded()
+    {
+        Owner before;
+        before.offerFormats(u" \n"_s, {});
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts(), QStringList {u" \n"_s}, 5000);
+        QVERIFY(heard.captures().last().initial);
+    }
+
+    // Only the privacy marks left behind: still an emptying, recorded.
+    // Our own mark alone is our own write; a mark with a format nobody
+    // reads, or such a format alone, is content unread, not emptiness.
+    void marksOnlyClipboardIsRecordedAsEmpty()
+    {
+        Owner other;
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        const QByteArray zero(sizeof(DWORD), '\0');
+        other.offerOnly({{u"ExcludeClipboardContentFromMonitorProcessing"_s, zero},
+            {u"CanIncludeInClipboardHistory"_s, zero}, {u"CanUploadToCloudClipboard"_s, zero},
+            {u"Clipboard Viewer Ignore"_s, zero}});
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts(), QStringList {u""_s}, 5000);
+        const QString own = QString::fromStdWString(ownClipboardMarkName());
+        other.offerOnly({{own, QByteArray(8, '\0')}});
+        QTest::qWait(700);
+        QCOMPARE(heard.texts().size(), 1);
+        QVERIFY(heard.ids().isEmpty());
+        other.offerOnly({{u"CanIncludeInClipboardHistory"_s, zero}, {u"A.Private.Format"_s, "x"}});
+        QTest::qWait(700);
+        QCOMPARE(heard.texts().size(), 1);
+        other.offerOnly({{u"A.Private.Format"_s, "x"}});
+        QTest::qWait(700);
+        QCOMPARE(heard.texts().size(), 1);
+    }
+
+    // An empty file list is a file copy that brought no files, not an
+    // empty copy; whitespace beside one is the whitespace.
+    void emptyHDropIsNotRecorded()
+    {
+        Owner other;
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        other.offerEmptyHDrop();
+        QTest::qWait(700);
+        QVERIFY(heard.texts().isEmpty());
+        other.offerEmptyHDrop(u"  "_s);
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts(), QStringList {u"  "_s}, 5000);
+    }
+
+    // Whitespace beside a picture: the picture.
+    void whitespaceWithPictureRecordsPicture()
+    {
+        Owner other;
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        other.offerFormats(u"  \n"_s, {}, dibBytes());
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts().size(), 1, 5000);
+        const ClipCapture capture = heard.captures().last();
+        QCOMPARE(capture.kind, ClipKind::Image);
+        QVERIFY(capture.text.isEmpty());
+    }
+
+    // A blank table beside a picture of itself stays the table, whoever
+    // copied it (Excel's HTML, another program's RTF, upper-case tags).
+    void blankTableWithPictureStaysTable()
+    {
+        Owner other;
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        const QString tabs = u"\t\t\r\n\t\t\r\n"_s;
+        other.offerFormats(tabs, {{u"HTML Format"_s, cfhtml::make("<table><tr><td></td><td></td></tr></table>")}},
+            dibBytes());
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts(), QStringList {tabs}, 5000);
+        QCOMPARE(heard.captures().last().kind, ClipKind::Text);
+        QVERIFY(heard.captures().last().html.contains("<table"));
+        other.offerFormats(tabs, {{u"Rich Text Format"_s, QByteArray("{\\rtf1\\ansi \\trowd\\cellx1000\\cell\\row}")}},
+            dibBytes());
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts().size(), 2, 5000);
+        QCOMPARE(heard.captures().last().kind, ClipKind::Text);
+        QVERIFY(heard.captures().last().rtf.contains("\\trowd"));
+        other.offerFormats(tabs, {{u"HTML Format"_s, cfhtml::make("<TABLE><TR><TD></TD></TR></TABLE>")}}, dibBytes());
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts().size(), 3, 5000);
+        QCOMPARE(heard.captures().last().kind, ClipKind::Text);
+        QVERIFY(heard.captures().last().html.contains("<TABLE"));
+    }
+
+    // A blank table's RTF in hand, its HTML refused for good: the table
+    // is recorded from the RTF, asked for the HTML once and no more.
+    void blankTableHtmlRefusedStillRecordsRtfTable()
+    {
+        Owner other;
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        const QString tabs = u"\t\t\r\n\t\t\r\n"_s;
+        const UINT htmlFormat = formatNamed(u"HTML Format"_s);
+        other.offerDelayed(tabs, {{u"Rich Text Format"_s, QByteArray("{\\rtf1\\ansi \\trowd\\cellx1000\\cell\\row}")}},
+            {{htmlFormat, cfhtml::make("<table><tr><td></td></tr></table>"), 1000}});
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts(), QStringList {tabs}, 5000);
+        const ClipCapture capture = heard.captures().last();
+        QCOMPARE(capture.kind, ClipKind::Text);
+        QVERIFY(capture.rtf.contains("\\trowd"));
+        QVERIFY(capture.html.isEmpty());
+        QCOMPARE(other.askedFor(htmlFormat), 1); // no asking again for the supplement
+    }
+
+    // Whitespace with a picture in its rich formats and a metafile: the
+    // words keep their formats and their look; with a bitmap beside
+    // them the picture takes their place and takes none of it along.
+    void whitespacePictureClearsKeptAndLook()
+    {
+        Owner other;
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        const std::vector<std::pair<QString, QByteArray>> formats {
+            {u"HTML Format"_s, cfhtml::make("<div><img src=\"a.png\"></div>")},
+            {u"Rich Text Format"_s, QByteArray("{\\rtf1\\ansi {\\pict\\pngblip 89504e47}}")},
+            {u"Chromium Web Custom MIME Data Format"_s, QByteArray("\x10\0\0\0chips\0", 10)},
+        };
+        const QByteArray emf = emfBytes();
+        QVERIFY(!emf.isEmpty());
+        other.offerFormats(u"  \n"_s, formats, {}, emf);
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts(), QStringList {u"  \n"_s}, 5000);
+        const ClipCapture words = heard.captures().last();
+        QCOMPARE(words.kind, ClipKind::Text);
+        QVERIFY(!words.formats.isEmpty());
+        QVERIFY(!words.look.isEmpty());
+        other.offerFormats(u"  \n"_s, formats, dibBytes(), emf);
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts().size(), 2, 5000);
+        const ClipCapture picture = heard.captures().last();
+        QCOMPARE(picture.kind, ClipKind::Image);
+        QVERIFY(picture.text.isEmpty() && picture.html.isEmpty() && picture.rtf.isEmpty());
+        QVERIFY(picture.formats.isEmpty());
+        QVERIFY(picture.look.isEmpty());
+    }
+
+    // No text, but rich formats: recorded by them (HTML, RTF, or a
+    // program's own formats alone).
+    void emptyTextWithHtmlIsCaptured()
+    {
+        Owner other;
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        other.offerFormats(u""_s, {{u"HTML Format"_s, cfhtml::make("<p>words</p>")}});
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts(), QStringList {u""_s}, 5000);
+        QVERIFY(!heard.captures().last().html.isEmpty());
+        other.offerFormats(u""_s, {{u"Rich Text Format"_s, QByteArray("{\\rtf1\\ansi words}")}});
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts().size(), 2, 5000);
+        QVERIFY(!heard.captures().last().rtf.isEmpty());
+        other.offerFormats(u""_s,
+            {{u"Chromium Web Custom MIME Data Format"_s, QByteArray("\x10\0\0\0chips\0", 10)}});
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts().size(), 3, 5000);
+        QVERIFY(!heard.captures().last().formats.isEmpty());
+    }
+
+    // Whitespace offered but not given, or with its HTML refused: not
+    // recorded as whitespace -- what was copied may not have arrived.
+    void whitespaceRefusedIsNotRecorded()
+    {
+        Owner remote;
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        remote.offerLater(u"  \n"_s, 1000);
+        QTRY_COMPARE_WITH_TIMEOUT(lastOutcome(watcher), u"not-given"_s, 9000);
+        QVERIFY(heard.texts().isEmpty());
+        const UINT htmlFormat = formatNamed(u"HTML Format"_s);
+        remote.offerDelayed(u"  \n"_s, {}, {{htmlFormat, cfhtml::make("<p>words</p>"), 1000}});
+        QTRY_VERIFY_WITH_TIMEOUT(remote.askedFor(htmlFormat) >= 2, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(lastOutcome(watcher), u"not-given"_s, 9000);
+        QVERIFY(heard.texts().isEmpty());
+    }
+
+    // Whitespace beside a picture refused: nothing recorded. Beside a
+    // picture that will not decode: the whitespace. An empty text
+    // beside such a picture: nothing -- it was not empty.
+    void whitespacePictureRefusedOrUndecodable()
+    {
+        Owner other;
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        const UINT pngFormat = formatNamed(u"PNG"_s);
+        other.offerDelayed(u"  \n"_s, {}, {{pngFormat, pngBytes(), 1000}});
+        QTRY_VERIFY_WITH_TIMEOUT(other.askedFor(pngFormat) >= 2, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(lastOutcome(watcher), u"not-given"_s, 9000);
+        QVERIFY(heard.texts().isEmpty());
+        other.offerFormats(u"  \n"_s, {}, QByteArray(64, 'x'));
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts(), QStringList {u"  \n"_s}, 5000);
+        QCOMPARE(heard.captures().last().kind, ClipKind::Text);
+        other.offerFormats(u""_s, {}, QByteArray(64, 'x'));
+        QTest::qWait(700);
+        QCOMPARE(heard.texts().size(), 1);
     }
 
     // A masked entry pasted is written with the three marks that keep it

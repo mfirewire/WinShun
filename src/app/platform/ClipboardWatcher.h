@@ -51,7 +51,8 @@ struct ClipWrite {
 
     bool empty() const
     {
-        return text.isEmpty() && files.isEmpty() && imagePath.isEmpty() && imageData.isEmpty() && formats.isEmpty();
+        return text.isEmpty() && html.isEmpty() && rtf.isEmpty() && files.isEmpty() && imagePath.isEmpty()
+            && imageData.isEmpty() && formats.isEmpty();
     }
 };
 

@@ -23,9 +23,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cstring>
 #include <cwchar>
+#include <initializer_list>
 #include <latch>
 #include <memory>
 #include <utility>
@@ -250,8 +252,11 @@ QByteArray readBytes(UINT format, SIZE_T maxBytes, bool* tooBig = nullptr, bool*
         return {};
     }
     const void* data = ::GlobalLock(handle);
-    if (!data)
+    if (!data) {
+        if (refused)
+            *refused = true; // offered but not readable: not an empty copy
         return {};
+    }
     QByteArray bytes(static_cast<const char*>(data), static_cast<qsizetype>(size));
     ::GlobalUnlock(handle);
     return bytes;
@@ -262,6 +267,23 @@ QByteArray withoutTrailingNuls(QByteArray bytes)
     while (bytes.endsWith('\0'))
         bytes.chop(1);
     return bytes;
+}
+
+// Whether copied HTML holds a table, whatever case its tags are in,
+// without lower-casing the whole of it to look.
+bool htmlContainsTable(const QByteArray& html)
+{
+    static constexpr char kTag[] = "<table";
+    for (qsizetype at = 0; at + 6 <= html.size(); ++at) {
+        if (html[at] != '<')
+            continue;
+        bool same = true;
+        for (int i = 1; i < 6; ++i)
+            same = same && std::tolower(static_cast<unsigned char>(html[at + i])) == kTag[i];
+        if (same)
+            return true;
+    }
+    return false;
 }
 
 QString readText(qint64* tooBig, QJsonObject& metadata, bool* refused)
@@ -282,6 +304,7 @@ QString readText(qint64* tooBig, QJsonObject& metadata, bool* refused)
     const auto* data = static_cast<const wchar_t*>(::GlobalLock(handle));
     if (!data) {
         metadata[u"lock_error"_s] = static_cast<qint64>(::GetLastError());
+        *refused = true; // an unreadable text is not an empty one
         return {};
     }
     const std::size_t length = ::wcsnlen(data, size / sizeof(wchar_t));
@@ -1252,7 +1275,11 @@ void ClipboardWatcher::read()
     }
     bool formatsTruncated = false;
     DWORD formatsError = ERROR_SUCCESS;
-    diagnostic[u"formats"_s] = diagnosticFormats(f, formatsTruncated, formatsError);
+    // Sampled under the lock, and kept: whether this copy is empty at all
+    // (nothing, or only privacy marks / only an empty text) is judged from
+    // this list, never by enumerating again after the lock is gone.
+    const QJsonArray sampledFormats = diagnosticFormats(f, formatsTruncated, formatsError);
+    diagnostic[u"formats"_s] = sampledFormats;
     diagnostic[u"formats_truncated"_s] = formatsTruncated;
     diagnostic[u"formats_error"_s] = static_cast<qint64>(formatsError);
 
@@ -1266,6 +1293,26 @@ void ClipboardWatcher::read()
     qint64 tooBig = 0;
     bool refused = false; // something offered was not given (delayed rendering)
     const bool hasText = ::IsClipboardFormatAvailable(CF_UNICODETEXT) != FALSE; // or ANSI text, which becomes it
+    const bool samplingTrusted = !formatsTruncated && formatsError == ERROR_SUCCESS;
+    const auto sampledOnly = [&](std::initializer_list<UINT> allowed) {
+        if (!samplingTrusted)
+            return false;
+        return std::ranges::all_of(sampledFormats, [&](const QJsonValue& item) {
+            const UINT id = static_cast<UINT>(item.toObject()[u"id"_s].toInt());
+            return std::find(allowed.begin(), allowed.end(), id) != allowed.end();
+        });
+    };
+    // Nothing on the clipboard, or only the marks that ask not to be kept
+    // (a password manager clearing after itself): an empty copy, recorded
+    // as one. Our own mark never reaches here (own-write returns above).
+    const bool emptyCopy = sampledOnly(
+        {f.excludeMonitoring, f.canIncludeInHistory, f.canUploadToCloud, f.viewerIgnore, f.testCopy});
+    // An empty text and nothing beside it but its synthesized forms and
+    // the marks: the same empty copy. Anything else beside it (an empty
+    // file list, a picture that would not decode, a format of the
+    // program's own) is content that could not be read, not emptiness.
+    const bool emptyTextOnly = sampledOnly({CF_UNICODETEXT, CF_TEXT, CF_OEMTEXT, CF_LOCALE, f.excludeMonitoring,
+        f.canIncludeInHistory, f.canUploadToCloud, f.viewerIgnore, f.testCopy});
     // A Word document selection can generate hundreds of MiB of RTF for only
     // a few words. Its advertised formats and text length do not reveal that.
     // Check the owner under the lock: it may have changed during OpenClipboard retries.
@@ -1304,10 +1351,12 @@ void ClipboardWatcher::read()
             if (wordRtf.contains("\\trowd") && ::IsClipboardFormatAvailable(f.html))
                 wordHtml = withoutTrailingNuls(timedRead(u"html", [&] { return readBytes(f.html, kMaxFormatBytes, nullptr, &refused); }, f.html));
         }
-        // A table with every cell empty has only tabs and line ends for its
-        // text: kept, when Word's RTF says it is a table.
-        const bool blankTable = text.trimmed().isEmpty() && wordRtf.contains("\\trowd");
-        if (!text.trimmed().isEmpty() || blankTable) {
+        // Whitespace-only and empty texts are copies too, kept as they
+        // are; whether this one is recorded (a refusal, a picture beside
+        // it, a table's shape) is settled at the gate below, once the
+        // rich formats have been read. A text too big to keep never
+        // enters: its rich formats are not asked for either.
+        if (tooBig == 0) {
             capture.kind = kindOfText(text);
             capture.text = std::move(text);
             capture.rtf = std::move(wordRtf);
@@ -1380,7 +1429,15 @@ void ClipboardWatcher::read()
     // when asked for it.
     DecodedClipImage picture;
     bool imageTooBig = false;
-    const bool wantPicture = (capture.text.isEmpty() || !object.isEmpty()) && readRichFormats && tooBig == 0 && options.images;
+    // A table with every cell empty, whoever copied it: its text is only
+    // tabs and line ends (or one space, or nothing), and its RTF or HTML
+    // says table. Kept as the table it is -- a picture of it beside it
+    // does not take its place, and a supplementary format refused does
+    // not lose the half already in hand (GitHub #729).
+    const bool tableShape = capture.kind != ClipKind::Files && capture.text.trimmed().isEmpty()
+        && (capture.rtf.contains("\\trowd") || htmlContainsTable(capture.html));
+    const bool wantPicture = (capture.text.trimmed().isEmpty() || !object.isEmpty()) && !tableShape
+        && capture.kind != ClipKind::Files && readRichFormats && tooBig == 0 && options.images;
     if (wantPicture && object.isEmpty() && oleclipboard::owned()) {
         // A picture copied alone through OLE: asked of the program, the
         // clipboard closed (GitHub #538, readOlePicture). Replaced before it
@@ -1424,6 +1481,7 @@ void ClipboardWatcher::read()
         finishReading();
         lock.close();
     }
+    bool objectKept = false;
     if (!object.isEmpty()) {
         // Listed by the picture it came with, else by its metafile drawn
         // (Word gives an equation no other); pasted from its formats. With
@@ -1441,9 +1499,17 @@ void ClipboardWatcher::read()
             capture.html.clear();
             capture.rtf.clear();
             keptFormats = std::move(object);
+            objectKept = true;
         } else {
             imageTooBig = imageTooBig && capture.text.isEmpty(); // else its text, as before
         }
+    }
+    // A picture that took a whitespace copy's place takes nothing of it
+    // along: the formats and the look read for the words go before they
+    // are packed. An object's own formats stay (objectKept).
+    if (!picture.firstFrame.isNull() && !objectKept) {
+        keptFormats.clear();
+        lookBits.clear();
     }
     // Packing the bitmap can copy many MiB. The clipboard is closed by now.
     capture.formats = packClipFormats(keptFormats);
@@ -1468,6 +1534,11 @@ void ClipboardWatcher::read()
         return;
     }
     if (!picture.firstFrame.isNull()) {
+        if (!objectKept) { // the picture, not the whitespace beside it
+            capture.text.clear();
+            capture.html.clear();
+            capture.rtf.clear();
+        }
         capture.kind = ClipKind::Image;
         capture.width = picture.firstFrame.width();
         capture.height = picture.firstFrame.height();
@@ -1476,25 +1547,39 @@ void ClipboardWatcher::read()
         capture.animated = picture.animated;
         capture.imageData = std::move(picture.data);
     }
-    if (capture.text.isEmpty() && capture.imageData.isEmpty()) {
+    const bool trimmedEmpty = capture.text.trimmed().isEmpty();
+    const bool rich = !capture.html.isEmpty() || !capture.rtf.isEmpty() || !capture.formats.isEmpty();
+    // An empty or whitespace-only copy is recorded only when it is known
+    // to be just that: read whole, nothing refused, and -- for an empty
+    // text or an empty clipboard -- nothing else beside it. What was
+    // already there when the history started is recorded only when it
+    // has content: an empty clipboard at start is not a copy.
+    const bool validEmpty = trimmedEmpty && tooBig == 0 && !refused
+        && ((emptyCopy && !initial) || (hasText && !capture.text.isEmpty())
+            || (hasText && capture.text.isEmpty() && emptyTextOnly && !initial));
+    if (trimmedEmpty && capture.imageData.isEmpty() && refused && !tableShape) {
         // Offered and not given: a copy from another computer whose data has
         // not come over yet (Remote Desktop fetches it when asked), or asked
-        // while another program asks (GitHub #694).
-        if (refused)
-            askAgain(Clock::now() - openStarted, diagnostic);
+        // while another program asks (GitHub #694). A table already in
+        // hand is kept as it is, its refused supplement notwithstanding.
+        askAgain(Clock::now() - openStarted, diagnostic);
         return;
     }
+    if (trimmedEmpty && capture.imageData.isEmpty() && !rich && !validEmpty)
+        return; // empty-or-unreadable: unknown formats only, an empty file list, an initial emptiness
+    const bool capturedEmpty = validEmpty && capture.text.isEmpty() && !rich;
     const bool plainText = capture.imageData.isEmpty() && capture.kind != ClipKind::Image && capture.kind != ClipKind::Files;
     // A remote-desktop clipboard sync (NetEase UU Remote, GitHub #181) puts
     // the text back a moment after a copy, garbled: the ANSI bytes read as
     // UTF-16. The clipboard is left as it is (rewriting it would fight the
     // sync); the garbled copy is just not recorded.
-    if (plainText && !m_lastText.isEmpty() && std::chrono::steady_clock::now() - m_lastTextAt <= kMisreadWindow
+    if (plainText && !trimmedEmpty && !m_lastText.isEmpty()
+        && std::chrono::steady_clock::now() - m_lastTextAt <= kMisreadWindow
         && isAnsiMisread(capture.text, m_lastText)) {
         diagnostic[u"outcome"_s] = u"ansi-misread-skipped"_s;
         return;
     }
-    if (plainText) {
+    if (plainText && !trimmedEmpty) { // an empty copy is no yardstick for a garbled one
         m_lastText = capture.text.size() <= kMaxMisreadChars ? capture.text : QString();
         m_lastTextAt = std::chrono::steady_clock::now();
     }
@@ -1503,13 +1588,13 @@ void ClipboardWatcher::read()
     capture.sourcePath = QString::fromStdWString(path);
     capture.source = programName(path);
     capture.initial = initial;
-    if (!hasText && !initial) { // perhaps 有道词典's (see the class)
+    if (!hasText && !initial && !emptyCopy) { // perhaps 有道词典's (see the class); an emptying is itself
         diagnostic[u"outcome"_s] = u"held"_s;
         m_held = Held {std::move(capture), pid};
         ::SetTimer(m_window.load(), kHoldTimer, kHoldMs, nullptr);
         return;
     }
-    diagnostic[u"outcome"_s] = u"captured"_s;
+    diagnostic[u"outcome"_s] = capturedEmpty ? u"captured-empty"_s : u"captured"_s;
     if (m_callbacks.captured)
         m_callbacks.captured(std::move(capture));
 }
@@ -1729,7 +1814,7 @@ std::optional<DWORD> ClipboardWatcher::writeNow(const ClipWrite& data)
     const DWORD closedSequence = ::GetClipboardSequenceNumber();
     const DWORD written = ::GetClipboardOwner() == m_window.load() ? closedSequence : lockedSequence;
     m_lastSequence = written;
-    if (ok && !data.text.isEmpty() && data.files.isEmpty() && data.imagePath.isEmpty() && data.imageData.isEmpty()) {
+    if (ok && !data.text.trimmed().isEmpty() && data.files.isEmpty() && data.imagePath.isEmpty() && data.imageData.isEmpty()) {
         // A sync garbles a paste from the history too (GitHub #181).
         m_lastText = data.text.size() <= kMaxMisreadChars ? data.text : QString();
         m_lastTextAt = std::chrono::steady_clock::now();
