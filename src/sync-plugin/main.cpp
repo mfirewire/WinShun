@@ -1,4 +1,5 @@
-// WinShunSync.exe: the winshun.sync plugin in the plugin library (剪贴板同步),
+// WinShunSync.exe: the winshun.sync plugin (剪贴板同步; build-only in this
+// branch, installed locally with Add plugin),
 // a resident plugin on the single-header SDK, no Qt. What is copied on this
 // PC appears on this user's other Windows PCs and Macs (Mac顺) and the other
 // way round: text, pictures, files and folders, end to end encrypted over

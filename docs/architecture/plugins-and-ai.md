@@ -59,7 +59,7 @@
 
 ## 3. 官方插件一览
 
-本分支构建并随包 **4 个插件**（archive/capture/localsend/tools）；其余插件源码已随 15 个插件的移除而删除。`winshun.switches` 只保留 `src/switches-plugin/platform`（编入 app/wsbench，不再构建/分发独立 exe/dll 包（`package/` 两文件已于 B10 删除））；`winshun.sync` 源码保留但不构建、不随包；`winshun.go` 仅作示例。
+本分支构建并随包 **4 个插件**（archive/capture/localsend/tools）；其余插件源码已随 15 个插件的移除而删除。`winshun.switches` 只保留 `src/switches-plugin/platform`（编入 app/wsbench，不再构建/分发独立 exe/dll 包（`package/` 两文件已于 B10 删除））；`winshun.sync` 源码保留、选项默认关且仅本地构建（ON 只产 `WinShunSync.exe`，不进包；要用须与 `src/sync-plugin/package/plugin.json` 组文件夹再走“添加插件”）；`winshun.go` 仅作示例。
 
 | 插件 ID | 源码目录 | 二进制 / 入口 | 分发与运行模式 | 核心职责与要点 |
 |---|---|---|---|---|
@@ -68,7 +68,7 @@
 | `winshun.switches` | `src/switches-plugin`（仅 platform） | 无独立 exe（平台层编入 app/wsbench） | 不随包（本分支已删插件侧） | 平台层保留给宿主的系统开关调用；原 `WinShunSwitches.exe`/`*App.dll` 已删 |
 | `winshun.capture` | `src/capture-plugin` + `src/capture` | `WinShunCapture.exe` + `*App.dll` | 随包 · `resident`（`eager`/`normal`/`elevated`） | 截图、标注、贴图、长截图、录屏、演示白板与 OCR；详见 [capture-and-recording.md](capture-and-recording.md) |
 | `winshun.localsend` | `src/localsend-plugin` | `WinShunLocalSend.exe`（无 Qt） | 随包 · `resident`（`eager`/`normal`） | 局域网传输（LocalSend v2）：Schannel 自签证书 + CNG 持久密钥、组播 `224.0.0.167:53317` + `/24` 发现、`.wspart` 落盘与 MOTW |
-| `winshun.sync` | `src/sync-plugin` | `WinShunSync.exe`（无 Qt，未构建） | 不随包（`WINSHUN_PLUGIN_SYNC=OFF`） | 跨设备剪贴板同步（ShunSync v1，与 Mac顺 互通），详见 [shunsync-protocol.md](../shunsync-protocol.md) |
+| `winshun.sync` | `src/sync-plugin` | `WinShunSync.exe`（无 Qt） | 不随包（`WINSHUN_PLUGIN_SYNC` 仅本地构建，ON 只产 exe，组文件夹后“添加插件”） | 跨设备剪贴板同步（ShunSync v1，与 Mac顺 互通），详见 [shunsync-protocol.md](../shunsync-protocol.md) |
 | `winshun.archive` | `src/archive-plugin` | `WinShunArchive.exe`（无 Qt） | 随包 · `resident`（`eager`/`strict`/`contentSearch`） | 压缩包内文件名搜索：经 `list_files` 向宿主分页取压缩包清单（不自己扫盘），后台线程（`THREAD_MODE_BACKGROUND_BEGIN`）用静态链接的 libarchive（`cmake/Libarchive.cmake`：libarchive + zlib + liblzma 按固定 SHA256 从源码包以 ExternalProject 构建）只读每个包的文件列表，按宿主给的大小+修改时间作戳增量重读；清单相同的包共享一份 `Contents`（同名同大小同时间的拷贝直接沿用、不再打开，搜索时同一份清单只扫一次、拷贝排在后面），名字常驻内存（去重后 ≤128 MiB，空闲时让出工作集）并原子落盘 `archives.bin`；正在读的包记在 `reading.txt`，进程死在某个包上时下次启动把它记为打不开、不再重读，直到它变了；行为 `details` 行，预览/解压时才把单个成员取到 `<id>.data`（预览 ≤32 MiB、4 s；打开 ≤1 GiB、8 s）；文件名加密、网盘占位、损坏与截断分别计数并显示在卡片状态上 |
 
 - **电源命令归属（#477）**：关机、重启、睡眠、休眠、锁屏、注销（`winshun:power/*`）的行只在 `winshun.switches` 已安装、已启用且其设置 `powerCommands`（默认开）为真时出现：`App::applySwitches` 经 `SwitchPlugin::powerCommands` 调 `SystemCatalog::setPowerCommands`，在合并地点列表时整体滤掉，搜索、收藏、文件夹菜单与历史列表一致。执行仍在宿主 `platform/Power`（插件令牌无关机特权），插件进程不必运行。按拼音或猜测命中的电源命令与开关行，排在名字里以所打字母开头某个词的应用、文件和文件夹之后（`spelledIn`）。

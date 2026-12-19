@@ -1,5 +1,8 @@
-# WinShunSync.exe: the winshun.sync plugin for the plugin library (package/,
-# "剪贴板同步"; not in the setup), a resident C++ plugin on the single-header
+# WinShunSync.exe: the winshun.sync plugin ("剪贴板同步"), build-only in
+# this branch: WINSHUN_PLUGIN_SYNC=ON produces this exe and nothing else --
+# it is not staged or packaged. To use it, put the exe beside
+# package/plugin.json in a folder and install that folder with Add plugin.
+# A resident C++ plugin on the single-header
 # SDK (src/plugins-sdk/winshun.h): the clipboard shared with this user's other
 # Windows PCs and Macs (Mac顺) over ShunSync v1 (docs/shunsync-protocol.md),
 # end to end encrypted, no account and no server. Windows' own CNG, sockets

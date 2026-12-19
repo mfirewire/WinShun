@@ -55,15 +55,18 @@ endif()
 
 # ---- the plugins this build has ----
 # Upstream builds all twenty. This branch bundles four (archive, capture,
-# localsend, tools); sync's source is kept but its option is off, and the
-# rest are not configured, built or packaged at all, which also takes most
-# of the build time. Each is still its own option, so bringing one back is
-# a line.
+# localsend, tools); sync's source is kept but its option is off and it is
+# build-only: turning it on produces WinShunSync.exe and nothing is staged
+# or packaged, so using it means assembling a folder with
+# src/sync-plugin/package/plugin.json and installing it with Add plugin.
+# The rest are not configured, built or packaged at all, which also takes
+# most of the build time. Each is still its own option, so bringing one
+# back is a line.
 option(WINSHUN_PLUGIN_ARCHIVE   "Archive search (winshun.archive)" ON)
 option(WINSHUN_PLUGIN_CAPTURE   "Screenshots and recording (winshun.capture)" ON)
 option(WINSHUN_PLUGIN_LOCALSEND "LocalSend transfers (winshun.localsend)" ON)
 option(WINSHUN_PLUGIN_TOOLS     "Calculator, units, hashes (winshun.tools)" ON)
-option(WINSHUN_PLUGIN_SYNC      "Clipboard sync (winshun.sync)" OFF)
+option(WINSHUN_PLUGIN_SYNC      "Clipboard sync (winshun.sync, build-only, not bundled)" OFF)
 
 add_subdirectory(src/extract)
 add_subdirectory(src/core)
@@ -98,7 +101,8 @@ add_subdirectory(src/service)
 # takes the folder into dist\.
 #
 # There is no plugin library here: the four bundled plugins come with the
-# build, staged under plugins\ as the portable zip lays them out.
+# build, staged under plugins\ as the portable zip lays them out. Sync is
+# never staged here, even with its option on (build-only, see above).
 set(bundled_plugins_dir "${CMAKE_BINARY_DIR}/plugins")
 add_custom_target(bundled_clean
     COMMAND ${CMAKE_COMMAND} -E rm -rf "${bundled_plugins_dir}"

@@ -5,6 +5,7 @@
 - A3：本地装回 cloudbackup 后云同步恢复（enabled 且 webdavUrl/githubRepo 非空即为同步去处，上游 throughCloud 语义；判定抽 cloudSyncThrough 纯函数，tst_settings 七断言定死）。明示：后填云地址可能立即提示插件不支持同步（上游既有时序，未改 configure），设备验收含此序。
 - A4：runner 删 switches 进程内死分支（switchesEntry/QtLane/known 及 exe/appDir 参数、WS_APP_DIR 提取），进程内只剩 tools；宿主本就不发 switches，本地装回照旧按普通程序跑。
 - A5：CommandLine 瘦身为旧 ws PATH 清理（删 add/analyse/probe/toVariant/wsExe 与 Sources/Status 等死面，保留 removeFromUserPath 闭包；withEntry/entryOf 明示为测试面）；scoop::shimsFolder 仅 analyse 用，随之整删（明示选择：整删，不记录保留）。
+- A6：sync 明示 build-only 不进包——CMake/build.ps1/架构与插件文档、sync package README 与 main.cpp 注释统一「选项仅本地构建，ON 只产 WinShunSync.exe，须与 package/plugin.json 组文件夹再添加插件」；Package 步加负断言（包内无 WinShunSync.exe、无 plugins/winshun.sync）。
 
 ## 发版摘要（0.87.0-lean-20261218）
 

@@ -13,7 +13,7 @@ Install a plugin with Settings → Plugins → Add plugin and review its permiss
 
 The plugins that come with Win顺 are in the program folder's `plugins\\` (on by default; turn them off under Settings → Plugins): `winshun.tools` (calculator, units, colours, timestamps, UUIDs, Base64, hashes; C++), `winshun.capture` (screenshots and recording), `winshun.localsend` (LAN transfer), `winshun.archive` (inside archives).
 
-This branch ships four plugins only: `winshun.tools`, `winshun.capture`, `winshun.localsend` and `winshun.archive` (the manifest and README in each one's `package\`). Upstream also has `winshun.cloudbackup`, `winshun.semantic`, `winshun.sync`, `winshun.break`, `winshun.explorer-tabs`, `winshun.gestures`, `winshun.expander`, `winshun.topmost`, `winshun.translate` and `winshun.web`: this branch neither builds nor ships them.
+This branch ships four plugins only: `winshun.tools`, `winshun.capture`, `winshun.localsend` and `winshun.archive` (the manifest and README in each one's `package\`). Upstream also has `winshun.cloudbackup`, `winshun.semantic`, `winshun.break`, `winshun.explorer-tabs`, `winshun.gestures`, `winshun.expander`, `winshun.topmost`, `winshun.translate` and `winshun.web`: this branch neither builds nor ships them. `winshun.sync` keeps its source but its option is build-only and it is not shipped (ON produces `WinShunSync.exe` only; put it beside `src/sync-plugin/package/plugin.json` in a folder and install that with Add plugin).
 
 Plugins by other people, and a place to share yours: [WinShun-plugins](https://github.com/LingCore/WinShun-plugins) — download a `.wsplugin` there and install it locally with Add plugin; this branch does not fetch its list or updates (see its CONTRIBUTING to submit one).
 

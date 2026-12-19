@@ -14,7 +14,7 @@ Win顺 的插件给搜索框加关键字命令、把结果混进列表。界面�
 | **一次性脚本**（`once`） | 任何语言；查询从环境变量进，结果打印到 stdout | 几十行的小工具，偶尔用 |
 | **常驻**（`resident`） | 任何语言；stdio 上一行一条 JSON-RPC | 每键都查的、要缓存的、PowerShell（它冷启动慢） |
 
-随包插件在 Win顺 文件夹的 `plugins\` 里（默认启用，设置 → 插件 里关）：`winshun.tools`（计算器、单位换算、颜色、时间戳、UUID、Base64、哈希；C++）、`winshun.capture`（截图与录屏）、`winshun.localsend`（局域网传输）、`winshun.archive`（压缩包搜索）。各自的清单与 README 在其目录的 `package\`（tools 在 `plugins/winshun.tools/`）。上游还有 `winshun.cloudbackup`、`winshun.semantic`、`winshun.sync`、`winshun.break`、`winshun.explorer-tabs`、`winshun.gestures`、`winshun.expander`、`winshun.topmost`、`winshun.translate`、`winshun.web` 等：本分支不构建、也不随包，本地装回走“添加插件”。
+随包插件在 Win顺 文件夹的 `plugins\` 里（默认启用，设置 → 插件 里关）：`winshun.tools`（计算器、单位换算、颜色、时间戳、UUID、Base64、哈希；C++）、`winshun.capture`（截图与录屏）、`winshun.localsend`（局域网传输）、`winshun.archive`（压缩包搜索）。各自的清单与 README 在其目录的 `package\`（tools 在 `plugins/winshun.tools/`）。上游还有 `winshun.cloudbackup`、`winshun.semantic`、`winshun.break`、`winshun.explorer-tabs`、`winshun.gestures`、`winshun.expander`、`winshun.topmost`、`winshun.translate`、`winshun.web` 等：本分支不构建、也不随包，本地装回走“添加插件”。`winshun.sync` 源码保留但选项仅本地构建、不随包（ON 只产 `WinShunSync.exe`，须与 `src/sync-plugin/package/plugin.json` 组文件夹再“添加插件”）。
 
 **别人写的插件由作者维护。** 用着有问题，在插件卡片的“…”菜单点“向作者反馈问题”：打开作者仓库的 Issues（插件包登记的 `repo`，或按插件的 `homepage`：GitHub 仓库就开它的 Issues，别的网址就开那个网址）。插件没写主页时，“主页”打开登记的仓库。本分支的 Issues 只管本分支本身和随包官方插件。
 

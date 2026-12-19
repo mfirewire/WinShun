@@ -110,6 +110,7 @@ try {
         # No library-plugins folder in this branch: archive, localsend and
         # capture are staged into plugins\ with the rest of the bundle
         # (CMakeLists.txt), so there is nothing to install from a gallery.
+        # Sync is build-only and never packaged (no WinShunSync.exe here).
         # An empty data\ folder beside the exe makes the copy portable
         # (Settings::portableFolder). No preset ships: a fresh copy starts
         # from code defaults (bundled plugins on, capture hotkey unset),

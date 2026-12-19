@@ -459,6 +459,13 @@ jobs:
           if (-not (Test-Path 'dist/WinShun/data')) { throw 'dist/WinShun/data is missing' }
           $shipped = Get-ChildItem 'dist/WinShun/data' -Recurse -File
           if ($shipped) { throw "data/ ships files: $($shipped.FullName -join ', ')" }
+          # Sync is build-only (A6): never packaged, option on or off.
+          if (Get-ChildItem 'dist/WinShun' -Recurse -File -Filter 'WinShunSync.exe') {
+            throw 'WinShunSync.exe must not ship (sync is build-only)'
+          }
+          if (Test-Path 'dist/WinShun/plugins/winshun.sync') {
+            throw 'plugins/winshun.sync must not ship (sync is build-only)'
+          }
           # Payload text scan: no pre-authorized permissions or hinted-state
           # keys anywhere in the package.
           $text = Get-ChildItem 'dist/WinShun' -Recurse -File |
