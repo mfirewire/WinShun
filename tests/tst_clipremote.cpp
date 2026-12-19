@@ -706,15 +706,23 @@ private slots:
         QTRY_VERIFY(watcher.listening());
         const QByteArray zero(sizeof(DWORD), '\0');
         const QByteArray one = QByteArray(1, '\1') + QByteArray(3, '\0');
-        browser.offerFormats(u"from a private window"_s, {{u"ExcludeClipboardContentFromMonitorProcessing"_s, zero}});
-        browser.offerFormats(u"viewer ignore"_s, {{u"Clipboard Viewer Ignore"_s, zero}});
-        browser.offerFormats(u"not for history"_s, {{u"CanIncludeInClipboardHistory"_s, zero}});
-        browser.offerFormats(u"not for the cloud"_s, {{u"CanUploadToCloudClipboard"_s, zero}});
+        // One at a time, each heard before the next: offers inside the
+        // watcher's settle window are one copy to it, only the last read.
+        const std::vector<std::pair<QString, QString>> rows {
+            {u"from a private window"_s, u"ExcludeClipboardContentFromMonitorProcessing"_s},
+            {u"viewer ignore"_s, u"Clipboard Viewer Ignore"_s},
+            {u"not for history"_s, u"CanIncludeInClipboardHistory"_s},
+            {u"not for the cloud"_s, u"CanUploadToCloudClipboard"_s},
+        };
+        QStringList expected;
+        for (const auto& [text, mark] : rows) {
+            browser.offerFormats(text, {{mark, zero}});
+            expected.append(text);
+            QTRY_COMPARE_WITH_TIMEOUT(heard.texts(), expected, 5000);
+        }
         browser.offerFormats(u"for history"_s, {{u"CanIncludeInClipboardHistory"_s, one}});
-        QTRY_COMPARE_WITH_TIMEOUT(heard.texts(),
-            (QStringList {u"from a private window"_s, u"viewer ignore"_s, u"not for history"_s, u"not for the cloud"_s,
-                u"for history"_s}),
-            5000);
+        expected.append(u"for history"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(heard.texts(), expected, 5000);
     }
 
     // A live test's copy (own mark id 0 + WinShun.Test.Copy): the WinShun
