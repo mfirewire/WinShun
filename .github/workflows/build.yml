@@ -180,7 +180,9 @@ jobs:
           # are likewise build-only (D1/D2): tst_archive compiles Index.cpp,
           # which includes the moved archive-reader Lister.h, so the new path
           # at least compiles; running either stays a recorded residual.
-          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core tst_ocr tst_capture tst_archivepreview tst_archive tst_encoding
+          # tst_contentdetails is build-only too (R2): only its two legacy
+          # document functions run, in the subset step below.
+          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core tst_ocr tst_capture tst_archivepreview tst_archive tst_encoding tst_contentdetails
           if ($LASTEXITCODE) { throw 'test build failed' }
           # The gate is exactly these 14 (incl. the settings-search probe,
           # Chinese and English, audit C P3-6): a renamed/removed add_test
@@ -305,6 +307,28 @@ jobs:
             throw "tst_archivepreview subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 22/0/0"
           }
           Write-Host 'archive preview subset ok: 22 passed, 0 failed, 0 skipped'
+
+      # Legacy document subset (R2, ba7c1887): tst_contentdetails is not
+      # in the gate, but the v9 upgrade and document-diagnostics cases
+      # run here against the real WinShunExtract.exe. Totals are exactly
+      # 2 passed / 0 failed / 0 skipped: the file has no
+      # initTestCase/cleanupTestCase and neither function has data rows,
+      # so 2 is the whole count -- do not "fix" it to 4.
+      - name: Legacy document subset (tst_contentdetails)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:QTDIR\bin;$env:PATH"
+          & build/release/tst_contentdetails.exe -o contentdetails-subset.txt,txt contentIndexLegacyDocUpgrade contentIndexerDocumentDiagnostics
+          $code = $LASTEXITCODE
+          $body = Get-Content contentdetails-subset.txt -Raw
+          Write-Host $body
+          if ($code -ne 0) { throw "tst_contentdetails subset exited $code" }
+          if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_contentdetails subset output' }
+          if ([int]$Matches[1] -ne 2 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_contentdetails subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 2/0/0"
+          }
+          Write-Host 'legacy document subset ok: 2 passed, 0 failed, 0 skipped'
 
       # AVX2 containment (P2a): the _mm256 intrinsics live only in the four
       # __declspec(noinline) *Avx2 functions in TextUtil.cpp, dispatched after

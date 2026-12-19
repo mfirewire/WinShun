@@ -95,6 +95,7 @@ qt_add_executable(tst_contentdetails tst_contentdetails.cpp
     ${PROJECT_SOURCE_DIR}/src/app/platform/ContentReportPrint.cpp)
 target_include_directories(tst_contentdetails PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
 target_link_libraries(tst_contentdetails PRIVATE wscore Qt6::Test miniz comdlg32 gdi32 ole32)
+add_dependencies(tst_contentdetails WinShunExtract) # its document cases run the real extractor
 set_target_properties(tst_contentdetails PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
 add_test(NAME tst_contentdetails COMMAND tst_contentdetails -o -,txt)
 set_tests_properties(tst_contentdetails PROPERTIES TIMEOUT 90
