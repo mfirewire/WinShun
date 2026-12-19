@@ -684,8 +684,13 @@ jobs:
             $ymmIn.GetEnumerator() | Sort-Object Name | ForEach-Object { Write-Host "  $($_.Name): $($_.Value) ymm lines" }
           }
 
+      # success() here means everything above (build, tests, AVX2 check)
+      # passed; a later wording/Package failure still leaves this save,
+      # which is accepted. Failed or cancelled runs no longer save, so
+      # they neither evict older entries nor leave a partial build tree
+      # as the newest restore-keys candidate.
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        if: always()
+        if: success()
         with:
           path: build/release
           key: lean-build-win2022-${{ github.sha }}
