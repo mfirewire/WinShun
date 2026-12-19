@@ -4,7 +4,9 @@
 // computer's own mark, put back by another program, is its history entry.
 // Copies as Remote Desktop brings them (GitHub #694): offered first and
 // their data asked for later (delayed rendering), which can fail at first;
-// and carrying Win顺's own mark when that computer runs Win顺 too.
+// and carrying Win顺's own mark when that computer runs Win顺 too. And as
+// its programs own them, marks and all (GitHub #788): recorded like any
+// other copy, and marked remote_desktop in the diagnostics by name alone.
 //
 // The tests run in a window station of their own, which has a clipboard of its
 // own: the user's is neither read nor replaced (the program starts itself
@@ -368,6 +370,20 @@ QString lastOutcome(ClipboardWatcher& watcher)
     return reads.isEmpty() ? QString() : reads.last().toObject()[u"outcome"_s].toString();
 }
 
+// The watcher's latest captured read, from its diagnostics; empty when none
+// has been published yet. The captured callback runs before the diagnostic
+// is published, so after a text is heard this still has to be waited for.
+QJsonObject latestCaptured(ClipboardWatcher& watcher)
+{
+    const QJsonArray reads = watcher.diagnosticStatus()[u"recent_reads"_s].toArray();
+    for (qsizetype i = reads.size() - 1; i >= 0; --i) {
+        const QJsonObject entry = reads.at(i).toObject();
+        if (entry[u"outcome"_s].toString() == u"captured"_s)
+            return entry;
+    }
+    return {};
+}
+
 // The name of the mark this computer's Win顺 puts on what it writes.
 std::wstring ownMark()
 {
@@ -420,6 +436,43 @@ int fakeWordOwner(const QString& scenario, const QString& readyFile)
     const QByteArray html = cfhtml::make(htmlBody);
     ::SetClipboardData(formatNamed(u"HTML Format"_s), globalOf(html.constData(), static_cast<std::size_t>(html.size())));
     ::SetClipboardData(formatNamed(u"Native"_s), globalOf(native.constData(), static_cast<std::size_t>(native.size())));
+    ::CloseClipboard();
+    QFile ready(readyFile);
+    if (!ready.open(QIODevice::WriteOnly))
+        return 1;
+    ready.close();
+    MSG msg;
+    while (::GetMessageW(&msg, nullptr, 0, 0) > 0)
+        ::DispatchMessageW(&msg);
+    return 0;
+}
+
+// This program again, copied to a remote-desktop program's name (or a
+// password vault's) and started as the clipboard's owner: remote_desktop
+// goes by the owner's executable name, so only a process of that name can
+// pin it. It puts `text` on the clipboard with CanIncludeInClipboardHistory
+// and CanUploadToCloudClipboard holding 0 -- and ExcludeClipboardContent-
+// FromMonitorProcessing too, when `excludeToo` -- says so in `readyFile`,
+// and stays until killed.
+int copyOwner(const QString& text, bool excludeToo, const QString& readyFile)
+{
+    WNDCLASSW wc {};
+    wc.lpfnWndProc = &DefWindowProcW;
+    wc.hInstance = ::GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"WinShun.Test.CopyOwner";
+    ::RegisterClassW(&wc);
+    const HWND window = ::CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
+    if (!window)
+        return 1;
+    const DWORD zero = 0;
+    for (int attempt = 0; attempt < 100 && !::OpenClipboard(window); ++attempt)
+        ::Sleep(10);
+    ::EmptyClipboard();
+    setText(text);
+    ::SetClipboardData(formatNamed(u"CanIncludeInClipboardHistory"_s), globalOf(&zero, sizeof zero));
+    ::SetClipboardData(formatNamed(u"CanUploadToCloudClipboard"_s), globalOf(&zero, sizeof zero));
+    if (excludeToo)
+        ::SetClipboardData(formatNamed(u"ExcludeClipboardContentFromMonitorProcessing"_s), globalOf(&zero, sizeof zero));
     ::CloseClipboard();
     QFile ready(readyFile);
     if (!ready.open(QIODevice::WriteOnly))
@@ -859,6 +912,68 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(heard.texts(), expected, 5000);
     }
 
+    // A copy a remote-desktop program brings over, marks and all, is
+    // recorded like any other (GitHub #788: the marks stop nothing here, so
+    // there is no gate to open and no switch to leave just these out), and
+    // its captured diagnostic says remote_desktop -- by the owner's name
+    // alone, the mark values unread. A vault's copy with the same marks is
+    // recorded too and carries no such field; mstsc with all three marks,
+    // Exclude among them, is still recorded and marked. Seven offers on one
+    // watcher, each asserted as it lands: the diagnostics carry no text, so
+    // the latest captured entry is the offer just heard (the ring holds 16,
+    // seven do not push anything out), and the vault's is found by its
+    // source_exe alone.
+    void remoteDesktopCopiesAreRecordedAndMarked()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        int offers = 0;
+        const auto offer = [&](const QString& exeName, bool excludeToo, bool remote) {
+            const QString exe = QDir(dir.path()).filePath(exeName);
+            if (!QFile::exists(exe))
+                QVERIFY(QFile::copy(QCoreApplication::applicationFilePath(), exe));
+            const QString text = u"from %1, offer %2"_s.arg(exeName).arg(offers + 1);
+            const QString ready = QDir(dir.path()).filePath(u"ready-%1"_s.arg(++offers));
+            QProcess owner;
+            owner.start(exe, {u"--copy"_s, text, excludeToo ? u"3"_s : u"2"_s, ready});
+            QVERIFY(owner.waitForStarted(5000));
+            QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(ready), 5000);
+            QTRY_COMPARE_WITH_TIMEOUT(heard.texts().size(), offers, 5000);
+            QCOMPARE(heard.texts().last(), text);
+            // The diagnostic is published after the captured callback: wait
+            // for this owner's captured entry to be the latest one.
+            QTRY_COMPARE_WITH_TIMEOUT(latestCaptured(watcher)[u"source_exe"_s].toString().toLower(),
+                exeName.toLower(), 5000);
+            const QJsonObject entry = latestCaptured(watcher);
+            QCOMPARE(entry[u"outcome"_s].toString(), u"captured"_s);
+            if (remote)
+                QCOMPARE(entry[u"remote_desktop"_s].toBool(), true);
+            else
+                QVERIFY(!entry.contains(u"remote_desktop"_s));
+            owner.kill();
+            QVERIFY(owner.waitForFinished(5000));
+        };
+        for (const QString& name :
+            {u"mstsc.exe"_s, u"rdpclip.exe"_s, u"msrdc.exe"_s, u"vmconnect.exe"_s, u"RDCMan.exe"_s})
+            offer(name, false, true);
+        offer(u"vault.exe"_s, false, false);
+        int vaultEntries = 0;
+        for (const QJsonValue& read : watcher.diagnosticStatus()[u"recent_reads"_s].toArray()) {
+            const QJsonObject entry = read.toObject();
+            if (entry[u"outcome"_s].toString() == u"captured"_s
+                && entry[u"source_exe"_s].toString().toLower() == u"vault.exe"_s) {
+                ++vaultEntries;
+                QVERIFY(!entry.contains(u"remote_desktop"_s));
+            }
+        }
+        QCOMPARE(vaultEntries, 1);
+        offer(u"mstsc.exe"_s, true, true); // all three marks: still recorded
+        QCOMPARE(heard.texts().size(), 7);
+    }
+
     // A live test's copy (own mark id 0 + WinShun.Test.Copy): the WinShun
     // that runs, without WINSHUN_TEST_NO_CLIP_HISTORY, skips it as its own
     // write; the one under test, with the variable set, records it.
@@ -1193,6 +1308,9 @@ int main(int argc, char** argv)
 {
     if (argc > 3 && std::strcmp(argv[1], "--fake-word-owner") == 0)
         return fakeWordOwner(QString::fromLocal8Bit(argv[2]), QString::fromLocal8Bit(argv[3]));
+    if (argc > 4 && std::strcmp(argv[1], "--copy") == 0)
+        return copyOwner(QString::fromLocal8Bit(argv[2]), std::strcmp(argv[3], "3") == 0,
+            QString::fromLocal8Bit(argv[4]));
     if (onTheUsersStation())
         return runOnOwnStation();
     qputenv("QT_QPA_PLATFORM", "offscreen"); // no window: only the fonts a text document wants

@@ -1318,6 +1318,31 @@ void ClipboardWatcher::read()
     // Check the owner under the lock: it may have changed during OpenClipboard retries.
     const DWORD openedOwner = windowProcess(::GetClipboardOwner());
     const QString openedOwnerExe = openedOwner == pid ? sourceExe : executableName(processPath(openedOwner));
+    // A copy brought over by Remote Desktop (GitHub #788), for the
+    // diagnostics only: the marks such a copy carries stop nothing here
+    // (they were deleted wholesale, so it is recorded already, Exclude and
+    // all; upstream's gate for it is not taken, and there is no switch to
+    // leave just these out). remote_desktop is set by the owner's file name
+    // alone -- the five remote-desktop programs, case-insensitive, .exe
+    // stripped -- and the CanInclude value is never read: reading it under
+    // the lock would force the delayed rendering this read is avoiding.
+    // That is not upstream's same-named field, which also wants
+    // CanInclude == 0 from the owner. The name is the one re-sampled under
+    // the lock (openedOwnerExe), not the pre-open source_exe: an owner that
+    // changed while opening was retried can make the two point at different
+    // programs, and with no owner at all (the foreground fallback above)
+    // openedOwnerExe is empty and the field stays absent even when
+    // source_exe is mstsc. It is a file name only, no path behind it: a
+    // program renamed mstsc.exe is marked too. Absent is not "not remote":
+    // the early returns before here (recording off, our own write, the
+    // clipboard would not open) carry no field, and held/too-big and other
+    // outcomes past here may carry it -- read it on captured entries only.
+    for (const QStringView remote : {u"mstsc", u"rdpclip", u"msrdc", u"vmconnect", u"RDCMan"}) {
+        if (appName(openedOwnerExe).compare(remote, Qt::CaseInsensitive) == 0) {
+            diagnostic[u"remote_desktop"_s] = true;
+            break;
+        }
+    }
     const bool wordDocument = hasText && openedOwnerExe.compare(u"WINWORD.EXE", Qt::CaseInsensitive) == 0
         && !::IsClipboardFormatAvailable(f.mathMl);
     bool readRichFormats = !wordDocument;
