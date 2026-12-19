@@ -38,6 +38,7 @@
 #include <thread>
 
 #include <windows.h>
+#include <shellapi.h> // DROPFILES
 
 using namespace ws;
 using namespace Qt::StringLiterals;
