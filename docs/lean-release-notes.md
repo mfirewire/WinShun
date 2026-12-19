@@ -31,6 +31,8 @@
 - RW2（上游引入轮审计返工复查 P2-N1）：贴图清单被持续占用时，2 秒重试不再每次在 GUI 线程等满 2 秒探针——重试先 0ms 探针，仍占用只再排定时、不冻结界面，释放后照常同轮恢复（首次读取的约 2 秒等待不变；重试也不再每 2 秒重复记一条占用日志）。tst_pinkeep held 用例补 0ms 探针不断言等待（Totals 不变）。复查其余 P3（writeAndWait 3 秒与 writer 5 秒的时序、单 writer 线头阻塞、合并保存 TOCTOU 残余、在飞写入与重试清理竞态、DropPie done 不看 status）记录不修。
 - F1（tst_core flake 轮）：便携程序文件夹指纹改为哈希程序文件本身（名+修改时间+大小，含目录边界），同 tick/保留时间戳放入、原地替换、隐藏开关、子文件夹间移动不再漏检（此前靠文件夹 mtime，最长约 10 分钟自愈）；到期检查（约 5 分钟，低优先级线程）多枚举一层子文件夹，成千子文件夹的目录每次到期全枚举、不截断。CI gate 失败回放 tst_core 的 LastTest.log 段，原始 FAIL 行进完整日志（annotation 仍只含诊断重跑结果）。gate 14 不变。
 - C1（CI 优化轮）：构建缓存只在成功时保存——失败/取消的 run 不再占缓存名额驱逐旧条目，残缺构建树也不再成为下一次恢复的最近候选；后段（wording/打包）失败已存属接受。无用户面变化。
+- C3（CI 优化轮）：纯文档提交（docs/**/*.md、根 *.md）不再跑 Windows 全构建，改跑 ubuntu wording job（约 1 分钟）；wording 检查抽成 scripts/check-wording.ps1 一份，build 与 docs 两边共用。插件 README 与嵌入 exe 的 DEVELOPMENT.md 仍触发全构建；notes-only 收尾提交无该 sha 产物，需产物时 workflow_dispatch 补跑。无用户面变化。
+- C2（CI 优化轮）：CI gate 14 个测试改 ctest -j4 并行——9 个标 RUN_SERIAL 仍独占（剪贴板/核心/真窗口像素/紧 timing），其余 5 个重叠跑；按实测时长串行部分占绝大部分，预计只省约十秒量级，不声称分钟级。Test 步加 configure/build/ctest 三段时间戳。无用户面变化。
 - 记录接受（不修）：P3-7 主题死分支、`scoop::updateCommand`、manifest `ai`/`aiExpose` 字段与命名残留，维持现状。
 - 记录待裁决（未改）：ISSUE_TEMPLATE 引流上游的措辞，待用户裁决，不与上行接受合并。
 
