@@ -1603,6 +1603,7 @@ target_compile_definitions(tst_ocr PRIVATE WINSHUN_TABLE_MODEL="${WS_TABLE_MODEL
 
 # The larger reading model a user may install (ocr::preciseModel), for the
 # test that reads Japanese with it: fetched once per build folder.
+# Changing this model (version, hash or URL) must bump the CI cache epoch: see the cache section in .github/workflows/build.yml.
 set(precise_ocr_model "${CMAKE_BINARY_DIR}/ocr-precise/PP-OCRv6_rec_small.onnx")
 if(NOT EXISTS "${precise_ocr_model}")
     winshun_download("https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/rec/PP-OCRv6_rec_small.onnx"

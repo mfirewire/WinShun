@@ -83,6 +83,7 @@ try {
     # so it wins over a caller's -DWINSHUN_BUILD_TESTS=OFF.
     $configureArgs = @($CMakeArgs)
     if ($Tests) { $configureArgs += '-DWINSHUN_BUILD_TESTS=ON' }
+    # Changing this configure invocation/arguments must bump the CI cache epoch: see the cache section in .github/workflows/build.yml.
     cmake --preset $preset -B $binary @configureArgs
     if ($LASTEXITCODE) { throw 'configure failed' }
     cmake --build $binary --config $Config

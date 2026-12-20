@@ -3,6 +3,7 @@
 # once per build folder. onnxruntime.dll goes next to the programs and the
 # models into ocr\; the app loads the DLL itself by its full path (Windows
 # has an older onnxruntime.dll in System32), so it only needs the headers.
+# Changing this pin (version, hash or URL) must bump the CI cache epoch: see the cache section in .github/workflows/build.yml.
 set(ORT_VERSION 1.30.0)
 set(ORT_SHA256 30df119bd9164eaa187666d93147448fdd4a9a1a3caf83f1505daf7af2d1c5d2)
 set(ORT_DIR "${CMAKE_BINARY_DIR}/_deps/onnxruntime-win-x64-${ORT_VERSION}" CACHE INTERNAL "")
@@ -31,6 +32,7 @@ add_library(wsonnx STATIC platform/OnnxRuntime.cpp platform/OnnxRuntime.h)
 target_link_libraries(wsonnx PUBLIC winshun_options Qt6::Core onnxruntime_headers)
 set_target_properties(wsonnx PROPERTIES AUTOMOC OFF AUTOUIC OFF)
 
+# Changing these models (version, hash or URL) must bump the CI cache epoch: see the cache section in .github/workflows/build.yml.
 set(ocr_models
     "det/PP-OCRv6_det_tiny.onnx|f42c0fbd294d95eac1a550e131b277dac97462c8025fa4b6c3cec1b7894bd3d5"
     "rec/PP-OCRv6_rec_tiny.onnx|e16e242de5937ad92609223f19bc2aff3727ee40b095f996907c24749bad251b")

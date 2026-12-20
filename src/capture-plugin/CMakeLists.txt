@@ -10,6 +10,7 @@
 # file. It says a table's rows, columns and merged cells; the words in them
 # are read by Win顺's own OCR. Downloaded once per build folder and staged
 # into the package's table\ (top CMakeLists.txt).
+# Changing this model (version, hash or URL) must bump the CI cache epoch: see the cache section in .github/workflows/build.yml.
 set(WS_TABLE_MODEL "${CMAKE_BINARY_DIR}/_deps/slanet-plus.onnx" CACHE INTERNAL "")
 if(NOT EXISTS "${WS_TABLE_MODEL}")
     winshun_download("https://www.modelscope.cn/models/RapidAI/RapidTable/resolve/v2.0.0/slanet-plus.onnx"

@@ -80,7 +80,10 @@ jobs:
       # the project recommends: QString + QStringView, which
       # src/core/AppCatalog.cpp needs under QT_NO_CAST_FROM_ASCII, arrived
       # in 6.9. To move Qt: bump the version, re-probe the archives and
-      # their .sha1 sidecars, and replace the allowlist in one commit.
+      # their .sha1 sidecars, replace the allowlist in one commit, and
+      # bump the qt segment of the build-cache key below in the same
+      # commit (a same-version allowlist change bumps the cache epoch
+      # instead; see the cache section below).
       - name: Install Qt 6.12.1
         shell: pwsh
         run: |
@@ -131,11 +134,127 @@ jobs:
             Write-Output "::error title=Qt install failed::$escaped"
             exit 1
           }
+      # Build-tree cache (lean K1): the key is a narrow dependency hash
+      # plus hand-written Qt/epoch segments, not the commit sha -- a fresh
+      # ~343 MB entry per batch overran the 10 GB cache quota, and LRU
+      # eviction of the newest baseline caused surprise cold runs.
+      # CMakePresets.json + cmake/** are hashed; build.yml and the
+      # CMakeLists.txt files change too often to hash (a CMakeLists change
+      # still reconfigures and rebuilds by command-line hash). The
+      # restore-keys prefix is narrowed to the qt+epoch segment on
+      # purpose: it is a plain prefix match taking the newest entry, so a
+      # wider prefix would restore the old Qt/toolchain tree after a bump
+      # and the purge would be fake. Bumping qt or epoch therefore means
+      # one full cold run (26-45 min) and a genuinely fresh tree; the
+      # deps- prefix also keeps the old per-sha entries out.
+      #
+      # Bump the epoch (or the qt segment) in the same commit, accepting
+      # one cold run, when any of these happens:
+      #   1. Qt changes, or the same Qt version gets a new allowlist; the
+      #      runner image changes major version.
+      #   2. libarchive/zlib/xz change version, or same version with a new
+      #      hash/URL (pins in cmake/Libarchive.cmake): the key hash does
+      #      change, but the ExternalProject fixed paths and the old tar
+      #      mtimes can no-op the sub-build and silently keep the old
+      #      library, so a partial restore is not enough -- purge.
+      #   3. A model/pdfium/onnx changes version, or same version with a
+      #      new hash/URL. The PP-OCR models (src/app/CMakeLists.txt), the
+      #      table model (src/capture-plugin/CMakeLists.txt) and the
+      #      precise model (tests/CMakeLists.txt) sit at fixed filenames
+      #      behind if(NOT EXISTS) guards. pdfium
+      #      (src/extract/CMakeLists.txt) and onnx (src/app/CMakeLists.txt)
+      #      use versioned folders, so a version change self-heals, but a
+      #      same-version hash change is swallowed by the guard and
+      #      silently keeps the old dll/headers -- same as a same-version
+      #      Qt allowlist change.
+      #   4. A target is renamed or deleted (the frozen tree's old exe/obj
+      #      would let the by-path subset steps and the AVX2 glob step
+      #      pass green on a stale binary).
+      #   5. Toolchain configure errors (e.g. the CMakeCache compiler
+      #      absolute paths carry an MSVC version and go stale after an
+      #      image update -- every run then fails loudly, and an epoch
+      #      bump cold run is the only recovery).
+      #   6. Decay refresh: the Build step keeps getting slower (the
+      #      frozen tree rebuilds everything changed since the freeze on
+      #      every run, and the Test step redoes the same set; bump when
+      #      hot runs climb from ~9-11 min toward ~15 min and the marker
+      #      stamp count below keeps growing).
+      #   7. The scripts/build.ps1 configure invocation/arguments change.
+      # Pointer comments at each pin site repeat this; this list is the
+      # canonical one. The marker file written before the save step
+      # (build/release/.cache-source-sha) records which commit the frozen
+      # tree was built from; the stamp step after the restore uses it.
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: cache-restore
         with:
           path: build/release
-          key: lean-build-win2022-${{ github.sha }}
-          restore-keys: lean-build-win2022-
+          key: lean-build-win2022-deps-qt6.12.1-e1-${{ hashFiles('CMakePresets.json', 'cmake/**') }}
+          restore-keys: lean-build-win2022-deps-qt6.12.1-e1-
+
+      # The restore outputs do not appear in the log by themselves, and
+      # hashFiles returns an empty string when its patterns match nothing,
+      # which would silently degrade the key to a constant. Print all
+      # three outputs and assert the primary key's hash tail is non-empty
+      # (checked on the primary key itself, so a typo diverging the save
+      # key from the restore key cannot hide).
+      - name: Report build cache restore
+        shell: pwsh
+        run: |
+          $primary = '${{ steps.cache-restore.outputs.cache-primary-key }}'
+          Write-Host "cache-hit: '${{ steps.cache-restore.outputs.cache-hit }}'"
+          Write-Host "cache-primary-key: '$primary'"
+          Write-Host "cache-matched-key: '${{ steps.cache-restore.outputs.cache-matched-key }}'"
+          if ($primary -notmatch '-e[0-9]+-[0-9a-f]+$') {
+            throw "cache-primary-key has an empty hash tail: '$primary' (hashFiles matched nothing?)"
+          }
+
+      # The frozen tree's objects carry the freeze time, but a restored
+      # source file's mtime is its last commit time (%ct, restored above):
+      # a commit authored before the freeze whose content is not in the
+      # frozen tree, and which falls outside the HEAD~3 stamp above (say
+      # five weekend commits pushed Monday), would look unchanged to ninja
+      # and its stale object would ship. Stamp every file that differs
+      # between the marker commit (the commit the cached tree was built
+      # from) and HEAD with now; together with the HEAD~3 stamp above the
+      # union covers both windows. A missing/malformed/unreachable marker
+      # falls back to HEAD~3 and says so; a failed git diff fails loudly
+      # instead of stamping nothing while claiming no fallback.
+      - name: Stamp files changed since the cached build
+        shell: pwsh
+        run: |
+          $markerFile = 'build/release/.cache-source-sha'
+          $marker = $null
+          $fallback = $null
+          if (-not (Test-Path -LiteralPath $markerFile)) {
+            $fallback = 'marker file missing'
+          } else {
+            $content = Get-Content -LiteralPath $markerFile -Raw
+            $raw = if ($null -eq $content) { '' } else { $content.Trim() }
+            if ($raw -notmatch '^[0-9a-f]{40}$') {
+              $fallback = "marker malformed: '$raw'"
+            } else {
+              $marker = $raw
+              git cat-file -e "$marker^{commit}" 2>$null
+              if ($LASTEXITCODE -ne 0) {
+                $fallback = "marker commit unreachable: $marker"
+                $marker = $null
+              }
+            }
+          }
+          $base = if ($fallback) { 'HEAD~3' } else { $marker }
+          $paths = @(git -c core.quotePath=false diff --name-only "$base..HEAD")
+          if ($LASTEXITCODE -ne 0) { throw "git diff $base..HEAD failed ($LASTEXITCODE)" }
+          $stamped = 0
+          foreach ($path in $paths) {
+            if (Test-Path -LiteralPath $path) {
+              (Get-Item -LiteralPath $path).LastWriteTimeUtc = [DateTime]::UtcNow
+              $stamped++
+            }
+          }
+          Write-Host "cache marker: $(if ($marker) { $marker } else { '(none)' })"
+          Write-Host "cache stamp fallback: $(if ($fallback) { $fallback } else { 'no' })"
+          Write-Host "cache stamp diff files: $($paths.Count)"
+          Write-Host "cache stamp stamped files: $stamped"
 
       - name: Build and deploy
         shell: pwsh
@@ -704,14 +823,31 @@ jobs:
 
       # success() here means everything above (build, tests, AVX2 check)
       # passed; a later wording/Package failure still leaves this save,
-      # which is accepted. Failed or cancelled runs no longer save, so
-      # they neither evict older entries nor leave a partial build tree
-      # as the newest restore-keys candidate.
+      # which is accepted. Failed or cancelled runs do not save, so they
+      # neither evict older entries nor leave a partial build tree as the
+      # newest restore-keys candidate. An exact cache hit ('true') does
+      # not save either -- the frozen entry already holds this tree, and
+      # re-saving the same key would only compress the whole tree before
+      # the reserve is refused; a partial hit ('false') and a full miss
+      # (empty) do save. The marker write carries the same condition: on
+      # an exact hit the frozen marker stays untouched, which is what
+      # keeps the stamp step's diff base at the freeze commit. The save
+      # key references the restore step's primary-key output instead of
+      # recomputing hashFiles, so a build that touched cmake/** cannot
+      # silently save under a diverged key that nothing will ever hit.
+      - name: Record the cached build's source commit
+        if: success() && steps.cache-restore.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force 'build/release' | Out-Null
+          '${{ github.sha }}' | Out-File -LiteralPath 'build/release/.cache-source-sha' -Encoding ascii -NoNewline
+          Write-Host "cache marker written: ${{ github.sha }}"
+
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        if: success()
+        if: success() && steps.cache-restore.outputs.cache-hit != 'true'
         with:
           path: build/release
-          key: lean-build-win2022-${{ github.sha }}
+          key: ${{ steps.cache-restore.outputs.cache-primary-key }}
 
       # README wording (lean B9): the disclosures must stay, the upstream
       # install/library wording must not come back. Negations ("no plugin

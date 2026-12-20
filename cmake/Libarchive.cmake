@@ -22,6 +22,7 @@
 
 include(ExternalProject)
 
+# Changing these pins (version, hash or URL) must bump the CI cache epoch: see the cache section in .github/workflows/build.yml.
 set(WS_ZLIB_VERSION 1.4)
 set(WS_ZLIB_SHA256 4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c)
 set(WS_XZ_VERSION 5.8.4)

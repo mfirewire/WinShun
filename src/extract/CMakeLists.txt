@@ -6,6 +6,7 @@
 
 # PDFium, prebuilt (github.com/bblanchon/pdfium-binaries, BSD-3 and Apache-2.0,
 # its third-party licenses in licenses/), downloaded once per build folder.
+# Changing this pin (version, hash or URL) must bump the CI cache epoch: see the cache section in .github/workflows/build.yml.
 set(PDFIUM_BUILD 8086)
 set(PDFIUM_SHA256 1fd8af952832dbb0eb16d9249f68fe09e5f5ebf7c3dd9f6066ea2720cc28487d)
 set(PDFIUM_DIR "${CMAKE_BINARY_DIR}/_deps/pdfium-${PDFIUM_BUILD}" CACHE INTERNAL "")

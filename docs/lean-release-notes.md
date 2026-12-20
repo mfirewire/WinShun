@@ -34,6 +34,7 @@
 - C3（CI 优化轮）：纯文档提交（docs/**/*.md、根 *.md）不再跑 Windows 全构建，改跑 ubuntu wording job（约 1 分钟）；wording 检查抽成 scripts/check-wording.ps1 一份，build 与 docs 两边共用。插件 README 与嵌入 exe 的 DEVELOPMENT.md 仍触发全构建；notes-only 收尾提交无该 sha 产物，需产物时 workflow_dispatch 补跑。无用户面变化。
 - C2（CI 优化轮）：CI gate 14 个测试改 ctest -j4 并行——9 个标 RUN_SERIAL 仍独占（剪贴板/核心/真窗口像素/紧 timing），其余 5 个重叠跑；按实测时长串行部分占绝大部分，预计只省约十秒量级，不声称分钟级。Test 步加 configure/build/ctest 三段时间戳。无用户面变化。
 - S1（小待修轮）：SDK（winshun.h/winshun.py/WinShun.psm1）、architecture、ToastPolicy.h 头注释、Sync/Archive/Capture 三处 rc、capture+localsend 注释口径对齐——toast 仍只落启动器底栏、无系统通知，零行为变化；localsend「点这里查看」文案在底栏下 click 不执行的语义问题登记残余，单独处理。
+- K1（CI cache 键轮）：构建缓存键改依赖哈希（CMakePresets.json+cmake/**）+Qt/epoch 手写段，不再每批存一份 sha 键（此前 32 条/10,323 MiB 超 10 GB 上限被 LRU 驱逐致冷跑）；restore-keys 收窄段内、精确命中不重复 save、marker（.cache-source-sha）盖章防冻结树 mtime 静默跳过、epoch 触发清单写进 workflow 注释并在各版本钉处加指针注释。切换首跑冷跑一次（预期），旧 sha 条目清理待下一跑精确命中确认后另批批准。无用户面变化。
 - 记录接受（不修）：P3-7 主题死分支、`scoop::updateCommand`、manifest `ai`/`aiExpose` 字段与命名残留，维持现状。
 - 记录待裁决（未改）：ISSUE_TEMPLATE 引流上游的措辞，待用户裁决，不与上行接受合并。
 
