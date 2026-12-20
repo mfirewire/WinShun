@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.21)
 # Release identity: upstream baseline version stays as-is; the app shows the lean date suffix.
 # Not CACHE: a cached value in a reused binary dir (CI restores build/release)
 # would silently keep the old date after a release bump (audit B P2-B5).
-set(WINSHUN_LEAN_DATE "20261218")
+set(WINSHUN_LEAN_DATE "20261220")
 
 project(WinShun
     VERSION 0.87.0

@@ -1,4 +1,13 @@
-## 未发版（审计 A 修复 + 隐私/空内容/RTF 轮）
+## 发版摘要（0.87.0-lean-20261220）
+
+- 剪贴板全记录：隐私标记与「不记录这些程序」名单整块删除——密码管理器、无痕浏览（Edge/Chrome/Firefox 等）、远程桌面复制、空内容全都记录，**明文入本机历史 SQLite、可搜索、进备份，敏感内容自动遮罩默认关**；不想记时托盘暂停记录或关记录开关。masked 条目粘贴仍写三标记不进 Win+V/云剪贴板。
+- RTF 与旧 doc：内容搜索原生支持 RTF（文档集 29→30、预览直显），伪装 doc/xls 的 RTF/MHTML/Word 2003 XML/Word 6.0/95 可提取，升级后旧 doc/xls 增量重提一轮（索引 v8→v9）。
+- 文件夹菜单管理员终端（#170 改键）：按住 Ctrl 点「命令提示符」/「PowerShell」或 Ctrl+Enter 以管理员身份打开，仍在当前文件夹；收藏应用不提权。
+- 上游 v0.99.10 三项：文件被占用不再当成空的（设置/收藏/贴图等不丢）、窗口最大化修复、资源管理器崩溃重启后空格预览/打字搜索/对话框搜索框自动重接；另 #791 长截图崩溃与插件退避修复，capture 插件 1.1.79（lean 本地递增）。
+- 审计 A 面删除残留修复（设置页文案、文档口径、cloudbackup 本地装回恢复云同步等）；tst_core 指纹 flake 根因修复；CI 优化（cache 依赖键、docs-only 跳构建、ctest 并行）。
+- 明示：未签名（SmartScreen 可能提示，用 SHA256SUMS 核对）；随包四插件默认启用为官方权限出厂预授权（capture elevated、localsend network:listen、networks private、capture 热键手动录制）；远程 OCR/模型按需下载（来源与 hash pin 见 README）；便携包覆盖解压升级，不冲已有 `data/`。已知限制：管理员提权运行时 per-user 预览 handler（如 .pdf）激活失败、只显文字，不提权可恢复。
+
+### 本轮明细（审计 A + 隐私/空内容/RTF + 上游引入 + flake/CI）
 
 - A1：设置页截图/代理文案与截图翻译提示改走“添加插件”口径，代理说明改实际联网面（模型下载、站点图标、搜索建议、链接标题抓取）；wording gate 扩到 SettingsWindow.qml 与 CaptureOcr.cpp 禁“去插件库/插件库里”。
 - A2：使用说明与 features.en 插件口径纠正——kill 移入不随包、局域网传输与压缩包搜索移入随包默认启用，压缩包/发送到段落同步随包口径。
@@ -8,7 +17,7 @@
 - A6：sync 明示 build-only 不进包——CMake/build.ps1/架构与插件文档、sync package README 与 main.cpp 注释统一「选项仅本地构建，ON 只产 WinShunSync.exe，须与 package/plugin.json 组文件夹再添加插件」；Package 步加负断言（包内无 WinShunSync.exe、无 plugins/winshun.sync）。
 - A7：`notifications` 权限双排除——`install::unconfirmed` 与 `Updates::widening`（names+flags）均排除、`confirmedFor` 先过滤再空判（仅 notifications 落 {"none"}），新版本多要它不再触发重新同意（首次启用确认照常）；plugins 文档 toast 段/文件夹菜单/权限表/widening 段改已移除口径；tst_legacyresidue 新增 notificationsNeverWidens 断言。
 - A8：pitfalls 两篇清除已删机制（installer 篇删 transientHold/blockedOnThisComputer/HeldFile、PrepareToInstall/RemoveRunAsAdmin、verify-installed-upgrade、Scoop update/卸载钩子、RemoveServiceFolder，RUNASADMIN 只留 shell 半条；plugins 篇改「插件与本地装回」、inProcess 改 tools-only、MCP/ws 节标上游维护参考、break/explorer-tabs/ocr-search/gestures 标本地装回维护参考、IsoTime 路径修正）与收藏文档（删 `+` 按钮句、分组口径、排顺序只留拖动、删导出句）同步。
-- P1（隐私/空内容轮）：剪贴板隐私标记不再拦记录——`ExcludeClipboardContentFromMonitorProcessing`、`Clipboard Viewer Ignore`、`CanIncludeInClipboardHistory == 0`、`CanUploadToCloudClipboard == 0` 的复制（无痕浏览等）照常记录，标记只进诊断格式表。**中间态：『不记录这些程序』名单仍在（名单内程序仍不记录），本批不可单独发版**，与 P2 成对。带标记内容明文入本机历史 SQLite、可搜索、进备份；敏感内容自动遮罩默认关。普通粘贴仍进 Win+V；masked（已遮住）条目粘贴时写三标记 0，不进 Win+V/云剪贴板/剪贴板监控；纯文本粘贴（pastePlainNow）传播来源复制的标记（来源没带标记的密码仍会进 Win+V）。诊断包的剪贴板元数据（来源程序文件名、格式 ID/已知格式名、Unicode 文本字节数与 UTF-16 长度即密码长度、序列号、读取结果，不含正文）对带标记内容同样采集，诊断包只在主动导出时离开本机。sync 插件不随包；本地装回 sync 的机器上，密码管理器内容仍不同步（跨设备外发过滤保留），本机历史照记。live 测试隔离改用本机 own mark（id 0）+三标记，清理留哨兵不裸清空；docs/validation 下历史 harness 的隔离口径已失效，今后 live 测试须带 own mark。回退须与 P2 成对逆序，已记录的带标记条目不会被回退清除。
+- P1（隐私/空内容轮）：剪贴板隐私标记不再拦记录——`ExcludeClipboardContentFromMonitorProcessing`、`Clipboard Viewer Ignore`、`CanIncludeInClipboardHistory == 0`、`CanUploadToCloudClipboard == 0` 的复制（无痕浏览等）照常记录，标记只进诊断格式表。（与 P2 成对落地。）带标记内容明文入本机历史 SQLite、可搜索、进备份；敏感内容自动遮罩默认关。普通粘贴仍进 Win+V；masked（已遮住）条目粘贴时写三标记 0，不进 Win+V/云剪贴板/剪贴板监控；纯文本粘贴（pastePlainNow）传播来源复制的标记（来源没带标记的密码仍会进 Win+V）。诊断包的剪贴板元数据（来源程序文件名、格式 ID/已知格式名、Unicode 文本字节数与 UTF-16 长度即密码长度、序列号、读取结果，不含正文）对带标记内容同样采集，诊断包只在主动导出时离开本机。sync 插件不随包；本地装回 sync 的机器上，密码管理器内容仍不同步（跨设备外发过滤保留），本机历史照记。live 测试隔离改用本机 own mark（id 0）+三标记，清理留哨兵不裸清空；docs/validation 下历史 harness 的隔离口径已失效，今后 live 测试须带 own mark。回退须与 P2 成对逆序，已记录的带标记条目不会被回退清除。
 - P2（隐私/空内容轮）：『不记录这些程序复制的内容』名单整块删除（设置行、AiSettings 目录、watcher 判定全删；旧 ini 的 `Clipboard/ExcludedApps` 键首次 load 清理、且不跨机同步传播）。至此 P1+P2 原子对完成，P1 条的中间态句（标记不拦、名单仍在）被本条取代：**密码管理器、无痕浏览复制的密码也会进历史，明文、可搜索、进备份；敏感内容遮罩默认关**。无按程序逃生口，不想记时托盘暂停记录或关记录开关；原名单的 ArcMap workaround 随功能消失。设置搜「密码/无痕」落到记录行。回退须逆序成对（先 P2 后 P1）；旧键已被清理的机器自定义名单不可恢复，已记录的密码条目不清除。
 - P3（隐私/空内容轮）：空内容也记录——纯空白原样存，空文本/真空/仅隐私标记存一条空条目（列表题「（空）」，html/rtf-only 题「（富文本）」，空白表仍题「空白表格」）；启动时剪贴板本就空不记，预置纯空白照记；未知格式-only、空文件列表、空文本旁带其他格式不记。纯空白/空且无富格式恒只留一条（保留重复项开也一样，只与同样无富格式的合并，富格式空白走正常重复项语义）；masked 的纯空条目再复制命中仍 masked。空白+图片记图片（表格形态例外：Excel/Word/PowerPoint/非 Word RTF 空白表带图片渲染仍记表，补充格式被拒仍记已到手的表；RTF 被拒不可见、html 表在则记 html 表）。两步复制（先清空、隔过 settle 再放真实内容）会先记一条空垫在真实条目下面，属预期。空条目粘贴提示「空条目，没有可粘贴的内容」、富格式-only 纯文本粘贴提示「这一条没有可粘贴的文字」，全空多选不粘分隔符，空+正常混合分隔符照加；空/formats-only 条目拖出/保存/发送被拦截不导出空文件，混合选择跳过并 flash 计数，纯空白照常导出。剪贴板备份 ZIP 整库保留空/空白条目；Ditto/CopyQ/txt/csv 导入跳过 trimmed-空（接受残余，与备份分开）。空条目可编辑成有字；搜「空」搜不到空条目（靠来源/备注找）；CF_LOCALE-only 不记。回退后空/空白不再记，已存空条目旧版显示空白行、html-only 粘贴被拒，数据不坏。
 - R1（RTF 轮）：内容搜索解析面扩大——伪装成 .doc/.xls 的 RTF、MHTML、Word 2003 XML 与 Word 6/95、CFB/DOC 边缘情形现在能提取（上游 9f00908c，tableproto 表格协议面已剥离不带入）；新解析器只在沙箱 WinShunExtract 内跑，沙箱不变。wsfuzz 源表补齐 Epub.cpp（ASAN 构建修复，非用户面）。本批单独可发但本轮不发；旧索引不重提（R2 做），仅新提取受益。回退后已索引的 RTF/MHTML 文本留在索引里可搜。
