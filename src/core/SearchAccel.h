@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <span>
 #include <string_view>
@@ -14,9 +15,11 @@
 
 namespace ws {
 
+class WorkerPool;
+
 // Read-only acceleration tables derived lazily from a privately held FileIndex
 // under FileIndex::readLock(). The name/extension/entry subsets are filled on
-// first use (see ensureSearchAccel* in NameSearch.cpp); only the name lookup
+// first use (see ensureSearchAccel* below); only the name lookup
 // core is built up front. Released automatically on IdleTrim or compact().
 struct SearchAccel {
     static constexpr std::size_t kBlockBits = 8; // 256 bytes per lookup block
@@ -67,12 +70,17 @@ struct SearchAccel {
 
     // Lazy segment state. buildSearchAccel() fills only the always-needed name
     // lookup core; names/ext/entries are filled on first use by the matching
-    // ensure helpers in NameSearch.cpp (lock-free acquire fast path, lazyMutex
-    // on miss, release publish after swap).
+    // ensure helpers declared below (lock-free acquire fast path, the
+    // segment's own timed_mutex on miss so one segment's build does not block
+    // another segment's ensure behind its serial phases, release publish
+    // after swap). The mutexes are timed so a waiting ensure can poll its
+    // cancellation callback instead of blocking uninterruptibly.
     static constexpr std::uint8_t kLazyNames = 1;
     static constexpr std::uint8_t kLazyExt = 2;
     static constexpr std::uint8_t kLazyEntries = 4;
-    mutable std::mutex lazyMutex;
+    mutable std::timed_mutex namesMutex;
+    mutable std::timed_mutex extMutex;
+    mutable std::timed_mutex entriesMutex;
     mutable std::atomic<std::uint8_t> lazyBuilt {0};
 
     static std::uint64_t foldedExtHash(std::string_view ext) noexcept
@@ -100,7 +108,7 @@ struct SearchAccel {
 
     std::size_t memoryBytes() const
     {
-        const std::lock_guard lock(lazyMutex);
+        const std::scoped_lock lock(namesMutex, extMutex, entriesMutex);
         return chunkFirstName.capacity() * sizeof(std::uint32_t)
             + chunkUsedBytes.capacity() * sizeof(std::uint32_t)
             + chunkHanStart.capacity() * sizeof(std::uint32_t)
@@ -143,7 +151,9 @@ struct SearchAccel {
         // built (a missed ensureSearchAccelEntries) or for kNoName, read as
         // empty instead of indexing past nameEntryStart. Widen before +1 so
         // kNoName does not wrap to 0 and slip past. Callers must still
-        // ensure first; this only downgrades a missed ensure to no hits.
+        // ensure first; this only downgrades a sequential missed ensure to
+        // no hits. It does not make reading while another thread builds the
+        // section safe: that is still a data race.
         if (static_cast<std::size_t>(nameId) + 1 >= nameEntryStart.size())
             return {};
         const std::uint32_t from = nameEntryStart[nameId];
@@ -153,6 +163,10 @@ struct SearchAccel {
 
     std::span<const std::uint32_t> namesWithExtension(const FileIndex& index, std::string_view foldedExt) const noexcept
     {
+        // Contract: callers must ensureSearchAccelExt() first. The empty
+        // guard only downgrades a sequential missed ensure to a silent
+        // empty result, indistinguishable from a true no-match; reading
+        // while another thread builds the section is still a data race.
         if (extTable.empty() || foldedExt.empty() || foldedExt.size() >= 0x80)
             return {};
         const std::uint64_t h = foldedExtHash(foldedExt);
@@ -169,5 +183,20 @@ struct SearchAccel {
         return {};
     }
 };
+
+// Build one lazy SearchAccel section on first use. The caller must hold
+// FileIndex::readLock(). Returns true when the section is usable (already
+// built, or built and published by this call); an already-built section
+// returns true without consulting isCancelled. Returns false when
+// isCancelled (empty = never cancelled) fired while waiting for the
+// segment lock or during the build: nothing is published, lazyBuilt keeps
+// the segment's bit clear, and the next query retries the build. Callers
+// must treat false as a cancelled query, not read the section.
+bool ensureSearchAccelNames(const FileIndex& index, const SearchAccel& accel, WorkerPool& pool,
+    const std::function<bool()>& isCancelled);
+bool ensureSearchAccelExt(const FileIndex& index, const SearchAccel& accel, WorkerPool& pool,
+    const std::function<bool()>& isCancelled);
+bool ensureSearchAccelEntries(const FileIndex& index, const SearchAccel& accel, WorkerPool& pool,
+    const std::function<bool()>& isCancelled);
 
 } // namespace ws

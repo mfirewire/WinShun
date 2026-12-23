@@ -783,26 +783,27 @@ jobs:
           Write-Host 'ctrl terminal subset T1 (tst_keyrouter) ok: 3 passed, 0 failed, 0 skipped'
 
       # Lazy SearchAccel subset (SA1, upstream PR #822 1f35da2f +
-      # f2c55fcd): tst_searchaccel is not in the gate, but its two
-      # lazy-section functions run here. Totals are exactly
-      # 4 passed / 0 failed / 0 skipped: QtTest's own initTestCase and
-      # cleanupTestCase (both counted) plus the two functions, which have
+      # f2c55fcd; SA2 segment locks/cancellation/pool exceptions):
+      # tst_searchaccel is not in the gate, but its four functions run
+      # here. Totals are exactly 6 passed / 0 failed / 0 skipped:
+      # QtTest's own initTestCase and cleanupTestCase (both counted)
+      # plus the four functions, which have
       # no data rows. QTEST_GUILESS_MAIN, so PATH only, no offscreen.
-      - name: Lazy SearchAccel subset SA1 (tst_searchaccel)
+      - name: Lazy SearchAccel subset SA2 (tst_searchaccel)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $env:PATH = "$env:QTDIR\bin;$env:PATH"
-          & build/release/tst_searchaccel.exe -o searchaccel-subset.txt,txt searchAccelLazySections searchAccelLazyAfterLiveMutations
+          & build/release/tst_searchaccel.exe -o searchaccel-subset.txt,txt searchAccelLazySections searchAccelLazyAfterLiveMutations searchAccelLazyCancellationAndGuards workerPoolExceptionPropagates
           $code = $LASTEXITCODE
           $body = Get-Content searchaccel-subset.txt -Raw
           Write-Host $body
           if ($code -ne 0) { throw "tst_searchaccel subset exited $code" }
           if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_searchaccel subset output' }
-          if ([int]$Matches[1] -ne 4 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
-            throw "tst_searchaccel subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 4/0/0"
+          if ([int]$Matches[1] -ne 6 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_searchaccel subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 6/0/0"
           }
-          Write-Host 'lazy SearchAccel subset SA1 (tst_searchaccel) ok: 4 passed, 0 failed, 0 skipped'
+          Write-Host 'lazy SearchAccel subset SA2 (tst_searchaccel) ok: 6 passed, 0 failed, 0 skipped'
 
       # AVX2 containment (P2a): the _mm256 intrinsics live only in the four
       # __declspec(noinline) *Avx2 functions in TextUtil.cpp, dispatched after

@@ -4,6 +4,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
+#include <exception>
 #include <functional>
 #include <mutex>
 #include <thread>
@@ -26,6 +27,9 @@ public:
 
     // Calls fn(i) for every i in [0, count), spread over the pool and the
     // calling thread, and returns when all calls finished. One loop at a time.
+    // If fn throws, the remaining items are skipped, every worker still
+    // checks in, and the first exception is rethrown to the caller once the
+    // round is drained; the pool stays usable for the next loop.
     void parallelFor(std::size_t count, const std::function<void(std::size_t)>& fn);
 
     static int defaultThreadCount();
@@ -46,7 +50,7 @@ public:
 private:
     void ensureStarted(std::size_t count);
     void work(std::size_t seen);
-    void drain();
+    void drain() noexcept;
 
     int m_targetThreads = 1;
     std::vector<std::jthread> m_threads;
@@ -58,6 +62,8 @@ private:
     std::atomic<std::size_t> m_next {0};
     std::size_t m_generation = 0;
     std::size_t m_finished = 0; // workers done with the current round
+    std::exception_ptr m_exception; // first fn exception of the round, under m_mutex
+    std::atomic<bool> m_failed {false}; // set before m_exception is stored; drain skips fn
     bool m_stopping = false;
     std::mutex m_callMutex; // serialises parallelFor() callers
 };

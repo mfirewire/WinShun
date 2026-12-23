@@ -66,11 +66,28 @@ WorkerPool::~WorkerPool()
     m_threads.clear(); // joins
 }
 
-void WorkerPool::drain()
+void WorkerPool::drain() noexcept
 {
     const auto& fn = *m_fn;
-    for (std::size_t i = m_next.fetch_add(1); i < m_count; i = m_next.fetch_add(1))
-        fn(i);
+    for (std::size_t i = m_next.fetch_add(1); i < m_count; i = m_next.fetch_add(1)) {
+        if (m_failed.load(std::memory_order_relaxed))
+            continue; // a sibling item threw: skip fn, only advance the count
+        try {
+            fn(i);
+        } catch (...) {
+            // Flag first, so siblings stop taking work even if storing the
+            // exception itself were to fail; first exception wins. The catch
+            // body must not throw: a worker leaving work() here would never
+            // increment m_finished and parallelFor would wait forever.
+            m_failed.store(true, std::memory_order_relaxed);
+            try {
+                std::lock_guard lock(m_mutex);
+                if (!m_exception)
+                    m_exception = std::current_exception();
+            } catch (...) {
+            }
+        }
+    }
 }
 
 void WorkerPool::work(std::size_t seen)
@@ -111,6 +128,8 @@ void WorkerPool::parallelFor(std::size_t count, const std::function<void(std::si
         m_count = count;
         m_next.store(0);
         m_finished = 0;
+        m_exception = nullptr;
+        m_failed.store(false, std::memory_order_relaxed);
         ++m_generation;
     }
     m_wake.notify_all();
@@ -122,6 +141,8 @@ void WorkerPool::parallelFor(std::size_t count, const std::function<void(std::si
     m_done.wait(lock, [&] { return m_finished == m_threads.size(); });
     m_fn = nullptr;
     t_waits.forThreads += std::chrono::steady_clock::now() - drained;
+    if (m_exception)
+        std::rethrow_exception(m_exception);
 }
 
 } // namespace ws

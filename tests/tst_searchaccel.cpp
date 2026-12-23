@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <new>
 #include <string>
 #include <thread>
 #include <vector>
@@ -180,6 +181,120 @@ private slots:
                 th.join();
             QVERIFY(ok.load());
         }
+    }
+
+    void searchAccelLazyCancellationAndGuards()
+    {
+        // SA2: a cancelled ensure publishes nothing (not even an empty
+        // section) and the next query retries; the accessors' empty guards
+        // downgrade a missed ensure to a silent empty result; the three
+        // segment locks let the three ensures run concurrently.
+        FileIndex index;
+        const EntryId root = index.addRoot("C:");
+        const EntryId dir = index.add(root, "资料", EntryFlag::Directory);
+        index.add(dir, "报告.txt", 0);
+        index.add(dir, "a_1.md", 0);
+        index.add(dir, "setup.exe", 0);
+        WorkerPool pool(4);
+
+        QVERIFY(ws::warmSearchAccel(index, pool));
+        std::vector<EntryId> moved;
+        std::uint64_t epoch = 0;
+        const auto accel = index.cachedSearchAccel(moved, epoch);
+        QVERIFY(accel);
+        QCOMPARE(accel->lazyBuilt.load(std::memory_order_acquire), std::uint8_t {0});
+        // Ext section unbuilt although a .txt name exists: the guard reads empty.
+        QVERIFY(accel->namesWithExtension(index, "txt").empty());
+
+        const auto alwaysCancelled = [] { return true; };
+        {
+            const auto lock = index.readLock();
+            QVERIFY(!ws::ensureSearchAccelNames(index, *accel, pool, alwaysCancelled));
+            QVERIFY(!ws::ensureSearchAccelExt(index, *accel, pool, alwaysCancelled));
+            QVERIFY(!ws::ensureSearchAccelEntries(index, *accel, pool, alwaysCancelled));
+        }
+        QCOMPARE(accel->lazyBuilt.load(std::memory_order_acquire), std::uint8_t {0});
+        QVERIFY(accel->hanNames.empty() && accel->programNames.empty());
+        QVERIFY(accel->extTable.empty() && accel->extNameIds.empty());
+        QVERIFY(accel->nameEntryStart.empty() && accel->nameEntries.empty());
+
+        {
+            const auto lock = index.readLock();
+            QVERIFY(ws::ensureSearchAccelNames(index, *accel, pool, {}));
+            QVERIFY(ws::ensureSearchAccelExt(index, *accel, pool, {}));
+            QVERIFY(ws::ensureSearchAccelEntries(index, *accel, pool, {}));
+        }
+        QCOMPARE(accel->lazyBuilt.load(std::memory_order_acquire),
+            static_cast<std::uint8_t>(SearchAccel::kLazyNames | SearchAccel::kLazyExt | SearchAccel::kLazyEntries));
+        QVERIFY(!accel->hanNames.empty() && !accel->programNames.empty());
+        QVERIFY(!accel->extTable.empty() && !accel->extNameIds.empty());
+        QVERIFY(!accel->nameEntryStart.empty() && !accel->nameEntries.empty());
+        QCOMPARE(accel->namesWithExtension(index, "txt").size(), std::size_t {1});
+
+        // Fresh accel, three threads ensuring three different segments at
+        // once: no deadlock, all publish. (Small fixture: this pins the
+        // locking, not a segment-parallelism speedup.)
+        index.trimCaches();
+        QVERIFY(ws::warmSearchAccel(index, pool));
+        const auto accel2 = index.cachedSearchAccel(moved, epoch);
+        QVERIFY(accel2);
+        QCOMPARE(accel2->lazyBuilt.load(std::memory_order_acquire), std::uint8_t {0});
+        std::atomic<bool> ok {true};
+        std::vector<std::thread> builders;
+        for (int t = 0; t < 3; ++t) {
+            builders.emplace_back([&, t] {
+                const auto lock = index.readLock();
+                const bool built = t == 0 ? ws::ensureSearchAccelNames(index, *accel2, pool, {})
+                    : t == 1 ? ws::ensureSearchAccelExt(index, *accel2, pool, {})
+                             : ws::ensureSearchAccelEntries(index, *accel2, pool, {});
+                if (!built)
+                    ok.store(false);
+            });
+        }
+        for (auto& th : builders)
+            th.join();
+        QVERIFY(ok.load());
+        QCOMPARE(accel2->lazyBuilt.load(std::memory_order_acquire),
+            static_cast<std::uint8_t>(SearchAccel::kLazyNames | SearchAccel::kLazyExt | SearchAccel::kLazyEntries));
+        QVERIFY(!accel2->hanNames.empty() && !accel2->programNames.empty());
+        QVERIFY(!accel2->extTable.empty() && !accel2->extNameIds.empty());
+        QVERIFY(!accel2->nameEntryStart.empty() && !accel2->nameEntries.empty());
+    }
+
+    void workerPoolExceptionPropagates()
+    {
+        // SA2: an exception inside parallelFor (e.g. bad_alloc in a lazy
+        // build's worker) must reach the caller instead of hanging the round,
+        // and the pool must run the next loop in full.
+        WorkerPool pool(4);
+        bool caught = false;
+        try {
+            pool.parallelFor(64, [](std::size_t i) {
+                if (i == 7)
+                    throw std::bad_alloc();
+            });
+        } catch (const std::bad_alloc&) {
+            caught = true;
+        }
+        QVERIFY(caught);
+        std::atomic<int> second {0};
+        pool.parallelFor(64, [&](std::size_t) { second.fetch_add(1); });
+        QCOMPARE(second.load(), 64);
+
+        WorkerPool single(1);
+        bool singleCaught = false;
+        try {
+            single.parallelFor(64, [](std::size_t i) {
+                if (i == 3)
+                    throw std::bad_alloc();
+            });
+        } catch (const std::bad_alloc&) {
+            singleCaught = true;
+        }
+        QVERIFY(singleCaught);
+        std::atomic<int> singleSecond {0};
+        single.parallelFor(64, [&](std::size_t) { singleSecond.fetch_add(1); });
+        QCOMPARE(singleSecond.load(), 64);
     }
 };
 

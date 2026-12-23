@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -375,21 +376,74 @@ std::shared_ptr<const SearchAccel> buildSearchAccel(const FileIndex& index, Work
     return accel;
 }
 
-void ensureSearchAccelNames(const FileIndex& index, const SearchAccel& accel, WorkerPool& pool)
+// Shared ensure prologue, one segment at a time. Uniform order: an
+// already-built segment is usable without consulting cancellation; waiting
+// for the segment lock polls cancellation (an empty callback blocks
+// instead); once locked, the built bit is rechecked before cancellation, so
+// a segment another thread just published is used even if this query was
+// cancelled meanwhile. kLocked means the caller builds (its empty-section
+// shortcut runs only now, after the cancellation recheck, so a cancelled
+// ensure publishes nothing, not even an empty section).
+enum class LazySegmentLock { kBuilt, kCancelled, kLocked };
+
+struct LazySegmentGuard {
+    LazySegmentLock state;
+    std::unique_lock<std::timed_mutex> lock;
+};
+
+LazySegmentGuard lockLazySegment(const SearchAccel& accel, std::uint8_t bit, std::timed_mutex& mutex,
+    const std::function<bool()>& isCancelled)
 {
-    if ((accel.lazyBuilt.load(std::memory_order_acquire) & SearchAccel::kLazyNames) != 0)
-        return;
-    const std::lock_guard<std::mutex> lock(accel.lazyMutex);
-    if ((accel.lazyBuilt.load(std::memory_order_relaxed) & SearchAccel::kLazyNames) != 0)
-        return;
+    if ((accel.lazyBuilt.load(std::memory_order_acquire) & bit) != 0)
+        return {LazySegmentLock::kBuilt, {}};
+    std::unique_lock<std::timed_mutex> lock(mutex, std::defer_lock);
+    if (!isCancelled) {
+        lock.lock();
+    } else {
+        for (;;) {
+            if (isCancelled())
+                return {LazySegmentLock::kCancelled, {}};
+            if (lock.try_lock_for(std::chrono::milliseconds(1)))
+                break;
+        }
+    }
+    if ((accel.lazyBuilt.load(std::memory_order_relaxed) & bit) != 0)
+        return {LazySegmentLock::kBuilt, std::move(lock)};
+    if (isCancelled && isCancelled())
+        return {LazySegmentLock::kCancelled, std::move(lock)};
+    return {LazySegmentLock::kLocked, std::move(lock)};
+}
+
+} // namespace
+
+bool ensureSearchAccelNames(const FileIndex& index, const SearchAccel& accel, WorkerPool& pool,
+    const std::function<bool()>& isCancelled)
+{
+    const auto guard = lockLazySegment(accel, SearchAccel::kLazyNames, accel.namesMutex, isCancelled);
+    if (guard.state == LazySegmentLock::kBuilt)
+        return true;
+    if (guard.state == LazySegmentLock::kCancelled)
+        return false;
     if (accel.distinctHanNames == 0 && accel.distinctProgramNames == 0) {
         accel.lazyBuilt.fetch_or(SearchAccel::kLazyNames, std::memory_order_release);
-        return;
+        return true;
     }
+    std::atomic<bool> cancelled {false};
+    const auto checkCancelled = [&] {
+        if (cancelled.load(std::memory_order_relaxed))
+            return true;
+        if (isCancelled && isCancelled()) {
+            cancelled.store(true, std::memory_order_relaxed);
+            return true;
+        }
+        return false;
+    };
     const std::size_t chunks = accel.indexedNameChunks;
     std::vector<SearchAccel::HanName> localHan(accel.distinctHanNames);
     std::vector<std::uint32_t> localProg(accel.distinctProgramNames);
     pool.parallelFor(chunks, [&](std::size_t c) {
+        if (checkCancelled())
+            return;
         const std::uint32_t used = accel.chunkUsedBytes[c];
         if (used == 0)
             return;
@@ -410,23 +464,37 @@ void ensureSearchAccelNames(const FileIndex& index, const SearchAccel& accel, Wo
             at = static_cast<std::size_t>(nm.data() + nm.size() - base);
         }
     });
+    if (cancelled.load(std::memory_order_relaxed))
+        return false; // observed mid-build: abandon the locals, publish nothing
     accel.hanNames.swap(localHan);
     accel.programNames.swap(localProg);
     accel.lazyBuilt.fetch_or(SearchAccel::kLazyNames, std::memory_order_release);
+    return true;
 }
 
-void ensureSearchAccelExt(const FileIndex& index, const SearchAccel& accel, WorkerPool& pool)
+bool ensureSearchAccelExt(const FileIndex& index, const SearchAccel& accel, WorkerPool& pool,
+    const std::function<bool()>& isCancelled)
 {
-    if ((accel.lazyBuilt.load(std::memory_order_acquire) & SearchAccel::kLazyExt) != 0)
-        return;
-    const std::lock_guard<std::mutex> lock(accel.lazyMutex);
-    if ((accel.lazyBuilt.load(std::memory_order_relaxed) & SearchAccel::kLazyExt) != 0)
-        return;
+    const auto guard = lockLazySegment(accel, SearchAccel::kLazyExt, accel.extMutex, isCancelled);
+    if (guard.state == LazySegmentLock::kBuilt)
+        return true;
+    if (guard.state == LazySegmentLock::kCancelled)
+        return false;
     const std::size_t chunks = accel.indexedNameChunks;
     if (chunks == 0 || accel.distinctNames == 0) {
         accel.lazyBuilt.fetch_or(SearchAccel::kLazyExt, std::memory_order_release);
-        return;
+        return true;
     }
+    std::atomic<bool> cancelled {false};
+    const auto checkCancelled = [&] {
+        if (cancelled.load(std::memory_order_relaxed))
+            return true;
+        if (isCancelled && isCancelled()) {
+            cancelled.store(true, std::memory_order_relaxed);
+            return true;
+        }
+        return false;
+    };
     const std::size_t parts = std::min(chunks, static_cast<std::size_t>(pool.size()));
     std::vector<LocalExtTable> localExts(parts);
     std::vector<std::vector<std::size_t>> workerChunks(parts);
@@ -436,6 +504,8 @@ void ensureSearchAccelExt(const FileIndex& index, const SearchAccel& accel, Work
         std::vector<std::size_t>& myChunks = workerChunks[w];
         for (std::size_t c = nextChunk.fetch_add(1, std::memory_order_relaxed); c < chunks;
              c = nextChunk.fetch_add(1, std::memory_order_relaxed)) {
+            if (checkCancelled())
+                break; // take no new chunk once cancelled
             myChunks.push_back(c);
             const std::uint32_t used = accel.chunkUsedBytes[c];
             if (used == 0)
@@ -455,6 +525,8 @@ void ensureSearchAccelExt(const FileIndex& index, const SearchAccel& accel, Work
             }
         }
     });
+    if (checkCancelled())
+        return false; // before the serial merge: abandon, publish nothing
 
     // Merge worker extension tables into global extTable (usually only 1k-5k distinct extensions).
     std::size_t globalCap = 2048;
@@ -529,6 +601,8 @@ void ensureSearchAccelExt(const FileIndex& index, const SearchAccel& accel, Work
         pool.parallelFor(parts, [&](std::size_t w) {
             LocalExtTable& exts = localExts[w];
             for (const std::size_t c : workerChunks[w]) {
+                if (checkCancelled())
+                    break; // take no new chunk once cancelled
                 const std::uint32_t used = accel.chunkUsedBytes[c];
                 if (used == 0)
                     continue;
@@ -552,30 +626,46 @@ void ensureSearchAccelExt(const FileIndex& index, const SearchAccel& accel, Work
     } else {
         localExtTable.clear();
     }
+    if (cancelled.load(std::memory_order_relaxed))
+        return false; // observed mid-build: abandon the locals, publish nothing
     accel.extTable.swap(localExtTable);
     accel.extNameIds.swap(localExtNameIds);
     accel.lazyBuilt.fetch_or(SearchAccel::kLazyExt, std::memory_order_release);
+    return true;
 }
 
-void ensureSearchAccelEntries(const FileIndex& index, const SearchAccel& accel, WorkerPool& pool)
+bool ensureSearchAccelEntries(const FileIndex& index, const SearchAccel& accel, WorkerPool& pool,
+    const std::function<bool()>& isCancelled)
 {
-    if ((accel.lazyBuilt.load(std::memory_order_acquire) & SearchAccel::kLazyEntries) != 0)
-        return;
-    const std::lock_guard<std::mutex> lock(accel.lazyMutex);
-    if ((accel.lazyBuilt.load(std::memory_order_relaxed) & SearchAccel::kLazyEntries) != 0)
-        return;
+    const auto guard = lockLazySegment(accel, SearchAccel::kLazyEntries, accel.entriesMutex, isCancelled);
+    if (guard.state == LazySegmentLock::kBuilt)
+        return true;
+    if (guard.state == LazySegmentLock::kCancelled)
+        return false;
     const std::size_t slotCount = accel.indexedSlots;
     const std::size_t totalNames = accel.distinctNames;
     if (totalNames == 0 || slotCount == 0) {
         accel.nameEntryStart.assign(totalNames + 1, 0);
         accel.nameEntries.clear();
         accel.lazyBuilt.fetch_or(SearchAccel::kLazyEntries, std::memory_order_release);
-        return;
+        return true;
     }
+    std::atomic<bool> cancelled {false};
+    const auto checkCancelled = [&] {
+        if (cancelled.load(std::memory_order_relaxed))
+            return true;
+        if (isCancelled && isCancelled()) {
+            cancelled.store(true, std::memory_order_relaxed);
+            return true;
+        }
+        return false;
+    };
     const std::size_t slices = (slotCount + kSliceSize - 1) / kSliceSize;
     std::vector<std::uint32_t> entryNameId(slotCount, SearchAccel::kNoName);
     std::vector<std::uint32_t> localStart(totalNames + 1, 0);
     pool.parallelFor(slices, [&](std::size_t slice) {
+        if (checkCancelled())
+            return;
         const std::size_t first = slice * kSliceSize;
         const std::size_t count = std::min(kSliceSize, slotCount - first);
         const EntryScan* entries
@@ -591,6 +681,8 @@ void ensureSearchAccelEntries(const FileIndex& index, const SearchAccel& accel, 
             }
         }
     });
+    if (checkCancelled())
+        return false; // before the serial prefix sum: abandon, publish nothing
 
     std::uint32_t totalEntries = 0;
     for (std::uint32_t nid = 0; nid < totalNames; ++nid) {
@@ -603,6 +695,8 @@ void ensureSearchAccelEntries(const FileIndex& index, const SearchAccel& accel, 
 
     if (totalEntries > 0) {
         pool.parallelFor(slices, [&](std::size_t slice) {
+            if (checkCancelled())
+                return;
             const std::size_t first = slice * kSliceSize;
             const std::size_t count = std::min(kSliceSize, slotCount - first);
             for (std::size_t i = 0; i < count; ++i) {
@@ -614,6 +708,8 @@ void ensureSearchAccelEntries(const FileIndex& index, const SearchAccel& accel, 
                 }
             }
         });
+        if (cancelled.load(std::memory_order_relaxed))
+            return false; // observed mid-build: abandon the locals, publish nothing
         std::memmove(localStart.data() + 1, localStart.data(),
             static_cast<std::size_t>(totalNames) * sizeof(std::uint32_t));
         localStart[0] = 0;
@@ -621,7 +717,10 @@ void ensureSearchAccelEntries(const FileIndex& index, const SearchAccel& accel, 
     accel.nameEntryStart.swap(localStart);
     accel.nameEntries.swap(localEntries);
     accel.lazyBuilt.fetch_or(SearchAccel::kLazyEntries, std::memory_order_release);
+    return true;
 }
+
+namespace {
 
 std::shared_ptr<const SearchAccel> acquireSearchAccel(
     const FileIndex& index, WorkerPool& pool, std::vector<EntryId>& movedOut)
@@ -797,7 +896,8 @@ std::optional<std::shared_ptr<const std::vector<std::uint32_t>>> matchDistinctNa
     // 3. Extension bucket fast path (ext:pdf, *.pdf, ext:docx 合同, report*.pdf).
     const NameMatcher::ExtFastPath extPath = matcher.extensionFastPath();
     if (!extPath.extensions.empty()) {
-        ensureSearchAccelExt(index, *accel, pool);
+        if (!ensureSearchAccelExt(index, *accel, pool, isCancelled))
+            return std::nullopt;
         std::vector<std::span<const std::uint32_t>> buckets;
         buckets.reserve(extPath.extensions.size());
         std::size_t totalCand = 0;
@@ -935,8 +1035,8 @@ std::optional<std::shared_ptr<const std::vector<std::uint32_t>>> matchDistinctNa
             && std::ranges::any_of(litPath.terms, [](const NameMatcher::LiteralTermRef& t) { return t.pinyin != nullptr; });
         const bool wantInitials = accel->distinctProgramNames > 0
             && std::ranges::any_of(litPath.terms, [](const NameMatcher::LiteralTermRef& t) { return t.initials; });
-        if (wantPinyin || wantInitials)
-            ensureSearchAccelNames(index, *accel, pool);
+        if ((wantPinyin || wantInitials) && !ensureSearchAccelNames(index, *accel, pool, isCancelled))
+            return std::nullopt;
         const bool anyPinyin = wantPinyin && !accel->hanNames.empty();
         const bool anyInitials = wantInitials && !accel->programNames.empty();
 
@@ -1438,8 +1538,10 @@ NameSearchOutput search(const FileIndex& index, const NameMatcher& matcher, cons
             // Only use CSR when matching distinct names are sparse enough that
             // indexed lookup beats a linear sequential scan of EntryScan.
             if (matchedNames->size() <= std::max<std::size_t>(accel->distinctNames / 4, 4096)) {
-                if (!matchedNames->empty())
-                    ensureSearchAccelEntries(index, *accel, pool);
+                if (!matchedNames->empty() && !ensureSearchAccelEntries(index, *accel, pool, isCancelled)) {
+                    output.cancelled = true;
+                    return output;
+                }
                 const bool usePreScore = matcher.canPreScoreName();
                 const HiddenFolders* hiddenFolders = matcher.hiddenFolders();
 
@@ -2937,7 +3039,8 @@ std::vector<EntryId> findRelativePath(const FileIndex& index, const std::vector<
             std::vector<std::uint32_t> matchedNids;
             const std::uint8_t lastExtLen = extensionLength(last, false);
             if (lastExtLen > 0 && lastExtLen < 0x80) {
-                ensureSearchAccelExt(index, *accel, pool);
+                if (!ensureSearchAccelExt(index, *accel, pool, isCancelled))
+                    return {};
                 const std::string foldedExt = text::foldAscii(std::string_view(last).substr(last.size() - lastExtLen));
                 for (const std::uint32_t nid : accel->namesWithExtension(index, foldedExt)) {
                     const std::string_view nm = index.nameAt(accel->nameOffsets[nid]);
@@ -3014,8 +3117,8 @@ std::vector<EntryId> findRelativePath(const FileIndex& index, const std::vector<
             }
 
             std::vector<EntryId> ids;
-            if (!matchedNids.empty())
-                ensureSearchAccelEntries(index, *accel, pool);
+            if (!matchedNids.empty() && !ensureSearchAccelEntries(index, *accel, pool, isCancelled))
+                return {};
             for (const std::uint32_t nid : matchedNids) {
                 const std::uint32_t expectedOffset = accel->nameOffsets[nid];
                 for (const EntryId id : accel->entriesOf(nid)) {
