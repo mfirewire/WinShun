@@ -10,6 +10,8 @@
 2. 更新 `CMakeLists.txt` 的 `WINSHUN_LEAN_DATE` 与 `docs/lean-release-notes.md`，
    提交并等 CI 绿。该变量是普通变量不是 CACHE，复用 binary dir（含 CI 缓存）
    不会吞掉新日期，无需清缓存；显示版本、ProductVersion 与 zip 名同源跟随。
+   日期经生成头 `WinShunDisplayVersion.h` 只进 main.cpp 与各 .rc，bump
+   只重编这 13 处与相关链接，不再全量重编，也无需为日期 bump 换 cache epoch。
 3. 下载 CI artifact 的 zip，核对：单层结构、含 `WinShun/data/` 空目录条目、
    exe 版本字符串带 lean 后缀、SHA256 与 `SHA256SUMS.txt` 一致。
 4. 设备验收：全新解压首启（直达主界面、四随包插件默认启用）、覆盖解压升级
