@@ -1,5 +1,6 @@
 #pragma code_page(65001)
 #include <winver.h>
+#include "WinShunDisplayVersion.h"
 
 // WinShunArchive.exe (src/archive-plugin): the winshun.archive plugin that
 // comes with Win顺 -- file names inside archives (压缩包搜索).

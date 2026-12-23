@@ -1,5 +1,6 @@
 #pragma code_page(65001)
 #include <winver.h>
+#include "WinShunDisplayVersion.h"
 
 // WinShunCaptureApp.dll (src/capture-plugin): the capture plugin itself,
 // loaded by WinShunCapture.exe. It had no version resource; lean B9 adds

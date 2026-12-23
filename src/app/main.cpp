@@ -32,6 +32,7 @@
 #include "platform/Shell.h"
 #include "platform/ThreadQos.h"
 #include "platform/WinV.h"
+#include "WinShunDisplayVersion.h" // generated: the lean display version
 
 #include <QClipboard>
 #include <QCommandLineParser>

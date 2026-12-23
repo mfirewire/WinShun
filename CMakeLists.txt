@@ -31,6 +31,16 @@ include(cmake/Download.cmake)
 include(cmake/Libarchive.cmake) # winshun_libarchive(): for src/archive-plugin
 winshun_configure_mirrors("${CMAKE_BINARY_DIR}/generated/GitHubMirrors.h")
 
+# The display version (VERSION-lean-DATE) lives in a generated header
+# included only by main.cpp and the .rc files, not in winshun_options'
+# INTERFACE definitions: a date bump must not change every compile
+# command and rebuild the world against the CI build cache.
+# configure_file leaves the timestamp alone when the content is
+# unchanged and updates it when the date moves, so exactly the
+# includers rebuild. WINSHUN_LEAN_DATE stays a plain variable (above).
+configure_file(cmake/WinShunDisplayVersion.h.in
+    "${CMAKE_BINARY_DIR}/generated/WinShunDisplayVersion.h" @ONLY)
+
 # Shared compiler settings for every target in the project.
 add_library(winshun_options INTERFACE)
 target_compile_definitions(winshun_options INTERFACE
@@ -38,10 +48,12 @@ target_compile_definitions(winshun_options INTERFACE
     _WIN32_WINNT=0x0A00 WINVER=0x0A00
     QT_NO_CAST_FROM_ASCII QT_NO_URL_CAST_FROM_STRING
     WINSHUN_VERSION="${PROJECT_VERSION}"
-    WINSHUN_DISPLAY_VERSION="${PROJECT_VERSION}-lean-${WINSHUN_LEAN_DATE}"
     WINSHUN_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
     WINSHUN_VERSION_MINOR=${PROJECT_VERSION_MINOR}
     WINSHUN_VERSION_PATCH=${PROJECT_VERSION_PATCH})
+# For WinShunDisplayVersion.h (main.cpp and the .rc files; the RC rules
+# pass include directories the same way they pass definitions).
+target_include_directories(winshun_options INTERFACE "${CMAKE_BINARY_DIR}/generated")
 if(MSVC)
     target_compile_options(winshun_options INTERFACE
         "$<$<COMPILE_LANGUAGE:CXX>:/utf-8;/W4;/permissive-;/Zc:__cplusplus>")
@@ -288,4 +300,62 @@ endif()
 if(WINSHUN_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
+endif()
+
+# The .rc files include WinShunDisplayVersion.h; make the dependency
+# explicit per directory scope (source-file properties are only visible
+# to targets in the same directory, so each rc is mapped to the
+# directory of the target that compiles it). cmcldeps may already track
+# rc includes; this is the belt to that suspenders, and it must really
+# take effect, hence the DIRECTORY scopes. Plugin/test scopes only
+# exist when their option added the directory.
+set(winshun_display_version_h "${CMAKE_BINARY_DIR}/generated/WinShunDisplayVersion.h")
+set_source_files_properties("${PROJECT_SOURCE_DIR}/resources/app.rc"
+    DIRECTORY "${PROJECT_SOURCE_DIR}/src/app"
+    PROPERTIES OBJECT_DEPENDS "${winshun_display_version_h}")
+set_source_files_properties("${PROJECT_SOURCE_DIR}/resources/WinShunExtract.rc"
+    DIRECTORY "${PROJECT_SOURCE_DIR}/src/extract"
+    PROPERTIES OBJECT_DEPENDS "${winshun_display_version_h}")
+set_source_files_properties("${PROJECT_SOURCE_DIR}/resources/WinShunPluginHost.rc"
+    DIRECTORY "${PROJECT_SOURCE_DIR}/src/plugin"
+    PROPERTIES OBJECT_DEPENDS "${winshun_display_version_h}")
+set_source_files_properties("${PROJECT_SOURCE_DIR}/resources/WinShunSearch.rc"
+    DIRECTORY "${PROJECT_SOURCE_DIR}/src/stub"
+    PROPERTIES OBJECT_DEPENDS "${winshun_display_version_h}")
+set_source_files_properties("${PROJECT_SOURCE_DIR}/resources/WinShunService.rc"
+    DIRECTORY "${PROJECT_SOURCE_DIR}/src/service"
+    PROPERTIES OBJECT_DEPENDS "${winshun_display_version_h}")
+set_source_files_properties("${PROJECT_SOURCE_DIR}/resources/WinShunMemReport.rc"
+    PROPERTIES OBJECT_DEPENDS "${winshun_display_version_h}")
+if(WINSHUN_PLUGIN_ARCHIVE)
+    set_source_files_properties("${PROJECT_SOURCE_DIR}/resources/WinShunArchive.rc"
+        DIRECTORY "${PROJECT_SOURCE_DIR}/src/archive-plugin"
+        PROPERTIES OBJECT_DEPENDS "${winshun_display_version_h}")
+endif()
+if(WINSHUN_PLUGIN_CAPTURE)
+    set_source_files_properties(
+        "${PROJECT_SOURCE_DIR}/resources/WinShunCapture.rc"
+        "${PROJECT_SOURCE_DIR}/resources/WinShunCaptureApp.rc"
+        DIRECTORY "${PROJECT_SOURCE_DIR}/src/capture-plugin"
+        PROPERTIES OBJECT_DEPENDS "${winshun_display_version_h}")
+endif()
+if(WINSHUN_PLUGIN_LOCALSEND)
+    set_source_files_properties("${PROJECT_SOURCE_DIR}/resources/WinShunLocalSend.rc"
+        DIRECTORY "${PROJECT_SOURCE_DIR}/src/localsend-plugin"
+        PROPERTIES OBJECT_DEPENDS "${winshun_display_version_h}")
+endif()
+if(WINSHUN_PLUGIN_TOOLS)
+    set_source_files_properties("${PROJECT_SOURCE_DIR}/resources/WinShunTools.rc"
+        DIRECTORY "${PROJECT_SOURCE_DIR}/src/tools-plugin"
+        PROPERTIES OBJECT_DEPENDS "${winshun_display_version_h}")
+endif()
+if(WINSHUN_PLUGIN_SYNC)
+    set_source_files_properties("${PROJECT_SOURCE_DIR}/resources/WinShunSync.rc"
+        DIRECTORY "${PROJECT_SOURCE_DIR}/src/sync-plugin"
+        PROPERTIES OBJECT_DEPENDS "${winshun_display_version_h}")
+endif()
+if(WINSHUN_BUILD_TESTS)
+    set_source_files_properties("${PROJECT_SOURCE_DIR}/resources/app.rc"
+        DIRECTORY "${PROJECT_SOURCE_DIR}/tests"
+        PROPERTIES OBJECT_DEPENDS "${winshun_display_version_h}")
 endif()

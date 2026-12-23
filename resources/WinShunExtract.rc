@@ -1,5 +1,6 @@
 #pragma code_page(65001)
 #include <winver.h>
+#include "WinShunDisplayVersion.h"
 
 // WinShunExtract.exe (src/extract): the sandboxed document reader the app
 // starts. It had no version resource; lean B9 adds one so the copy can be

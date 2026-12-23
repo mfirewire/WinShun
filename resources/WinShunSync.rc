@@ -1,5 +1,6 @@
 #pragma code_page(65001)
 #include <winver.h>
+#include "WinShunDisplayVersion.h"
 
 // WinShunSync.exe (src/sync-plugin): the winshun.sync plugin, build-only
 // and not bundled -- the option builds it locally, producing only

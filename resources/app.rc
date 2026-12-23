@@ -1,5 +1,6 @@
 #pragma code_page(65001)
 #include <winver.h>
+#include "WinShunDisplayVersion.h"
 
 // The exe icon. Qt gives its windows the icon named IDI_ICON1; MessageWindow
 // loads it for the tray icon.

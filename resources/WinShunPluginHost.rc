@@ -1,5 +1,6 @@
 #pragma code_page(65001)
 #include <winver.h>
+#include "WinShunDisplayVersion.h"
 
 // WinShunPluginHost.exe (src/plugin/runner): starts plugin processes for
 // Win顺 with the user's normal rights.

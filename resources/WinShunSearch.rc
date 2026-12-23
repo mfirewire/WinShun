@@ -1,5 +1,6 @@
 #pragma code_page(65001)
 #include <winver.h>
+#include "WinShunDisplayVersion.h"
 
 // WinShunSearch.exe (src/stub): the taskbar entry uses WinShun's app identity.
 IDI_ICON1 ICON "app.ico"

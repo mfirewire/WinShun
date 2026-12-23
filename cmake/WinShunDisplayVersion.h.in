@@ -1,0 +1,12 @@
+#ifndef WINSHUN_DISPLAY_VERSION_H
+#define WINSHUN_DISPLAY_VERSION_H
+
+// The lean display version, generated from CMakeLists.txt (the single
+// source: project VERSION + WINSHUN_LEAN_DATE). Only main.cpp and the
+// resources/*.rc files include this header, so a release date bump
+// rebuilds just those instead of every TU through a global compile
+// definition. Traditional include guard, not #pragma once: rc.exe's
+// preprocessor does not know #pragma once (RW2001).
+#define WINSHUN_DISPLAY_VERSION "@PROJECT_VERSION@-lean-@WINSHUN_LEAN_DATE@"
+
+#endif // WINSHUN_DISPLAY_VERSION_H

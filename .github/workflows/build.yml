@@ -188,8 +188,8 @@ jobs:
         id: cache-restore
         with:
           path: build/release
-          key: lean-build-win2022-deps-qt6.12.1-e1-${{ hashFiles('CMakePresets.json', 'cmake/**') }}
-          restore-keys: lean-build-win2022-deps-qt6.12.1-e1-
+          key: lean-build-win2022-deps-qt6.12.1-e2-${{ hashFiles('CMakePresets.json', 'cmake/**') }}
+          restore-keys: lean-build-win2022-deps-qt6.12.1-e2-
 
       # The restore outputs do not appear in the log by themselves, and
       # hashFiles returns an empty string when its patterns match nothing,

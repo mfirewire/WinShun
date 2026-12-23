@@ -1,5 +1,6 @@
 #pragma code_page(65001)
 #include <winver.h>
+#include "WinShunDisplayVersion.h"
 
 // WinShunService.exe (src/service): the index service, which reads the NTFS
 // volumes' master file tables and change journals for a Win顺 that runs
