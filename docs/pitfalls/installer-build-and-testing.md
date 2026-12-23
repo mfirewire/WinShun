@@ -47,6 +47,8 @@
 - **`moc` 原始字符串与 MSVC lambda 宽串拼接**：`moc` 词法器不认 `Q_OBJECT` 类里的 `R"(...)"` 原始字符串；MSVC（VS 2022）在 lambda 内把跨段 `u"a" "b"_s` 拼成窄串报 C3688 → `Q_OBJECT` 类中改用普通转义字符串；lambda 内多段拼接每段加 `u` 前缀（`u"a" u"b"_s`）。
 - **一个程序只能链一种 C 运行库；静态库不等它链的接口库先构建**：压缩包搜索插件是静态 CRT（/MT），提取进程 WinShunExtract.exe 随应用用动态 CRT（/MD），静态 /MT 的 libarchive 链不进 /MD 的程序 → winshun_libarchive(DYNAMIC_RUNTIME) 另编一份（_deps/libarchive-dll，目标 wsarchive_deps_dll），读取源码 src/archive-reader/ 各编各的；`target_link_libraries` 链接口库不会让**静态库**的编译等它（头文件还没装好报 C1083，可执行文件则会等）→ 静态库自己 `add_dependencies(<lib> <接口库>)`，用 `ninja -t query cmake_object_order_depends_target_<目标>` 看有没有排上。(#739)
 
+- **显示版本宏进全局编译定义会让发版日期 bump 全量重编**：`WINSHUN_DISPLAY_VERSION` 曾在 `winshun_options` 的 INTERFACE 定义里，日期一变每条编译命令都变，CI 构建缓存命中也救不了（对象按命令失效），发版跑 40+ 分钟 → 日期只经生成头 `generated/WinShunDisplayVersion.h`（模板 `cmake/WinShunDisplayVersion.h.in`）进 main.cpp 与 12 个 .rc；模板用传统 include guard，rc.exe 预处理器不认 `#pragma once`（RW2001）；.rc 对生成头的 `OBJECT_DEPENDS` 必须用 `DIRECTORY` 作用域逐个映射到编译它的 target 所在目录，顶层直设对子目录 target 无效。
+
 ## 内存、归还（`IdleTrim`）、卡死与闪退诊断
 
 ### 内存口径、前台内存、空闲归还与后台唤醒
