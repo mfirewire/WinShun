@@ -4,8 +4,10 @@
 #include "Pinyin.h"
 #include "TextUtil.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -13,7 +15,9 @@
 namespace ws {
 
 // Read-only acceleration tables derived lazily from a privately held FileIndex
-// under FileIndex::readLock(). Released automatically on IdleTrim or compact().
+// under FileIndex::readLock(). The name/extension/entry subsets are filled on
+// first use (see ensureSearchAccel* in NameSearch.cpp); only the name lookup
+// core is built up front. Released automatically on IdleTrim or compact().
 struct SearchAccel {
     static constexpr std::size_t kBlockBits = 8; // 256 bytes per lookup block
     static constexpr std::size_t kBlockSize = std::size_t {1} << kBlockBits;
@@ -40,20 +44,36 @@ struct SearchAccel {
     // Chunk metadata & O(1) byte-position / offset -> NameId mapping.
     std::vector<std::uint32_t> chunkFirstName; // size = indexedNameChunks + 1
     std::vector<std::uint32_t> chunkUsedBytes; // size = indexedNameChunks
+    std::vector<std::uint32_t> chunkHanStart;  // size = indexedNameChunks + 1
+    std::vector<std::uint32_t> chunkProgStart; // size = indexedNameChunks + 1
     std::vector<std::uint32_t> blockFirstName; // size = indexedNameChunks * kBlocksPerChunk
     std::vector<std::uint32_t> nameOffsets;    // size = distinctNames (strictly ascending)
 
-    // Pre-filtered subsets for skipping irrelevant names in Pass 1.
-    std::vector<HanName> hanNames;           // distinct names containing Han characters
-    std::vector<std::uint32_t> programNames; // distinct names with 3-char program extensions
+    // Counts filled by buildSearchAccel, consumed when the lazy tables are made.
+    std::uint32_t distinctHanNames = 0;
+    std::uint32_t distinctProgramNames = 0;
 
-    // Open-addressing hash table: folded extension -> CSR slice of NameIds.
-    std::vector<ExtSlot> extTable;           // power-of-two capacity (or empty)
-    std::vector<std::uint32_t> extNameIds;
+    // Pre-filtered subsets for skipping irrelevant names in Pass 1 (lazy).
+    mutable std::vector<HanName> hanNames;           // distinct names containing Han characters
+    mutable std::vector<std::uint32_t> programNames; // distinct names with 3-char program extensions
 
-    // CSR inverted index: NameId -> non-deleted non-root EntryIds (< indexedSlots).
-    std::vector<std::uint32_t> nameEntryStart; // size = distinctNames + 1
-    std::vector<EntryId> nameEntries;
+    // Open-addressing hash table: folded extension -> CSR slice of NameIds (lazy).
+    mutable std::vector<ExtSlot> extTable;           // power-of-two capacity (or empty)
+    mutable std::vector<std::uint32_t> extNameIds;
+
+    // CSR inverted index: NameId -> non-deleted non-root EntryIds (< indexedSlots) (lazy).
+    mutable std::vector<std::uint32_t> nameEntryStart; // size = distinctNames + 1
+    mutable std::vector<EntryId> nameEntries;
+
+    // Lazy segment state. buildSearchAccel() fills only the always-needed name
+    // lookup core; names/ext/entries are filled on first use by the matching
+    // ensure helpers in NameSearch.cpp (lock-free acquire fast path, lazyMutex
+    // on miss, release publish after swap).
+    static constexpr std::uint8_t kLazyNames = 1;
+    static constexpr std::uint8_t kLazyExt = 2;
+    static constexpr std::uint8_t kLazyEntries = 4;
+    mutable std::mutex lazyMutex;
+    mutable std::atomic<std::uint8_t> lazyBuilt {0};
 
     static std::uint64_t foldedExtHash(std::string_view ext) noexcept
     {
@@ -78,10 +98,13 @@ struct SearchAccel {
         return false;
     }
 
-    std::size_t memoryBytes() const noexcept
+    std::size_t memoryBytes() const
     {
+        const std::lock_guard lock(lazyMutex);
         return chunkFirstName.capacity() * sizeof(std::uint32_t)
             + chunkUsedBytes.capacity() * sizeof(std::uint32_t)
+            + chunkHanStart.capacity() * sizeof(std::uint32_t)
+            + chunkProgStart.capacity() * sizeof(std::uint32_t)
             + blockFirstName.capacity() * sizeof(std::uint32_t)
             + nameOffsets.capacity() * sizeof(std::uint32_t)
             + hanNames.capacity() * sizeof(HanName)
@@ -116,6 +139,13 @@ struct SearchAccel {
 
     std::span<const EntryId> entriesOf(std::uint32_t nameId) const noexcept
     {
+        // Lean-only guard (SA1, plan D1): before the Entries section is
+        // built (a missed ensureSearchAccelEntries) or for kNoName, read as
+        // empty instead of indexing past nameEntryStart. Widen before +1 so
+        // kNoName does not wrap to 0 and slip past. Callers must still
+        // ensure first; this only downgrades a missed ensure to no hits.
+        if (static_cast<std::size_t>(nameId) + 1 >= nameEntryStart.size())
+            return {};
         const std::uint32_t from = nameEntryStart[nameId];
         const std::uint32_t to = nameEntryStart[nameId + 1];
         return {nameEntries.data() + from, to - from};

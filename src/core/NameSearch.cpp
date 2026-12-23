@@ -292,6 +292,8 @@ std::shared_ptr<const SearchAccel> buildSearchAccel(const FileIndex& index, Work
     accel->generation = index.generation();
     accel->chunkFirstName.resize(chunks + 1, 0);
     accel->chunkUsedBytes.resize(chunks, 0);
+    accel->chunkHanStart.resize(chunks + 1, 0);
+    accel->chunkProgStart.resize(chunks + 1, 0);
 
     if (chunks == 0 || slotCount == 0)
         return accel;
@@ -323,84 +325,146 @@ std::shared_ptr<const SearchAccel> buildSearchAccel(const FileIndex& index, Work
         accel->chunkUsedBytes[c] = static_cast<std::uint32_t>(at);
     });
 
-    std::vector<std::uint32_t> chunkHanStart(chunks + 1, 0);
-    std::vector<std::uint32_t> chunkProgStart(chunks + 1, 0);
     std::uint32_t totalNames = 0;
     std::uint32_t totalHan = 0;
     std::uint32_t totalProg = 0;
     for (std::size_t c = 0; c < chunks; ++c) {
         accel->chunkFirstName[c] = totalNames;
-        chunkHanStart[c] = totalHan;
-        chunkProgStart[c] = totalProg;
+        accel->chunkHanStart[c] = totalHan;
+        accel->chunkProgStart[c] = totalProg;
         totalNames += chunkNames[c];
         totalHan += chunkHan[c];
         totalProg += chunkProg[c];
     }
     accel->chunkFirstName[chunks] = totalNames;
-    chunkHanStart[chunks] = totalHan;
-    chunkProgStart[chunks] = totalProg;
+    accel->chunkHanStart[chunks] = totalHan;
+    accel->chunkProgStart[chunks] = totalProg;
     accel->distinctNames = totalNames;
+    accel->distinctHanNames = totalHan;
+    accel->distinctProgramNames = totalProg;
     if (totalNames == 0)
         return accel;
 
     accel->nameOffsets.resize(totalNames);
     accel->blockFirstName.assign(chunks * SearchAccel::kBlocksPerChunk, SearchAccel::kNoName);
-    accel->hanNames.resize(totalHan);
-    accel->programNames.resize(totalProg);
 
-    // Pass 1B: fill nameOffsets, blockFirstName, hanNames (with pinyin::Masks),
-    // programNames, and per-worker extension frequency tables.
+    // Pass 1B: fill nameOffsets and blockFirstName. Pinyin masks, program
+    // names, the extension table and the NameId -> EntryId CSR are built on
+    // first use by ensureSearchAccelNames / Ext / Entries below.
+    pool.parallelFor(chunks, [&](std::size_t c) {
+        const char* const base = index.nameChunkData(c);
+        const std::uint32_t used = accel->chunkUsedBytes[c];
+        const auto chunkBase = static_cast<std::uint32_t>(c << FileIndex::kNameChunkBits);
+        std::uint32_t nid = accel->chunkFirstName[c];
+        std::uint32_t* const blocks = accel->blockFirstName.data() + c * SearchAccel::kBlocksPerChunk;
+        std::size_t nextBlock = 0;
+        std::uint32_t prevNid = nid;
+        std::size_t at = 0;
+        while (at < used && base[at] != 0) {
+            while (nextBlock < SearchAccel::kBlocksPerChunk && (nextBlock << SearchAccel::kBlockBits) < at)
+                blocks[nextBlock++] = prevNid;
+            const std::string_view nm = FileIndex::storedNameView(base + at);
+            accel->nameOffsets[nid] = chunkBase + static_cast<std::uint32_t>(at);
+            prevNid = nid++;
+            at = static_cast<std::size_t>(nm.data() + nm.size() - base);
+        }
+        while (nextBlock < SearchAccel::kBlocksPerChunk && (nextBlock << SearchAccel::kBlockBits) < at)
+            blocks[nextBlock++] = prevNid;
+    });
+
+    return accel;
+}
+
+void ensureSearchAccelNames(const FileIndex& index, const SearchAccel& accel, WorkerPool& pool)
+{
+    if ((accel.lazyBuilt.load(std::memory_order_acquire) & SearchAccel::kLazyNames) != 0)
+        return;
+    const std::lock_guard<std::mutex> lock(accel.lazyMutex);
+    if ((accel.lazyBuilt.load(std::memory_order_relaxed) & SearchAccel::kLazyNames) != 0)
+        return;
+    if (accel.distinctHanNames == 0 && accel.distinctProgramNames == 0) {
+        accel.lazyBuilt.fetch_or(SearchAccel::kLazyNames, std::memory_order_release);
+        return;
+    }
+    const std::size_t chunks = accel.indexedNameChunks;
+    std::vector<SearchAccel::HanName> localHan(accel.distinctHanNames);
+    std::vector<std::uint32_t> localProg(accel.distinctProgramNames);
+    pool.parallelFor(chunks, [&](std::size_t c) {
+        const std::uint32_t used = accel.chunkUsedBytes[c];
+        if (used == 0)
+            return;
+        const char* const base = index.nameChunkData(c);
+        std::uint32_t nid = accel.chunkFirstName[c];
+        std::uint32_t hanIdx = accel.chunkHanStart[c];
+        std::uint32_t progIdx = accel.chunkProgStart[c];
+        std::size_t at = 0;
+        while (at < used && base[at] != 0) {
+            const std::string_view nm = FileIndex::storedNameView(base + at);
+            const auto traits = static_cast<unsigned char>(nm.data()[-1]);
+            const std::size_t extLen = traits & 0x7Fu;
+            if (traits & 0x80u)
+                localHan[hanIdx++] = {nid, pinyin::masksUtf8(nm)};
+            if (extLen == 3 && nm.size() > 4 && SearchAccel::isProgramExt(nm.substr(nm.size() - 3)))
+                localProg[progIdx++] = nid;
+            ++nid;
+            at = static_cast<std::size_t>(nm.data() + nm.size() - base);
+        }
+    });
+    accel.hanNames.swap(localHan);
+    accel.programNames.swap(localProg);
+    accel.lazyBuilt.fetch_or(SearchAccel::kLazyNames, std::memory_order_release);
+}
+
+void ensureSearchAccelExt(const FileIndex& index, const SearchAccel& accel, WorkerPool& pool)
+{
+    if ((accel.lazyBuilt.load(std::memory_order_acquire) & SearchAccel::kLazyExt) != 0)
+        return;
+    const std::lock_guard<std::mutex> lock(accel.lazyMutex);
+    if ((accel.lazyBuilt.load(std::memory_order_relaxed) & SearchAccel::kLazyExt) != 0)
+        return;
+    const std::size_t chunks = accel.indexedNameChunks;
+    if (chunks == 0 || accel.distinctNames == 0) {
+        accel.lazyBuilt.fetch_or(SearchAccel::kLazyExt, std::memory_order_release);
+        return;
+    }
     const std::size_t parts = std::min(chunks, static_cast<std::size_t>(pool.size()));
     std::vector<LocalExtTable> localExts(parts);
     std::vector<std::vector<std::size_t>> workerChunks(parts);
     std::atomic<std::size_t> nextChunk {0};
-
     pool.parallelFor(parts, [&](std::size_t w) {
         LocalExtTable& exts = localExts[w];
         std::vector<std::size_t>& myChunks = workerChunks[w];
         for (std::size_t c = nextChunk.fetch_add(1, std::memory_order_relaxed); c < chunks;
              c = nextChunk.fetch_add(1, std::memory_order_relaxed)) {
             myChunks.push_back(c);
+            const std::uint32_t used = accel.chunkUsedBytes[c];
+            if (used == 0)
+                continue;
             const char* const base = index.nameChunkData(c);
-            const auto chunkBase = static_cast<std::uint32_t>(c << FileIndex::kNameChunkBits);
-            std::uint32_t nid = accel->chunkFirstName[c];
-            std::uint32_t hanIdx = chunkHanStart[c];
-            std::uint32_t progIdx = chunkProgStart[c];
-            std::uint32_t* const blocks = accel->blockFirstName.data() + c * SearchAccel::kBlocksPerChunk;
-            std::size_t nextBlock = 0;
-            std::uint32_t prevNid = nid;
+            std::uint32_t nid = accel.chunkFirstName[c];
             std::size_t at = 0;
-            while (at < FileIndex::kNameChunkSize && base[at] != 0) {
-                while (nextBlock < SearchAccel::kBlocksPerChunk && (nextBlock << SearchAccel::kBlockBits) < at)
-                    blocks[nextBlock++] = prevNid;
+            while (at < used && base[at] != 0) {
                 const std::string_view nm = FileIndex::storedNameView(base + at);
-                const auto traits = static_cast<unsigned char>(nm.data()[-1]);
-                const std::size_t extLen = traits & 0x7Fu;
-                accel->nameOffsets[nid] = chunkBase + static_cast<std::uint32_t>(at);
-                if (traits & 0x80u)
-                    accel->hanNames[hanIdx++] = {nid, pinyin::masksUtf8(nm)};
+                const std::size_t extLen = static_cast<unsigned char>(nm.data()[-1]) & 0x7Fu;
                 if (extLen > 0) {
                     const std::string_view ext = nm.substr(nm.size() - extLen);
-                    if (extLen == 3 && nm.size() > 4 && SearchAccel::isProgramExt(ext))
-                        accel->programNames[progIdx++] = nid;
-                    exts.add(index, accel->nameOffsets, ext, SearchAccel::foldedExtHash(ext), nid);
+                    exts.add(index, accel.nameOffsets, ext, SearchAccel::foldedExtHash(ext), nid);
                 }
-                prevNid = nid++;
+                ++nid;
                 at = static_cast<std::size_t>(nm.data() + nm.size() - base);
             }
-            while (nextBlock < SearchAccel::kBlocksPerChunk && (nextBlock << SearchAccel::kBlockBits) < at)
-                blocks[nextBlock++] = prevNid;
         }
     });
 
     // Merge worker extension tables into global extTable (usually only 1k-5k distinct extensions).
     std::size_t globalCap = 2048;
     std::size_t globalUsed = 0;
-    accel->extTable.assign(globalCap, {});
+    std::vector<SearchAccel::ExtSlot> localExtTable(globalCap);
+    std::vector<std::uint32_t> localExtNameIds;
     const auto growGlobalExt = [&] {
-        std::vector<SearchAccel::ExtSlot> bigger(accel->extTable.size() * 2);
+        std::vector<SearchAccel::ExtSlot> bigger(localExtTable.size() * 2);
         const std::size_t mask = bigger.size() - 1;
-        for (const SearchAccel::ExtSlot& old : accel->extTable) {
+        for (const SearchAccel::ExtSlot& old : localExtTable) {
             if (old.hash == 0)
                 continue;
             std::size_t s = static_cast<std::size_t>(old.hash) & mask;
@@ -408,17 +472,17 @@ std::shared_ptr<const SearchAccel> buildSearchAccel(const FileIndex& index, Work
                 s = (s + 1) & mask;
             bigger[s] = old;
         }
-        accel->extTable.swap(bigger);
+        localExtTable.swap(bigger);
     };
     const auto findOrInsertGlobalExt = [&](std::uint64_t hash, std::uint32_t sampleNid) -> std::size_t {
-        if ((globalUsed + 1) * 2 > accel->extTable.size())
+        if ((globalUsed + 1) * 2 > localExtTable.size())
             growGlobalExt();
         std::size_t extLen = 0;
-        const std::string_view nm = index.nameWithExt(accel->nameOffsets[sampleNid], extLen);
+        const std::string_view nm = index.nameWithExt(accel.nameOffsets[sampleNid], extLen);
         const std::string_view ext = nm.substr(nm.size() - extLen);
-        const std::size_t mask = accel->extTable.size() - 1;
+        const std::size_t mask = localExtTable.size() - 1;
         for (std::size_t s = static_cast<std::size_t>(hash) & mask;; s = (s + 1) & mask) {
-            SearchAccel::ExtSlot& slot = accel->extTable[s];
+            SearchAccel::ExtSlot& slot = localExtTable[s];
             if (slot.hash == 0) {
                 slot.hash = hash;
                 slot.sampleNameId = sampleNid;
@@ -428,7 +492,7 @@ std::shared_ptr<const SearchAccel> buildSearchAccel(const FileIndex& index, Work
             }
             if (slot.hash == hash) {
                 std::size_t sExtLen = 0;
-                const std::string_view sample = index.nameWithExt(accel->nameOffsets[slot.sampleNameId], sExtLen);
+                const std::string_view sample = index.nameWithExt(accel.nameOffsets[slot.sampleNameId], sExtLen);
                 if (sExtLen == extLen
                     && text::equalsIgnoreAsciiCase(sample.substr(sample.size() - sExtLen), ext))
                     return s;
@@ -436,19 +500,17 @@ std::shared_ptr<const SearchAccel> buildSearchAccel(const FileIndex& index, Work
         }
     };
 
-    // First pass: insert all distinct extensions into global extTable and sum counts.
     for (std::size_t w = 0; w < parts; ++w) {
         for (LocalExtSlot& ls : localExts[w].items()) {
             if (ls.hash == 0)
                 continue;
             const std::size_t gs = findOrInsertGlobalExt(ls.hash, ls.sampleNameId);
-            ls.writePos = accel->extTable[gs].count;
-            accel->extTable[gs].count += ls.count;
+            ls.writePos = localExtTable[gs].count;
+            localExtTable[gs].count += ls.count;
         }
     }
-    // Second pass (after extTable stopped growing): assign final CSR starts and resolve worker offsets.
     std::uint32_t totalExtNames = 0;
-    for (SearchAccel::ExtSlot& gs : accel->extTable) {
+    for (SearchAccel::ExtSlot& gs : localExtTable) {
         if (gs.hash == 0)
             continue;
         gs.start = totalExtNames;
@@ -460,25 +522,27 @@ std::shared_ptr<const SearchAccel> buildSearchAccel(const FileIndex& index, Work
                 if (ls.hash == 0)
                     continue;
                 const std::size_t gs = findOrInsertGlobalExt(ls.hash, ls.sampleNameId);
-                ls.writePos += accel->extTable[gs].start;
+                ls.writePos += localExtTable[gs].start;
             }
         }
-        accel->extNameIds.resize(totalExtNames);
-        // Pass 1C: scatter NameIds into extNameIds lock-free (disjoint per-worker ranges).
+        localExtNameIds.resize(totalExtNames);
         pool.parallelFor(parts, [&](std::size_t w) {
             LocalExtTable& exts = localExts[w];
             for (const std::size_t c : workerChunks[w]) {
+                const std::uint32_t used = accel.chunkUsedBytes[c];
+                if (used == 0)
+                    continue;
                 const char* const base = index.nameChunkData(c);
-                std::uint32_t nid = accel->chunkFirstName[c];
+                std::uint32_t nid = accel.chunkFirstName[c];
                 std::size_t at = 0;
-                while (at < FileIndex::kNameChunkSize && base[at] != 0) {
+                while (at < used && base[at] != 0) {
                     const std::string_view nm = FileIndex::storedNameView(base + at);
                     const std::size_t extLen = static_cast<unsigned char>(nm.data()[-1]) & 0x7Fu;
                     if (extLen > 0) {
                         const std::string_view ext = nm.substr(nm.size() - extLen);
-                        LocalExtSlot* ls = exts.find(index, accel->nameOffsets, ext, SearchAccel::foldedExtHash(ext));
+                        LocalExtSlot* ls = exts.find(index, accel.nameOffsets, ext, SearchAccel::foldedExtHash(ext));
                         if (ls)
-                            accel->extNameIds[ls->writePos++] = nid;
+                            localExtNameIds[ls->writePos++] = nid;
                     }
                     ++nid;
                     at = static_cast<std::size_t>(nm.data() + nm.size() - base);
@@ -486,13 +550,31 @@ std::shared_ptr<const SearchAccel> buildSearchAccel(const FileIndex& index, Work
             }
         });
     } else {
-        accel->extTable.clear();
+        localExtTable.clear();
     }
+    accel.extTable.swap(localExtTable);
+    accel.extNameIds.swap(localExtNameIds);
+    accel.lazyBuilt.fetch_or(SearchAccel::kLazyExt, std::memory_order_release);
+}
 
-    // Pass 4: build CSR inverted index NameId -> EntryIds.
+void ensureSearchAccelEntries(const FileIndex& index, const SearchAccel& accel, WorkerPool& pool)
+{
+    if ((accel.lazyBuilt.load(std::memory_order_acquire) & SearchAccel::kLazyEntries) != 0)
+        return;
+    const std::lock_guard<std::mutex> lock(accel.lazyMutex);
+    if ((accel.lazyBuilt.load(std::memory_order_relaxed) & SearchAccel::kLazyEntries) != 0)
+        return;
+    const std::size_t slotCount = accel.indexedSlots;
+    const std::size_t totalNames = accel.distinctNames;
+    if (totalNames == 0 || slotCount == 0) {
+        accel.nameEntryStart.assign(totalNames + 1, 0);
+        accel.nameEntries.clear();
+        accel.lazyBuilt.fetch_or(SearchAccel::kLazyEntries, std::memory_order_release);
+        return;
+    }
     const std::size_t slices = (slotCount + kSliceSize - 1) / kSliceSize;
     std::vector<std::uint32_t> entryNameId(slotCount, SearchAccel::kNoName);
-    accel->nameEntryStart.assign(totalNames + 1, 0);
+    std::vector<std::uint32_t> localStart(totalNames + 1, 0);
     pool.parallelFor(slices, [&](std::size_t slice) {
         const std::size_t first = slice * kSliceSize;
         const std::size_t count = std::min(kSliceSize, slotCount - first);
@@ -502,25 +584,24 @@ std::shared_ptr<const SearchAccel> buildSearchAccel(const FileIndex& index, Work
             const EntryScan& e = entries[i];
             if (e.flags & (EntryFlag::Deleted | EntryFlag::Root))
                 continue;
-            const std::uint32_t nid = accel->locateExactOffset(e.nameOffset);
+            const std::uint32_t nid = accel.locateExactOffset(e.nameOffset);
             if (nid != SearchAccel::kNoName) {
                 entryNameId[first + i] = nid;
-                std::atomic_ref<std::uint32_t>(accel->nameEntryStart[nid]).fetch_add(1, std::memory_order_relaxed);
+                std::atomic_ref<std::uint32_t>(localStart[nid]).fetch_add(1, std::memory_order_relaxed);
             }
         }
     });
 
     std::uint32_t totalEntries = 0;
     for (std::uint32_t nid = 0; nid < totalNames; ++nid) {
-        const std::uint32_t c = accel->nameEntryStart[nid];
-        accel->nameEntryStart[nid] = totalEntries;
+        const std::uint32_t c = localStart[nid];
+        localStart[nid] = totalEntries;
         totalEntries += c;
     }
-    accel->nameEntryStart[totalNames] = totalEntries;
-    accel->nameEntries.resize(totalEntries);
+    localStart[totalNames] = totalEntries;
+    std::vector<EntryId> localEntries(totalEntries);
 
     if (totalEntries > 0) {
-        std::vector<std::uint32_t> writeCursor(accel->nameEntryStart.begin(), accel->nameEntryStart.begin() + totalNames);
         pool.parallelFor(slices, [&](std::size_t slice) {
             const std::size_t first = slice * kSliceSize;
             const std::size_t count = std::min(kSliceSize, slotCount - first);
@@ -528,14 +609,18 @@ std::shared_ptr<const SearchAccel> buildSearchAccel(const FileIndex& index, Work
                 const std::uint32_t nid = entryNameId[first + i];
                 if (nid != SearchAccel::kNoName) {
                     const std::uint32_t pos
-                        = std::atomic_ref<std::uint32_t>(writeCursor[nid]).fetch_add(1, std::memory_order_relaxed);
-                    accel->nameEntries[pos] = static_cast<EntryId>(first + i);
+                        = std::atomic_ref<std::uint32_t>(localStart[nid]).fetch_add(1, std::memory_order_relaxed);
+                    localEntries[pos] = static_cast<EntryId>(first + i);
                 }
             }
         });
+        std::memmove(localStart.data() + 1, localStart.data(),
+            static_cast<std::size_t>(totalNames) * sizeof(std::uint32_t));
+        localStart[0] = 0;
     }
-
-    return accel;
+    accel.nameEntryStart.swap(localStart);
+    accel.nameEntries.swap(localEntries);
+    accel.lazyBuilt.fetch_or(SearchAccel::kLazyEntries, std::memory_order_release);
 }
 
 std::shared_ptr<const SearchAccel> acquireSearchAccel(
@@ -712,6 +797,7 @@ std::optional<std::shared_ptr<const std::vector<std::uint32_t>>> matchDistinctNa
     // 3. Extension bucket fast path (ext:pdf, *.pdf, ext:docx 合同, report*.pdf).
     const NameMatcher::ExtFastPath extPath = matcher.extensionFastPath();
     if (!extPath.extensions.empty()) {
+        ensureSearchAccelExt(index, *accel, pool);
         std::vector<std::span<const std::uint32_t>> buckets;
         buckets.reserve(extPath.extensions.size());
         std::size_t totalCand = 0;
@@ -845,10 +931,14 @@ std::optional<std::shared_ptr<const std::vector<std::uint32_t>>> matchDistinctNa
         if (cancelled.load())
             return std::nullopt;
 
-        const bool anyPinyin = !accel->hanNames.empty()
+        const bool wantPinyin = accel->distinctHanNames > 0
             && std::ranges::any_of(litPath.terms, [](const NameMatcher::LiteralTermRef& t) { return t.pinyin != nullptr; });
-        const bool anyInitials = !accel->programNames.empty()
+        const bool wantInitials = accel->distinctProgramNames > 0
             && std::ranges::any_of(litPath.terms, [](const NameMatcher::LiteralTermRef& t) { return t.initials; });
+        if (wantPinyin || wantInitials)
+            ensureSearchAccelNames(index, *accel, pool);
+        const bool anyPinyin = wantPinyin && !accel->hanNames.empty();
+        const bool anyInitials = wantInitials && !accel->programNames.empty();
 
         std::vector<std::vector<std::uint32_t>> hanHits;
         if (anyPinyin) {
@@ -1348,6 +1438,8 @@ NameSearchOutput search(const FileIndex& index, const NameMatcher& matcher, cons
             // Only use CSR when matching distinct names are sparse enough that
             // indexed lookup beats a linear sequential scan of EntryScan.
             if (matchedNames->size() <= std::max<std::size_t>(accel->distinctNames / 4, 4096)) {
+                if (!matchedNames->empty())
+                    ensureSearchAccelEntries(index, *accel, pool);
                 const bool usePreScore = matcher.canPreScoreName();
                 const HiddenFolders* hiddenFolders = matcher.hiddenFolders();
 
@@ -2845,6 +2937,7 @@ std::vector<EntryId> findRelativePath(const FileIndex& index, const std::vector<
             std::vector<std::uint32_t> matchedNids;
             const std::uint8_t lastExtLen = extensionLength(last, false);
             if (lastExtLen > 0 && lastExtLen < 0x80) {
+                ensureSearchAccelExt(index, *accel, pool);
                 const std::string foldedExt = text::foldAscii(std::string_view(last).substr(last.size() - lastExtLen));
                 for (const std::uint32_t nid : accel->namesWithExtension(index, foldedExt)) {
                     const std::string_view nm = index.nameAt(accel->nameOffsets[nid]);
@@ -2921,6 +3014,8 @@ std::vector<EntryId> findRelativePath(const FileIndex& index, const std::vector<
             }
 
             std::vector<EntryId> ids;
+            if (!matchedNids.empty())
+                ensureSearchAccelEntries(index, *accel, pool);
             for (const std::uint32_t nid : matchedNids) {
                 const std::uint32_t expectedOffset = accel->nameOffsets[nid];
                 for (const EntryId id : accel->entriesOf(nid)) {

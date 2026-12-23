@@ -352,6 +352,13 @@ add_test(NAME tst_fuzzymatch COMMAND tst_fuzzymatch)
 set_tests_properties(tst_fuzzymatch PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
+qt_add_executable(tst_searchaccel tst_searchaccel.cpp)
+target_link_libraries(tst_searchaccel PRIVATE wscore Qt6::Test)
+set_target_properties(tst_searchaccel PROPERTIES WIN32_EXECUTABLE FALSE)
+add_test(NAME tst_searchaccel COMMAND tst_searchaccel)
+set_tests_properties(tst_searchaccel PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
 qt_add_executable(tst_syntax tst_syntax.cpp)
 target_link_libraries(tst_syntax PRIVATE wscore Qt6::Test)
 set_target_properties(tst_syntax PROPERTIES WIN32_EXECUTABLE FALSE)
