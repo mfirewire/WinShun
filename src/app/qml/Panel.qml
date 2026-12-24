@@ -1375,9 +1375,13 @@ Item {
             view: list
             animate: SystemTheme.animations
         }
-        onCurrentIndexChanged: {
-            positionViewAtIndex(currentIndex, ListView.Contain)
-            if (currentIndex === 0)
+        // Never position inside onCurrentIndexChanged (upstream #846
+        // delegate storm); explicit navigation calls reveal().
+        function reveal(index: int) {
+            if (index < 0 || index >= count)
+                return
+            positionViewAtIndex(index, ListView.Contain)
+            if (index === 0)
                 contentY = originY - topMargin
         }
         onContentYChanged: if (panel.nameTip) panel.nameTip.dismiss() // scrolled: another row under the pointer
@@ -1391,7 +1395,12 @@ Item {
         Connections {
             target: panel.launcher
             function onStatusChanged() { Qt.callLater(list.loadMoreAtEnd) }
-            function onPanelRowRestored(index) { if (index >= 0) list.currentIndex = index }
+            function onPanelRowRestored(index) {
+                if (index >= 0) {
+                    list.currentIndex = index
+                    list.reveal(index)
+                }
+            }
         }
 
         delegate: PanelRow {
@@ -1709,6 +1718,7 @@ Item {
             Qt.callLater(() => {
                 const index = panel.launcher.results.indexOf(path)
                 panel.view.currentIndex = index >= 0 ? index : panel.launcher.results.defaultRow()
+                panel.view.reveal(panel.view.currentIndex)
                 panel.searchBar.focusAtEnd()
             })
         }

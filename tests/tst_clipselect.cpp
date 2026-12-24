@@ -576,6 +576,68 @@ private slots:
         for (int i = 0; i < n; ++i)
             QCOMPARE(model.idAt(i), store.clips()[static_cast<std::size_t>(all[static_cast<std::size_t>(i)])].id);
     }
+
+    // B3 pin for the setRows shapes upstream #846 broke when it removed the
+    // wanted == had guard (fixed upstream by b60374d5): a same-length
+    // replacement and a capacity eviction must go through the remove/insert
+    // diff, never moveOne; a genuine one-entry move still moves. Lean keeps
+    // the guard and does not take the upstream setRows rewrite, so this pins
+    // the three shapes' semantics as they stand. It does not by itself prove
+    // a future setRows rewrite safe: deleting only the guard line would keep
+    // it green (the keptBefore/keptAfter check short-circuits first).
+    void setRowsSameLengthReplacementAndEviction()
+    {
+        QTemporaryDir dir;
+        ClipStore store(dir.path());
+        QVERIFY(store.open(kStart));
+        store.setLimits({0, 0}, kStart);
+        ClipModel model(&store);
+        const qint64 a = store.add(text(u"A"_s), kStart);
+        const qint64 b = store.add(text(u"B"_s), kStart + 1);
+        const qint64 c = store.add(text(u"C"_s), kStart + 2);
+        const qint64 x = store.add(text(u"X"_s), kStart + 3);
+        // Row vectors by id lookup in clips(), never assuming add order.
+        const auto rowOfId = [&store](qint64 id) {
+            const auto& clips = store.clips();
+            for (int i = 0; i < static_cast<int>(clips.size()); ++i) {
+                if (clips[static_cast<std::size_t>(i)].id == id)
+                    return i;
+            }
+            return -1;
+        };
+        for (const qint64 id : {a, b, c, x})
+            QVERIFY(rowOfId(id) >= 0);
+        const auto rowsOf = [&rowOfId](const std::vector<qint64>& ids) {
+            std::vector<int> rows;
+            for (const qint64 id : ids)
+                rows.push_back(rowOfId(id));
+            return rows;
+        };
+        QSignalSpy reset(&model, &QAbstractItemModel::modelReset);
+        QSignalSpy moved(&model, &QAbstractItemModel::rowsMoved);
+        QSignalSpy removed(&model, &QAbstractItemModel::rowsRemoved);
+        QSignalSpy inserted(&model, &QAbstractItemModel::rowsInserted);
+        const auto check = [&](const std::vector<qint64>& ids, int wantMoved, int wantRemoved, int wantInserted) {
+            reset.clear();
+            moved.clear();
+            removed.clear();
+            inserted.clear();
+            model.setRows(rowsOf(ids), {});
+            QCOMPARE(model.count(), 3);
+            for (int row = 0; row < 3; ++row)
+                QCOMPARE(model.idAt(row), ids[static_cast<std::size_t>(row)]);
+            QCOMPARE(reset.size(), 0);
+            QCOMPARE(moved.size(), wantMoved);
+            QCOMPARE(removed.size(), wantRemoved);
+            QCOMPARE(inserted.size(), wantInserted);
+        };
+        model.setRows(rowsOf({a, b, c}), {});
+        check({a, x, c}, 0, 1, 1); // same-length replacement: diff, no move
+        check({a, b, c}, 0, 1, 1);
+        check({x, a, b}, 0, 1, 1); // capacity eviction shape: diff, no move
+        check({a, b, c}, 0, 1, 1);
+        check({b, c, a}, 1, 0, 0); // one entry moved down: moveOne positive
+    }
 };
 
 QTEST_MAIN(ClipSelectTest)

@@ -106,8 +106,10 @@ Window {
 
     function move(delta) {
         pointerKeys.keysMoved() // the keys are for this row now, not one under a pointer left where it was
-        if (list.count > 0)
+        if (list.count > 0) {
             list.currentIndex = Math.max(0, Math.min(list.count - 1, list.currentIndex + delta))
+            list.reveal(list.currentIndex)
+        }
     }
 
     // The keys for a row (Enter, Ctrl+Enter, Tab, Ctrl+Shift+C, Ctrl+O, the
@@ -909,9 +911,13 @@ Window {
             animate: SystemTheme.animations
             snapRows: true
         }
-        onCurrentIndexChanged: {
-            positionViewAtIndex(currentIndex, ListView.Contain)
-            if (currentIndex === 0)
+        // Never position inside onCurrentIndexChanged (upstream #846
+        // delegate storm); explicit navigation calls reveal().
+        function reveal(index: int) {
+            if (index < 0 || index >= count)
+                return
+            positionViewAtIndex(index, ListView.Contain)
+            if (index === 0)
                 contentY = originY - topMargin
         }
         onContentYChanged: nameTip.dismiss() // scrolled: another row under the pointer

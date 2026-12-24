@@ -67,8 +67,16 @@ QtObject {
             last = nextLast
     }
 
+    function recomputeFull() {
+        recompute(true)
+    }
+
     function scheduleFull() {
-        Qt.callLater(() => rows.recompute(true))
+        // Named function so Qt.callLater deduplicates bursts of model/child
+        // signals in one tick (upstream #846): a bulk insert fires
+        // childrenChanged and the layout watchers per flush, and each
+        // synchronous recompute(true) rescans from the viewport edge.
+        Qt.callLater(recomputeFull)
     }
 
     Component.onCompleted: recompute(true)
@@ -77,17 +85,22 @@ QtObject {
 
     readonly property Connections viewWatch: Connections {
         target: rows.view
-        function onContentYChanged() { rows.recompute(false) }
-        function onHeightChanged() { rows.recompute(true) }
-        function onContentHeightChanged() { rows.recompute(true) }
-        function onOriginYChanged() { rows.recompute(true) }
-        function onCountChanged() { rows.recompute(true) }
+        function onContentYChanged() { rows.recompute(false) } // scrolling: stays synchronous
+        function onHeightChanged() { rows.scheduleFull() }
+        function onContentHeightChanged() { rows.scheduleFull() }
+        function onOriginYChanged() { rows.scheduleFull() }
+        function onCountChanged() {
+            if (!rows.view || rows.view.count === 0)
+                rows.recompute(true) // emptied: clear the numbers at once
+            else
+                rows.scheduleFull()
+        }
         function onVerticalLayoutDirectionChanged() { rows.recompute(true) }
         function onModelChanged() { rows.recompute(true) }
     }
     readonly property Connections contentWatch: Connections {
         target: rows.view ? rows.view.contentItem : null
-        function onChildrenChanged() { rows.recompute(true) }
+        function onChildrenChanged() { rows.scheduleFull() }
     }
     readonly property Connections modelWatch: Connections {
         target: rows.view && typeof rows.view.model === "object" ? rows.view.model : null

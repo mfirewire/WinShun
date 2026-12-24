@@ -264,8 +264,10 @@ Window {
             hintIndex = Math.min(hintIndex, hints.length - 1)
         } else {
             hintIndex = -1
-            if (view.count > 0)
+            if (view.count > 0) {
                 view.currentIndex = Math.min(rowsBeforeHints, view.count - 1)
+                revealCurrent()
+            }
         }
     }
     // Nothing is named as typed, and these rows sound like it: a heading over
@@ -324,8 +326,10 @@ Window {
     }
     function leaveHome() {
         homeIndex = -1
-        if (view.count > 0)
+        if (view.count > 0) {
             view.currentIndex = 0
+            revealCurrent()
+        }
     }
 
     // Nothing found: under the search box, or in the list area at full height.
@@ -578,6 +582,18 @@ Window {
 
     onClipboardBelowChanged: closeContextMenu()
 
+    // Explicit navigation reveals its row after assigning currentIndex;
+    // no view positions itself inside onCurrentIndexChanged (upstream
+    // #846: Qt flushes pending insertions mid-setCurrentIndex and emits
+    // the signal, and re-entering positionViewAtIndex there instantiates
+    // every row in between). The view is polymorphic (box list, panel
+    // list, gallery, apps grid); each has reveal(), the tiles theirs.
+    function revealCurrent() {
+        if (isTileRow(view.currentIndex))
+            favoriteTiles.reveal(view.currentIndex)
+        else if (view.currentIndex >= 0)
+            view.reveal(view.currentIndex)
+    }
     function moveSelection(delta) {
         selectionMoved()
         if (hintIndex >= 0) { // on the hints after the last row: ↓ ↑ along them, ↑ from the first back to the last row
@@ -585,14 +601,18 @@ Window {
                 hintIndex = Math.min(hints.length - 1, hintIndex + 1)
             else if (hintIndex > 0)
                 hintIndex -= 1
-            else if (view.count > 0)
+            else if (view.count > 0) {
                 view.currentIndex = view.count - 1 // onCurrentIndexChanged leaves the hints
+                revealCurrent()
+            }
         } else if (view.count > 0) {
             const next = view.currentIndex + delta
-            if (delta === 1 && next >= view.count && showHints)
+            if (delta === 1 && next >= view.count && showHints) {
                 enterHints() // ↓ past the last row
-            else
+            } else {
                 view.currentIndex = Math.max(0, Math.min(view.count - 1, next))
+                revealCurrent()
+            }
         } else if (hints.length > 0) { // nothing found: along the hints under 没有找到, the first already shown as current
             hintIndex = Math.max(0, Math.min(hints.length - 1, Math.max(hintIndex, 0) + delta))
         }
@@ -617,6 +637,7 @@ Window {
     function toggleRow(index) {
         window.launcher.toggleSelected(index)
         view.currentIndex = index
+        revealCurrent()
         selectionAnchor = index
     }
     function selectTo(index, add) {
@@ -626,6 +647,7 @@ Window {
             selectionAnchor = Math.max(0, view.currentIndex)
         window.launcher.selectRange(selectionAnchor, index, add)
         view.currentIndex = index
+        revealCurrent()
     }
     // The keys moved it: Space previews from here (spaceTogglesPreview), and a
     // hover still waiting does not take the preview off the current row.
@@ -1159,6 +1181,7 @@ Window {
                 pointerKeys.keysMoved()
                 selectionMoved()
                 view.currentIndex = next
+                revealCurrent()
                 selectionAnchor = -1
                 chooseCurrentRow()
                 event.accepted = true
@@ -1491,13 +1514,17 @@ Window {
         }
         function onStatusChanged() { Qt.callLater(window.settleRows) }
         function onBetterFirstRow() {
-            if (window.homeIndex < 0 && view.count > 0)
+            if (window.homeIndex < 0 && view.count > 0) {
                 view.currentIndex = window.launcher.results.defaultRow()
+                window.revealCurrent()
+            }
         }
         function onCurrentRowMoved(index) { // a plugin's list changed under the keyboard: it stays on its row
             window.closeContextMenu(true) // a result menu belonged to the row where it stood
-            if (index >= 0 && index < view.count && window.homeIndex < 0 && window.hintIndex < 0)
+            if (index >= 0 && index < view.count && window.homeIndex < 0 && window.hintIndex < 0) {
                 view.currentIndex = index
+                window.revealCurrent()
+            }
         }
         function onContextMenuKeyPressed(system) { // Menu key, Shift+F10; Shift+Menu when an IME kept the key itself
             window.openKeyboardContextMenu(system)
@@ -1666,11 +1693,13 @@ Window {
             if (!launcher.results.isSelected(index))
                 launcher.clearSelection()
             view.currentIndex = index
+            revealCurrent()
             selectionAnchor = index
             if (launcher.doubleClickToOpen && launcher.clickPreviews)
                 launcher.previewRow(index) // after the row: an open preview has come to it already
         } else {
             view.currentIndex = index
+            revealCurrent()
             launcher.clickRow(index) // a selected row opens the selection
         }
         if (panel && launcher.gallery)
@@ -1694,6 +1723,7 @@ Window {
         // (followPreview), and the click then closed it as for the file shown.
         window.launcher.togglePreview(index)
         view.currentIndex = index
+        revealCurrent()
         window.launcher.chooseRow(index)
         pointerKeys.keysMoved() // the pointer is on this row, as on the keyboard's
     }
@@ -2168,12 +2198,18 @@ Window {
                     onOnlyRequested: window.launcher.switchTypingFolder()
                 }
                 onContentYChanged: nameTip.dismiss() // scrolled: another row under the pointer
-                onCurrentIndexChanged: {
-                    positionViewAtIndex(currentIndex, ListView.Contain)
+                // Never position inside onCurrentIndexChanged (upstream
+                // #846 delegate storm); explicit navigation calls reveal().
+                function reveal(index: int) {
+                    if (index < 0 || index >= count)
+                        return
+                    positionViewAtIndex(index, ListView.Contain)
                     // Rows can arrive while the opening list is still empty
                     // and zero-height; Contain then scrolls off the top margin.
-                    if (currentIndex === 0)
+                    if (index === 0)
                         contentY = originY - topMargin
+                }
+                onCurrentIndexChanged: {
                     if (currentIndex >= 0)
                         window.hintIndex = -1 // back on a row, however it got there
                 }
