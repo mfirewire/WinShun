@@ -326,7 +326,7 @@ jobs:
           # terminal as administrator): only their one function each
           # runs, in the subset steps below; the full suites stay
           # device-side. tst_searchaccel is build-only too (SA1, lazy
-          # SearchAccel sections): only its five functions run, in the
+          # SearchAccel sections): only its seven functions run, in the
           # subset step below. tst_qmlsignatures is build-only too (B3,
           # upstream #846 core): only its delegate-storm guard function
           # runs, in the subset step below; the full suite stays
