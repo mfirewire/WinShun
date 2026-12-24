@@ -661,7 +661,6 @@ bool ensureSearchAccelEntries(const FileIndex& index, const SearchAccel& accel, 
         return false;
     };
     const std::size_t slices = (slotCount + kSliceSize - 1) / kSliceSize;
-    std::vector<std::uint32_t> entryNameId(slotCount, SearchAccel::kNoName);
     std::vector<std::uint32_t> localStart(totalNames + 1, 0);
     pool.parallelFor(slices, [&](std::size_t slice) {
         if (checkCancelled())
@@ -676,7 +675,6 @@ bool ensureSearchAccelEntries(const FileIndex& index, const SearchAccel& accel, 
                 continue;
             const std::uint32_t nid = accel.locateExactOffset(e.nameOffset);
             if (nid != SearchAccel::kNoName) {
-                entryNameId[first + i] = nid;
                 std::atomic_ref<std::uint32_t>(localStart[nid]).fetch_add(1, std::memory_order_relaxed);
             }
         }
@@ -699,8 +697,13 @@ bool ensureSearchAccelEntries(const FileIndex& index, const SearchAccel& accel, 
                 return;
             const std::size_t first = slice * kSliceSize;
             const std::size_t count = std::min(kSliceSize, slotCount - first);
+            const EntryScan* entries
+                = index.scanChunk(first >> FileIndex::kChunkBits).data() + (first & (FileIndex::kChunkSize - 1));
             for (std::size_t i = 0; i < count; ++i) {
-                const std::uint32_t nid = entryNameId[first + i];
+                const EntryScan& e = entries[i];
+                if (e.flags & (EntryFlag::Deleted | EntryFlag::Root))
+                    continue;
+                const std::uint32_t nid = accel.locateExactOffset(e.nameOffset);
                 if (nid != SearchAccel::kNoName) {
                     const std::uint32_t pos
                         = std::atomic_ref<std::uint32_t>(localStart[nid]).fetch_add(1, std::memory_order_relaxed);
