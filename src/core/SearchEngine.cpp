@@ -1931,6 +1931,7 @@ void SearchEngine::runNameSearch(const Job& job)
                 .insideFirst = insideFirst ? folder : kNoEntry, // one not in the index: everything is elsewhere
                 .order = request.order,
                 .trustedUntil = trustedUntil(),
+                .recencyNow = rankBy == RankBy::Match && request.order.key == SortKey::Rank ? currentFileTime() : FileTime {0},
                 .preferred = preferred,
                 .skipMode = skipMode,
                 .tally = countNow ? &tally : nullptr,
@@ -2400,6 +2401,7 @@ void SearchEngine::runNameSearch(const Job& job)
                     .insideFirst = insideFirst ? insideFolder : kNoEntry,
                     .order = request.order,
                     .trustedUntil = trustedUntil(),
+                    .recencyNow = rankBy == RankBy::Match && request.order.key == SortKey::Rank ? currentFileTime() : FileTime {0},
                     .preferred = preferred};
                 const NameSearchOutput out = searchNames(*index, spoken, options, m_pool, [&] { return isStale(job.id); });
                 if (out.cancelled || isStale(job.id))
@@ -2468,6 +2470,7 @@ void SearchEngine::runNameSearch(const Job& job)
                     .insideFirst = insideFirst ? insideFolder : kNoEntry,
                     .order = request.order,
                     .trustedUntil = trustedUntil(),
+                    .recencyNow = rankBy == RankBy::Match && request.order.key == SortKey::Rank ? currentFileTime() : FileTime {0},
                     .preferred = preferred};
                 out = searchNames(*index, fuzzyMatcher, options, m_pool, [&] { return isStale(job.id); });
                 if (out.cancelled || isStale(job.id))
@@ -2801,8 +2804,11 @@ void SearchEngine::runDriveWalk(const Job& job)
         r.exact = rankBy == RankBy::Match && match.exactSuffix;
         r.path = qpath;
         r.name = QString::fromWCharArray(name.data(), static_cast<qsizetype>(name.size()));
-        if (preferred && !isDir && preferred->hasName(wtf8::fromUtf16(wtf8::view(r.name))))
+        const bool isPref = preferred && !isDir && preferred->hasName(wtf8::fromUtf16(wtf8::view(r.name)));
+        if (isPref)
             score += PreferredTypes::kBonus; // as a name search ranks the types listed first
+        else if (rankBy == RankBy::Match && request.order.key == SortKey::Rank && !isDir)
+            score += recencyBonus(knownTime(modified), currentFileTime(), trustedUntil());
         r.isDir = isDir;
         r.modified = modified;
         r.created = created;
