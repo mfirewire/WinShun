@@ -1817,6 +1817,20 @@ add_test(NAME tst_archivepreview COMMAND tst_archivepreview)
 set_tests_properties(tst_archivepreview PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
+# The pages of a PDF in the preview (GitHub #813): what the document reader
+# draws of them (WinShunExtract.exe, kept open through DocExtractor), the thread
+# that asks for it (src/app/PdfPageRenderer) and where each page is (PdfPageModel).
+qt_add_executable(tst_pdfpreview tst_pdfpreview.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/PdfPageModel.cpp ${PROJECT_SOURCE_DIR}/src/app/PdfPageModel.h
+    ${PROJECT_SOURCE_DIR}/src/app/PdfPageRenderer.cpp ${PROJECT_SOURCE_DIR}/src/app/PdfPageRenderer.h)
+target_include_directories(tst_pdfpreview PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(tst_pdfpreview PRIVATE wscore Qt6::Quick Qt6::Test)
+add_dependencies(tst_pdfpreview WinShunExtract)
+set_target_properties(tst_pdfpreview PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+add_test(NAME tst_pdfpreview COMMAND tst_pdfpreview -o -,txt)
+set_tests_properties(tst_pdfpreview PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
 # The backup service (src/app/Backup) as Win顺's tools backup_export and
 # backup_restore use it for the cloud backup plugin (GitHub #276), and the
 # restore that waits for the parts to be chosen (GitHub #502), on a profile

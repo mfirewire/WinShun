@@ -8,7 +8,8 @@ import WinShun
 // (VideoPreview), the start of a text
 // file, the files inside an archive, a document through the handler
 // Explorer's preview pane uses (a
-// window of its own over the content area, see PreviewHost), or a large
+// window of its own over the content area, see PreviewHost), a PDF's pages
+// where there is none (PdfPreview), or a large
 // thumbnail and what is known about the file. In the preview's own window
 // (PreviewWindow.qml) and in the search panel's 预览 tab (ContentPreviewView,
 // GitHub #224), the same.
@@ -18,6 +19,7 @@ Item {
     required property FilePreview preview
     required property real dpr
     property int padding: 16
+    property real resizeMargin: 0
 
     function onPixel(v) { return Math.round(v * dpr) / dpr }
 
@@ -93,6 +95,16 @@ Item {
                     picture.zoomAt(1 / picture.scale, eventPoint.position.x, eventPoint.position.y)
             }
         }
+    }
+    ListScrollBar {
+        objectName: "previewPictureBar"
+        visible: picture.shown
+        dpr: body.dpr
+        flickable: picture
+        anchors.right: parent.right
+        anchors.rightMargin: body.resizeMargin
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
     }
 
     // The start of a text file, a line a row (long ones in pieces): numbered, monospaced, wrapped.
@@ -184,10 +196,13 @@ Item {
             target: body.preview
             function onContentChanged() {
                 lines.pick(0, 0, 0, 0)
-                // The first line with a word searched for in it, in sight.
-                const row = body.preview.firstMarkRow
+                // The page of a PDF that was being looked at (togglePages);
+                // else the first line with a word searched for in it, in sight.
+                const start = body.preview.startRow
+                const row = start > 0 ? start : body.preview.firstMarkRow
                 if (lines.shown && row > 0)
-                    Qt.callLater(() => lines.positionViewAtIndex(Math.min(row, lines.count - 1), ListView.Center))
+                    Qt.callLater(() => lines.positionViewAtIndex(Math.min(row, lines.count - 1),
+                                                                 start > 0 ? ListView.Beginning : ListView.Center))
             }
         }
 
@@ -316,6 +331,7 @@ Item {
         visible: lines.shown && lines.contentHeight > lines.height // none when it all fits
         flickable: lines
         anchors.right: parent.right
+        anchors.rightMargin: body.resizeMargin
         anchors.top: lines.top
         anchors.bottom: lines.bottom
     }
@@ -718,6 +734,7 @@ Item {
         visible: markdown.shown && markdown.contentHeight > markdown.height
         flickable: markdown
         anchors.right: parent.right
+        anchors.rightMargin: body.resizeMargin
         anchors.top: markdown.top
         anchors.bottom: markdown.bottom
     }
@@ -886,6 +903,7 @@ Item {
             visible: archive.shown && archiveList.contentHeight > archiveList.height
             flickable: archiveList
             anchors.right: parent.right
+            anchors.rightMargin: body.resizeMargin
             anchors.top: archiveList.top
             anchors.bottom: archiveList.bottom
         }
@@ -904,6 +922,16 @@ Item {
         onShownChanged: if (shown) body.preview.setHandlerArea(handlerArea)
         onWidthChanged: if (shown) body.preview.setHandlerArea(handlerArea)
         onHeightChanged: if (shown) body.preview.setHandlerArea(handlerArea)
+    }
+
+    // A PDF's pages.
+    PdfPreview {
+        id: pdf
+        anchors.fill: parent
+        preview: body.preview
+        dpr: body.dpr
+        resizeMargin: body.resizeMargin
+
     }
 
     // A video, played by Windows, its controls under it.
@@ -949,6 +977,7 @@ Item {
         }
         Grid {
             id: factsTable
+            property real labels: 0 // the widest of them, which a narrow window's values leave room for
             anchors.horizontalCenter: parent.horizontalCenter
             visible: !facts.opening
             columns: 2
@@ -965,11 +994,13 @@ Item {
                     color: index % 2 === 0 ? Theme.subtext : Theme.text
                     font.pixelSize: Theme.uiBody
                     horizontalAlignment: index % 2 === 0 ? Text.AlignRight : Text.AlignLeft
-                    width: index % 2 === 0 ? implicitWidth : Math.min(implicitWidth, facts.width - 120)
+                    width: index % 2 === 0 ? implicitWidth
+                         : Math.min(implicitWidth, facts.width - Math.max(120, factsTable.labels + factsTable.columnSpacing))
+                    Component.onCompleted: if (index % 2 === 0) factsTable.labels = Math.max(factsTable.labels, implicitWidth)
                     // A long value (a deep folder, the note on a downloaded
                     // file) goes on over a line or two, not cut off.
                     wrapMode: index % 2 === 0 ? Text.NoWrap : Text.WrapAtWordBoundaryOrAnywhere
-                    maximumLineCount: 3
+                    maximumLineCount: 4
                     elide: Text.ElideRight
                 }
             }
@@ -1002,7 +1033,8 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             text: body.preview.plain === FilePreview.FromInternet ? qsTr("网上下载的文件，解除锁定后才能按原样显示")
                 : body.preview.plain === FilePreview.StaysLocked ? qsTr("没能解除锁定：文件是只读的，或者没有权限修改它")
-                : body.preview.plain === FilePreview.HandlerFailed ? qsTr("预览程序没能打开它")
+                : body.preview.plain === FilePreview.HandlerFailed
+                    ? (body.preview.plainNote.length > 0 ? body.preview.plainNote : qsTr("预览程序没能打开它"))
                 : qsTr("电脑上没有它的预览程序，不能按原样显示（Word、Excel、PowerPoint 文件要装 Microsoft Office）")
             textFormat: Text.PlainText
             wrapMode: Text.Wrap

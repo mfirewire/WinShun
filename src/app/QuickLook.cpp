@@ -91,7 +91,9 @@ bool QuickLook::hasTextPicked() const
 
 bool QuickLook::holdsFile() const
 {
-    return m_preview->isOpen() && (m_preview->kind() == FilePreview::Video || m_preview->kind() == FilePreview::Handler);
+    const FilePreview::Kind kind = m_preview->kind();
+    return m_preview->isOpen()
+        && (kind == FilePreview::Video || kind == FilePreview::Handler || kind == FilePreview::Pages);
 }
 
 void QuickLook::key(spacepreview::Act act, HWND root, HWND tab, unsigned vk)

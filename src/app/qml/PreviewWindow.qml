@@ -121,6 +121,24 @@ Window {
                     dpr: window.dpr
                 }
             }
+            PdfThumbnailsButton {
+                id: pdfThumbsButton
+                dpr: window.dpr
+                preview: window.preview
+                available: window.width >= 560
+                tipHost: window.preview
+                width: 32
+                height: 32
+                Component.onCompleted: window.frame.addControl(pdfThumbsButton)
+            }
+            PdfTextButton {
+                id: pdfTextButton
+                dpr: window.dpr
+                preview: window.preview
+                width: 32
+                height: 32
+                Component.onCompleted: window.frame.addControl(pdfTextButton)
+            }
             // As large as the screen lets it be, and back (a double click on
             // the header too): the launcher's names stay in sight beside it.
             FlatButton {
@@ -166,6 +184,7 @@ Window {
         preview: window.preview
         dpr: window.dpr
         padding: window.padding
+        resizeMargin: window.frame.resizeMargin(window.dpr)
     }
 
     // ---- how 空格预览 works, under its first few previews ----------------------------

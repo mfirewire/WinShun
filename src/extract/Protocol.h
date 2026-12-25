@@ -13,7 +13,18 @@
 // rar...): `maxText` is then the time it may take, in milliseconds, and the
 // payload an ArchiveProtocol.h list; the status says what became of it (Ok:
 // listed, though perhaps not all; Encrypted: its names need a password;
-// Unsupported: not an archive it reads; Broken: damaged from its start). Qt-free.
+// Unsupported: not an archive it reads; Broken: damaged from its start). A
+// request with kPagesMagic opens a PDF to look at its pages
+// (PdfPages.h, the preview of a .pdf): the Request is followed by a WordsHeader
+// and that many bytes of UTF-16, the words to mark on them, each ended by a
+// zero. Ok: the payload is a PageSize for each page, and the PDF stays open in
+// this process, for requests with kDrawMagic and kFindMagic, until the next
+// kPagesMagic or the end. kDrawMagic draws part of a page: `file` is then a
+// section (memory the two processes share, writable) of `fileSize` bytes that
+// takes the pixels, so that megabytes a page go through no pipe, and a
+// PagePart follows; no payload. kFindMagic looks for the words from page
+// `maxText` on, for `codePage` milliseconds at the most: the payload is a
+// Match. Qt-free.
 
 #include <cstdint>
 
@@ -24,6 +35,11 @@ inline constexpr std::uint32_t kResponseMagic = 0x53525857; // "WXRS"
 inline constexpr std::uint32_t kReadyMagic = 0x59525857; // "WXRY"
 inline constexpr std::uint32_t kRenderMagic = 0x50525857; // "WXRP": a Request for a picture
 inline constexpr std::uint32_t kListMagic = 0x534C5857; // "WXLS": a Request for the members of an archive
+inline constexpr std::uint32_t kPagesMagic = 0x47505857; // "WXPG": a Request that opens a PDF for its pages
+inline constexpr std::uint32_t kDrawMagic = 0x52445857; // "WXDR": a Request for part of a page of it
+inline constexpr std::uint32_t kFindMagic = 0x44465857; // "WXFD": a Request for the first of the words in it
+inline constexpr std::uint32_t kMaxPages = 100'000; // the rest of a PDF with more is not shown
+inline constexpr std::uint32_t kMaxWords = 64 * 1024; // bytes
 
 enum class Status : std::uint8_t {
     Ok, // text found
@@ -62,6 +78,35 @@ struct PictureHeader {
     std::uint32_t fullHeight = 0;
 };
 
+struct WordsHeader {
+    std::uint32_t bytes = 0; // that follow, at most kMaxWords
+};
+
+struct PageSize { // points, as the page is turned
+    float width = 0;
+    float height = 0;
+};
+
+// Part of page `page` (from 0) drawn width × height pixels as a whole.
+struct PagePart {
+    std::uint32_t page = 0;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::uint32_t left = 0;
+    std::uint32_t top = 0;
+    std::uint32_t partWidth = 0;
+    std::uint32_t partHeight = 0;
+};
+
+struct Match {
+    std::uint32_t page = 0; // found: the page it is on; else the page to go on from
+    std::uint32_t found = 0;
+    float y = 0; // how far down that page, 0..1
+};
+
+static_assert(sizeof(PageSize) == 8);
+static_assert(sizeof(PagePart) == 28);
+static_assert(sizeof(Match) == 12);
 static_assert(sizeof(PictureHeader) == 16);
 static_assert(sizeof(Ready) == 8);
 static_assert(sizeof(Request) == 32);

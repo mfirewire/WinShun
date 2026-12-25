@@ -337,8 +337,12 @@ jobs:
           # tst_commandicons is build-only too (S2, upstream #862 icon
           # path normalization): only its forward-slash function runs,
           # in the subset step below; the full suite stays on demand.
+          # tst_pdfpreview is build-only too (P1, upstream #813/#849 PDF
+          # pages): its whole suite runs in the subset step below (real
+          # WinShunExtract.exe + pdfium.dll beside the test exe), not the
+          # gate; Totals asserted two-stage (plan S3.5).
           Write-Host "test step: build $(Get-Date -Format HH:mm:ss)"
-          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core tst_ocr tst_capture tst_archivepreview tst_archive tst_encoding tst_contentdetails tst_favorites tst_settingssync tst_pinkeep tst_clothesline tst_queryhistory tst_tools tst_localsend tst_plugin tst_displaygeometry tst_pluginui tst_foldermenu tst_keyrouter tst_inistore tst_searchaccel tst_qmlsignatures tst_paster tst_commandicons
+          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core tst_ocr tst_capture tst_archivepreview tst_archive tst_encoding tst_contentdetails tst_favorites tst_settingssync tst_pinkeep tst_clothesline tst_queryhistory tst_tools tst_localsend tst_plugin tst_displaygeometry tst_pluginui tst_foldermenu tst_keyrouter tst_inistore tst_searchaccel tst_qmlsignatures tst_paster tst_commandicons tst_pdfpreview
           if ($LASTEXITCODE) { throw 'test build failed' }
           # The gate is exactly these 14 (incl. the settings-search probe,
           # Chinese and English, audit C P3-6): a renamed/removed add_test
@@ -863,6 +867,30 @@ jobs:
             throw "tst_commandicons subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 3/0/0"
           }
           Write-Host 'icon path subset S2 (tst_commandicons) ok: 3 passed, 0 failed, 0 skipped'
+
+      # PDF preview subset P1 (tst_pdfpreview, upstream #813/#849): the whole
+      # suite -- page drawing through the real WinShunExtract.exe + pdfium.dll
+      # (both beside the test exe in build/release; if everything QSKIPs,
+      # check that same-directory premise first), the renderer thread and the
+      # page layout. Not in the gate (QTRY timing surface). Totals two-stage:
+      # this first form asserts failed=0, skipped=0, passed>=15 (15 test
+      # functions; data rows + init/cleanup make the exact count a first-run
+      # fact); once green, a follow-up commit pins the exact Totals.
+      - name: PDF preview subset P1 (tst_pdfpreview)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:QTDIR\bin;$env:PATH"
+          & build/release/tst_pdfpreview.exe -o pdfpreview-subset.txt,txt
+          $code = $LASTEXITCODE
+          $body = Get-Content pdfpreview-subset.txt -Raw
+          Write-Host $body
+          if ($code -ne 0) { throw "tst_pdfpreview subset exited $code" }
+          if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_pdfpreview subset output' }
+          if ([int]$Matches[1] -lt 15 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_pdfpreview subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want >=15/0/0"
+          }
+          Write-Host "pdf preview subset P1 (tst_pdfpreview) ok: $($Matches[1]) passed, 0 failed, 0 skipped"
 
       # AVX2 containment (P2a): the _mm256 intrinsics live only in the four
       # __declspec(noinline) *Avx2 functions in TextUtil.cpp, dispatched after

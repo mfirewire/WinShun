@@ -91,7 +91,7 @@ bool checkContentPane(QQmlEngine* qml, const QDir& output)
     SearchEngine search(&index, &apps, &places);
     Launcher launcher(&index, &apps, &places, &search, &history);
     launcher.setContentOptions(true, {u"txt"_s}, ContentSizeLimits{}, false, true);
-    qml->addImageProvider(u"panepreview"_s, launcher.contentPane()->filePreview()->imageProvider());
+    launcher.contentPane()->filePreview()->addImageProviders(qml);
     // The launcher's own preview, beside the box (no window here: made by the app).
     FilePreview side;
     side.setBuiltInOnly(true); // never QuickLook or Seer, should one run here

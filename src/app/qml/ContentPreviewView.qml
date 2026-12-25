@@ -35,13 +35,37 @@ Item {
         id: summary
         x: 12
         y: 8
-        width: parent.width - 24
+        width: parent.width - 24 - (pdfTextButton.visible ? pdfTextButton.width + 6 : 0)
+               - (pdfThumbsButton.visible ? pdfThumbsButton.width + 6 : 0)
         visible: text.length > 0
         text: root.preview.summary
         textFormat: Text.PlainText
         elide: Text.ElideRight
         color: Theme.subtext
         font.pixelSize: Theme.uiCaption
+    }
+    PdfThumbnailsButton {
+        id: pdfThumbsButton
+        dpr: root.pixelRatio
+        preview: root.preview
+        available: root.width >= 560
+        width: 24
+        height: 24
+        glyphSize: 14
+        anchors.right: pdfTextButton.visible ? pdfTextButton.left : parent.right
+        anchors.rightMargin: pdfTextButton.visible ? 2 : 10
+        anchors.verticalCenter: summary.verticalCenter
+    }
+    PdfTextButton {
+        id: pdfTextButton
+        dpr: root.pixelRatio
+        preview: root.preview
+        width: 24
+        height: 24
+        glyphSize: 14
+        anchors.right: parent.right
+        anchors.rightMargin: 10
+        anchors.verticalCenter: summary.verticalCenter
     }
     PreviewBody {
         objectName: "contentPreviewBody"

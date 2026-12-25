@@ -21,6 +21,7 @@
 
 #include "MarkdownPreview.h"
 #include "ArchiveRows.h"
+#include "PdfPageModel.h"
 #include "PictureFile.h"
 #include "PreviewPlacement.h"
 
@@ -30,6 +31,7 @@
 #include <optional>
 #include <vector>
 
+class QQmlEngine;
 class QQuickItem;
 class QScreen;
 class QWindow;
@@ -49,7 +51,8 @@ enum class Engine;
 // 自动), else Win顺's own window (PreviewWindow.qml): a picture (Windows
 // Imaging Component decodes it, any format Windows reads), a video (played
 // by Windows' media engine, VideoView), the start of a text file (decoded as the content search decodes), a document through
-// the preview handler Explorer's preview pane uses (PreviewHost), else a
+// the preview handler Explorer's preview pane uses (PreviewHost), a PDF
+// drawn page by page here (PdfPageModel, GitHub #813), else a
 // large thumbnail and what is known of the file; a folder, its icon and
 // what it holds.
 //
@@ -97,6 +100,7 @@ class FilePreview : public QObject {
     // A document shown without its formatting (its text, or only what is
     // known of it): why, which PreviewBody says under it.
     Q_PROPERTY(Plain plain READ plain NOTIFY contentChanged FINAL)
+    Q_PROPERTY(QString plainNote READ plainNote NOTIFY contentChanged FINAL)
     // A Markdown file (GitHub #691): shown laid out unless its user chose
     // the source (toggleMarkdownSource) or words searched for are in it
     // (the source's lines mark them); `markdown`: it can be laid out.
@@ -112,9 +116,18 @@ class FilePreview : public QObject {
     Q_PROPERTY(QAbstractItemModel* archiveRows READ archiveRows CONSTANT FINAL)
     Q_PROPERTY(QString archiveSummary READ archiveSummary NOTIFY contentChanged FINAL)
     Q_PROPERTY(QString archiveNote READ archiveNote NOTIFY contentChanged FINAL)
+    // Pages (GitHub #813): a PDF's, laid out for PdfPreview.qml. `paged`: it is
+    // one shown so, or its text in place of them (togglePages).
+    Q_PROPERTY(ws::PdfPageModel* pages READ pages CONSTANT FINAL)
+    Q_PROPERTY(bool paged READ paged NOTIFY contentChanged FINAL)
+    // Sidebar page thumbnails for multi-page PDFs (togglePdfThumbnails), kept
+    // across previews; auto-hidden when the preview area is too narrow.
+    Q_PROPERTY(bool pdfThumbnails READ pdfThumbnails NOTIFY pdfThumbnailsChanged FINAL)
+    // Text: the row the view begins at (the page its user was at); -1: the first.
+    Q_PROPERTY(int startRow READ startRow NOTIFY contentChanged FINAL)
 
 public:
-    enum Kind { Loading, Picture, Text, Handler, Facts, Message, Video, Archive };
+    enum Kind { Loading, Picture, Text, Handler, Facts, Message, Video, Archive, Pages };
     Q_ENUM(Kind)
     // Formatted: nothing to say. NoHandler: nothing on this PC draws its
     // kind. HandlerFailed: what does would not, this time. FromInternet:
@@ -254,6 +267,15 @@ public:
     QString archiveSummary() const { return m_archiveSummary; }
     QString archiveNote() const { return m_archiveNote; }
     Q_INVOKABLE void toggleArchiveFolder(int row) { m_archive.toggle(row); }
+    PdfPageModel* pages() { return &m_pages; }
+    bool paged() const { return m_kind == Pages || m_pagesAsText; }
+    bool pdfThumbnails() const { return s_pdfThumbnails; }
+    Q_INVOKABLE void togglePdfThumbnails();
+    static void setPdfThumbnails(bool on, std::function<void(bool)> keep);
+    int startRow() const { return m_startRow; }
+    // A PDF's text instead of its pages (to pick and copy), from the page it
+    // is at; or its pages again, at that one. For as long as it is the file shown.
+    Q_INVOKABLE void togglePages();
     QStringList facts() const { return m_facts; }
     QString message() const { return m_message; }
     bool slow() const { return m_slow; }
@@ -274,6 +296,7 @@ public:
 
     Q_INVOKABLE void openFile(); // 打开 in the header: as Enter on the row
     Plain plain() const { return m_plain; }
+    QString plainNote() const { return m_plainNote; }
     // The button under it: the downloaded file unblocked and drawn, or the
     // handler that failed asked once more.
     Q_INVOKABLE void showFormatted();
@@ -284,8 +307,10 @@ public:
     // Where a handler draws on the screen now (physical), if one does.
     std::optional<QRect> handlerRect() const;
 
-    // "image://preview/<n>": the picture, or the thumbnail, of the file shown.
-    QQuickImageProvider* imageProvider();
+    // Gives `engine` its pictures, "image://<scheme>/<n>" (the picture, or the
+    // thumbnail, of the file shown) and "image://<scheme>-pages/…" (a PDF's
+    // pages), in place of another preview's by that name.
+    void addImageProviders(QQmlEngine* engine);
 
     // For the checks: called on the reading thread with each file's path
     // before it is read (one that does not return is a place that does not
@@ -294,6 +319,7 @@ public:
 
 signals:
     void contentChanged();
+    void pdfThumbnailsChanged();
     void slowChanged();
     void enlargedChanged();
     void selectionChanged(); // text picked, or none any more (hasSelection)
@@ -318,6 +344,9 @@ private:
     bool screenRect(QQuickItem* item, int* left, int* top, int* right, int* bottom) const; // physical
     void showExternal(const Item& item);
     void setWaiting(bool slow, bool stalled = false);
+    static QString openPages(Loaded& loaded, const std::wstring& path, const QStringList& words, int at, qreal width, qreal dpr,
+        bool widthIsWindow, bool showThumbs, const std::function<bool()>& stale); // on the reading thread
+    void closePages();
     Lane* laneForNext();
 
     std::function<QQuickWindow*()> m_makeWindow;
@@ -344,9 +373,17 @@ private:
     Lane* m_lane = nullptr; // the one the next file goes to
     std::unique_ptr<PreviewHost> m_host;
     std::shared_ptr<Images> m_images;
+    std::shared_ptr<PdfPageRenderer> m_pageRenderer;
+    PdfPageModel m_pages;
+    QString m_pagesTextFor; // togglePages: the file whose text is shown
+    int m_pagesAt = 0; // ... the page it was at then (from 0)
+    bool m_pagesAsText = false; // ... and it is shown now
+    bool m_keepPlace = false; // ... in the window as it is: the button stays under the pointer
+    int m_startRow = -1;
 
     Kind m_kind = Loading;
     Plain m_plain = Formatted;
+    QString m_plainNote; // why it is plain, in plainer words than the kind's (a PDF's)
     QString m_summary;
     QString m_imageUrl;
     QSize m_imageSize;
@@ -364,6 +401,9 @@ private:
     QString m_picked; // setPickedText
     static inline bool s_markdownSource = false;
     static inline std::function<void(bool)> s_keepMarkdownSource;
+    static inline bool s_pdfThumbnails = true;
+    static inline std::function<void(bool)> s_keepPdfThumbnails;
+    static inline std::vector<FilePreview*> s_instances; // GUI-thread registry for shared toggle broadcasts
     PreviewSide m_side = PreviewSide::None; // placeBeside's side; None: not chosen yet
     QRect m_sideArea; // reset the side only when the monitor/work area changes
     bool m_overLauncher = false; // no room beside it: in front of it

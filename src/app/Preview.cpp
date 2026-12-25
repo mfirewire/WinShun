@@ -8758,9 +8758,9 @@ void checkFileGallery(Launcher& launcher, IndexService& index, SystemCatalog& pl
     WindowFrame previewFrame(false);
     std::unique_ptr<QObject> previewObject;
     const QString previewState = temporary.filePath(u"preview-state.ini"_s); // SavedWindowSize: this run's only
-    engine->addImageProvider(u"preview"_s, filePreview.imageProvider());
+    filePreview.addImageProviders(engine);
     auto& panelPreview = *launcher.contentPane()->filePreview();
-    engine->addImageProvider(u"panepreview"_s, panelPreview.imageProvider());
+    panelPreview.addImageProviders(engine);
     filePreview.setBuiltInOnly(true);
     filePreview.setLauncherWindow(window);
     filePreview.setWindowFactory([&]() -> QQuickWindow* {
@@ -12759,7 +12759,7 @@ bool checkClipboardFilePreview(QQmlEngine* engine, const QDir& output)
     store.add(ClipCapture {.kind = ClipKind::Files, .text = textFile, .source = u"资源管理器"_s}, now);
     ClipboardWatcher watcher({}, {});
     Clipboard clipboard(&store, &watcher);
-    engine->addImageProvider(u"clippreview"_s, clipboard.filePreview()->imageProvider());
+    clipboard.filePreview()->addImageProviders(engine);
     clipboard.setRowOptions(u"select"_s, u"standard"_s, SystemTheme::uiSize());
     clipboard.setActive(true);
     clipboard.handleShown();
@@ -12896,7 +12896,7 @@ bool checkClipboardPinFiles(QQmlEngine* engine, const QDir& output)
     store.add(ClipCapture {.kind = ClipKind::Files, .text = chat, .source = u"微信"_s}, now);
     ClipboardWatcher watcher({}, {});
     Clipboard clipboard(&store, &watcher);
-    engine->addImageProvider(u"clippreview"_s, clipboard.filePreview()->imageProvider());
+    clipboard.filePreview()->addImageProviders(engine);
     clipboard.setRowOptions(u"select"_s, u"standard"_s, SystemTheme::uiSize());
     clipboard.setActive(true);
     clipboard.handleShown();
@@ -13067,7 +13067,7 @@ bool checkClipboardEntryHotkey(QQmlEngine* engine, const QDir& output, bool post
 
     ClipboardWatcher watcher({}, {});
     Clipboard clipboard(&store, &watcher);
-    engine->addImageProvider(u"clippreview"_s, clipboard.filePreview()->imageProvider());
+    clipboard.filePreview()->addImageProviders(engine);
     clipboard.setRowOptions(u"select"_s, u"standard"_s, SystemTheme::uiSize());
     clipboard.setActive(true);
     clipboard.handleShown();
@@ -13248,7 +13248,7 @@ bool checkClipboardPastePlain(QQmlEngine* engine, const QDir& output)
     ClipboardWatcher watcher({}, {});
     Clipboard clipboard(&store, &watcher);
     PasteWriteProbe::hold(clipboard);
-    engine->addImageProvider(u"clippreview"_s, clipboard.filePreview()->imageProvider());
+    clipboard.filePreview()->addImageProviders(engine);
     clipboard.setRowOptions(u"select"_s, u"standard"_s, SystemTheme::uiSize());
     clipboard.setActive(true);
     clipboard.handleShown();
@@ -14007,7 +14007,7 @@ bool checkClipboardPictureView(QQmlEngine* engine, const QDir& output, const QSt
     store.setPictureText(pictureId, u"Win顺 #414\n图里的第二行字"_s);
     ClipboardWatcher watcher({}, {});
     Clipboard clipboard(&store, &watcher);
-    engine->addImageProvider(u"clippreview"_s, clipboard.filePreview()->imageProvider());
+    clipboard.filePreview()->addImageProviders(engine);
     clipboard.setRowOptions(u"select"_s, u"standard"_s, SystemTheme::uiSize());
     clipboard.setActive(true);
     clipboard.handleShown();

@@ -262,6 +262,9 @@ set(qml_files
     qml/SoftShadow.qml
     qml/PreviewWindow.qml
     qml/PreviewBody.qml
+    qml/PdfPreview.qml
+    qml/PdfTextButton.qml
+    qml/PdfThumbnailsButton.qml
     qml/VideoPreview.qml
     qml/HoverTip.qml
     qml/HoverTipBody.qml
@@ -406,6 +409,8 @@ qt_add_qml_module(WinShun
         KeyPresser.cpp KeyPresser.h
         FilePreview.cpp FilePreview.h
         ArchiveRows.cpp ArchiveRows.h # the tree in the preview of an archive (#739)
+        PdfPageModel.cpp PdfPageModel.h # a PDF's pages in the preview (#813): where they are
+        PdfPageRenderer.cpp PdfPageRenderer.h # ... and their pictures
         MarkdownPreview.cpp MarkdownPreview.h
         MarkdownDocument.cpp MarkdownDocument.h # the guarded document a Markdown preview lays out in
         QuickLook.cpp QuickLook.h # 空格预览 over File Explorer and the desktop
