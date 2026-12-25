@@ -98,7 +98,7 @@ bool uiaFocusedPassword(HWND target, DWORD targetPid, PasswordFocus* identity)
     if (identity) {
         identity->hwnd = nativeInTarget ? reinterpret_cast<HWND>(native) : nullptr;
         SAFEARRAY* runtimeId = nullptr;
-        if (SUCCEEDED(focused->get_CurrentRuntimeId(&runtimeId)) && runtimeId) {
+        if (SUCCEEDED(focused->GetRuntimeId(&runtimeId)) && runtimeId) {
             LONG lo = 0;
             LONG hi = -1;
             void* data = nullptr;
