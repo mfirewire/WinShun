@@ -842,9 +842,10 @@ jobs:
 
       # Icon path subset (S2, upstream #862 d942d0a6): tst_commandicons
       # is not in the gate, but its forward-slash normalization case
-      # runs here. Totals are exactly 1 passed / 0 failed / 0 skipped:
-      # the file has no initTestCase/cleanupTestCase and the one
-      # function has no data rows. Its one environment assumption is
+      # runs here. Totals are exactly 3 passed / 0 failed / 0 skipped:
+      # the one function has no data rows, and QtTest counts
+      # initTestCase/cleanupTestCase as PASS even when the file does
+      # not define them (1 function + 2). Its one environment assumption is
       # that notepad.exe's own icon differs from the generic .exe icon
       # and from Control Panel's.
       - name: Icon path subset S2 (tst_commandicons)
@@ -858,10 +859,10 @@ jobs:
           Write-Host $body
           if ($code -ne 0) { throw "tst_commandicons subset exited $code" }
           if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_commandicons subset output' }
-          if ([int]$Matches[1] -ne 1 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
-            throw "tst_commandicons subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 1/0/0"
+          if ([int]$Matches[1] -ne 3 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_commandicons subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 3/0/0"
           }
-          Write-Host 'icon path subset S2 (tst_commandicons) ok: 1 passed, 0 failed, 0 skipped'
+          Write-Host 'icon path subset S2 (tst_commandicons) ok: 3 passed, 0 failed, 0 skipped'
 
       # AVX2 containment (P2a): the _mm256 intrinsics live only in the four
       # __declspec(noinline) *Avx2 functions in TextUtil.cpp, dispatched after
