@@ -1992,9 +1992,10 @@ private slots:
         }
         const QImage res = stitcher.result();
         QCOMPARE(res.height(), pos + H);
-        // First viewport: the sidebar as last seen, intact.
+        // First viewport: the sidebar as first seen (near frame), intact --
+        // highlight and thumb at their first positions.
         QPoint at;
-        const int barDiff = difference(res.copy(0, 0, barW, H), frameAt(pos, step).copy(0, 0, barW, H), QRect(), &at);
+        const int barDiff = difference(res.copy(0, 0, barW, H), frameAt(0, 0).copy(0, 0, barW, H), QRect(), &at);
         QVERIFY2(barDiff <= 1, qPrintable(u"quasi-static sidebar smeared (%1) at %2,%3"_s.arg(barDiff).arg(at.x()).arg(at.y())));
         // Below it every sidebar column -- text, highlight strip, thumb,
         // divider -- is uniform background extension, nothing repeats.
