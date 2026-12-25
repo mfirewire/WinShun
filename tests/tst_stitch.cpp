@@ -1938,6 +1938,104 @@ private slots:
         QVERIFY2(mDiff <= 1, qPrintable(u"wide content in previously blank margin lost (%1) at %2,%3"_s.arg(mDiff).arg(at.x()).arg(at.y())));
     }
 
+    // Quasi-static sidebar (RW3 level A): content stands still, only the
+    // current-item highlight band (40 px, stepping past itself each frame)
+    // and the scrollbar thumb move inside it -- the GitHub Releases shape.
+    // It must freeze like a true fixed sidebar, mask included out to the
+    // thumb columns past the text edge, not repeat per stitch segment.
+    void quasiStaticSideBarWithMovingHighlightFrozen()
+    {
+        constexpr int W = 1280;
+        constexpr int H = 960;
+        constexpr int barW = 320;
+        QImage doc(W, 2000, QImage::Format_RGB32);
+        fill(doc, 0, doc.height(), kPaper);
+        for (int y = 16, i = 0; y < doc.height() - 24; y += 22, ++i)
+            text(doc, y, 360, 1220, uint32_t(8000 + i));
+
+        const auto frameAt = [&](int scroll, int step) {
+            QImage f = doc.copy(0, scroll, W, H);
+            fill(f, 0, 56, qRgb(32, 64, 128)); // sticky header
+            fill(f, H - 40, 40, qRgb(236, 236, 236)); // sticky footer
+            // Sidebar: background, highlight band, thumb, divider, then the
+            // (still) text over the highlight, as a real list draws it.
+            for (int y = 0; y < H; ++y) {
+                auto* row = reinterpret_cast<QRgb*>(f.scanLine(y));
+                std::fill(row, row + barW, qRgb(243, 243, 243));
+                row[barW - 1] = qRgb(215, 215, 215);
+            }
+            const int hlTop = 120 + 44 * step;
+            for (int y = hlTop; y < hlTop + 40; ++y) {
+                auto* row = reinterpret_cast<QRgb*>(f.scanLine(y));
+                std::fill(row + 8, row + 301, qRgb(214, 226, 242));
+            }
+            const int thumbTop = 80 + 30 * step;
+            for (int y = thumbTop; y < thumbTop + 120; ++y) {
+                auto* row = reinterpret_cast<QRgb*>(f.scanLine(y));
+                std::fill(row + 308, row + 317, qRgb(205, 205, 205));
+            }
+            for (int y = 30; y < H - 30; y += 26)
+                text(f, y, 14, 150, uint32_t(500 + y));
+            return f;
+        };
+
+        ScrollStitcher stitcher(QSize(W, H), {}, {24});
+        QCOMPARE(stitcher.add(frameAt(0, 0)).state, ScrollStitcher::State::Appended);
+        int pos = 0;
+        int step = 0;
+        for (int dy : {60, 90, 120, 160}) {
+            pos += dy;
+            const auto r = stitcher.add(frameAt(pos, ++step));
+            QVERIFY2(r.state == ScrollStitcher::State::Appended && r.dy == dy,
+                qPrintable(u"at pos %1 expected Appended dy %2, got %3 dy %4"_s
+                               .arg(pos).arg(dy).arg(stateName(r.state)).arg(r.dy)));
+        }
+        const QImage res = stitcher.result();
+        QCOMPARE(res.height(), pos + H);
+        // First viewport: the sidebar as last seen, intact.
+        QPoint at;
+        const int barDiff = difference(res.copy(0, 0, barW, H), frameAt(pos, step).copy(0, 0, barW, H), QRect(), &at);
+        QVERIFY2(barDiff <= 1, qPrintable(u"quasi-static sidebar smeared (%1) at %2,%3"_s.arg(barDiff).arg(at.x()).arg(at.y())));
+        // Below it every sidebar column -- text, highlight strip, thumb,
+        // divider -- is uniform background extension, nothing repeats.
+        for (int y = H; y < res.height(); ++y) {
+            const auto* row = reinterpret_cast<const QRgb*>(res.constScanLine(y));
+            const auto* ref = reinterpret_cast<const QRgb*>(res.constScanLine(H));
+            for (int x = 0; x < barW; ++x) {
+                QVERIFY2(row[x] == ref[x],
+                    qPrintable(u"quasi-static sidebar repeated at %1,%2"_s.arg(x).arg(y)));
+            }
+        }
+        // The body past the sidebar stitches to ground truth.
+        const int bodyDiff = difference(res.copy(360, H, W - 360, pos - 40),
+            doc.copy(360, H, W - 360, pos - 40), QRect(), &at);
+        QVERIFY2(bodyDiff <= 1, qPrintable(u"body mismatch %1 at %2,%3"_s.arg(bodyDiff).arg(at.x()).arg(at.y())));
+    }
+
+    // The anti-freeze counter-example: a left column scrolling at the same
+    // dy as the body must never be masked, however the quasi-static
+    // detection is relaxed -- the result is the document pixel for pixel.
+    void sameSpeedLeftColumnNotFrozen()
+    {
+        QImage doc(kWidth, 1800, QImage::Format_RGB32);
+        fill(doc, 0, doc.height(), kPaper);
+        for (int y = 16, i = 0; y < doc.height() - 24; y += 22, ++i)
+            text(doc, y, 24, 600, uint32_t(9000 + i));
+        ScrollStitcher stitcher(QSize(kWidth, kFrame), {}, {kIgnoreRight});
+        QCOMPARE(stitcher.add(doc.copy(0, 0, kWidth, kFrame)).state, ScrollStitcher::State::Appended);
+        int pos = 0;
+        for (int dy : {60, 90, 120, 160, 110}) {
+            pos += dy;
+            const auto r = stitcher.add(doc.copy(0, pos, kWidth, kFrame));
+            QVERIFY2(r.state == ScrollStitcher::State::Appended && r.dy == dy,
+                qPrintable(u"at pos %1 expected Appended dy %2, got %3 dy %4"_s
+                               .arg(pos).arg(dy).arg(stateName(r.state)).arg(r.dy)));
+        }
+        QPoint at;
+        const int diff = difference(stitcher.result(), doc.copy(0, 0, kWidth, pos + kFrame), QRect(), &at);
+        QVERIFY2(diff <= 1, qPrintable(u"same-speed left column frozen/lost (%1) at %2,%3"_s.arg(diff).arg(at.x()).arg(at.y())));
+    }
+
     // Continuous vertical column dividers (table/IDE/card borders) must not
     // inflate wrong shift scores (e.g. m_velocity) or mask a Lost jump.
     void verticalBordersAndSparseTextExactShift()

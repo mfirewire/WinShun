@@ -1685,17 +1685,24 @@ void ScrollStitcher::updateFixedColumns(const Analysis& a, const Analysis& b, in
     // A true fixed sidebar/header stays stationary along the entire scroll
     // zone (very few pixels change at dy=0), unlike a scrolling column that
     // merely happens to have a floating button or overlay on part of it.
+    // Quasi-static counts too (RW3 level A): the content stands still and
+    // only a highlight band / scrollbar thumb moves inside it, so changed
+    // rows may reach rows/8 (a 40 px band stepping past itself changes 80
+    // rows). The guards that keep scrolling columns unfrozen: diffZero
+    // stays capped at rows*2 (mean |delta| <= 2 -- video/animation columns
+    // blow it), and at the scroll dy the column must mismatch far worse
+    // (diff ratio 4; the count ratio stays 3, the target shape's
+    // changedMove/changedZero is only ~2-4).
     const auto isStatic = [&](int x) {
-        return changedZero[size_t(x)] <= std::max(3, rows / 50)
+        return changedZero[size_t(x)] <= std::max(3, rows / 8)
             && diffZero[size_t(x)] <= rows * 2
             && changedMove[size_t(x)] >= 6
             && changedMove[size_t(x)] >= changedZero[size_t(x)] * 3 + 4
-            && diffMove[size_t(x)] > diffZero[size_t(x)] * 3 + 120;
+            && diffMove[size_t(x)] > diffZero[size_t(x)] * 4 + 120;
     };
 
     int firstMovingL = W;
     int staticColsL = 0;
-    int lastStaticL = -1;
     int bandMinYL = yEnd;
     int bandMaxYL = yStart - 1;
     for (int x = 0; x < W; ++x) {
@@ -1705,7 +1712,6 @@ void ScrollStitcher::updateFixedColumns(const Analysis& a, const Analysis& b, in
         }
         if (isStatic(x)) {
             ++staticColsL;
-            lastStaticL = x;
             bandMinYL = std::min(bandMinYL, minStaticY[size_t(x)]);
             bandMaxYL = std::max(bandMaxYL, maxStaticY[size_t(x)]);
         }
@@ -1715,7 +1721,13 @@ void ScrollStitcher::updateFixedColumns(const Analysis& a, const Analysis& b, in
     // Require static content across at least a third of the scroll axis so a
     // small corner floating button (e.g. "back to top") is not treated as a bar.
     if (staticColsL >= 4 && firstMovingL < W && (bandMaxYL - bandMinYL) * 3 >= rows) {
-        const int cand = std::min(m_fixedLeftCap, lastStaticL + 3);
+        // Mask to the first truly moving column, not the last static one:
+        // the highlight strip, thumb and blank columns past the sidebar's
+        // text edge are not static themselves and would repeat (RW3). The
+        // cap is the min of firstMoving over frame pairs, so the mask
+        // never passes any pair's first moving column and shrinks back
+        // when real content scrolls in later.
+        const int cand = std::min(m_fixedLeftCap, firstMovingL);
         if (cand > m_fixedLeftPx)
             m_fixedLeftPx = cand;
         m_fixedLeftTravel += std::abs(dy);
@@ -1723,7 +1735,6 @@ void ScrollStitcher::updateFixedColumns(const Analysis& a, const Analysis& b, in
 
     int firstMovingR = W; // distance from W - 1 leftward
     int staticColsR = 0;
-    int lastStaticR = -1;
     int bandMinYR = yEnd;
     int bandMaxYR = yStart - 1;
     for (int d = 0; d < W; ++d) {
@@ -1734,7 +1745,6 @@ void ScrollStitcher::updateFixedColumns(const Analysis& a, const Analysis& b, in
         }
         if (isStatic(x)) {
             ++staticColsR;
-            lastStaticR = d;
             bandMinYR = std::min(bandMinYR, minStaticY[size_t(x)]);
             bandMaxYR = std::max(bandMaxYR, maxStaticY[size_t(x)]);
         }
@@ -1742,7 +1752,7 @@ void ScrollStitcher::updateFixedColumns(const Analysis& a, const Analysis& b, in
     m_fixedRightCap = m_fixedRightCap < 0 ? firstMovingR : std::min(m_fixedRightCap, firstMovingR);
     m_fixedRightPx = std::min(m_fixedRightPx, m_fixedRightCap);
     if (staticColsR >= 4 && firstMovingR < W && (bandMaxYR - bandMinYR) * 3 >= rows) {
-        const int cand = std::min(m_fixedRightCap, lastStaticR + 3);
+        const int cand = std::min(m_fixedRightCap, firstMovingR); // as left: to first moving
         if (cand > m_fixedRightPx)
             m_fixedRightPx = cand;
         m_fixedRightTravel += std::abs(dy);
