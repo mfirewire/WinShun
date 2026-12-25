@@ -146,8 +146,8 @@ QRect workRect(HMONITOR monitor)
     return QRect(r.left, r.top, r.right - r.left, r.bottom - r.top);
 }
 
-// Windows' "Screenshots" folder (Pictures\Screenshots, or where the user
-// moved it), made when missing.
+} // namespace
+
 QString screenshotsFolder()
 {
     PWSTR path = nullptr;
@@ -164,6 +164,8 @@ QString screenshotsFolder()
     }
     return QDir::toNativeSeparators(folder);
 }
+
+namespace {
 
 // Which capture this is in the run, for the diagnostics.
 bool g_firstCapture = true;

@@ -3254,7 +3254,18 @@ void App::setUpAppTools()
     // taskbar with the row of apps opened most, not where its user has it.
     tools.push_back({u"show_launcher"_s, plugin::Permission::Ui,
         [this](const QString&, const QString&, const QJsonObject& arguments, std::function<void(toolkit::ToolResult)> done) {
-            if (arguments.value(u"toggle"_s).toBool()) {
+            if (arguments.value(u"screenshots"_s).toBool()) {
+                // 历史贴图's footer / tray / cap 截图历史 (#868): the jt keyword
+                // as the user has it set, not a hard-coded "jt".
+                const QString keyword = screenshotKeyword();
+                if (keyword.isEmpty()) {
+                    queueNotice(u"screenshot-history-unavailable"_s, tr("截图历史暂不可用"),
+                        tr("请启用截图插件，并在“剪贴板”中确认截图历史关键词。"));
+                } else {
+                    m_launcher->setScope(Launcher::All);
+                    showLauncher(keyword + u' ');
+                }
+            } else if (arguments.value(u"toggle"_s).toBool()) {
                 beginTrigger(TriggerSource::Command, ::GetTickCount64());
                 toggleLauncher();
             } else {

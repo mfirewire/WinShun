@@ -117,6 +117,8 @@ QString valueAfter(const QStringList& args, QStringView flag, const QString& fal
     return at >= 0 && at + 1 < args.size() ? args[at + 1] : fallback;
 }
 
+} // namespace
+
 void pump(int ms)
 {
     QElapsedTimer timer;
@@ -132,7 +134,7 @@ void pump(int ms)
 // wrapping. Items are laid out (polished) only for a frame, and a frame
 // comes only with a grab here: a grab per pass, thrown away, until the
 // height the page asks for is the window's.
-void settle(QQuickWindow* window, int passes = 4)
+void settle(QQuickWindow* window, int passes)
 {
     for (int pass = 0; pass < passes; ++pass) {
         window->contentItem()->setSize(QSizeF(window->width(), window->height()));
@@ -226,6 +228,8 @@ QQuickItem* visualItem(QQuickItem* root, const QString& name)
     }
     return nullptr;
 }
+
+namespace {
 
 int runSettings(const QStringList& args)
 {
@@ -4156,6 +4160,8 @@ int runElements(const QStringList& args)
 
 int runCaptureTools(const QStringList& args)
 {
+    if (args.contains(u"--pin-history"_s))
+        return runPinHistory(args);
     if (args.contains(u"--elements"_s))
         return runElements(args);
     if (args.contains(u"--span"_s))

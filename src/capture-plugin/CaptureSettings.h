@@ -107,6 +107,8 @@ struct CaptureOptions {
     QString copyCaptureHotkey;
     // 切换贴图分组 (#451): cycle between pin groups.
     QString pinGroupHotkey;
+    // 打开历史贴图 (#868): open the pin history overview window (default unset).
+    QString pinHistoryHotkey;
     // Custom pin groups serialized as JSON array and active group id ("" = default, "*" = all).
     QString pinGroups;
     QString activePinGroup;
@@ -212,6 +214,7 @@ class CaptureSettings : public QObject {
     Q_PROPERTY(QString capturePinCaptureHotkey READ capturePinCaptureHotkey WRITE setCapturePinCaptureHotkey NOTIFY changed FINAL)
     Q_PROPERTY(QString captureCopyCaptureHotkey READ captureCopyCaptureHotkey WRITE setCaptureCopyCaptureHotkey NOTIFY changed FINAL)
     Q_PROPERTY(QString capturePinGroupHotkey READ capturePinGroupHotkey WRITE setCapturePinGroupHotkey NOTIFY changed FINAL)
+    Q_PROPERTY(QString capturePinHistoryHotkey READ capturePinHistoryHotkey WRITE setCapturePinHistoryHotkey NOTIFY changed FINAL)
     Q_PROPERTY(QVariantList capturePinGroups READ capturePinGroups NOTIFY changed FINAL)
     Q_PROPERTY(bool capturePinGroupsShowAll READ capturePinGroupsShowAll NOTIFY changed FINAL)
     Q_PROPERTY(QString captureSaveFolder READ captureSaveFolder WRITE setCaptureSaveFolder NOTIFY changed FINAL)
@@ -235,6 +238,7 @@ class CaptureSettings : public QObject {
     Q_PROPERTY(QString capturePinCaptureHotkeyError READ capturePinCaptureHotkeyError NOTIFY problemsChanged FINAL)
     Q_PROPERTY(QString captureCopyCaptureHotkeyError READ captureCopyCaptureHotkeyError NOTIFY problemsChanged FINAL)
     Q_PROPERTY(QString capturePinGroupHotkeyError READ capturePinGroupHotkeyError NOTIFY problemsChanged FINAL)
+    Q_PROPERTY(QString capturePinHistoryHotkeyError READ capturePinHistoryHotkeyError NOTIFY problemsChanged FINAL)
     Q_PROPERTY(QString captureNote READ captureNote NOTIFY problemsChanged FINAL)
     // The keys of the capture and the pin window (#187), by CaptureKeys' ids:
     // {text ("Ctrl+S"; empty: none), changed (not the default), defaultText,
@@ -355,6 +359,8 @@ public:
     void setCaptureCopyCaptureHotkey(const QString& v) { change(m_options.copyCaptureHotkey, v.trimmed()); }
     QString capturePinGroupHotkey() const { return m_options.pinGroupHotkey; }
     void setCapturePinGroupHotkey(const QString& v) { change(m_options.pinGroupHotkey, v.trimmed()); }
+    QString capturePinHistoryHotkey() const { return m_options.pinHistoryHotkey; }
+    void setCapturePinHistoryHotkey(const QString& v) { change(m_options.pinHistoryHotkey, v.trimmed()); }
     QVariantList capturePinGroups() const;
     bool capturePinGroupsShowAll() const { return m_options.activePinGroup == capture::PinGroupStore::kAllGroupsToken; }
     Q_INVOKABLE QString addPinGroup(const QString& name);
@@ -391,12 +397,13 @@ public:
     QString capturePinCaptureHotkeyError() const { return m_problems.pinCaptureHotkey; }
     QString captureCopyCaptureHotkeyError() const { return m_problems.copyCaptureHotkey; }
     QString capturePinGroupHotkeyError() const { return m_problems.pinGroupHotkey; }
+    QString capturePinHistoryHotkeyError() const { return m_problems.pinHistoryHotkey; }
     QString captureNote() const { return m_problems.note; }
     // Why each hotkey is not the plugin's now, in words for the user (empty:
     // it is), and a note under 用 PrtScn 键截图.
     struct Problems {
         QString hotkey, pinsHotkey, pinsRestoreHotkey, lastPinHotkey, presentHotkey, ocrHotkey, ocrTableHotkey, translateHotkey,
-            pinCaptureHotkey, copyCaptureHotkey, pinGroupHotkey, note;
+            pinCaptureHotkey, copyCaptureHotkey, pinGroupHotkey, pinHistoryHotkey, note;
         friend bool operator==(const Problems&, const Problems&) = default;
     };
     const Problems& problems() const { return m_problems; }
@@ -412,8 +419,10 @@ public:
     QString pinCaptureHotkeyClash() const;
     // The same for 切换贴图分组 (#451), registered after the others.
     QString pinGroupHotkeyClash() const;
-    // The same for 截图并直接复制 (#612), the last one registered.
+    // The same for 截图并直接复制 (#612).
     QString copyCaptureHotkeyClash() const;
+    // The same for 打开历史贴图 (#868), the last one registered.
+    QString pinHistoryHotkeyClash() const;
     void setProblems(const Problems& problems);
 
     bool recordingHotkey() const { return m_recordingHotkey; }
@@ -421,6 +430,8 @@ public:
 
     // start: the folder the dialog opens in (none, or one that is gone: where it was last).
     Q_INVOKABLE QString pickFolder(const QString& title, const QString& start = {});
+    Q_INVOKABLE void openSaveFolder() { emit openSaveFolderRequested(); }
+    Q_INVOKABLE void openRecordingFolder() { emit openRecordingFolderRequested(); }
 
     QVariantMap captureKeys() const;
     // A key pressed in a key box (HotkeyRecorder's keyMode): taken, and
@@ -442,6 +453,8 @@ signals:
     void changed();
     void problemsChanged();
     void recordingHotkeyChanged();
+    void openSaveFolderRequested();
+    void openRecordingFolderRequested();
 
 private:
     template <typename T> void change(T& field, const T& value)

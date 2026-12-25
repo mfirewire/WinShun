@@ -741,6 +741,12 @@ Column {
                         description: card.editor.captureSaveFolder.length > 0 ? card.editor.captureSaveFolder : qsTr("系统的“屏幕截图”文件夹")
 
                         FlatButton {
+                            objectName: "captureSaveFolderOpen"
+                            dpr: card.dpr
+                            text: qsTr("打开")
+                            onClicked: card.editor.openSaveFolder()
+                        }
+                        FlatButton {
                             dpr: card.dpr
                             text: qsTr("使用系统默认")
                             enabled: card.editor.captureSaveFolder.length > 0
@@ -761,6 +767,12 @@ Column {
                         description: card.editor.captureRecordingFolder.length > 0 ? card.editor.captureRecordingFolder
                                                                                     : card.editor.captureRecordingDefaultFolder
 
+                        FlatButton {
+                            objectName: "captureRecordingFolderOpen"
+                            dpr: card.dpr
+                            text: qsTr("打开")
+                            onClicked: card.editor.openRecordingFolder()
+                        }
                         FlatButton {
                             dpr: card.dpr
                             text: qsTr("使用默认")
@@ -996,7 +1008,7 @@ Column {
         group: 4
         content: Component {
             GroupPage {
-                recordingHotkey: lastPinHotkeyRow.recording || pinsHotkeyRow.recording || pinGroupHotkeyRow.recording || restoreHotkeyRow.recording || presentHotkeyRow.recording
+                recordingHotkey: lastPinHotkeyRow.recording || pinHistoryHotkeyRow.recording || pinsHotkeyRow.recording || pinGroupHotkeyRow.recording || restoreHotkeyRow.recording || presentHotkeyRow.recording
 
                 SettingsSection {
                     page: 0
@@ -1232,6 +1244,15 @@ Column {
                         hotkey: card.editor.captureLastPinHotkey
                         error: card.editor.captureLastPinHotkeyError
                         onRecorded: (hotkey) => card.editor.captureLastPinHotkey = hotkey
+                    }
+                    HotkeyRow { // #868: open the visual pin history overview window
+                        id: pinHistoryHotkeyRow
+                        objectName: "capturePinHistoryHotkey"
+                        title: qsTr("打开历史贴图的快捷键")
+                        description: qsTr("打开历史贴图窗口，直观查看所有可找回的贴图、点击恢复或删除不需要的记录；不设时可从托盘菜单“截图 › 贴图 › 历史贴图…”或 cap 搜索打开")
+                        hotkey: card.editor.capturePinHistoryHotkey
+                        error: card.editor.capturePinHistoryHotkeyError
+                        onRecorded: (hotkey) => card.editor.capturePinHistoryHotkey = hotkey
                     }
                     HotkeyRow {
                         id: pinsHotkeyRow

@@ -40,6 +40,9 @@
 //     closed by Esc only once Ctrl is up, and the overlay in front; a window brought to the front
 //     over it likewise (win::bringToFront: the launcher, the clipboard). --frames: the screen
 //     every 60 ms (frame-*.jpg; they show the user's windows, never into the repository).
+//     --pin-history [--english] [--dark] --app-dir <dir>: the 历史贴图
+//     window (#868) off the screen across populated, narrowest, notice, empty and disabled states
+//     (pin-history-*.png); checks header/footer layout with zero truncation or overlap.
 //   --preview-capture-settings <folder> [--english] [--dark] [--scale 1.5]
 //     Real settings QML at minimum width; checks the full-screen toggle,
 //     binding and persistence in a temporary profile. Registers no hotkeys.
@@ -83,6 +86,9 @@
 
 #include <QStringList>
 
+class QQuickItem;
+class QQuickWindow;
+
 namespace ws::captureplugin::preview {
 
 bool wanted(const QStringList& args); // one of the preview flags is among them
@@ -96,5 +102,12 @@ int runOverlayMemory(const QStringList& args); // what the overlays hold between
 int runLine(const QStringList& args); // 晾衣绳 on the real screen, read back (LinePreview.cpp)
 int runStartSearch(const QStringList& args); // the hotkey, and a window of ours, over Start with words in its search box (TaskViewPreview.cpp)
 int runTaskView(const QStringList& args); // the hotkey over Task View, a window of ours brought over it (TaskViewPreview.cpp)
+int runPinHistory(const QStringList& args); // the 历史贴图 window off the screen (PinHistoryPreview.cpp)
+void pump(int ms);
+void settle(QQuickWindow* window, int passes = 4);
+void showOffScreen(QQuickWindow* window);
+bool saveGrab(QQuickWindow* window, const QString& path);
+QQuickItem* visualItem(QQuickItem* root, const QString& name);
+int finish(QQuickWindow* window, bool saved);
 
 } // namespace ws::captureplugin::preview

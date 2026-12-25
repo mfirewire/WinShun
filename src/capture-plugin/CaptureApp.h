@@ -47,6 +47,7 @@ namespace recording { class ClickStream; }
 
 namespace ws::captureplugin {
 
+class CapturePinHistory;
 class LineHost;
 class OcrBubbleWatch;
 class Protocol;
@@ -110,6 +111,20 @@ private:
     capture::CaptureFormula& captureFormula();
     void showFormula(const QImage& image, const QRect& where);
     void closeFormula(bool destroy = false);
+    // 历史贴图 overview window (#868, CaptureAppPinHistory.cpp).
+    CapturePinHistory& pinHistoryModel();
+    void showPinHistory();
+    void refreshPinHistoryWindow();
+    void closePinHistory(bool destroy = false);
+    void restorePinHistoryFromPanel(quint64 memoryId, const QString& captureHistoryId);
+    void copyPinHistoryFromPanel(quint64 memoryId, const QString& captureHistoryId);
+    void editPinHistoryFromPanel(quint64 memoryId, const QString& captureHistoryId);
+    void removePinHistoryFromPanel(quint64 memoryId, const QString& captureHistoryId);
+    void clearPinHistoryFromPanel();
+    void openScreenshotHistory();
+    void openRecordingFolder();
+    void openSaveFolder();
+    void openFolderOrNotify(const QString& folder, const QString& label);
     // 截图翻译 (GitHub #191): a pin where the picture was taken, its words
     // translated in place once the translation is back (TranslateOverlay).
     // Whatever stands in the way (no reader, no service, an answer that does
@@ -248,6 +263,9 @@ private:
     std::unique_ptr<capture::CaptureFormula> m_captureFormula;
     std::unique_ptr<WindowFrame> m_formulaFrame;
     QPointer<QQuickWindow> m_formulaWindow;
+    std::unique_ptr<CapturePinHistory> m_pinHistoryModel;
+    std::unique_ptr<WindowFrame> m_pinHistoryFrame;
+    QPointer<QQuickWindow> m_pinHistoryWindow;
     std::unique_ptr<WindowFrame> m_settingsFrame;
     QPointer<QQuickWindow> m_settingsWindow;
     QPointer<SavedWindowSize> m_settingsSize; // owned by m_settingsWindow (state.ini [SettingsWindow])

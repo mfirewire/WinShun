@@ -36,7 +36,7 @@ endforeach()
 foreach(name IN ITEMS CaptureOverlay AnnotateToolbar AnnotateToolIcon AnnotateStylePanel AnnotateSmartHint AnnotateLayer AnnotateObjects
                       EditWindow OcrPanel OcrBubble KeyAgainHint LongCapturePanel RecordingPanel RecordingButton RecordingOptions CaptureOptions CaptureSettingsWindow CaptureSaveButton
                       SettingsSearch CaptureKeyHints CaptureKeyList CaptureSizeBox PresenterOverlay PresenterToolbar PinGroupPrompt
-                      FormulaPanel CaptureToolbarButtons CaptureToolbarEditor CaptureCodeMarks)
+                      FormulaPanel PinHistoryPanel CaptureToolbarButtons CaptureToolbarEditor CaptureCodeMarks)
     list(APPEND capture_qml "${CMAKE_CURRENT_SOURCE_DIR}/qml/${name}.qml")
 endforeach()
 set_source_files_properties("${app_dir}/qml/Theme.qml" PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
@@ -60,14 +60,14 @@ endforeach()
 qt_add_library(WinShunCaptureApp SHARED
     ${PROJECT_SOURCE_DIR}/resources/WinShunCaptureApp.rc
     PluginMain.cpp
-    CaptureApp.cpp CaptureApp.h
+    CaptureApp.cpp CaptureApp.h CaptureAppPinHistory.cpp
     OcrBubbleWatch.cpp OcrBubbleWatch.h
     LineHost.cpp LineHost.h
     FileClip.cpp FileClip.h
     LineWindow.cpp LineWindow.h
     LineZoom.cpp LineZoom.h
     PinImage.cpp PinImage.h
-    CapturePreview.cpp CapturePreview.h LongCapturePreview.cpp CaptureSavePreview.cpp OverlayPixelsPreview.cpp OverlayMemoryPreview.cpp LinePreview.cpp TaskViewPreview.cpp PinKeyLook.h
+    CapturePreview.cpp CapturePreview.h PinHistoryPreview.cpp LongCapturePreview.cpp CaptureSavePreview.cpp OverlayPixelsPreview.cpp OverlayMemoryPreview.cpp LinePreview.cpp TaskViewPreview.cpp PinKeyLook.h
     RawClicks.cpp RawClicks.h
     Protocol.cpp Protocol.h
     PluginShell.cpp PluginShell.h
@@ -113,6 +113,7 @@ qt_add_qml_module(WinShunCaptureApp
     QML_FILES ${capture_qml}
     RESOURCES ${theme_images}
     SOURCES
+        CapturePinHistory.cpp CapturePinHistory.h
         CaptureSettings.cpp CaptureSettings.h
         ${app_dir}/SystemTheme.cpp ${app_dir}/SystemTheme.h
         ${app_dir}/PhosphorGlyph.cpp ${app_dir}/PhosphorGlyph.h

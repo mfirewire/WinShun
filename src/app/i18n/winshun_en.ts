@@ -10970,6 +10970,14 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Screenshot history isn't available (the screenshot plugin is off); pick another tray action in the settings.</translation>
     </message>
     <message>
+        <source>截图历史暂不可用</source>
+        <translation>Screenshot history unavailable</translation>
+    </message>
+    <message>
+        <source>请启用截图插件，并在“剪贴板”中确认截图历史关键词。</source>
+        <translation>Enable the Screenshot plugin and check the screenshot history keyword under Clipboard.</translation>
+    </message>
+    <message>
         <source>剪贴板历史未开启，这个托盘动作暂不可用，请在设置里换一个。</source>
         <translation>Clipboard history is off, so this tray action isn't available; pick another in the settings.</translation>
     </message>

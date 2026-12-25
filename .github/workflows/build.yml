@@ -344,8 +344,11 @@ jobs:
           # tst_stitch is build-only too (C1, upstream 7fc1f0fe long
           # screenshot anti-ghosting): only its four new functions run,
           # in the subset step below; the full suite stays on demand.
+          # tst_pinhistory is build-only too (C2, upstream #868 pin
+          # history overview): only its two new functions run, in the
+          # subset step below; the full suite stays on demand.
           Write-Host "test step: build $(Get-Date -Format HH:mm:ss)"
-          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core tst_ocr tst_capture tst_archivepreview tst_archive tst_encoding tst_contentdetails tst_favorites tst_settingssync tst_pinkeep tst_clothesline tst_queryhistory tst_tools tst_localsend tst_plugin tst_displaygeometry tst_pluginui tst_foldermenu tst_keyrouter tst_inistore tst_searchaccel tst_qmlsignatures tst_paster tst_commandicons tst_pdfpreview tst_stitch
+          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core tst_ocr tst_capture tst_archivepreview tst_archive tst_encoding tst_contentdetails tst_favorites tst_settingssync tst_pinkeep tst_clothesline tst_queryhistory tst_tools tst_localsend tst_plugin tst_displaygeometry tst_pluginui tst_foldermenu tst_keyrouter tst_inistore tst_searchaccel tst_qmlsignatures tst_paster tst_commandicons tst_pdfpreview tst_stitch tst_pinhistory
           if ($LASTEXITCODE) { throw 'test build failed' }
           # The gate is exactly these 14 (incl. the settings-search probe,
           # Chinese and English, audit C P3-6): a renamed/removed add_test
@@ -914,6 +917,28 @@ jobs:
             throw "tst_stitch subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 6/0/0"
           }
           Write-Host 'long-screenshot subset C1 (tst_stitch) ok: 6 passed, 0 failed, 0 skipped'
+
+      # Pin-history subset C2 (tst_pinhistory, upstream #868): only the
+      # two new functions run here, not the gate. Totals are exactly
+      # 4 passed / 0 failed / 0 skipped: two functions with no data
+      # rows, plus QtTest counting initTestCase/cleanupTestCase as
+      # PASS even when the file does not define them (2 + 2). The
+      # pinsOnly segment was trimmed with the substrate (plan D3).
+      - name: Pin-history subset C2 (tst_pinhistory)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:QTDIR\bin;$env:PATH"
+          & build/release/tst_pinhistory.exe -o pinhistory-subset.txt,txt orderedListRemoveAndImageSizePreservedAcrossEncoding captureHistorySummaryRemoveAndClear
+          $code = $LASTEXITCODE
+          $body = Get-Content pinhistory-subset.txt -Raw
+          Write-Host $body
+          if ($code -ne 0) { throw "tst_pinhistory subset exited $code" }
+          if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_pinhistory subset output' }
+          if ([int]$Matches[1] -ne 4 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_pinhistory subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 4/0/0"
+          }
+          Write-Host 'pin-history subset C2 (tst_pinhistory) ok: 4 passed, 0 failed, 0 skipped'
 
       # AVX2 containment (P2a): the _mm256 intrinsics live only in the four
       # __declspec(noinline) *Avx2 functions in TextUtil.cpp, dispatched after

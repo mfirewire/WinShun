@@ -16,6 +16,18 @@ namespace {
 // Matches CaptureHistory: fast zlib level 1 PNG compression.
 constexpr int kPngQuality = 80;
 
+QSize pngSize(const QByteArray& png)
+{
+    if (png.isEmpty())
+        return {};
+    QBuffer buffer;
+    buffer.setData(png);
+    if (!buffer.open(QIODevice::ReadOnly))
+        return {};
+    QImageReader reader(&buffer, "png");
+    return reader.size();
+}
+
 } // namespace
 
 PinHistoryOrder pinHistoryOrderFromName(const QString& name)
@@ -63,11 +75,14 @@ quint64 PinHistory::record(PinHistoryEntry entry)
         return 0;
     if (entry.createdMs <= 0)
         entry.createdMs = QDateTime::currentMSecsSinceEpoch();
+    if (entry.imageSize.isEmpty())
+        entry.imageSize = !entry.image.isNull() ? entry.image.size() : pngSize(entry.png);
     if (!entry.captureHistoryId.isEmpty()) {
         for (PinHistoryEntry& existing : m_entries) {
             if (existing.captureHistoryId == entry.captureHistoryId) {
                 existing.image = std::move(entry.image);
                 existing.png = std::move(entry.png);
+                existing.imageSize = entry.imageSize;
                 existing.project = std::move(entry.project);
                 existing.origin = entry.origin;
                 existing.anchor = entry.anchor;
@@ -103,6 +118,7 @@ void PinHistory::markClosed(quint64 id, qint64 closedMs, const QImage& image, co
     entry->closedMs = closedMs > 0 ? closedMs : QDateTime::currentMSecsSinceEpoch();
     if (!image.isNull()) {
         entry->image = image;
+        entry->imageSize = image.size();
         entry->png.clear();
         ++entry->generation;
     }
@@ -124,6 +140,7 @@ quint64 PinHistory::updateImage(quint64 id, const QImage& image, const QByteArra
     if (!entry || image.isNull())
         return 0;
     entry->image = image;
+    entry->imageSize = image.size();
     entry->png.clear();
     entry->project = project;
     const quint64 gen = ++entry->generation;
@@ -147,6 +164,33 @@ quint64 PinHistory::generationOf(quint64 id) const
 {
     const PinHistoryEntry* entry = find(id);
     return entry ? entry->generation : 0;
+}
+
+bool PinHistory::remove(quint64 id)
+{
+    if (id == 0)
+        return false;
+    const auto it = std::ranges::find(m_entries, id, &PinHistoryEntry::id);
+    if (it == m_entries.end())
+        return false;
+    m_entries.erase(it);
+    return true;
+}
+
+std::vector<const PinHistoryEntry*> PinHistory::ordered() const
+{
+    std::vector<const PinHistoryEntry*> list;
+    if (!enabled())
+        return list;
+    list.reserve(m_entries.size());
+    for (const PinHistoryEntry& entry : m_entries)
+        list.push_back(&entry);
+    std::ranges::sort(list, [this](const PinHistoryEntry* a, const PinHistoryEntry* b) {
+        const qint64 ka = sortKey(*a);
+        const qint64 kb = sortKey(*b);
+        return ka != kb ? ka > kb : a->id > b->id;
+    });
+    return list;
 }
 
 std::optional<PinHistoryEntry> PinHistory::nextToRestore(const std::function<bool(quint64)>& isOpen) const

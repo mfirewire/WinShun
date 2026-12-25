@@ -49,6 +49,10 @@ namespace ws::capture {
 // thread. The capture's Ctrl+S and the pins' 保存 / 另存为… alike. With
 // `hdr` (the picture's pixels as an HDR monitor showed them), a JPEG XR
 // beside it, of the same name (GitHub #133).
+// Windows' "Screenshots" folder (Pictures\Screenshots, or where the user
+// moved it), made when missing.
+QString screenshotsFolder();
+
 void saveImage(std::jthread& thread, QObject* context, const QImage& image, const QString& path,
     std::function<void(const QString& path, const QString& error)> done, const QString& folder = {},
     std::shared_ptr<const HdrPixels> hdr = {});
@@ -231,6 +235,8 @@ public:
     }
     QString historyFolder() const { return m_history.folder(); }
     QStringList historyIds() const { return m_history.ids(); }
+    bool removeHistory(const QString& id) { return m_history.remove(id); }
+    void clearHistory() { m_history.clear(); }
     // 延时截图: after 3, 5 or 10 seconds (0: the last one used), a countdown at
     // the corner of the screen and then the capture as the hotkey starts it.
     // The hotkey (or a click on the countdown) cancels it.
