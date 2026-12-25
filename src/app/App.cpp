@@ -10935,7 +10935,7 @@ void App::applyOwnPlaces()
 {
     if (!m_places)
         return;
-    const QString logo = QCoreApplication::applicationFilePath();
+    const QString logo = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
     PlaceList own {settingsPlace(tr("Win顺 设置"), logo)};
     // Its pages and options (GitHub #601), found as a plugin's settings are: with a word for settings.
     std::ranges::move(
