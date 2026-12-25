@@ -340,7 +340,7 @@ jobs:
           # tst_pdfpreview is build-only too (P1, upstream #813/#849 PDF
           # pages): its whole suite runs in the subset step below (real
           # WinShunExtract.exe + pdfium.dll beside the test exe), not the
-          # gate; Totals asserted two-stage (plan S3.5).
+          # gate; Totals pinned exact 23/0/0 (plan S3.5 two-stage done).
           Write-Host "test step: build $(Get-Date -Format HH:mm:ss)"
           cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core tst_ocr tst_capture tst_archivepreview tst_archive tst_encoding tst_contentdetails tst_favorites tst_settingssync tst_pinkeep tst_clothesline tst_queryhistory tst_tools tst_localsend tst_plugin tst_displaygeometry tst_pluginui tst_foldermenu tst_keyrouter tst_inistore tst_searchaccel tst_qmlsignatures tst_paster tst_commandicons tst_pdfpreview
           if ($LASTEXITCODE) { throw 'test build failed' }
@@ -872,10 +872,9 @@ jobs:
       # suite -- page drawing through the real WinShunExtract.exe + pdfium.dll
       # (both beside the test exe in build/release; if everything QSKIPs,
       # check that same-directory premise first), the renderer thread and the
-      # page layout. Not in the gate (QTRY timing surface). Totals two-stage:
-      # this first form asserts failed=0, skipped=0, passed>=15 (15 test
-      # functions; data rows + init/cleanup make the exact count a first-run
-      # fact); once green, a follow-up commit pins the exact Totals.
+      # page layout. Not in the gate (QTRY timing surface). Totals pinned
+      # exact (23 = 15 test functions incl. data rows + init/cleanup,
+      # first measured green in run 51792393032).
       - name: PDF preview subset P1 (tst_pdfpreview)
         shell: pwsh
         run: |
@@ -887,10 +886,10 @@ jobs:
           Write-Host $body
           if ($code -ne 0) { throw "tst_pdfpreview subset exited $code" }
           if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_pdfpreview subset output' }
-          if ([int]$Matches[1] -lt 15 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
-            throw "tst_pdfpreview subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want >=15/0/0"
+          if ([int]$Matches[1] -ne 23 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_pdfpreview subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 23/0/0"
           }
-          Write-Host "pdf preview subset P1 (tst_pdfpreview) ok: $($Matches[1]) passed, 0 failed, 0 skipped"
+          Write-Host 'pdf preview subset P1 (tst_pdfpreview) ok: 23 passed, 0 failed, 0 skipped'
 
       # AVX2 containment (P2a): the _mm256 intrinsics live only in the four
       # __declspec(noinline) *Avx2 functions in TextUtil.cpp, dispatched after
