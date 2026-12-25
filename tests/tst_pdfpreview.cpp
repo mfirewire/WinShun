@@ -230,8 +230,8 @@ private slots:
         {
             const std::lock_guard lock(mutex);
             // The first may have begun before the rest were asked for; then outwards from 40.
-            const auto near = std::ranges::find(drawn, 40) - drawn.begin();
-            QVERIFY2(near <= 2, qPrintable(QString::number(near)));
+            const auto nearAt = std::ranges::find(drawn, 40) - drawn.begin();
+            QVERIFY2(nearAt <= 2, qPrintable(QString::number(nearAt)));
             QVERIFY(std::ranges::find(drawn, 1) - drawn.begin() > 50);
             QVERIFY(std::ranges::find(drawn, 59) == drawn.end());
         }
