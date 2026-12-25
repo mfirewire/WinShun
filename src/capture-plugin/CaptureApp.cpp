@@ -3372,9 +3372,12 @@ QJsonArray CaptureApp::trayMenu() const
             {u"children"_s, QJsonArray {menuItem(u"delay3"_s, tr("3 秒"), o.delay == 3), menuItem(u"delay5"_s, tr("5 秒"), o.delay == 5),
                                  menuItem(u"delay10"_s, tr("10 秒"), o.delay == 10)}}};
         items.append(delay);
-        items.append(menuItem(u"pinLast"_s, withKey(tr("贴图"), o.lastPinHotkey)));
-        items.append(separator());
+        // Upstream shape: pin-last lives in the Pins submenu as 贴到屏幕,
+        // history second (D5's history-first superseded, RW2); no top-level
+        // duplicate 贴图 entry.
+        pinChildren.append(menuItem(u"pinLast"_s, withKey(tr("贴到屏幕"), o.lastPinHotkey)));
         pinChildren.append(menuItem(u"pinHistory"_s, withKey(tr("历史贴图…"), o.pinHistoryHotkey)));
+        pinChildren.append(separator());
     }
     pinChildren.append(menuItem(u"hidePins"_s,
         withKey(m_pins && m_pins->allHidden() ? tr("显示全部贴图") : tr("隐藏全部贴图"), o.pinsHotkey), false, pinCount > 0));
@@ -3388,7 +3391,7 @@ QJsonArray CaptureApp::trayMenu() const
         pinChildren.append(separator());
         pinChildren.append(menuItem(u"pinGroupNew"_s, tr("新建分组…")));
     }
-    items.append(submenu(tr("贴图", "tray submenu"), pinChildren)); // "Pins": 贴图 elsewhere is the act
+    items.append(submenu(tr("贴图", "tray submenu"), pinChildren)); // "Pins" (the act is 贴到屏幕 inside)
     if (groups.hasCustomGroups()) {
         QJsonArray groupChildren;
         for (const capture::PinGroup& g : groups.groups()) {

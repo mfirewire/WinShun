@@ -442,8 +442,26 @@ Window {
         }
 
         ListWheelScroll {
+            id: listWheel
             view: grid
             animate: SystemTheme.animations
+        }
+
+        // The grid is interactive: false (no drag flick), which also
+        // disables ListWheelScroll's own WheelHandler (enabled follows
+        // view.interactive), so the panel forwards wheel events itself
+        // (RW2; upstream #868 shipped with a dead wheel here). Wheel-only:
+        // delegate clicks/hover and the scrollbar drag are untouched.
+        WheelHandler {
+            parent: bodyArea
+            target: null
+            acceptedDevices: PointerDevice.Mouse
+            acceptedModifiers: listWheel.acceptedModifiers
+            onWheel: event => {
+                event.accepted = true // seal it here: no ancestor/builtin double-scroll
+                if (event.angleDelta.y)
+                    listWheel.wheel(event.angleDelta.y, event.modifiers)
+            }
         }
 
         ListScrollBar {

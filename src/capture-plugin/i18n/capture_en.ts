@@ -4606,6 +4606,10 @@ Original video kept at: %2</translation>
         <translation>View or manage saved screenshots</translation>
     </message>
     <message>
+        <source>贴到屏幕</source>
+        <translation>Pin to screen</translation>
+    </message>
+    <message>
         <source>历史贴图…</source>
         <translation>Pin history…</translation>
     </message>
