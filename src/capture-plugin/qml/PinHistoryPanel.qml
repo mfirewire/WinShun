@@ -183,7 +183,7 @@ Window {
                 visible: window.hasItems
                 danger: window.confirmingClear
                 glyph: "ph:trash"
-                text: window.confirmingClear ? qsTr("确认清空？") : qsTr("清空历史")
+                text: window.confirmingClear ? qsTr("确认清空？含未显示的磁盘历史") : qsTr("清空历史")
                 onClicked: {
                     if (window.confirmingClear) {
                         window.confirmingClear = false

@@ -75,7 +75,7 @@ void CaptureApp::showPinHistory()
         m_pinHistoryWindow = window;
     }
 
-    refreshPinHistoryWindow();
+    refreshPinHistoryWindow(true); // about to show: rebuild rows + thumbnails
 
     if (!m_pinHistoryWindow->isVisible()) {
         QScreen* screen = QGuiApplication::screenAt(QCursor::pos());
@@ -100,9 +100,12 @@ void CaptureApp::showPinHistory()
     m_pinHistoryWindow->requestActivate();
 }
 
-void CaptureApp::refreshPinHistoryWindow()
+void CaptureApp::refreshPinHistoryWindow(bool force)
 {
-    if (!m_pinHistoryModel || !m_pinHistoryWindow)
+    // Hidden window: do not rebuild rows or re-decode thumbnails in the
+    // background (audit B-P2-3) -- close released them, and the show path
+    // forces a refresh before the window appears.
+    if (!m_pinHistoryModel || !m_pinHistoryWindow || (!force && !m_pinHistoryWindow->isVisible()))
         return;
     const auto isOpen = [this](quint64 id) { return m_pins && m_pins->hasHistoryPin(id); };
     const QString diskFolder = m_capture ? m_capture->historyFolder() : QString();
@@ -296,8 +299,10 @@ void CaptureApp::clearPinHistoryFromPanel()
 {
     if (m_pins) {
         for (capture::PinWindow* pin : m_pins->all()) {
-            if (pin && pin->historyId() != 0)
+            if (pin && pin->historyId() != 0) {
                 pin->setHistoryId(0);
+                pin->setSkipHistoryOnClose(true); // as single remove: closing must not re-record (B-P2-5)
+            }
         }
     }
     m_pinHistory.clear();

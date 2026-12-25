@@ -114,7 +114,7 @@ private:
     // 历史贴图 overview window (#868, CaptureAppPinHistory.cpp).
     CapturePinHistory& pinHistoryModel();
     void showPinHistory();
-    void refreshPinHistoryWindow();
+    void refreshPinHistoryWindow(bool force = false); // hidden: no-op unless force (show path)
     void closePinHistory(bool destroy = false);
     void restorePinHistoryFromPanel(quint64 memoryId, const QString& captureHistoryId);
     void copyPinHistoryFromPanel(quint64 memoryId, const QString& captureHistoryId);

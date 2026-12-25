@@ -46,7 +46,22 @@ bool isEditClass(std::wstring_view className) noexcept
     });
 }
 
-bool uiaFocusedIsPassword(HWND target, DWORD targetPid)
+// Identity of the password control typing was aimed at, so every key can
+// re-check the focus is still that control before it goes out (audit
+// B-P2-1: typing is slow, and a focus change mid-password must not drop
+// the rest into a visible field). Win32 Edit/RichEdit: the focus hwnd.
+// UIA: the element's runtime id and native hwnd when the provider gives
+// them; with neither, re-checking IsPassword inside the same target still
+// keeps the rest out of visible fields.
+struct PasswordFocus {
+    HWND target = nullptr;
+    HWND hwnd = nullptr; // Win32 focus control, or the UIA element's native hwnd
+    DWORD pid = 0;
+    std::vector<int> runtimeId; // UIA only; empty when the provider has none
+    bool uia = false;
+};
+
+bool uiaFocusedPassword(HWND target, DWORD targetPid, PasswordFocus* identity)
 {
     const HRESULT com = ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     const bool uninit = SUCCEEDED(com);
@@ -73,12 +88,31 @@ bool uiaFocusedIsPassword(HWND target, DWORD targetPid)
     if (FAILED(focused->get_CurrentIsPassword(&isPassword)) || !isPassword)
         return false;
     int elemPid = 0;
-    if (SUCCEEDED(focused->get_CurrentProcessId(&elemPid)) && static_cast<DWORD>(elemPid) == targetPid)
-        return true;
+    const bool pidMatches = SUCCEEDED(focused->get_CurrentProcessId(&elemPid))
+        && static_cast<DWORD>(elemPid) == targetPid;
     UIA_HWND native = nullptr;
-    if (SUCCEEDED(focused->get_CurrentNativeWindowHandle(&native)) && native)
-        return ::GetAncestor(reinterpret_cast<HWND>(native), GA_ROOT) == target;
-    return false;
+    const bool nativeInTarget = SUCCEEDED(focused->get_CurrentNativeWindowHandle(&native)) && native
+        && ::GetAncestor(reinterpret_cast<HWND>(native), GA_ROOT) == target;
+    if (!pidMatches && !nativeInTarget)
+        return false;
+    if (identity) {
+        identity->hwnd = nativeInTarget ? reinterpret_cast<HWND>(native) : nullptr;
+        SAFEARRAY* runtimeId = nullptr;
+        if (SUCCEEDED(focused->get_CurrentRuntimeId(&runtimeId)) && runtimeId) {
+            LONG lo = 0;
+            LONG hi = -1;
+            void* data = nullptr;
+            if (SUCCEEDED(::SafeArrayGetLBound(runtimeId, 1, &lo))
+                && SUCCEEDED(::SafeArrayGetUBound(runtimeId, 1, &hi)) && hi >= lo
+                && SUCCEEDED(::SafeArrayAccessData(runtimeId, &data)) && data) {
+                const auto* values = static_cast<const int*>(data);
+                identity->runtimeId.assign(values, values + (hi - lo + 1));
+                ::SafeArrayUnaccessData(runtimeId);
+            }
+            ::SafeArrayDestroy(runtimeId);
+        }
+    }
+    return true;
 }
 
 INPUT makeVkInput(WORD vk, WORD scan, bool up) noexcept
@@ -297,7 +331,9 @@ Result sendPasteKeys(HWND target, Guard* guard, InputSender send, std::optional<
     return result;
 }
 
-bool focusedControlIsPassword(HWND target)
+namespace {
+
+bool capturePasswordFocus(HWND target, PasswordFocus& focus)
 {
     if (!target || !::IsWindow(target))
         return false;
@@ -313,17 +349,57 @@ bool focusedControlIsPassword(HWND target)
         wchar_t className[64] {};
         const int len = ::GetClassNameW(info.hwndFocus, className, static_cast<int>(std::size(className)));
         if (len > 0 && isEditClass(std::wstring_view(className, static_cast<std::size_t>(len)))) {
-            if ((::GetWindowLongPtrW(info.hwndFocus, GWL_STYLE) & ES_PASSWORD) != 0)
-                return true;
-            DWORD_PTR pwdChar = 0;
-            if (::SendMessageTimeoutW(info.hwndFocus, EM_GETPASSWORDCHAR, 0, 0,
-                    SMTO_ABORTIFHUNG | SMTO_BLOCK, 50, &pwdChar)
-                && pwdChar != 0)
-                return true;
-            return false; // ordinary Win32 Edit/RichEdit: keep IME-safe KEYEVENTF_UNICODE
+            bool password = (::GetWindowLongPtrW(info.hwndFocus, GWL_STYLE) & ES_PASSWORD) != 0;
+            if (!password) {
+                DWORD_PTR pwdChar = 0;
+                password = ::SendMessageTimeoutW(info.hwndFocus, EM_GETPASSWORDCHAR, 0, 0,
+                               SMTO_ABORTIFHUNG | SMTO_BLOCK, 50, &pwdChar)
+                    && pwdChar != 0;
+            }
+            if (!password)
+                return false; // ordinary Win32 Edit/RichEdit: keep IME-safe KEYEVENTF_UNICODE
+            focus = {.target = target, .hwnd = info.hwndFocus, .pid = targetPid};
+            return true;
         }
     }
-    return uiaFocusedIsPassword(target, targetPid);
+    focus = {.target = target, .pid = targetPid, .uia = true};
+    return uiaFocusedPassword(target, targetPid, &focus);
+}
+
+// Per-key re-check before a stroke goes out. The Win32 check is two
+// syscalls. The UIA check is one focused-element query per key (80 ms
+// transaction timeouts bound it, and any failure stops typing instead of
+// risking the rest of the password in a visible field); passwords are
+// short, and the 8 ms key delay already paces this path.
+bool passwordFocusStillSame(const PasswordFocus& focus)
+{
+    if (!focus.uia) {
+        if (!::IsWindow(focus.hwnd) || !::IsWindowEnabled(focus.hwnd)
+            || ::GetAncestor(focus.hwnd, GA_ROOT) != focus.target)
+            return false;
+        GUITHREADINFO info {sizeof info};
+        const DWORD tid = ::GetWindowThreadProcessId(focus.target, nullptr);
+        bool haveFocus = tid && ::GetGUIThreadInfo(tid, &info) && info.hwndFocus;
+        if (!haveFocus && isForeground(focus.target))
+            haveFocus = ::GetGUIThreadInfo(0, &info) && info.hwndFocus;
+        return haveFocus && info.hwndFocus == focus.hwnd;
+    }
+    PasswordFocus now {.target = focus.target, .pid = focus.pid, .uia = true};
+    if (!uiaFocusedPassword(focus.target, focus.pid, &now))
+        return false;
+    if (!focus.runtimeId.empty() && now.runtimeId != focus.runtimeId)
+        return false;
+    if (focus.hwnd && now.hwnd != focus.hwnd)
+        return false;
+    return true;
+}
+
+} // namespace
+
+bool focusedControlIsPassword(HWND target)
+{
+    PasswordFocus focus;
+    return capturePasswordFocus(target, focus);
 }
 
 std::vector<INPUT> buildTypeInputs(std::wstring_view text)
@@ -403,8 +479,15 @@ TypeResult sendTypedText(HWND target, std::wstring_view text, const std::atomic<
     InputSender send, int batchChars, int batchDelayMs, TypeMode mode)
 {
     const bool checkFocus = target != nullptr;
+    // Auto captures the password control's identity once; the loop below
+    // re-checks it before every key (B-P2-1). Forced VirtualKeys with a
+    // target captures too when it can; without an identity (tests, forced
+    // mode on a non-password field) only the foreground check applies.
+    PasswordFocus focus;
+    const bool haveFocusIdentity = checkFocus && mode != TypeMode::Unicode
+        && capturePasswordFocus(target, focus);
     const bool useVirtualKeys = mode == TypeMode::VirtualKeys
-        || (mode == TypeMode::Auto && checkFocus && focusedControlIsPassword(target));
+        || (mode == TypeMode::Auto && haveFocusIdentity);
 
     if (useVirtualKeys) {
         const HKL layout = layoutFor(target);
@@ -431,7 +514,9 @@ TypeResult sendTypedText(HWND target, std::wstring_view text, const std::atomic<
             }
         } shiftGuard {shiftDown, shiftScan, send};
 
+        bool shiftSlept = false;
         const auto setShift = [&](bool wantDown) -> bool {
+            shiftSlept = false;
             if (wantDown == shiftDown)
                 return true;
             INPUT ev = makeVkInput(VK_SHIFT, shiftScan, !wantDown);
@@ -442,9 +527,37 @@ TypeResult sendTypedText(HWND target, std::wstring_view text, const std::atomic<
                 return false;
             }
             shiftDown = wantDown;
-            if (keyDelayMs > 0)
+            if (keyDelayMs > 0) {
                 ::Sleep(keyDelayMs);
+                shiftSlept = true;
+            }
             return true;
+        };
+
+        // After setShift's sleep the focus may have moved (or Escape been
+        // pressed): re-check before the key itself goes out. A key-down
+        // inserted without its key-up (partial SendInput) gets the key-up
+        // sent on its own so nothing stays logically held (B-P2-2).
+        const auto focusStillOurs = [&]() -> bool {
+            if (!shiftSlept)
+                return true;
+            if (cancelled.load(std::memory_order_relaxed) || (checkFocus && held(VK_ESCAPE))) {
+                result.outcome = TypeResult::Outcome::Cancelled;
+                return false;
+            }
+            if (checkFocus && (!isForeground(target)
+                    || (haveFocusIdentity && !passwordFocusStillSame(focus)))) {
+                result.outcome = TypeResult::Outcome::FocusLost;
+                return false;
+            }
+            return true;
+        };
+        const auto releasePartial = [&](const INPUT* inputs, UINT sent) {
+            if (sent % 2 == 1) {
+                INPUT up = inputs[sent - 1];
+                up.ki.dwFlags |= KEYEVENTF_KEYUP;
+                send(1, &up, sizeof(INPUT));
+            }
         };
 
         for (std::size_t i = 0; i < strokes.size();) {
@@ -452,13 +565,14 @@ TypeResult sendTypedText(HWND target, std::wstring_view text, const std::atomic<
                 result.outcome = TypeResult::Outcome::Cancelled;
                 return result;
             }
-            if (checkFocus && !isForeground(target)) {
+            if (checkFocus && (!isForeground(target)
+                    || (haveFocusIdentity && !passwordFocusStillSame(focus)))) {
                 result.outcome = TypeResult::Outcome::FocusLost;
                 return result;
             }
             const TypeKeyStroke& stroke = strokes[i];
             if (stroke.vk != 0) {
-                if (!setShift(stroke.shift))
+                if (!setShift(stroke.shift) || !focusStillOurs())
                     return result;
                 std::array<INPUT, 2> pair {
                     makeVkInput(stroke.vk, stroke.scan, false),
@@ -466,6 +580,7 @@ TypeResult sendTypedText(HWND target, std::wstring_view text, const std::atomic<
                 ::SetLastError(ERROR_SUCCESS);
                 const UINT sent = send(static_cast<UINT>(pair.size()), pair.data(), sizeof(INPUT));
                 if (sent != pair.size()) {
+                    releasePartial(pair.data(), sent);
                     result.charsTyped += sent / 2;
                     result.error = ::GetLastError();
                     result.outcome = TypeResult::Outcome::Failed;
@@ -476,7 +591,7 @@ TypeResult sendTypedText(HWND target, std::wstring_view text, const std::atomic<
                 if (keyDelayMs > 0 && (i < strokes.size() || shiftDown))
                     ::Sleep(keyDelayMs);
             } else {
-                if (!setShift(false))
+                if (!setShift(false) || !focusStillOurs())
                     return result;
                 const bool surrogatePair = i + 1 < strokes.size() && strokes[i + 1].vk == 0
                     && stroke.scan >= 0xD800 && stroke.scan <= 0xDBFF;
@@ -492,6 +607,7 @@ TypeResult sendTypedText(HWND target, std::wstring_view text, const std::atomic<
                 ::SetLastError(ERROR_SUCCESS);
                 const UINT sent = send(count, buf.data(), sizeof(INPUT));
                 if (sent != count) {
+                    releasePartial(buf.data(), sent);
                     result.charsTyped += sent / 2;
                     result.error = ::GetLastError();
                     result.outcome = TypeResult::Outcome::Failed;
@@ -512,7 +628,7 @@ TypeResult sendTypedText(HWND target, std::wstring_view text, const std::atomic<
             else {
                 result.error = ::GetLastError();
                 result.outcome = TypeResult::Outcome::Failed;
-                shiftDown = false; // already attempted release
+                // shiftDown stays true: ShiftGuard retries the release.
                 return result;
             }
         }

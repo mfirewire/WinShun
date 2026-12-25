@@ -114,7 +114,7 @@ Item {
     }
     MarkdownOutlineButton {
         id: mdOutlineButton
-        dpr: view.dpr
+        dpr: Screen.devicePixelRatio
         preview: view.filePreview
         available: view.width >= 560
         width: 24

@@ -4798,8 +4798,8 @@ Original video kept at: %2</translation>
         <translation>No pin history</translation>
     </message>
     <message>
-        <source>确认清空？</source>
-        <translation>Clear all?</translation>
+        <source>确认清空？含未显示的磁盘历史</source>
+        <translation>Clear all, incl. unshown disk history?</translation>
     </message>
     <message>
         <source>清空历史</source>
