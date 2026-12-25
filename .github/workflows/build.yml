@@ -461,7 +461,7 @@ jobs:
       # listsEachKind by data row, minus names-gbk.zip (GBK bytes garble on
       # this English runner; listsOldZipNamesInTheCodePageOfTheirPc covers
       # that on a Chinese PC). Totals are asserted exactly (init/cleanup +
-      # 12 functions + 8 data rows = 22), so a missing Extract (initTestCase
+      # 13 functions + 8 data rows = 23), so a missing Extract (initTestCase
       # QSKIP) fails instead of silently passing fewer. No retry: the subset
       # has no timing functions, so red is probably real.
       - name: Archive preview subset (tst_archivepreview)
@@ -469,16 +469,16 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $env:PATH = "$env:QTDIR\bin;$env:PATH"
-          & build/release/tst_archivepreview.exe -o archivepreview-subset.txt,txt payloadRoundTrips payloadRefusesWhatIsNotOurs treeNestsFoldersTheArchiveHasNoEntryFor treeOrdersAsTheFileListDoes treeCutsRowsButCountsAll treeKeepsEveryTopFolderWhenCutting treeMarksLockedFiles treeSurvivesStrangePaths treeOpensAsDeepAsFits treeCapsNodesButCountsAll listsEachKind:names-utf8.zip listsEachKind:names-utf8-unflagged.zip listsEachKind:files.7z listsEachKind:files.tar listsEachKind:files.tar.gz listsEachKind:files.tar.xz listsEachKind:locked-files.7z listsEachKind:rar5.rar listsSizesTimesAndLocks saysWhatItCannotList
+          & build/release/tst_archivepreview.exe -o archivepreview-subset.txt,txt payloadRoundTrips payloadRefusesWhatIsNotOurs treeNestsFoldersTheArchiveHasNoEntryFor treeOrdersAsTheFileListDoes treeCutsRowsButCountsAll treeKeepsEveryTopFolderWhenCutting treeMarksLockedFiles treeSurvivesStrangePaths treeOpensAsDeepAsFits treeCapsNodesButCountsAll listsEachKind:names-utf8.zip listsEachKind:names-utf8-unflagged.zip listsEachKind:files.7z listsEachKind:files.tar listsEachKind:files.tar.gz listsEachKind:files.tar.xz listsEachKind:locked-files.7z listsEachKind:rar5.rar listsSizesTimesAndLocks saysWhatItCannotList listsFolderTreeBoundedWithoutFollowingJunctions
           $code = $LASTEXITCODE
           $body = Get-Content archivepreview-subset.txt -Raw
           Write-Host $body
           if ($code -ne 0) { throw "tst_archivepreview subset exited $code" }
           if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_archivepreview subset output' }
-          if ([int]$Matches[1] -ne 22 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
-            throw "tst_archivepreview subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 22/0/0"
+          if ([int]$Matches[1] -ne 23 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_archivepreview subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 23/0/0"
           }
-          Write-Host 'archive preview subset ok: 22 passed, 0 failed, 0 skipped'
+          Write-Host 'archive preview subset ok: 23 passed, 0 failed, 0 skipped'
 
       # Legacy document subset (R2, ba7c1887): tst_contentdetails is not
       # in the gate, but the v9 upgrade and document-diagnostics cases
