@@ -341,8 +341,11 @@ jobs:
           # pages): its whole suite runs in the subset step below (real
           # WinShunExtract.exe + pdfium.dll beside the test exe), not the
           # gate; Totals pinned exact 23/0/0 (plan S3.5 two-stage done).
+          # tst_stitch is build-only too (C1, upstream 7fc1f0fe long
+          # screenshot anti-ghosting): only its four new functions run,
+          # in the subset step below; the full suite stays on demand.
           Write-Host "test step: build $(Get-Date -Format HH:mm:ss)"
-          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core tst_ocr tst_capture tst_archivepreview tst_archive tst_encoding tst_contentdetails tst_favorites tst_settingssync tst_pinkeep tst_clothesline tst_queryhistory tst_tools tst_localsend tst_plugin tst_displaygeometry tst_pluginui tst_foldermenu tst_keyrouter tst_inistore tst_searchaccel tst_qmlsignatures tst_paster tst_commandicons tst_pdfpreview
+          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core tst_ocr tst_capture tst_archivepreview tst_archive tst_encoding tst_contentdetails tst_favorites tst_settingssync tst_pinkeep tst_clothesline tst_queryhistory tst_tools tst_localsend tst_plugin tst_displaygeometry tst_pluginui tst_foldermenu tst_keyrouter tst_inistore tst_searchaccel tst_qmlsignatures tst_paster tst_commandicons tst_pdfpreview tst_stitch
           if ($LASTEXITCODE) { throw 'test build failed' }
           # The gate is exactly these 14 (incl. the settings-search probe,
           # Chinese and English, audit C P3-6): a renamed/removed add_test
@@ -890,6 +893,27 @@ jobs:
             throw "tst_pdfpreview subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 23/0/0"
           }
           Write-Host 'pdf preview subset P1 (tst_pdfpreview) ok: 23 passed, 0 failed, 0 skipped'
+
+      # Long-screenshot subset C1 (tst_stitch, upstream 7fc1f0fe): only
+      # the four anti-ghosting functions run here, not the gate. Totals
+      # are exactly 6 passed / 0 failed / 0 skipped: four functions with
+      # no data rows, plus QtTest counting initTestCase/cleanupTestCase
+      # as PASS even when the file does not define them (4 + 2).
+      - name: Long-screenshot subset C1 (tst_stitch)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:QTDIR\bin;$env:PATH"
+          & build/release/tst_stitch.exe -o stitch-subset.txt,txt horizontalTableUnderTallFixedHeader verticalSideBarNotSmearedAndBlankMarginPreserved verticalBordersAndSparseTextExactShift stickyBarsSurviveBlinkingCursorAndTallerLatePin
+          $code = $LASTEXITCODE
+          $body = Get-Content stitch-subset.txt -Raw
+          Write-Host $body
+          if ($code -ne 0) { throw "tst_stitch subset exited $code" }
+          if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_stitch subset output' }
+          if ([int]$Matches[1] -ne 6 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_stitch subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 6/0/0"
+          }
+          Write-Host 'long-screenshot subset C1 (tst_stitch) ok: 6 passed, 0 failed, 0 skipped'
 
       # AVX2 containment (P2a): the _mm256 intrinsics live only in the four
       # __declspec(noinline) *Avx2 functions in TextUtil.cpp, dispatched after
