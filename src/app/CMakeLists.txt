@@ -262,6 +262,7 @@ set(qml_files
     qml/SoftShadow.qml
     qml/PreviewWindow.qml
     qml/PreviewBody.qml
+    qml/MarkdownOutlineButton.qml
     qml/PdfPreview.qml
     qml/PdfTextButton.qml
     qml/PdfThumbnailsButton.qml

@@ -419,8 +419,9 @@ set_tests_properties(tst_previewplacement PROPERTIES
 # document styled, a table's lines even as a TextEdit draws them (GitHub #732:
 # Direct3D, on the real platform, the window off the screen).
 qt_add_executable(tst_markdownpreview tst_markdownpreview.cpp ${PROJECT_SOURCE_DIR}/src/app/MarkdownPreview.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/ReadingStyle.cpp ${PROJECT_SOURCE_DIR}/src/app/ReadingStyle.h)
-target_include_directories(tst_markdownpreview PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+    ${PROJECT_SOURCE_DIR}/src/app/ReadingStyle.cpp ${PROJECT_SOURCE_DIR}/src/app/ReadingStyle.h
+    ${PROJECT_SOURCE_DIR}/src/core/SyntaxSpans.cpp ${PROJECT_SOURCE_DIR}/src/core/SyntaxSpans.h)
+target_include_directories(tst_markdownpreview PRIVATE ${PROJECT_SOURCE_DIR}/src/app ${PROJECT_SOURCE_DIR}/src/core)
 target_link_libraries(tst_markdownpreview PRIVATE winshun_options Qt6::Quick Qt6::Test)
 set_target_properties(tst_markdownpreview PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
 # Output to a file, not stdout: with -o -,txt a gate failure showed no

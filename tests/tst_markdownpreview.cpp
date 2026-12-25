@@ -5,6 +5,7 @@
 // (src/app/ReadingStyle).
 #include "MarkdownPreview.h"
 #include "ReadingStyle.h"
+#include "SyntaxSpans.h"
 #include "TestJunction.h"
 
 #include <QAbstractTextDocumentLayout>
@@ -660,6 +661,52 @@ Window {
         QCOMPARE(plain.blocks[0].imageSize, QSize(320, 160));
     }
 
+    // GitHub #843: fenced code blocks carry syntax highlight spans computed on
+    // the worker thread, preserving multiline state across 40-line slices.
+    void highlightsFencedCodeBlocksAcrossSlices()
+    {
+        QCOMPARE(ws::syntax::languageForTag(u"cpp"_s), ws::syntax::Language::CFamily);
+        QCOMPARE(ws::syntax::languageForTag(u"C++ title=\"demo\""_s), ws::syntax::Language::CFamily);
+        QCOMPARE(ws::syntax::languageForTag(u"{.python}"_s), ws::syntax::Language::Python);
+        QCOMPARE(ws::syntax::languageForTag(u"powershell"_s), ws::syntax::Language::Shell);
+        QCOMPARE(ws::syntax::languageForTag(u"jsonc"_s), ws::syntax::Language::Json);
+        QCOMPARE(ws::syntax::languageForTag(u"unknown-lang"_s), ws::syntax::Language::None);
+
+        QString src = u"```cpp\n"_s;
+        for (int i = 0; i < 38; ++i)
+            src += u"int a_%1 = %1;\n"_s.arg(i);
+        src += u"/* multiline\ncomment start\ncontinued in slice 2 */\nreturn 0;\n```\n\n```plain\nno highlight\n```\n"_s;
+        const ws::markdownpreview::Document doc = ws::markdownpreview::prepare(src, QUrl());
+        QList<const ws::markdownpreview::Block*> codeBlocks;
+        for (const ws::markdownpreview::Block& b : doc.blocks) {
+            if (b.kind == ws::markdownpreview::BlockKind::Code)
+                codeBlocks.append(&b);
+        }
+        QCOMPARE(codeBlocks.size(), 3); // 2 sliced cpp chunks + 1 plain chunk
+        QVERIFY(!codeBlocks[0]->codeSpans.isEmpty());
+        QVERIFY(!codeBlocks[1]->codeSpans.isEmpty());
+        QVERIFY(codeBlocks[2]->codeSpans.isEmpty());
+        // First span of slice 2 must be Comment (continuing /* ... */ from slice 1).
+        QCOMPARE(codeBlocks[1]->codeSpans[0], 0);
+        QCOMPARE(codeBlocks[1]->codeSpans[2], static_cast<int>(ws::syntax::Kind::Comment));
+    }
+
+    // GitHub #843: ATX and Setext headings build a clean outline pointing to their blocks.
+    void extractsHeadingOutlineForAtxAndSetext()
+    {
+        const QString src = u"主标题\n===\n\n正文段落。\n\n## **安装** `WinShun`\n\n```md\n# 代码块里的不是标题\n```\n\n### 使用技巧\n\n次级标题\n---\n"_s;
+        const ws::markdownpreview::Document doc = ws::markdownpreview::prepare(src, QUrl());
+        QCOMPARE(doc.headings.size(), std::size_t { 4 });
+        QCOMPARE(doc.headings[0].level, 1);
+        QCOMPARE(doc.headings[0].title, u"主标题"_s);
+        QCOMPARE(doc.blocks[static_cast<std::size_t>(doc.headings[0].blockIndex)].plain, u"主标题"_s);
+        QCOMPARE(doc.headings[1].level, 2);
+        QCOMPARE(doc.headings[1].title, u"安装 WinShun"_s);
+        QCOMPARE(doc.headings[2].level, 3);
+        QCOMPARE(doc.headings[2].title, u"使用技巧"_s);
+        QCOMPARE(doc.headings[3].level, 2);
+        QCOMPARE(doc.headings[3].title, u"次级标题"_s);
+    }
 };
 
 int main(int argc, char** argv)

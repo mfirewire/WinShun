@@ -121,6 +121,16 @@ Window {
                     dpr: window.dpr
                 }
             }
+            MarkdownOutlineButton {
+                id: mdOutlineButton
+                dpr: window.dpr
+                preview: window.preview
+                available: window.width >= 560
+                tipHost: window.preview
+                width: 32
+                height: 32
+                Component.onCompleted: window.frame.addControl(mdOutlineButton)
+            }
             PdfThumbnailsButton {
                 id: pdfThumbsButton
                 dpr: window.dpr

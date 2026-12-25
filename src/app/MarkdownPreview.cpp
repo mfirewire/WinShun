@@ -1,5 +1,6 @@
 #include "MarkdownPreview.h"
 
+#include "SyntaxSpans.h"
 #include "TableRules.h"
 
 #include <QColor>
@@ -365,7 +366,7 @@ bool isFenceEnd(QStringView line, QChar marker, int minCount)
     return line.mid(i + n).trimmed().isEmpty();
 }
 
-bool isAtxHeading(QStringView line)
+int atxHeadingLevel(QStringView line)
 {
     qsizetype i = 0;
     while (i < line.size() && i < 3 && line[i] == u' ')
@@ -374,8 +375,13 @@ bool isAtxHeading(QStringView line)
     while (i + hashes < line.size() && line[i + hashes] == u'#')
         ++hashes;
     if (hashes < 1 || hashes > 6)
-        return false;
-    return i + hashes == line.size() || line[i + hashes] == u' ' || line[i + hashes] == u'\t';
+        return 0;
+    return (i + hashes == line.size() || line[i + hashes] == u' ' || line[i + hashes] == u'\t') ? hashes : 0;
+}
+
+bool isAtxHeading(QStringView line)
+{
+    return atxHeadingLevel(line) > 0;
 }
 
 bool isSetextUnderline(QStringView line)
@@ -746,8 +752,11 @@ Document prepare(const QString& source, const QUrl& base)
                 ++i; // consume closing fence
             if (codeLines.isEmpty())
                 codeLines.append(QString());
+            const syntax::Language codeLang = syntax::languageForTag(lang);
+            syntax::State codeState;
             for (qsizetype start = 0; start < codeLines.size(); start += kMaxCodeBlockLines) {
-                const QString slice = codeLines.mid(start, kMaxCodeBlockLines).join(u'\n');
+                const QStringList chunkLines = codeLines.mid(start, kMaxCodeBlockLines);
+                const QString slice = chunkLines.join(u'\n');
                 const bool firstSlice = start == 0;
                 const bool lastSlice = start + kMaxCodeBlockLines >= codeLines.size();
                 Block b;
@@ -755,6 +764,17 @@ Document prepare(const QString& source, const QUrl& base)
                 b.text = slice;
                 b.plain = slice;
                 b.language = firstSlice ? lang : QString();
+                if (codeLang != syntax::Language::None) {
+                    int offset = 0;
+                    for (const QString& codeLine : chunkLines) {
+                        for (const syntax::Span& span : syntax::highlight(codeLang, codeLine, codeState)) {
+                            b.codeSpans.append(offset + span.start);
+                            b.codeSpans.append(span.length);
+                            b.codeSpans.append(static_cast<int>(span.kind));
+                        }
+                        offset += static_cast<int>(codeLine.size()) + 1;
+                    }
+                }
                 b.topGap = doc.blocks.empty() ? 0 : (firstSlice ? 6 : 0);
                 b.bottomGap = lastSlice ? 10 : 0;
                 doc.blocks.push_back(std::move(b));
@@ -763,8 +783,14 @@ Document prepare(const QString& source, const QUrl& base)
         }
 
         // 2. ATX Heading
-        if (isAtxHeading(ln)) {
+        if (const int level = atxHeadingLevel(ln); level > 0) {
+            const int blockIndex = static_cast<int>(doc.blocks.size());
             pushRich(ln, 14, 8);
+            if (static_cast<std::size_t>(blockIndex) < doc.blocks.size()) {
+                const QString title = doc.blocks[static_cast<std::size_t>(blockIndex)].plain.trimmed();
+                if (!title.isEmpty())
+                    doc.headings.push_back({level, title, blockIndex});
+            }
             ++i;
             continue;
         }
@@ -916,9 +942,16 @@ Document prepare(const QString& source, const QUrl& base)
         para.append(ln);
         ++i;
         if (i < n && isSetextUnderline(lines[i])) {
+            const int level = lines[i].trimmed().startsWith(u'=') ? 1 : 2;
             para.append(lines[i]);
             ++i;
+            const int blockIndex = static_cast<int>(doc.blocks.size());
             pushRich(para.join(u'\n'), 14, 8);
+            if (static_cast<std::size_t>(blockIndex) < doc.blocks.size()) {
+                const QString title = doc.blocks[static_cast<std::size_t>(blockIndex)].plain.trimmed();
+                if (!title.isEmpty())
+                    doc.headings.push_back({level, title, blockIndex});
+            }
             continue;
         }
         while (i < n) {
