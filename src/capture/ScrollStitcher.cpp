@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <span>
+#include <cstdio>
 
 namespace ws::capture {
 
@@ -1734,13 +1735,17 @@ void ScrollStitcher::updateFixedColumns(const Analysis& a, const Analysis& b, in
         // Unconditional clamp before every gate: a shrinking cap/gutter
         // never leaves the mask covering body content.
         st.px = std::min({st.px, effectiveCap(), limit45});
-        if (std::abs(dy) < 24 || rows < 64)
-            return 0; // no event: no vote, no streak, no throttle count
+        if (std::abs(dy) < 24 || rows < 64) {
+            std::fprintf(stderr, "BDBG side=%d dy=%d gate rows=%d\n", int(right), dy, rows);
+            return 0;
+        }
         // A already masks everything B could reach: skip the evidence
         // search (Active maintenance below still runs -- a stale B must
         // not resurface when A later shrinks).
-        if (st.state != ParallaxState::Active && aTravel >= 24 && aPx >= std::min(effectiveCap(), limit45))
+        if (st.state != ParallaxState::Active && aTravel >= 24 && aPx >= std::min(effectiveCap(), limit45)) {
+            std::fprintf(stderr, "BDBG side=%d dy=%d shortcircuit aPx=%d aTravel=%d cap=%d\n", int(right), dy, aPx, aTravel, cap);
             return 0;
+        }
 
         // Gutter fallback: when dy - dy_col is a whole number of list
         // periods the sidebar text aliases at lag dy, reads isMoving, and
@@ -1783,8 +1788,10 @@ void ScrollStitcher::updateFixedColumns(const Analysis& a, const Analysis& b, in
         }
 
         const int sampleW = std::min(effectiveCap(), limit45);
-        if (sampleW < 40)
-            return 0; // noise band: no event
+        if (sampleW < 40) {
+            std::fprintf(stderr, "BDBG side=%d dy=%d sampleW=%d cap=%d gutter=%d\n", int(right), dy, sampleW, cap, st.gutterW);
+            return 0;
+        }
         if (st.state == ParallaxState::Rejected) {
             if (++st.rejectWait < 8)
                 return 0; // throttled: one re-check per 8 eligible pairs
@@ -1961,6 +1968,8 @@ void ScrollStitcher::updateFixedColumns(const Analysis& a, const Analysis& b, in
                 toRejected(); // half-speed container: throttle at once
             }
         }
+        std::fprintf(stderr, "BDBG side=%d dy=%d cap=%d gutter=%d sampleW=%d sadDy=%.2f cls=%d sIn=%d state=%d votes=%d body=%d col=%d px=%d streak=%d\n",
+            int(right), dy, cap, st.gutterW, sampleW, sadDy, cls, sIn, int(st.state), st.votes, st.bodyTravel, st.colTravel, st.px, st.neutralStreak);
         return cls;
     };
 
