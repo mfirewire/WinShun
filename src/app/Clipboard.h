@@ -652,7 +652,7 @@ private:
     // paste(), once the rows are entries. With `richFallback`, the paste is
     // deferred: typed as plain text if the target's focus turns out to be a
     // password field, else the rich write pastes normally (RW5).
-    void startTypeText(QString text, std::vector<qint64> touched,
+    void startTypeText(ClipWrite typed, std::vector<qint64> touched,
         std::optional<ClipWrite> richFallback = {});
     void finishRichFallback(); // pending rich paste: back to a normal paste, or give up switched-away
     void cancelPendingType(); // Esc during a pending rich paste: silent end, no fallback
@@ -815,6 +815,12 @@ private:
     Into m_into = Into::Clipboard;
     QString m_fieldText; // typed into the field once the clipboard has it
     QString m_typeText; // typed keystroke-by-keystroke once the target is in front (#624)
+    // The plain write the typed text came from, put back on the system
+    // clipboard once typing finishes Done (RW7), and the clipboard sequence
+    // when the paste was decided: a newer copy since then wins instead.
+    ClipWrite m_typeWriteBack;
+    DWORD m_typeSequence = 0;
+    bool m_typeWriteBackInFlight = false; // write-back posted, done not back yet
     std::atomic<bool> m_typeCancel {false};
     // A rich entry whose paste-vs-type decision waits for the target's focus
     // (RW5): the rich write to fall back to, and the hold guard captured for

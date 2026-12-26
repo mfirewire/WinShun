@@ -825,7 +825,8 @@ bool clipboardAsksNotToBeKept()
 
 struct ClipboardWatcher::WriteJob {
     ClipWrite data;
-    std::function<void(std::optional<DWORD>)> done;
+    std::optional<DWORD> expectedSequence; // write only if still this (RW7)
+    std::function<void(WriteResult)> done;
 };
 
 namespace {
@@ -941,7 +942,28 @@ void ClipboardWatcher::configureWatching(HWND window)
 
 void ClipboardWatcher::write(ClipWrite data, std::function<void(std::optional<DWORD>)> done)
 {
-    auto job = std::make_unique<WriteJob>(WriteJob{std::move(data), std::move(done)});
+    // The ordinary write, wrapped: Written carries its sequence, the rest
+    // is the failure the callers already know.
+    writeIfUnchangedJob(std::move(data), std::nullopt,
+        [done = std::move(done)](WriteResult result) {
+            if (done)
+                done(result.kind == WriteResult::Kind::Written
+                        ? std::optional<DWORD>(result.sequence)
+                        : std::nullopt);
+        });
+}
+
+void ClipboardWatcher::writeIfUnchanged(ClipWrite data, DWORD expectedSequence,
+    std::function<void(WriteResult)> done)
+{
+    writeIfUnchangedJob(std::move(data), expectedSequence, std::move(done));
+}
+
+void ClipboardWatcher::writeIfUnchangedJob(ClipWrite data,
+    std::optional<DWORD> expectedSequence, std::function<void(WriteResult)> done)
+{
+    auto job = std::make_unique<WriteJob>(
+        WriteJob{std::move(data), expectedSequence, std::move(done)});
     {
         std::lock_guard lock(m_lifecycleMutex);
         startWorker(false);
@@ -953,7 +975,7 @@ void ClipboardWatcher::write(ClipWrite data, std::function<void(std::optional<DW
         --m_pendingWrites;
     }
     if (job->done)
-        job->done(std::nullopt);
+        job->done(WriteResult {});
 }
 
 void ClipboardWatcher::recordHeldNow()
@@ -1013,9 +1035,10 @@ LRESULT CALLBACK ClipboardWatcher::wndProc(HWND hwnd, UINT msg, WPARAM wParam, L
         return 0;
     case kWriteMessage: {
         auto* job = reinterpret_cast<WriteJob*>(lParam);
-        const auto sequence = self ? self->writeNow(job->data) : std::nullopt;
+        const WriteResult result = self ? self->writeNow(job->data, job->expectedSequence)
+                                        : WriteResult {};
         if (job->done)
-            job->done(sequence);
+            job->done(result);
         delete job;
         if (self) {
             --self->m_pendingWrites;
@@ -1635,14 +1658,21 @@ void ClipboardWatcher::read()
         m_callbacks.captured(std::move(capture));
 }
 
-std::optional<DWORD> ClipboardWatcher::writeNow(const ClipWrite& data)
+ClipboardWatcher::WriteResult ClipboardWatcher::writeNow(const ClipWrite& data,
+    std::optional<DWORD> expectedSequence)
 {
-    if (data.empty())
-        return std::nullopt; // an empty request must never erase the user's clipboard
+    if (data.empty()) {
+        if (expectedSequence)
+            releaseHeld(true); // a held copy is the user's, never swallowed
+        return {}; // an empty request must never erase the user's clipboard
+    }
     // A copy held back was the user's (it is the user pasting now), and goes
     // in first: what is pasted is the newer, and moves above it. This write is
-    // never read back to release it.
-    releaseHeld(true);
+    // never read back to release it. An expected-sequence write (RW7) holds
+    // that release until the sequence has been re-checked under the lock:
+    // releasing first would record the held copy and then overwrite it.
+    if (!expectedSequence)
+        releaseHeld(true);
     const Formats& f = formats();
     std::vector<std::pair<UINT, HANDLE>> items; // memory, a metafile for CF_ENHMETAFILE
     const auto add = [&](UINT format, const void* bytes, std::size_t size) {
@@ -1655,10 +1685,12 @@ std::optional<DWORD> ClipboardWatcher::writeNow(const ClipWrite& data)
         else
             ::GlobalFree(handle);
     };
-    const auto fail = [&]() -> std::optional<DWORD> {
+    const auto fail = [&]() -> WriteResult {
         for (const auto& [format, handle] : items)
             release(format, handle);
-        return std::nullopt;
+        if (expectedSequence)
+            releaseHeld(true); // every expected-path exit lets the held copy in
+        return {};
     };
     // An equation's or an embedded object's own formats first, as the
     // program that copied it put them: Word and WPS paste it from them, the
@@ -1828,6 +1860,19 @@ std::optional<DWORD> ClipboardWatcher::writeNow(const ClipWrite& data)
     }
     if (openAttempts > 1)
         recordWriteDiagnostic(u"opened-after-retry", 0, {}, openError);
+    if (expectedSequence && ::GetClipboardSequenceNumber() != *expectedSequence) {
+        // A newer copy landed since the paste was decided: it wins, and
+        // holding the clipboard makes this check atomic against the next
+        // one. Not a failure and no occupied-clipboard telling (RW7).
+        ::CloseClipboard();
+        for (const auto& [format, handle] : items)
+            release(format, handle);
+        releaseHeld(true);
+        recordWriteDiagnostic(u"skipped-sequence", 0, {}, ERROR_SUCCESS);
+        return {WriteResult::Kind::SkippedSequence, 0};
+    }
+    if (expectedSequence)
+        releaseHeld(true); // the held copy in first, then this write over it
     if (!::EmptyClipboard()) {
         const DWORD emptyError = ::GetLastError();
         ::CloseClipboard();
@@ -1857,7 +1902,7 @@ std::optional<DWORD> ClipboardWatcher::writeNow(const ClipWrite& data)
     }
     if (ok && id > 0 && m_callbacks.reused)
         m_callbacks.reused(id);
-    return ok ? std::optional{written} : std::nullopt;
+    return ok ? WriteResult {WriteResult::Kind::Written, written} : WriteResult {};
 }
 
 } // namespace ws

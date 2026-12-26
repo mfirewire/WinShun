@@ -6952,8 +6952,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>For password fields, remote desktops or VMs that block Ctrl+V; applies to text up to 2000 characters — a formatted entry types its plain text into a password field and keeps its formatting elsewhere, while longer text, pictures and files still paste normally. Even when off, you can choose “Type text” from an entry&apos;s right-click menu</translation>
     </message>
     <message>
-        <source>输入中途按 Esc 或切换窗口会立即停止，且不会覆盖系统剪贴板；管理员身份运行的程序里无法模拟输入</source>
-        <translation>Pressing Esc or switching windows stops typing at once and leaves the system clipboard untouched; cannot type into programs run as administrator</translation>
+        <source>输入中途按 Esc 或切换窗口会立即停止；逐字输入后文字会留在系统剪贴板，可直接 Ctrl+V 再粘；管理员身份运行的程序里无法模拟输入</source>
+        <translation>Pressing Esc or switching windows stops typing at once; typed text is left on the system clipboard, ready to paste again with Ctrl+V; cannot type into programs run as administrator</translation>
     </message>
     <message>
         <source>单击;点击;点一下;单击复制;单击粘贴;只复制;直接粘贴;双击;远程;手机;触屏</source>
@@ -11935,6 +11935,10 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>窗口已切换，未粘贴</source>
         <translation>Window switched; nothing was pasted</translation>
+    </message>
+    <message>
+        <source>已逐字输入，但剪贴板被占用，未能写回</source>
+        <translation>Typed, but the clipboard was busy and could not be updated</translation>
     </message>
     <message>
         <source>模拟键盘输入失败</source>

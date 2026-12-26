@@ -337,7 +337,6 @@ Clipboard::Clipboard(ClipStore* store, ClipboardWatcher* watcher, QObject* paren
                         }
                         m_typeRichFallback.reset();
                         m_typeGuard.reset();
-                        m_pasting = false;
                         QJsonObject fields {{u"chars_typed"_s, qint64(result.charsTyped)},
                             {u"chars_total"_s, qint64(result.charsTotal)},
                             {u"mode"_s, result.usedVirtualKeys ? u"virtual-keys"_s : u"unicode"_s},
@@ -348,6 +347,54 @@ Clipboard::Clipboard(ClipStore* store, ClipboardWatcher* watcher, QObject* paren
                                                                                               : u"failed"_s}};
                         if (pendingRich)
                             fields.insert(u"route"_s, u"rich-password"_s); // literal, not m_route
+                        // Done typing leaves its plain text on the system
+                        // clipboard, as a paste does (RW7; password fields
+                        // too — the text came from the history already). A
+                        // copy made since the paste was decided wins instead;
+                        // cancelled or part-typed runs write nothing back.
+                        const paste::TypeWriteBack writeBack = paste::typeWriteBackDecision(
+                            result.outcome,
+                            ::GetClipboardSequenceNumber() != m_typeSequence);
+                        if (writeBack == paste::TypeWriteBack::Write) {
+                            ClipWrite back = std::move(m_typeWriteBack);
+                            m_typeWriteBack = {};
+                            m_typeWriteBackInFlight = true;
+                            emit clipboardWriteStarted();
+                            m_watcher->writeIfUnchanged(std::move(back), m_typeSequence,
+                                [this, fields](ClipboardWatcher::WriteResult written) {
+                                    QMetaObject::invokeMethod(this,
+                                        [this, fields, written] {
+                                            m_typeWriteBackInFlight = false;
+                                            emit clipboardWritten(
+                                                written.kind
+                                                        == ClipboardWatcher::WriteResult::Kind::Written
+                                                    ? qint64(written.sequence)
+                                                    : 0);
+                                            QJsonObject done = fields;
+                                            done.insert(u"writeback"_s,
+                                                written.kind
+                                                        == ClipboardWatcher::WriteResult::Kind::Written
+                                                    ? u"written"_s
+                                                : written.kind
+                                                        == ClipboardWatcher::WriteResult::Kind::SkippedSequence
+                                                    ? u"skipped-sequence"_s
+                                                    : u"failed"_s);
+                                            diagnostics::record(u"clipboard-type"_s, done);
+                                            m_pasting = false;
+                                            if (written.kind
+                                                == ClipboardWatcher::WriteResult::Kind::Failed)
+                                                flash(tr("已逐字输入，但剪贴板被占用，未能写回"));
+                                        },
+                                        Qt::QueuedConnection);
+                                });
+                            return;
+                        }
+                        m_typeWriteBack = {};
+                        fields.insert(u"writeback"_s,
+                            writeBack == paste::TypeWriteBack::SkipSequence
+                                ? u"skipped-sequence"_s
+                                : u"none"_s);
+                        m_pasting = false;
                         diagnostics::record(u"clipboard-type"_s, fields);
                         if (result.outcome == paste::TypeResult::Outcome::FocusLost)
                             flash(tr("窗口已切换，已停止逐字输入"));
@@ -1416,10 +1463,12 @@ void Clipboard::failPaste(const QString& message)
     m_focusTimer.stop();
     m_typeCancel.store(true, std::memory_order_relaxed);
     m_typeText.clear();
+    m_typeWriteBack = {};
     m_typeRichFallback.reset();
     m_typeGuard.reset();
     m_pasteGuard.reset();
-    m_pasting = false;
+    if (!m_typeWriteBackInFlight) // its done is the one reset point (RW7)
+        m_pasting = false;
     flash(message);
     if (m_into == Into::CurrentProgram || !m_active)
         emit quickPasteFailed(message);
@@ -2025,7 +2074,7 @@ void Clipboard::pasteClips(const std::vector<const Clip*>& clips, bool other)
             if (!plainWrite.text.isEmpty() && static_cast<std::size_t>(plainWrite.text.size()) <= paste::kMaxTypedChars) {
                 if (touched.empty() && clips.size() == 1)
                     touched.push_back(clips.front()->id);
-                startTypeText(std::move(plainWrite.text), std::move(touched));
+                startTypeText(std::move(plainWrite), std::move(touched));
                 return;
             }
         }
@@ -2042,7 +2091,7 @@ void Clipboard::pasteClips(const std::vector<const Clip*>& clips, bool other)
                 if (!richWrite.empty()) {
                     if (touched.empty())
                         touched.push_back(clips.front()->id);
-                    startTypeText(std::move(plainWrite.text), std::move(touched),
+                    startTypeText(std::move(plainWrite), std::move(touched),
                         std::move(richWrite));
                     return;
                 }
@@ -2088,7 +2137,7 @@ void Clipboard::typeEntry(int row)
         returnToField(text);
         return;
     }
-    startTypeText(std::move(write.text), std::move(touched));
+    startTypeText(std::move(write), std::move(touched));
 }
 
 void Clipboard::cancelPendingType()
@@ -2096,6 +2145,7 @@ void Clipboard::cancelPendingType()
     m_focusTimer.stop();
     m_typeCancel.store(true, std::memory_order_relaxed);
     m_typeText.clear();
+    m_typeWriteBack = {};
     m_typeRichFallback.reset();
     m_typeGuard.reset();
     m_pasting = false;
@@ -2107,12 +2157,15 @@ void Clipboard::finishRichFallback()
     // latter still has the focus timer running and the text held.
     m_focusTimer.stop();
     m_typeText.clear();
+    m_typeWriteBack = {}; // the fallback paste writes the clipboard itself
     if (m_typeCancel.load(std::memory_order_relaxed) || paste::escapeHeld()) {
         cancelPendingType();
         return;
     }
-    if (!m_typeRichFallback)
+    if (!m_typeRichFallback) {
+        m_pasting = false;
         return;
+    }
     if (!paste::isForeground(m_pasteWindow)) {
         // Switched away while probing: do not drag the target back, and the
         // clipboard was never written, so nothing was pasted or copied.
@@ -2128,15 +2181,17 @@ void Clipboard::finishRichFallback()
     startPaste(std::move(write), Into::Program, {}, {});
 }
 
-void Clipboard::startTypeText(QString text, std::vector<qint64> touched,
+void Clipboard::startTypeText(ClipWrite typed, std::vector<qint64> touched,
     std::optional<ClipWrite> richFallback)
 {
     m_pasteWindow = paste::usableTarget(m_target);
     if (!m_pasteWindow) {
+        m_typeWriteBack = {}; // defensive: the entry invariant is empty
         flash(tr("没有找到要输入文字的窗口"));
         return;
     }
     if (integrity::higherThanOurs(m_pasteWindow)) {
+        m_typeWriteBack = {};
         flash(tr("那个程序以管理员身份运行，无法模拟键盘输入"));
         return;
     }
@@ -2150,7 +2205,9 @@ void Clipboard::startTypeText(QString text, std::vector<qint64> touched,
         m_model.clearSelection();
     m_pasting = true;
     m_into = Into::TypeProgram;
-    m_typeText = std::move(text);
+    m_typeText = typed.text; // one source for the keys and the write-back
+    m_typeWriteBack = std::move(typed);
+    m_typeSequence = ::GetClipboardSequenceNumber();
     m_typeCancel.store(false, std::memory_order_relaxed);
     // Stored only past the early returns above, overwriting any stale
     // pending state; ordinary typing clears both members (RW5).
@@ -2186,7 +2243,7 @@ void Clipboard::pasteText(const QString& text)
         return;
     }
     if (m_typeTextPaste && static_cast<std::size_t>(text.size()) <= paste::kMaxTypedChars) {
-        startTypeText(text, {});
+        startTypeText(std::move(write), {});
         return;
     }
     startPaste(std::move(write), Into::Program, {}, {});
@@ -2646,7 +2703,7 @@ bool Clipboard::pasteEntry(qint64 id, HWND target)
         if (!keepRich) {
             ClipWrite plainWrite = writeFor({clip}, true, &problem, window);
             if (!plainWrite.text.isEmpty() && static_cast<std::size_t>(plainWrite.text.size()) <= paste::kMaxTypedChars) {
-                startTypeText(std::move(plainWrite.text), {clip->id});
+                startTypeText(std::move(plainWrite), {clip->id});
                 return true;
             }
         } else {
@@ -2656,7 +2713,7 @@ bool Clipboard::pasteEntry(qint64 id, HWND target)
             if (paste::richPasteDefersToPasswordProbe(m_typeTextPaste, keepRich, true,
                     static_cast<std::size_t>(plainWrite.text.size()), window != nullptr,
                     integrity::higherThanOurs(window))) {
-                startTypeText(std::move(plainWrite.text), {clip->id}, std::move(write));
+                startTypeText(std::move(plainWrite), {clip->id}, std::move(write));
                 return true;
             }
         }

@@ -306,6 +306,19 @@ private slots:
         QVERIFY(!paste::richPasteDefersToPasswordProbe(true, true, true, 16, false, false));
         QVERIFY(!paste::richPasteDefersToPasswordProbe(true, true, true, 16, true, true));
 
+        // RW7: only a Done typing run writes its text back to the system
+        // clipboard, and a copy made since the paste was decided wins.
+        QVERIFY(paste::typeWriteBackDecision(paste::TypeResult::Outcome::Done, false)
+            == paste::TypeWriteBack::Write);
+        QVERIFY(paste::typeWriteBackDecision(paste::TypeResult::Outcome::Done, true)
+            == paste::TypeWriteBack::SkipSequence);
+        QVERIFY(paste::typeWriteBackDecision(paste::TypeResult::Outcome::Cancelled, false)
+            == paste::TypeWriteBack::None);
+        QVERIFY(paste::typeWriteBackDecision(paste::TypeResult::Outcome::FocusLost, false)
+            == paste::TypeWriteBack::None);
+        QVERIFY(paste::typeWriteBackDecision(paste::TypeResult::Outcome::Failed, true)
+            == paste::TypeWriteBack::None);
+
         // RW5 single-capture entry: an ordinary Edit (and no target) yields
         // nullopt with no key sent, so the caller can fall back to pasting;
         // a password Edit engages and types.

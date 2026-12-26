@@ -146,6 +146,19 @@ public:
     // there with the sequence that identifies this write. A failed write has
     // no sequence.
     void write(ClipWrite data, std::function<void(std::optional<DWORD>)> done);
+    // The outcome of a write that may be skipped (below).
+    struct WriteResult {
+        enum class Kind { Written, Failed, SkippedSequence };
+        Kind kind = Kind::Failed;
+        DWORD sequence = 0; // the write's own, when Written
+    };
+    // Like write(), but only if the clipboard sequence is still
+    // `expectedSequence` when the clipboard is opened and held: a copy made
+    // since then wins and nothing is written (SkippedSequence, not a
+    // failure). The re-check under the clipboard lock makes it atomic
+    // against copies landing between the caller's check and the write (RW7).
+    void writeIfUnchanged(ClipWrite data, DWORD expectedSequence,
+        std::function<void(WriteResult)> done);
     // The history is about to be looked at: a copy held back (see above)
     // goes into it now. Any thread.
     void recordHeldNow();
@@ -162,7 +175,9 @@ private:
     // A copy was offered but its data not given: asked for again in a moment.
     void askAgain(std::chrono::steady_clock::duration took, QJsonObject& diagnostic);
     void releaseHeld(bool record); // the held copy into the history, or dropped
-    std::optional<DWORD> writeNow(const ClipWrite& data);
+    void writeIfUnchangedJob(ClipWrite data, std::optional<DWORD> expectedSequence,
+        std::function<void(WriteResult)> done);
+    WriteResult writeNow(const ClipWrite& data, std::optional<DWORD> expectedSequence);
     bool openClipboard(DWORD* lastError = nullptr, int* attempts = nullptr, int maxWaitMs = 240);
     void startWorker(bool captureInitial); // m_lifecycleMutex held
     void configureWatching(HWND window); // on the worker

@@ -134,6 +134,18 @@ struct TypeResult {
 // switches to physical virtual-key strokes on password controls (#864), while
 // keeping KEYEVENTF_UNICODE on ordinary fields so Chinese IMEs stay bypassed.
 // Stops at once if `cancelled` becomes true, Escape is pressed, or focus leaves `target`.
+// Whether a finished typing run leaves its text on the system clipboard
+// (RW7, a lean divergence: upstream typing never writes back). Only a Done
+// run writes back; a clipboard sequence that moved since the paste was
+// decided means a newer copy wins and the write-back is skipped.
+enum class TypeWriteBack { Write, SkipSequence, None };
+inline TypeWriteBack typeWriteBackDecision(TypeResult::Outcome outcome, bool sequenceChanged)
+{
+    if (outcome != TypeResult::Outcome::Done)
+        return TypeWriteBack::None;
+    return sequenceChanged ? TypeWriteBack::SkipSequence : TypeWriteBack::Write;
+}
+
 TypeResult sendTypedText(HWND target, std::wstring_view text, const std::atomic<bool>& cancelled,
     InputSender send = &::SendInput, int batchChars = 12, int batchDelayMs = 10,
     TypeMode mode = TypeMode::Auto);
