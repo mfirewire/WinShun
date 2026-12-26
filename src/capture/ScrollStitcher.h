@@ -133,7 +133,7 @@ private:
     int activeFixedRight() const;
     std::vector<uint32_t> fixedColumnBackground(int leftFix, int rightFix) const;
     void copyResultRow(int y, uint32_t* dst, int leftFix, int rightFix, const std::vector<uint32_t>& bg) const;
-    void updateFixedColumns(const Analysis& a, const Analysis& b, int dy, int zoneFrom, int zoneTo);
+    void updateFixedColumns(const Analysis& a, const Analysis& b, int dy, int zoneFrom, int zoneTo, int stepDy);
     QImage strip(QSize box) const; // preview() as stitched
 
     QSize m_size;
@@ -188,6 +188,32 @@ private:
     int m_fixedLeftTravel = 0;
     int m_fixedRightTravel = 0;
     bool m_fixedRightIgnoredMoved = false;
+    // Parallax side bars (level B): a bar whose list scrolls inside its
+    // sticky container at a fraction of the body's dy repeats per stitch
+    // segment like a fixed bar smearing. Detected by the band's own best
+    // shift (SAD over candidate shifts up to dy/2): evidence when the best
+    // in-gate shift (<= dy/4) matches far better than dy itself, votes
+    // accumulate over frame pairs, and the mask then freezes the band to
+    // the first viewport + background exactly like a fixed bar (45% of
+    // the compared width at most). Half-speed containers are refused
+    // (strong counter-evidence), animation bands stay neutral.
+    enum class ParallaxState { Unknown, Pending, Active, Rejected };
+    struct ParallaxSide {
+        ParallaxState state = ParallaxState::Unknown;
+        int candW = 0; // effectiveCap at the ticket string's first vote
+        int gutterW = 0; // 0 = cap mode; >0 gutter-fallback width (monotone min)
+        int votes = 0;
+        int bodyTravel = 0; // stepDy accounting
+        int colTravel = 0;
+        int px = 0;
+        int neutralStreak = 0;
+        int counterStreak = 0;
+        int counterTravel = 0; // stepDy accounting
+        bool sawNonZeroS = false;
+        int rejectWait = 0; // eligible frames since the last re-check
+    };
+    ParallaxSide m_parallaxL;
+    ParallaxSide m_parallaxR;
     int m_velocity = 0; // the last dy that moved
     int m_lost = 0; // frames lost in a row
     int m_frames = 0;

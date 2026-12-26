@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <span>
@@ -394,6 +395,8 @@ void ScrollStitcher::release()
     m_fixedLeftCap = m_fixedRightCap = -1;
     m_fixedLeftTravel = m_fixedRightTravel = 0;
     m_fixedRightIgnoredMoved = false;
+    m_parallaxL = {};
+    m_parallaxR = {};
     m_velocity = m_lost = m_frames = 0;
     m_partial = m_full = false;
 }
@@ -1532,9 +1535,9 @@ ScrollStitcher::Step ScrollStitcher::add(const QImage& given, std::optional<int>
     if (!step.predicted && !jumpedAnchor) {
         const int colTop = std::max(m_top, m_coveredTop);
         if (std::abs(m.dy) >= 8)
-            updateFixedColumns(*m_prev, *b, m.dy, colTop, h - m_bottom);
+            updateFixedColumns(*m_prev, *b, m.dy, colTop, h - m_bottom, m.dy);
         else if (m_anchor && std::abs(offset - m_anchorOffset) >= 8)
-            updateFixedColumns(*m_anchor, *b, offset - m_anchorOffset, colTop, h - m_bottom);
+            updateFixedColumns(*m_anchor, *b, offset - m_anchorOffset, colTop, h - m_bottom, m.dy);
     }
     const auto updateAnchor = [&](bool force) {
         if (force || promoteAnchor || !m_anchor || std::abs(offset - m_anchorOffset) >= stride) {
@@ -1639,7 +1642,7 @@ const uint32_t* ScrollStitcher::resultRow(int y) const
     return canvasRow(m_nearOffset + y);
 }
 
-void ScrollStitcher::updateFixedColumns(const Analysis& a, const Analysis& b, int dy, int zoneFrom, int zoneTo)
+void ScrollStitcher::updateFixedColumns(const Analysis& a, const Analysis& b, int dy, int zoneFrom, int zoneTo, int stepDy)
 {
     const int W = b.width;
     const int yStart = std::max(zoneFrom, zoneFrom - dy);
@@ -1701,6 +1704,266 @@ void ScrollStitcher::updateFixedColumns(const Analysis& a, const Analysis& b, in
             && diffMove[size_t(x)] > diffZero[size_t(x)] * 4 + 120;
     };
 
+    // Whether the ignored strip at [W, b.w) ever moved (an overlay scroll
+    // bar vs a fixed bottom status bar). Extracted from the A right branch:
+    // a B-only right band must run it too, or the strip's own scrollbar
+    // would be frozen from the near frame unnoticed.
+    const auto checkIgnoredMoved = [&] {
+        if (W >= b.w || m_fixedRightIgnoredMoved)
+            return;
+        for (int y = yStart; y < yEnd && !m_fixedRightIgnoredMoved; y += 4) {
+            const auto* rb = reinterpret_cast<const uint32_t*>(b.image.constScanLine(y));
+            const auto* ra = reinterpret_cast<const uint32_t*>(a.image.constScanLine(y));
+            for (int x = W; x < b.w; ++x) {
+                if (std::abs(luma(rb[x]) - luma(ra[x])) >= 12) {
+                    m_fixedRightIgnoredMoved = true;
+                    break;
+                }
+            }
+        }
+    };
+
+    // Level B, one side (distance coordinates: left x = d, right
+    // x = W - 1 - d). Runs after that side's A update. Classification of
+    // one frame pair: evidence / neutral / strong counter-evidence by the
+    // band's own best shift; see the plan values in the comments. Returns
+    // the classification (0 none, 1 evidence, 2 neutral, 3 counter).
+    const auto parallax = [&](ParallaxSide& st, int cap, int aPx, int aTravel, bool right) -> int {
+        const int limit45 = W * 45 / 100;
+        const auto effectiveCap = [&] { return st.gutterW > 0 ? st.gutterW : cap; };
+        // Unconditional clamp before every gate: a shrinking cap/gutter
+        // never leaves the mask covering body content.
+        st.px = std::min({st.px, effectiveCap(), limit45});
+        if (std::abs(dy) < 24 || rows < 64)
+            return 0; // no event: no vote, no streak, no throttle count
+        // A already masks everything B could reach: skip the evidence
+        // search (Active maintenance below still runs -- a stale B must
+        // not resurface when A later shrinks).
+        if (st.state != ParallaxState::Active && aTravel >= 24 && aPx >= std::min(effectiveCap(), limit45))
+            return 0;
+
+        // Gutter fallback: when dy - dy_col is a whole number of list
+        // periods the sidebar text aliases at lag dy, reads isMoving, and
+        // the cap collapses to the text edge (monotone, irreversible);
+        // an animated icon column truncates it the same way. The quiet
+        // run (divider + blank) past the text then gives the band width.
+        const bool gutterTrigger = st.state != ParallaxState::Rejected
+            && (cap < 64 || st.gutterW > 0
+                || (st.neutralStreak >= 3 && st.state != ParallaxState::Active));
+        if (gutterTrigger) {
+            int bestEnd = 0;
+            int runStart = -1;
+            for (int d = 64; d <= limit45; ++d) { // d == limit45: sentinel
+                const int x = right ? W - 1 - d : d;
+                const bool quiet = d < limit45 && x >= 0 && x < W
+                    && changedZero[size_t(x)] <= 2 && changedMove[size_t(x)] <= 2;
+                if (quiet && runStart < 0)
+                    runStart = d;
+                if (!quiet && runStart >= 0) {
+                    const int end = d; // exclusive, at most limit45
+                    if (end - runStart >= 6)
+                        bestEnd = end; // rightmost qualifying run wins
+                    runStart = -1;
+                }
+            }
+            // Enable only when the effective cap actually changes (first
+            // gutter, or a narrower one): a same-width retry must not
+            // clear the neutral streak, or a blank margin band would run
+            // the SAD every frame and never reach Rejected throttling.
+            if (bestEnd > cap && (st.gutterW == 0 || bestEnd < st.gutterW)) {
+                st.gutterW = bestEnd;
+                st.neutralStreak = 0;
+                if (st.state == ParallaxState::Pending || st.state == ParallaxState::Unknown) {
+                    st.votes = st.bodyTravel = st.colTravel = 0;
+                    st.sawNonZeroS = false;
+                    st.candW = 0;
+                }
+                st.px = std::min({st.px, effectiveCap(), limit45});
+            }
+        }
+
+        const int sampleW = std::min(effectiveCap(), limit45);
+        if (sampleW < 40)
+            return 0; // noise band: no event
+        if (st.state == ParallaxState::Rejected) {
+            if (++st.rejectWait < 8)
+                return 0; // throttled: one re-check per 8 eligible pairs
+            st.rejectWait = 0;
+        }
+
+        // Sampling: columns inset 8 from both band edges, rows every
+        // rowStep; adaptive steps cap one side at 2.5M sampled pixels.
+        const int absDy = std::abs(dy);
+        const int step = std::max(1, (absDy + 31) / 32);
+        int colStep = 4;
+        int rowStep = 2;
+        const auto sampledCols = [&] { return std::max(0, (sampleW - 16 + colStep - 1) / colStep); };
+        const auto estimate = [&] {
+            return qint64(21 + 4 * (step - 1) + 1) * sampledCols() * ((rows + rowStep - 1) / rowStep);
+        };
+        while (estimate() > 2'500'000 && rowStep < 16)
+            rowStep *= 2;
+        while (estimate() > 2'500'000 && colStep < 32)
+            colStep *= 2;
+        if (sampledCols() < 6)
+            return 0;
+        std::vector<int> cols;
+        for (int d = 8; d < sampleW - 8; d += colStep)
+            cols.push_back(right ? W - 1 - d : d);
+        const auto sad = [&](int s) {
+            qint64 sum = 0;
+            qint64 n = 0;
+            for (int y = yStart; y < yEnd; y += rowStep) {
+                const int ya = y + s;
+                if (ya < zoneFrom || ya >= zoneTo)
+                    continue;
+                const uint8_t* lb = b.lumRow(y);
+                const uint8_t* la = a.lumRow(ya);
+                for (int x : cols) {
+                    sum += std::abs(int(lb[x]) - int(la[x]));
+                    ++n;
+                }
+            }
+            return n > 0 ? double(sum) / double(n) : 1e18;
+        };
+
+        // sadDy first: a blank margin band costs one candidate, then
+        // neutral streaks throttle it. 2.5 keeps narrow shallow text
+        // (simulated sadDy 3.4-5.2) while refusing thumb-only bands.
+        const double sadDy = sad(dy);
+        int cls = 2; // neutral until proven
+        int sIn = 0;
+        if (sadDy >= 2.5) {
+            const int sign = dy < 0 ? -1 : 1;
+            const int gateMag = absDy / 4 + (absDy < 96 ? 1 : 2);
+            std::vector<int> mags;
+            for (int m = 0;; m += step) {
+                mags.push_back(m);
+                if (m >= absDy / 2)
+                    break;
+            }
+            for (int m : {1, 2, (absDy + 2) / 4, (absDy + 1) / 2})
+                mags.push_back(m);
+            std::sort(mags.begin(), mags.end());
+            mags.erase(std::unique(mags.begin(), mags.end()), mags.end());
+            std::vector<std::pair<int, double>> eval; // (mag, sad)
+            const auto sadMag = [&](int mag) {
+                for (const auto& e : eval)
+                    if (e.first == mag)
+                        return e.second;
+                const double v = sad(sign * mag);
+                eval.push_back({mag, v});
+                return v;
+            };
+            for (int m : mags)
+                sadMag(m);
+            const double sad0 = sadMag(0);
+            // Best in-domain shift, ties to the smaller |s| (a periodic
+            // list's alias peak must not be picked over the true shift);
+            // 1 px refinement around the coarse best is load-bearing:
+            // a 1 px grid error leaves the ratio ~0.69, past the 0.55
+            // gate, while refined it is ~0.35.
+            const auto bestIn = [&](int lo, int hi) {
+                int bestMag = -1;
+                double bestSad = 1e18;
+                for (int m : mags) {
+                    if (m < lo || m > hi)
+                        continue;
+                    const double v = sadMag(m);
+                    if (v < bestSad || (v == bestSad && m < bestMag)) {
+                        bestSad = v;
+                        bestMag = m;
+                    }
+                }
+                if (bestMag >= 0 && step > 1 && bestSad <= 0.92 * sadDy) {
+                    for (int m = std::max(lo, bestMag - (step - 1)); m <= std::min(hi, bestMag + (step - 1)); ++m) {
+                        const double v = sadMag(m);
+                        if (v < bestSad || (v == bestSad && m < bestMag)) {
+                            bestSad = v;
+                            bestMag = m;
+                        }
+                    }
+                }
+                return std::pair<int, double>(bestMag, bestSad);
+            };
+            const auto [inMag, inSad] = bestIn(0, gateMag);
+            sIn = sign * inMag;
+            // Evidence: the band's own shift matches far better than the
+            // body's, and (unless the match is overwhelming) better than
+            // standing still -- a slow band, not a static one A missed.
+            // No absolute SAD cap: it punished dense true sidebars and
+            // passed diluted animation; the flat ratio (~0.9) refuses GIFs.
+            if (inSad <= 0.55 * sadDy
+                && (inMag < 2 || inSad <= 0.90 * sad0 || inSad <= 0.40 * sadDy)) {
+                cls = 1;
+            } else {
+                // Strong counter-evidence only when the in-gate domain
+                // loses and an out-of-gate shift (half-speed container)
+                // wins; an alias peak outside the gate alone is neutral.
+                const auto [outMag, outSad] = bestIn(gateMag + 1, absDy / 2);
+                if (outMag >= 0 && outSad <= 0.55 * sadDy)
+                    cls = 3;
+            }
+        }
+
+        const auto clearTicket = [&] {
+            st.votes = st.bodyTravel = st.colTravel = 0;
+            st.sawNonZeroS = false;
+            st.candW = 0;
+        };
+        const auto toRejected = [&] {
+            st.state = ParallaxState::Rejected;
+            st.px = 0;
+            st.neutralStreak = st.counterStreak = st.counterTravel = 0;
+            st.rejectWait = 0;
+            clearTicket();
+        };
+        if (cls == 1) { // evidence
+            st.neutralStreak = st.counterStreak = st.counterTravel = 0;
+            if (st.state == ParallaxState::Active) {
+                // Maintenance evidence also gates gutter-rescue widening:
+                // px only regrows to a width this pair sampled as evidence.
+                st.px = std::min(effectiveCap(), limit45);
+            } else {
+                if (st.state == ParallaxState::Unknown || st.state == ParallaxState::Rejected) {
+                    st.state = ParallaxState::Pending;
+                    clearTicket();
+                }
+                if (st.votes == 0 || std::abs(st.candW - effectiveCap()) > 16) {
+                    clearTicket();
+                    st.candW = effectiveCap();
+                }
+                ++st.votes;
+                st.bodyTravel += std::abs(stepDy);
+                st.colTravel += int(std::lround(double(std::abs(sIn)) * std::abs(stepDy) / absDy));
+                st.sawNonZeroS = st.sawNonZeroS || std::abs(sIn) >= 1;
+                if ((st.votes >= 3 && st.bodyTravel >= 48 && st.colTravel >= 6)
+                    || (st.votes >= 4 && st.bodyTravel >= (st.sawNonZeroS ? 96 : 192))) {
+                    st.state = ParallaxState::Active;
+                    st.px = std::min(effectiveCap(), limit45);
+                }
+            }
+        } else if (cls == 2) { // neutral
+            st.counterStreak = st.counterTravel = 0;
+            ++st.neutralStreak;
+            if (st.state == ParallaxState::Pending && st.neutralStreak == 2)
+                clearTicket(); // one miss tolerated, two break the string
+            if (st.state != ParallaxState::Rejected && st.neutralStreak >= 4)
+                toRejected(); // incl. Active: band turned same-speed/video
+        } else { // strong counter-evidence
+            st.neutralStreak = 0;
+            if (st.state == ParallaxState::Active) {
+                ++st.counterStreak;
+                st.counterTravel += std::abs(stepDy);
+                if ((st.counterStreak >= 2 && st.counterTravel >= 96) || st.counterStreak >= 3)
+                    toRejected();
+            } else if (st.state != ParallaxState::Rejected) {
+                toRejected(); // half-speed container: throttle at once
+            }
+        }
+        return cls;
+    };
+
     int firstMovingL = W;
     int staticColsL = 0;
     int bandMinYL = yEnd;
@@ -1732,6 +1995,7 @@ void ScrollStitcher::updateFixedColumns(const Analysis& a, const Analysis& b, in
             m_fixedLeftPx = cand;
         m_fixedLeftTravel += std::abs(dy);
     }
+    parallax(m_parallaxL, m_fixedLeftCap, m_fixedLeftPx, m_fixedLeftTravel, false);
 
     int firstMovingR = W; // distance from W - 1 leftward
     int staticColsR = 0;
@@ -1756,39 +2020,43 @@ void ScrollStitcher::updateFixedColumns(const Analysis& a, const Analysis& b, in
         if (cand > m_fixedRightPx)
             m_fixedRightPx = cand;
         m_fixedRightTravel += std::abs(dy);
-        // Check whether the ignored strip at [W, m_size.width()) ever moved
-        // (e.g. a moving overlay scrollbar vs a fixed bottom status bar).
-        if (W < b.w && !m_fixedRightIgnoredMoved) {
-            for (int y = yStart; y < yEnd && !m_fixedRightIgnoredMoved; y += 4) {
-                const auto* rb = reinterpret_cast<const uint32_t*>(b.image.constScanLine(y));
-                const auto* ra = reinterpret_cast<const uint32_t*>(a.image.constScanLine(y));
-                for (int x = W; x < b.w; ++x) {
-                    if (std::abs(luma(rb[x]) - luma(ra[x])) >= 12) {
-                        m_fixedRightIgnoredMoved = true;
-                        break;
-                    }
-                }
-            }
-        }
+        checkIgnoredMoved();
     }
+    const int clsR = parallax(m_parallaxR, m_fixedRightCap, m_fixedRightPx, m_fixedRightTravel, true);
+    if (clsR == 1 || m_parallaxR.state == ParallaxState::Active)
+        checkIgnoredMoved();
 }
 
 int ScrollStitcher::activeFixedLeft() const
 {
-    if (!m_nearAnalysis || height() <= m_size.height() || m_fixedLeftPx <= 0 || m_fixedLeftTravel < 24)
+    if (!m_nearAnalysis || height() <= m_size.height())
         return 0;
-    const int limit = m_nearAnalysis->width * 4 / 5;
-    return m_fixedLeftPx <= limit ? m_fixedLeftPx : 0;
+    const int W = m_nearAnalysis->width;
+    // A over 4/5 clamps to 4/5 instead of vanishing (its px never passes
+    // the cap, the min first-moving column, so the clamp cannot cover
+    // content any pair showed moving); B caps at 45%.
+    const int leftA = m_fixedLeftTravel >= 24 ? std::min(m_fixedLeftPx, W * 4 / 5) : 0;
+    const int leftB = m_parallaxL.state == ParallaxState::Active
+        ? std::min(m_parallaxL.px, W * 45 / 100) : 0;
+    return std::max(leftA, leftB);
 }
 
 int ScrollStitcher::activeFixedRight() const
 {
-    if (!m_nearAnalysis || height() <= m_size.height() || m_fixedRightPx <= 0 || m_fixedRightTravel < 24)
+    if (!m_nearAnalysis || height() <= m_size.height())
         return 0;
-    const int limit = m_nearAnalysis->width * 4 / 5;
-    if (m_fixedRightPx > limit)
+    const int W = m_nearAnalysis->width;
+    const int w = m_size.width();
+    // Compare A and B by mask left edge x0 in compared coordinates, then
+    // encode for copyResultRow (which re-derives the interval from the
+    // ignored-strip state): B's px must not skip the ignored width.
+    const int x0A = m_fixedRightTravel >= 24 ? W - std::min(m_fixedRightPx, W * 4 / 5) : W;
+    const int x0B = m_parallaxR.state == ParallaxState::Active
+        ? W - std::min(m_parallaxR.px, W * 45 / 100) : W;
+    const int x0 = std::min(x0A, x0B);
+    if (x0 >= W)
         return 0;
-    return m_fixedRightPx + (!m_fixedRightIgnoredMoved ? (m_size.width() - m_nearAnalysis->width) : 0);
+    return m_fixedRightIgnoredMoved ? W - x0 : w - x0;
 }
 
 std::vector<uint32_t> ScrollStitcher::fixedColumnBackground(int leftFix, int rightFix) const

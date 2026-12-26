@@ -899,27 +899,27 @@ jobs:
           }
           Write-Host 'pdf preview subset P1 (tst_pdfpreview) ok: 23 passed, 0 failed, 0 skipped'
 
-      # Long-screenshot subset C1+RW3 (tst_stitch, upstream 7fc1f0fe +
-      # quasi-static sidebar): only the six functions run here, not the
-      # gate. Totals are exactly 8 passed / 0 failed / 0 skipped: six
-      # functions with
-      # no data rows, plus QtTest counting initTestCase/cleanupTestCase
-      # as PASS even when the file does not define them (6 + 2).
+      # Long-screenshot subset C1+RW3+B1 (tst_stitch, upstream 7fc1f0fe
+      # + quasi-static and parallax side bars): only the ten functions
+      # run here, not the gate. Totals are exactly 12 passed / 0 failed /
+      # 0 skipped: ten functions with no data rows, plus QtTest counting
+      # initTestCase/cleanupTestCase as PASS even when the file does not
+      # define them (10 + 2).
       - name: Long-screenshot subset C1 (tst_stitch)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $env:PATH = "$env:QTDIR\bin;$env:PATH"
-          & build/release/tst_stitch.exe -o stitch-subset.txt,txt horizontalTableUnderTallFixedHeader verticalSideBarNotSmearedAndBlankMarginPreserved verticalBordersAndSparseTextExactShift stickyBarsSurviveBlinkingCursorAndTallerLatePin quasiStaticSideBarWithMovingHighlightFrozen sameSpeedLeftColumnNotFrozen
+          & build/release/tst_stitch.exe -o stitch-subset.txt,txt horizontalTableUnderTallFixedHeader verticalSideBarNotSmearedAndBlankMarginPreserved verticalBordersAndSparseTextExactShift stickyBarsSurviveBlinkingCursorAndTallerLatePin quasiStaticSideBarWithMovingHighlightFrozen sameSpeedLeftColumnNotFrozen parallaxSlowSideBarFrozen parallaxTinyRatioAccumulates parallaxHalfAndAnimationNotFrozen parallaxWideSideBarClampedSparseBody
           $code = $LASTEXITCODE
           $body = Get-Content stitch-subset.txt -Raw
           Write-Host $body
           if ($code -ne 0) { throw "tst_stitch subset exited $code" }
           if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_stitch subset output' }
-          if ([int]$Matches[1] -ne 8 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
-            throw "tst_stitch subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 8/0/0"
+          if ([int]$Matches[1] -ne 12 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_stitch subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 12/0/0"
           }
-          Write-Host 'long-screenshot subset C1 (tst_stitch) ok: 8 passed, 0 failed, 0 skipped'
+          Write-Host 'long-screenshot subset C1 (tst_stitch) ok: 12 passed, 0 failed, 0 skipped'
 
       # Pin-history subset C2 (tst_pinhistory, upstream #868): only the
       # two new functions run here, not the gate. Totals are exactly

@@ -2158,6 +2158,478 @@ private slots:
                 qPrintable(u"tall late sticky bar leaked onto canvas row %1"_s.arg(y)));
         }
     }
+    // Parallax side bars (level B): the list inside a sticky sidebar
+    // scrolls at a fraction of the body's dy (the GitHub Releases shape
+    // level A could not freeze). It must freeze to the first viewport +
+    // background like a fixed bar, body stitching exact; half-speed and
+    // animation bands must not freeze. Scenes are 1280x960, sidebar doc
+    // and body doc sliced independently.
+    void parallaxSlowSideBarFrozen()
+    {
+        constexpr int W = 1280;
+        constexpr int H = 960;
+        constexpr int sideW = 320;
+        QImage side(sideW, 1600, QImage::Format_RGB32);
+        fill(side, 0, side.height(), qRgb(243, 243, 243));
+        for (int y = 0; y < side.height(); ++y)
+            side.setPixel(sideW - 1, y, qRgb(215, 215, 215));
+        // Narrow text, the same line every 48 px: the periodic-alias face.
+        for (int y = 16; y < side.height() - 24; y += 48)
+            text(side, y, 14, 94, 500);
+        QImage body(W, 2400, QImage::Format_RGB32);
+        fill(body, 0, body.height(), kPaper);
+        for (int y = 16, i = 0; y < body.height() - 24; y += 22, ++i)
+            text(body, y, 328, 1220, uint32_t(8000 + i));
+        const auto frameAt = [&](int bodyOff, int sideOff) {
+            QImage f = body.copy(0, bodyOff, W, H);
+            for (int y = 0; y < H; ++y)
+                std::memcpy(f.scanLine(y), side.constScanLine(sideOff + y), size_t(sideW) * 4);
+            return f;
+        };
+        const auto checkFrozen = [&](const QImage& res, int pos) {
+            QCOMPARE(res.height(), pos + H);
+            QPoint at;
+            const int barDiff = difference(res.copy(0, 0, sideW, H), frameAt(0, 0).copy(0, 0, sideW, H), QRect(), &at);
+            QVERIFY2(barDiff <= 1, qPrintable(u"parallax sidebar smeared (%1) at %2,%3"_s.arg(barDiff).arg(at.x()).arg(at.y())));
+            for (int y = H; y < res.height(); ++y) {
+                const auto* row = reinterpret_cast<const QRgb*>(res.constScanLine(y));
+                const auto* ref = reinterpret_cast<const QRgb*>(res.constScanLine(H));
+                for (int x = 0; x < sideW; ++x)
+                    QVERIFY2(row[x] == ref[x],
+                        qPrintable(u"parallax sidebar repeated at %1,%2"_s.arg(x).arg(y)));
+            }
+            const int bodyDiff = difference(res.copy(328, 0, W - 328, pos + H),
+                body.copy(328, 0, W - 328, pos + H), QRect(), &at);
+            QVERIFY2(bodyDiff <= 1, qPrintable(u"body mismatch %1 at %2,%3"_s.arg(bodyDiff).arg(at.x()).arg(at.y())));
+        };
+        const auto run = [&](const std::vector<int>& dys, const std::vector<int>& sideDys, bool sideways) {
+            ScrollStitcher stitcher(sideways ? QSize(H, W) : QSize(W, H), {}, {24, sideways});
+            const auto feed = [&](int bodyOff, int sideOff) {
+                const QImage f = frameAt(bodyOff, sideOff);
+                return stitcher.add(sideways ? transposed(f) : f);
+            };
+            QCOMPARE(feed(0, 0).state, ScrollStitcher::State::Appended);
+            int pos = 0;
+            int sidePos = 0;
+            for (size_t i = 0; i < dys.size(); ++i) {
+                pos += dys[i];
+                sidePos += sideDys[i];
+                const auto r = feed(pos, sidePos);
+                QVERIFY2(r.state == ScrollStitcher::State::Appended && r.dy == dys[i],
+                    qPrintable(u"at pos %1 expected Appended dy %2, got %3 dy %4"_s
+                                   .arg(pos).arg(dys[i]).arg(stateName(r.state)).arg(r.dy)));
+            }
+            const QImage res = sideways ? transposed(stitcher.result()) : stitcher.result();
+            checkFrozen(res, pos);
+        };
+        // Off-grid dy_col {13,17}: the 1 px refinement is load-bearing.
+        run({100, 140, 100, 140}, {13, 17, 13, 17}, false);
+        // Commensurate dy/dy_col (110-14 = 2 list periods): the sidebar
+        // text aliases at lag dy, the cap collapses to the text edge, and
+        // only the gutter fallback recovers the band width.
+        run({110, 110, 110, 110}, {14, 14, 14, 14}, false);
+        // Horizontal: the same scene transposed (slow header band).
+        run({100, 140, 100, 140}, {13, 17, 13, 17}, true);
+
+        // Right mirror, body tight against the bar, ignored strip 24: the
+        // mask must cover the bar's leftmost strip too (x0 encoding).
+        QImage rbody(W, 2400, QImage::Format_RGB32);
+        fill(rbody, 0, rbody.height(), kPaper);
+        for (int y = 16, i = 0; y < rbody.height() - 24; y += 22, ++i)
+            text(rbody, y, 24, 952, uint32_t(8100 + i));
+        QImage rside(sideW, 1600, QImage::Format_RGB32);
+        fill(rside, 0, rside.height(), qRgb(243, 243, 243));
+        for (int y = 0; y < rside.height(); ++y)
+            rside.setPixel(0, y, qRgb(215, 215, 215));
+        for (int y = 16; y < rside.height() - 24; y += 48)
+            text(rside, y, 14, 94, 500);
+        const auto rframeAt = [&](int bodyOff, int sideOff) {
+            QImage f = rbody.copy(0, bodyOff, W, H);
+            for (int y = 0; y < H; ++y)
+                std::memcpy(reinterpret_cast<QRgb*>(f.scanLine(y)) + (W - sideW),
+                    rside.constScanLine(sideOff + y), size_t(sideW) * 4);
+            return f;
+        };
+        ScrollStitcher rightStitch(QSize(W, H), {}, {24});
+        QCOMPARE(rightStitch.add(rframeAt(0, 0)).state, ScrollStitcher::State::Appended);
+        int pos = 0;
+        int sidePos = 0;
+        for (auto [dy, sideDy] : {std::pair{100, 13}, {140, 17}, {100, 13}, {140, 17}}) {
+            pos += dy;
+            sidePos += sideDy;
+            const auto r = rightStitch.add(rframeAt(pos, sidePos));
+            QVERIFY2(r.state == ScrollStitcher::State::Appended && r.dy == dy,
+                qPrintable(u"right at pos %1 expected dy %2, got %3 dy %4"_s
+                               .arg(pos).arg(dy).arg(stateName(r.state)).arg(r.dy)));
+        }
+        const QImage rres = rightStitch.result();
+        QCOMPARE(rres.height(), pos + H);
+        for (int y = H; y < rres.height(); ++y) {
+            const auto* row = reinterpret_cast<const QRgb*>(rres.constScanLine(y));
+            const auto* ref = reinterpret_cast<const QRgb*>(rres.constScanLine(H));
+            for (int x = W - sideW; x < W; ++x)
+                QVERIFY2(row[x] == ref[x],
+                    qPrintable(u"right parallax sidebar repeated at %1,%2"_s.arg(x).arg(y)));
+        }
+        QPoint at;
+        const int rbodyDiff = difference(rres.copy(0, 0, 953, pos + H),
+            rbody.copy(0, 0, 953, pos + H), QRect(), &at);
+        QVERIFY2(rbodyDiff <= 1, qPrintable(u"right body mismatch %1 at %2,%3"_s.arg(rbodyDiff).arg(at.x()).arg(at.y())));
+    }
+
+    // Tiny ratio dy_col/dy = 1/32: evidence accumulates over votes and
+    // stepDy travel, not before the gate; anchor pairs (small steps,
+    // long baseline) account by the actual step, not the baseline dy.
+    void parallaxTinyRatioAccumulates()
+    {
+        constexpr int W = 1280;
+        constexpr int H = 960;
+        constexpr int sideW = 320;
+        QImage side(sideW, 1600, QImage::Format_RGB32);
+        fill(side, 0, side.height(), qRgb(243, 243, 243));
+        for (int y = 0; y < side.height(); ++y)
+            side.setPixel(sideW - 1, y, qRgb(215, 215, 215));
+        // Dense text to x=300: level A cannot call this static
+        // (diffZero and changedZero both far past its caps at shift 1).
+        for (int y = 16, i = 0; y < side.height() - 24; y += 22, ++i)
+            text(side, y, 14, 300, uint32_t(8200 + i));
+        QImage body(W, 2400, QImage::Format_RGB32);
+        fill(body, 0, body.height(), kPaper);
+        for (int y = 16, i = 0; y < body.height() - 24; y += 22, ++i)
+            text(body, y, 328, 1220, uint32_t(8000 + i));
+        const auto frameAt = [&](int bodyOff, int sideOff) {
+            QImage f = body.copy(0, bodyOff, W, H);
+            for (int y = 0; y < H; ++y)
+                std::memcpy(f.scanLine(y), side.constScanLine(sideOff + y), size_t(sideW) * 4);
+            return f;
+        };
+        const auto uniformBelow = [&](const QImage& res) {
+            for (int y = H; y < res.height(); ++y) {
+                const auto* row = reinterpret_cast<const QRgb*>(res.constScanLine(y));
+                const auto* ref = reinterpret_cast<const QRgb*>(res.constScanLine(H));
+                for (int x = 0; x < sideW; ++x)
+                    if (row[x] != ref[x])
+                        return false;
+            }
+            return true;
+        };
+        {
+            ScrollStitcher stitcher(QSize(W, H), {}, {24});
+            QCOMPARE(stitcher.add(frameAt(0, 0)).state, ScrollStitcher::State::Appended);
+            for (int i = 1; i <= 6; ++i) {
+                const auto r = stitcher.add(frameAt(32 * i, i));
+                QVERIFY2(r.state == ScrollStitcher::State::Appended && r.dy == 32,
+                    qPrintable(u"tiny at %1 got %2 dy %3"_s.arg(i).arg(stateName(r.state)).arg(r.dy)));
+                if (i == 3)
+                    QVERIFY2(!uniformBelow(stitcher.result()), "tiny-ratio band froze before the vote gate");
+            }
+            const QImage res = stitcher.result();
+            QVERIFY2(uniformBelow(res), "tiny-ratio band did not freeze after accumulation");
+            QPoint at;
+            const int bodyDiff = difference(res.copy(328, 0, W - 328, 192 + H),
+                body.copy(328, 0, W - 328, 192 + H), QRect(), &at);
+            QVERIFY2(bodyDiff <= 1, qPrintable(u"tiny body mismatch %1 at %2,%3"_s.arg(bodyDiff).arg(at.x()).arg(at.y())));
+        }
+        {
+            // Anchor small steps: dy=6 a step, sidebar offset = body/32.
+            // A moving highlight band keeps level A out even on pairs
+            // where the sidebar slice is identical to the anchor's.
+            const auto anchorFrame = [&](int step) {
+                QImage f = frameAt(6 * step, 6 * step / 32);
+                const int hlTop = 120 + (44 * step) % 640;
+                for (int y = hlTop; y < hlTop + 40; ++y) {
+                    auto* row = reinterpret_cast<QRgb*>(f.scanLine(y));
+                    std::fill(row + 8, row + 301, qRgb(180, 200, 230));
+                }
+                return f;
+            };
+            ScrollStitcher stitcher(QSize(W, H), {}, {24});
+            QCOMPARE(stitcher.add(anchorFrame(0)).state, ScrollStitcher::State::Appended);
+            for (int step = 1; step <= 40; ++step) {
+                const auto r = stitcher.add(anchorFrame(step));
+                QVERIFY2(r.state == ScrollStitcher::State::Appended && r.dy == 6,
+                    qPrintable(u"anchor at %1 got %2 dy %3"_s.arg(step).arg(stateName(r.state)).arg(r.dy)));
+                if (step == 12)
+                    QVERIFY2(!uniformBelow(stitcher.result()),
+                        "anchor band froze on baseline-dy accounting, not stepDy");
+            }
+            const QImage res = stitcher.result();
+            QVERIFY2(uniformBelow(res), "anchor tiny-ratio band did not freeze");
+            QPoint at;
+            const int bodyDiff = difference(res.copy(328, 0, W - 328, 240 + H),
+                body.copy(328, 0, W - 328, 240 + H), QRect(), &at);
+            QVERIFY2(bodyDiff <= 1, qPrintable(u"anchor body mismatch %1 at %2,%3"_s.arg(bodyDiff).arg(at.x()).arg(at.y())));
+        }
+    }
+
+    // Counter-examples: a half-speed nested container and an animation
+    // band must not freeze; the canvas keeps their latest slices.
+    void parallaxHalfAndAnimationNotFrozen()
+    {
+        constexpr int W = 1280;
+        constexpr int H = 960;
+        constexpr int sideW = 320;
+        QImage body(W, 2400, QImage::Format_RGB32);
+        fill(body, 0, body.height(), kPaper);
+        for (int y = 16, i = 0; y < body.height() - 24; y += 22, ++i)
+            text(body, y, 328, 1220, uint32_t(8000 + i));
+        const auto nonUniformBelow = [&](const QImage& res) {
+            for (int y = H; y < res.height(); ++y) {
+                const auto* row = reinterpret_cast<const QRgb*>(res.constScanLine(y));
+                const auto* ref = reinterpret_cast<const QRgb*>(res.constScanLine(H));
+                for (int x = 0; x < sideW; ++x)
+                    if (row[x] != ref[x])
+                        return true;
+            }
+            return false;
+        };
+        const auto checkBody = [&](const QImage& res, int pos) {
+            QPoint at;
+            const int bodyDiff = difference(res.copy(328, 0, W - 328, pos + H),
+                body.copy(328, 0, W - 328, pos + H), QRect(), &at);
+            QVERIFY2(bodyDiff <= 1, qPrintable(u"body mismatch %1 at %2,%3"_s.arg(bodyDiff).arg(at.x()).arg(at.y())));
+        };
+        {
+            // Half speed, different text each line (same text at period
+            // 48 would alias to static at dy_col=48).
+            QImage side(sideW, 1600, QImage::Format_RGB32);
+            fill(side, 0, side.height(), qRgb(243, 243, 243));
+            for (int y = 0; y < side.height(); ++y)
+                side.setPixel(sideW - 1, y, qRgb(215, 215, 215));
+            for (int y = 16, i = 0; y < side.height() - 24; y += 48, ++i)
+                text(side, y, 14, 94, uint32_t(8300 + i));
+            const auto frameAt = [&](int bodyOff, int sideOff) {
+                QImage f = body.copy(0, bodyOff, W, H);
+                for (int y = 0; y < H; ++y)
+                    std::memcpy(f.scanLine(y), side.constScanLine(sideOff + y), size_t(sideW) * 4);
+                return f;
+            };
+            ScrollStitcher stitcher(QSize(W, H), {}, {24});
+            QCOMPARE(stitcher.add(frameAt(0, 0)).state, ScrollStitcher::State::Appended);
+            for (int i = 1; i <= 4; ++i) {
+                const auto r = stitcher.add(frameAt(96 * i, 48 * i));
+                QVERIFY2(r.state == ScrollStitcher::State::Appended && r.dy == 96,
+                    qPrintable(u"half at %1 got %2 dy %3"_s.arg(i).arg(stateName(r.state)).arg(r.dy)));
+            }
+            const QImage res = stitcher.result();
+            QVERIFY2(nonUniformBelow(res), "half-speed container was frozen");
+            checkBody(res, 384);
+            // The last frame's coverage rows hold its sidebar slice.
+            QPoint at;
+            const int sliceDiff = difference(res.copy(0, 384 + 240, sideW, H - 240),
+                frameAt(384, 192).copy(0, 240, sideW, H - 240), QRect(), &at);
+            QVERIFY2(sliceDiff <= 1, qPrintable(u"half-speed last slice mismatch %1 at %2,%3"_s
+                                                   .arg(sliceDiff).arg(at.x()).arg(at.y())));
+        }
+        {
+            // Animation band: random blocks redrawn every frame. SAD is
+            // high and flat at every shift; the ratio gate refuses it.
+            const auto frameAt = [&](int bodyOff, int frame) {
+                QImage f = body.copy(0, bodyOff, W, H);
+                std::mt19937 rng(uint32_t(9000 + frame));
+                for (int by = 0; by < H / 32; ++by)
+                    for (int bx = 0; bx < sideW / 32; ++bx) {
+                        const QRgb c = qRgb(int(rng() % 200), int(rng() % 200), int(rng() % 200));
+                        for (int y = by * 32; y < by * 32 + 32; ++y) {
+                            auto* row = reinterpret_cast<QRgb*>(f.scanLine(y));
+                            std::fill(row + bx * 32, row + bx * 32 + 32, c);
+                        }
+                    }
+                return f;
+            };
+            ScrollStitcher stitcher(QSize(W, H), {}, {24});
+            QCOMPARE(stitcher.add(frameAt(0, 0)).state, ScrollStitcher::State::Appended);
+            for (int i = 1; i <= 5; ++i) {
+                const auto r = stitcher.add(frameAt(96 * i, i));
+                QVERIFY2(r.state == ScrollStitcher::State::Appended && r.dy == 96,
+                    qPrintable(u"gif at %1 got %2 dy %3"_s.arg(i).arg(stateName(r.state)).arg(r.dy)));
+            }
+            const QImage res = stitcher.result();
+            QVERIFY2(nonUniformBelow(res), "animation band was frozen");
+            checkBody(res, 480);
+            QPoint at;
+            const int sliceDiff = difference(res.copy(0, 480 + 240, sideW, H - 240),
+                frameAt(480, 5).copy(0, 240, sideW, H - 240), QRect(), &at);
+            QVERIFY2(sliceDiff <= 1, qPrintable(u"gif last slice mismatch %1 at %2,%3"_s
+                                                   .arg(sliceDiff).arg(at.x()).arg(at.y())));
+        }
+        {
+            // Record-only: sparse bullet column at the body's left edge
+            // next to a slow sidebar -- whether it freezes along is a
+            // disclosed lesser evil, recorded not asserted.
+            QImage side(sideW, 1600, QImage::Format_RGB32);
+            fill(side, 0, side.height(), qRgb(243, 243, 243));
+            for (int y = 16; y < side.height() - 24; y += 48)
+                text(side, y, 14, 94, 500);
+            QImage bulletBody(W, 2400, QImage::Format_RGB32);
+            fill(bulletBody, 0, bulletBody.height(), kPaper);
+            for (int y = 16, i = 0; y < bulletBody.height() - 24; y += 22, ++i)
+                text(bulletBody, y, 368, 1220, uint32_t(8000 + i));
+            for (int y = 24; y < bulletBody.height() - 24; y += 48)
+                for (int yy = y; yy < y + 8; ++yy) {
+                    auto* row = reinterpret_cast<QRgb*>(bulletBody.scanLine(yy));
+                    std::fill(row + 336, row + 344, kInk);
+                }
+            ScrollStitcher stitcher(QSize(W, H), {}, {24});
+            const auto frameAt = [&](int bodyOff, int sideOff) {
+                QImage f = bulletBody.copy(0, bodyOff, W, H);
+                for (int y = 0; y < H; ++y)
+                    std::memcpy(f.scanLine(y), side.constScanLine(sideOff + y), size_t(sideW) * 4);
+                return f;
+            };
+            QCOMPARE(stitcher.add(frameAt(0, 0)).state, ScrollStitcher::State::Appended);
+            int pos = 0;
+            int sidePos = 0;
+            for (int i = 0; i < 4; ++i) {
+                pos += 100;
+                sidePos += 13;
+                const auto r = stitcher.add(frameAt(pos, sidePos));
+                QVERIFY2(r.state == ScrollStitcher::State::Appended && r.dy == 100,
+                    qPrintable(u"bullet at %1 got %2 dy %3"_s.arg(i).arg(stateName(r.state)).arg(r.dy)));
+            }
+            const QImage res = stitcher.result();
+            QPoint at;
+            const int bodyDiff = difference(res.copy(368, 0, W - 368, pos + H),
+                bulletBody.copy(368, 0, W - 368, pos + H), QRect(), &at);
+            QVERIFY2(bodyDiff <= 1, qPrintable(u"bullet body mismatch %1 at %2,%3"_s.arg(bodyDiff).arg(at.x()).arg(at.y())));
+        }
+    }
+
+    // Wide bands: B's mask clamps at 45% of the compared width (the
+    // residual strip keeps repeating, pinned non-uniform), a 34% sidebar
+    // over a sparse body still locks dy and freezes, and A's mask over
+    // 4/5 clamps to 4/5 instead of vanishing. ignoreRight=0 throughout.
+    void parallaxWideSideBarClampedSparseBody()
+    {
+        constexpr int W = 1280;
+        constexpr int H = 960;
+        const auto uniformRange = [&](const QImage& res, int x0, int x1) {
+            for (int y = H; y < res.height(); ++y) {
+                const auto* row = reinterpret_cast<const QRgb*>(res.constScanLine(y));
+                const auto* ref = reinterpret_cast<const QRgb*>(res.constScanLine(H));
+                for (int x = x0; x < x1; ++x)
+                    if (row[x] != ref[x])
+                        return false;
+            }
+            return true;
+        };
+        const auto markers = [](QImage& side, int x0, int x1) {
+            for (int y = 0; y < side.height(); y += 96)
+                for (int yy = y; yy < std::min(y + 12, side.height()); ++yy) {
+                    auto* row = reinterpret_cast<QRgb*>(side.scanLine(yy));
+                    std::fill(row + x0, row + x1, qRgb(180, 180, 180));
+                }
+        };
+        {
+            // (a) 768-wide sidebar, text only in its left 300, marker
+            // bars in the residual strip: px clamps to 576 = 45% of 1280.
+            QImage side(768, 1600, QImage::Format_RGB32);
+            fill(side, 0, side.height(), qRgb(243, 243, 243));
+            for (int y = 16, i = 0; y < side.height() - 24; y += 48, ++i)
+                text(side, y, 14, 294, uint32_t(8400 + i));
+            markers(side, 600, 760);
+            QImage body(W, 2400, QImage::Format_RGB32);
+            fill(body, 0, body.height(), kPaper);
+            for (int y = 16, i = 0; y < body.height() - 24; y += 22, ++i)
+                text(body, y, 768, 1272, uint32_t(8500 + i));
+            const auto frameAt = [&](int bodyOff, int sideOff) {
+                QImage f = body.copy(0, bodyOff, W, H);
+                for (int y = 0; y < H; ++y)
+                    std::memcpy(f.scanLine(y), side.constScanLine(sideOff + y), size_t(768) * 4);
+                return f;
+            };
+            ScrollStitcher stitcher(QSize(W, H), {}, {0});
+            QCOMPARE(stitcher.add(frameAt(0, 0)).state, ScrollStitcher::State::Appended);
+            int pos = 0;
+            int sidePos = 0;
+            for (auto [dy, sideDy] : {std::pair{96, 12}, {128, 16}, {96, 12}, {128, 16}}) {
+                pos += dy;
+                sidePos += sideDy;
+                const auto r = stitcher.add(frameAt(pos, sidePos));
+                QVERIFY2(r.state == ScrollStitcher::State::Appended && r.dy == dy,
+                    qPrintable(u"wide at pos %1 expected dy %2, got %3 dy %4"_s
+                                   .arg(pos).arg(dy).arg(stateName(r.state)).arg(r.dy)));
+            }
+            const QImage res = stitcher.result();
+            QVERIFY2(uniformRange(res, 0, 576), "wide sidebar not frozen to the 45% clamp");
+            QVERIFY2(!uniformRange(res, 576, 768), "wide sidebar residual strip froze past the clamp");
+            QPoint at;
+            const int bodyDiff = difference(res.copy(768, 0, W - 768, pos + H),
+                body.copy(768, 0, W - 768, pos + H), QRect(), &at);
+            QVERIFY2(bodyDiff <= 1, qPrintable(u"wide body mismatch %1 at %2,%3"_s.arg(bodyDiff).arg(at.x()).arg(at.y())));
+        }
+        {
+            // (b) 430/1280 = 34% sidebar, sparse body: dy still locks
+            // (the B2 segment-exclusion boundary evidence).
+            QImage side(430, 1600, QImage::Format_RGB32);
+            fill(side, 0, side.height(), qRgb(243, 243, 243));
+            for (int y = 16, i = 0; y < side.height() - 24; y += 48, ++i)
+                text(side, y, 14, 414, uint32_t(8600 + i));
+            QImage body(W, 2400, QImage::Format_RGB32);
+            fill(body, 0, body.height(), kPaper);
+            for (int y = 16, i = 0; y < body.height() - 24; y += 48, ++i)
+                text(body, y, 438, 1220, uint32_t(8700 + i));
+            const auto frameAt = [&](int bodyOff, int sideOff) {
+                QImage f = body.copy(0, bodyOff, W, H);
+                for (int y = 0; y < H; ++y)
+                    std::memcpy(f.scanLine(y), side.constScanLine(sideOff + y), size_t(430) * 4);
+                return f;
+            };
+            ScrollStitcher stitcher(QSize(W, H), {}, {0});
+            QCOMPARE(stitcher.add(frameAt(0, 0)).state, ScrollStitcher::State::Appended);
+            int pos = 0;
+            int sidePos = 0;
+            for (auto [dy, sideDy] : {std::pair{96, 12}, {128, 16}, {96, 12}, {128, 16}}) {
+                pos += dy;
+                sidePos += sideDy;
+                const auto r = stitcher.add(frameAt(pos, sidePos));
+                QVERIFY2(r.state == ScrollStitcher::State::Appended && r.dy == dy,
+                    qPrintable(u"34% at pos %1 expected dy %2, got %3 dy %4"_s
+                                   .arg(pos).arg(dy).arg(stateName(r.state)).arg(r.dy)));
+            }
+            const QImage res = stitcher.result();
+            QVERIFY2(uniformRange(res, 0, 430), "34% sidebar did not freeze");
+            QPoint at;
+            const int bodyDiff = difference(res.copy(438, 0, W - 438, pos + H),
+                body.copy(438, 0, W - 438, pos + H), QRect(), &at);
+            QVERIFY2(bodyDiff <= 1, qPrintable(u"34% body mismatch %1 at %2,%3"_s.arg(bodyDiff).arg(at.x()).arg(at.y())));
+        }
+        {
+            // (c) Static 1100/1280 bar: A's mask clamps to 1024 = 4/5
+            // (the old all-or-nothing zero repeated the whole bar).
+            QImage bar(1100, H, QImage::Format_RGB32);
+            fill(bar, 0, H, qRgb(243, 243, 243));
+            for (int y = 16, i = 0; y < H - 24; y += 48, ++i)
+                text(bar, y, 14, 294, uint32_t(8800 + i));
+            markers(bar, 1024, 1100);
+            QImage body(W, 2400, QImage::Format_RGB32);
+            fill(body, 0, body.height(), kPaper);
+            for (int y = 16, i = 0; y < body.height() - 24; y += 22, ++i)
+                text(body, y, 1100, 1272, uint32_t(8900 + i));
+            const auto frameAt = [&](int bodyOff) {
+                QImage f = body.copy(0, bodyOff, W, H);
+                for (int y = 0; y < H; ++y)
+                    std::memcpy(f.scanLine(y), bar.constScanLine(y), size_t(1100) * 4);
+                return f;
+            };
+            ScrollStitcher stitcher(QSize(W, H), {}, {0});
+            QCOMPARE(stitcher.add(frameAt(0)).state, ScrollStitcher::State::Appended);
+            int pos = 0;
+            for (int i = 0; i < 3; ++i) {
+                pos += 96;
+                const auto r = stitcher.add(frameAt(pos));
+                QVERIFY2(r.state == ScrollStitcher::State::Appended && r.dy == 96,
+                    qPrintable(u"clamp at %1 got %2 dy %3"_s.arg(i).arg(stateName(r.state)).arg(r.dy)));
+            }
+            const QImage res = stitcher.result();
+            QVERIFY2(uniformRange(res, 0, 1024), "static wide bar not clamped-frozen to 4/5");
+            QVERIFY2(!uniformRange(res, 1024, 1100), "static wide bar froze past the 4/5 clamp");
+            QPoint at;
+            const int bodyDiff = difference(res.copy(1100, 0, W - 1100, pos + H),
+                body.copy(1100, 0, W - 1100, pos + H), QRect(), &at);
+            QVERIFY2(bodyDiff <= 1, qPrintable(u"clamp body mismatch %1 at %2,%3"_s.arg(bodyDiff).arg(at.x()).arg(at.y())));
+        }
+    }
 };
 
 QTEST_APPLESS_MAIN(TestStitch)
