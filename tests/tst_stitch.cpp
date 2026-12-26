@@ -2226,8 +2226,11 @@ private slots:
         // Off-grid dy_col {13,17}: the 1 px refinement is load-bearing.
         run({100, 140, 100, 140}, {13, 17, 13, 17}, false);
         // Commensurate dy/dy_col (110-14 = 2 list periods): the sidebar
-        // text aliases at lag dy, the cap collapses to the text edge, and
-        // only the gutter fallback recovers the band width.
+        // text aliases at lag dy (sadDy ~ 0, alias path ref = sad0), the
+        // cap collapses to the text edge, and only the gutter fallback
+        // recovers the band width. Freezing here also pins the alias
+        // path's unconditional 1 px refinement: the coarse grid (step 4)
+        // has no 14, and coarse 12/16 mismatch far past 0.25 x sad0.
         run({110, 110, 110, 110}, {14, 14, 14, 14}, false);
         // Horizontal: the same scene transposed (slow header band).
         run({100, 140, 100, 140}, {13, 17, 13, 17}, true);
@@ -2464,6 +2467,65 @@ private slots:
                 frameAt(480, 5).copy(0, 240, sideW, H - 240), QRect(), &at);
             QVERIFY2(sliceDiff <= 1, qPrintable(u"gif last slice mismatch %1 at %2,%3"_s
                                                    .arg(sliceDiff).arg(at.x()).arg(at.y())));
+        }
+        {
+            // Same-speed non-periodic band sampled via the gutter: the
+            // cap collapses at the text edge, the gutter recovers the
+            // band, sadDy = 0 with sad0 high (alias path). Its generic
+            // in-gate mismatch (~0.53 x sad0) must fail the tightened
+            // 0.25 alias evidence ratio and land in counter-evidence --
+            // never freeze body content.
+            QImage side(sideW, 1600, QImage::Format_RGB32);
+            fill(side, 0, side.height(), qRgb(243, 243, 243));
+            for (int y = 0; y < side.height(); ++y)
+                side.setPixel(sideW - 1, y, qRgb(215, 215, 215));
+            for (int y = 16, i = 0; y < side.height() - 24; y += 48, ++i)
+                text(side, y, 14, 94, uint32_t(8400 + i));
+            const auto frameAt = [&](int off) {
+                QImage f = body.copy(0, off, W, H);
+                for (int y = 0; y < H; ++y)
+                    std::memcpy(f.scanLine(y), side.constScanLine(off + y), size_t(sideW) * 4);
+                return f;
+            };
+            ScrollStitcher stitcher(QSize(W, H), {}, {24});
+            QCOMPARE(stitcher.add(frameAt(0)).state, ScrollStitcher::State::Appended);
+            for (int i = 1; i <= 4; ++i) {
+                const auto r = stitcher.add(frameAt(110 * i));
+                QVERIFY2(r.state == ScrollStitcher::State::Appended && r.dy == 110,
+                    qPrintable(u"same-speed at %1 got %2 dy %3"_s.arg(i).arg(stateName(r.state)).arg(r.dy)));
+            }
+            const QImage res = stitcher.result();
+            QVERIFY2(nonUniformBelow(res), "same-speed gutter band was frozen");
+            checkBody(res, 440);
+            QPoint at;
+            const int sliceDiff = difference(res.copy(0, 440 + 240, sideW, H - 240),
+                frameAt(440).copy(0, 240, sideW, H - 240), QRect(), &at);
+            QVERIFY2(sliceDiff <= 1, qPrintable(u"same-speed last slice mismatch %1 at %2,%3"_s
+                                                   .arg(sliceDiff).arg(at.x()).arg(at.y())));
+        }
+        {
+            // Record-only: same-speed PERIODIC band aliases exactly like
+            // a commensurate slow sidebar (inSad = 0) and may freeze;
+            // inherent periodic ambiguity, bounded by cap provenance and
+            // gutter mis-pick odds. Body truth asserted, band not.
+            QImage side(sideW, 1600, QImage::Format_RGB32);
+            fill(side, 0, side.height(), qRgb(243, 243, 243));
+            for (int y = 16; y < side.height() - 24; y += 48)
+                text(side, y, 14, 94, 500);
+            const auto frameAt = [&](int off) {
+                QImage f = body.copy(0, off, W, H);
+                for (int y = 0; y < H; ++y)
+                    std::memcpy(f.scanLine(y), side.constScanLine(off + y), size_t(sideW) * 4);
+                return f;
+            };
+            ScrollStitcher stitcher(QSize(W, H), {}, {24});
+            QCOMPARE(stitcher.add(frameAt(0)).state, ScrollStitcher::State::Appended);
+            for (int i = 1; i <= 4; ++i) {
+                const auto r = stitcher.add(frameAt(110 * i));
+                QVERIFY2(r.state == ScrollStitcher::State::Appended && r.dy == 110,
+                    qPrintable(u"same-speed periodic at %1 got %2 dy %3"_s.arg(i).arg(stateName(r.state)).arg(r.dy)));
+            }
+            checkBody(stitcher.result(), 440);
         }
         {
             // Record-only: sparse bullet column at the body's left edge

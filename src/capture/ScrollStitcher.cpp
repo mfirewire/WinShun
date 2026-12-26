@@ -11,7 +11,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <span>
-#include <cstdio>
 
 namespace ws::capture {
 
@@ -1735,17 +1734,13 @@ void ScrollStitcher::updateFixedColumns(const Analysis& a, const Analysis& b, in
         // Unconditional clamp before every gate: a shrinking cap/gutter
         // never leaves the mask covering body content.
         st.px = std::min({st.px, effectiveCap(), limit45});
-        if (std::abs(dy) < 24 || rows < 64) {
-            std::fprintf(stderr, "BDBG side=%d dy=%d gate rows=%d\n", int(right), dy, rows);
-            return 0;
-        }
+        if (std::abs(dy) < 24 || rows < 64)
+            return 0; // no event: no vote, no streak, no throttle count
         // A already masks everything B could reach: skip the evidence
         // search (Active maintenance below still runs -- a stale B must
         // not resurface when A later shrinks).
-        if (st.state != ParallaxState::Active && aTravel >= 24 && aPx >= std::min(effectiveCap(), limit45)) {
-            std::fprintf(stderr, "BDBG side=%d dy=%d shortcircuit aPx=%d aTravel=%d cap=%d\n", int(right), dy, aPx, aTravel, cap);
+        if (st.state != ParallaxState::Active && aTravel >= 24 && aPx >= std::min(effectiveCap(), limit45))
             return 0;
-        }
 
         // Gutter fallback: when dy - dy_col is a whole number of list
         // periods the sidebar text aliases at lag dy, reads isMoving, and
@@ -1788,10 +1783,8 @@ void ScrollStitcher::updateFixedColumns(const Analysis& a, const Analysis& b, in
         }
 
         const int sampleW = std::min(effectiveCap(), limit45);
-        if (sampleW < 40) {
-            std::fprintf(stderr, "BDBG side=%d dy=%d sampleW=%d cap=%d gutter=%d\n", int(right), dy, sampleW, cap, st.gutterW);
-            return 0;
-        }
+        if (sampleW < 40)
+            return 0; // noise band: no event
         if (st.state == ParallaxState::Rejected) {
             if (++st.rejectWait < 8)
                 return 0; // throttled: one re-check per 8 eligible pairs
@@ -1806,7 +1799,7 @@ void ScrollStitcher::updateFixedColumns(const Analysis& a, const Analysis& b, in
         int rowStep = 2;
         const auto sampledCols = [&] { return std::max(0, (sampleW - 16 + colStep - 1) / colStep); };
         const auto estimate = [&] {
-            return qint64(21 + 4 * (step - 1) + 1) * sampledCols() * ((rows + rowStep - 1) / rowStep);
+            return qint64(21 + 4 * (step - 1) + 2) * sampledCols() * ((rows + rowStep - 1) / rowStep);
         };
         while (estimate() > 2'500'000 && rowStep < 16)
             rowStep *= 2;
@@ -1837,10 +1830,28 @@ void ScrollStitcher::updateFixedColumns(const Analysis& a, const Analysis& b, in
         // sadDy first: a blank margin band costs one candidate, then
         // neutral streaks throttle it. 2.5 keeps narrow shallow text
         // (simulated sadDy 3.4-5.2) while refusing thumb-only bands.
+        // Alias path: when dy - dy_col is a whole number of list periods
+        // the band aliases at lag dy and sadDy ~ 0 -- the very shape the
+        // gutter fallback exists for -- so sadDy < 2.5 alone must not
+        // kill it. sad0 then becomes the reference (branch-limited,
+        // never a global max: sad0 systematically exceeds a generic
+        // mismatch SAD, ratio ~0.53, so the alias evidence ratio is
+        // tightened to 0.25; a same-speed band sampled via the gutter
+        // lands in strong counter-evidence and throttles).
         const double sadDy = sad(dy);
+        double ref = sadDy;
+        bool aliasPath = false;
+        double sad0Seed = -1;
+        if (sadDy < 2.5) {
+            sad0Seed = sad(0);
+            if (sad0Seed >= 2.5) {
+                ref = sad0Seed;
+                aliasPath = true;
+            }
+        }
         int cls = 2; // neutral until proven
         int sIn = 0;
-        if (sadDy >= 2.5) {
+        if (sadDy >= 2.5 || aliasPath) {
             const int sign = dy < 0 ? -1 : 1;
             const int gateMag = absDy / 4 + (absDy < 96 ? 1 : 2);
             std::vector<int> mags;
@@ -1862,6 +1873,8 @@ void ScrollStitcher::updateFixedColumns(const Analysis& a, const Analysis& b, in
                 eval.push_back({mag, v});
                 return v;
             };
+            if (aliasPath)
+                eval.push_back({0, sad0Seed}); // seeded, not recomputed
             for (int m : mags)
                 sadMag(m);
             const double sad0 = sadMag(0);
@@ -1882,7 +1895,7 @@ void ScrollStitcher::updateFixedColumns(const Analysis& a, const Analysis& b, in
                         bestMag = m;
                     }
                 }
-                if (bestMag >= 0 && step > 1 && bestSad <= 0.92 * sadDy) {
+                if (bestMag >= 0 && step > 1 && (aliasPath || bestSad <= 0.92 * ref)) {
                     for (int m = std::max(lo, bestMag - (step - 1)); m <= std::min(hi, bestMag + (step - 1)); ++m) {
                         const double v = sadMag(m);
                         if (v < bestSad || (v == bestSad && m < bestMag)) {
@@ -1900,7 +1913,7 @@ void ScrollStitcher::updateFixedColumns(const Analysis& a, const Analysis& b, in
             // standing still -- a slow band, not a static one A missed.
             // No absolute SAD cap: it punished dense true sidebars and
             // passed diluted animation; the flat ratio (~0.9) refuses GIFs.
-            if (inSad <= 0.55 * sadDy
+            if (inSad <= (aliasPath ? 0.25 : 0.55) * ref
                 && (inMag < 2 || inSad <= 0.90 * sad0 || inSad <= 0.40 * sadDy)) {
                 cls = 1;
             } else {
@@ -1908,7 +1921,7 @@ void ScrollStitcher::updateFixedColumns(const Analysis& a, const Analysis& b, in
                 // loses and an out-of-gate shift (half-speed container)
                 // wins; an alias peak outside the gate alone is neutral.
                 const auto [outMag, outSad] = bestIn(gateMag + 1, absDy / 2);
-                if (outMag >= 0 && outSad <= 0.55 * sadDy)
+                if (outMag >= 0 && outSad <= 0.55 * ref)
                     cls = 3;
             }
         }
@@ -1968,8 +1981,6 @@ void ScrollStitcher::updateFixedColumns(const Analysis& a, const Analysis& b, in
                 toRejected(); // half-speed container: throttle at once
             }
         }
-        std::fprintf(stderr, "BDBG side=%d dy=%d cap=%d gutter=%d sampleW=%d sadDy=%.2f cls=%d sIn=%d state=%d votes=%d body=%d col=%d px=%d streak=%d\n",
-            int(right), dy, cap, st.gutterW, sampleW, sadDy, cls, sIn, int(st.state), st.votes, st.bodyTravel, st.colTravel, st.px, st.neutralStreak);
         return cls;
     };
 
