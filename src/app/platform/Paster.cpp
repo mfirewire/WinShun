@@ -569,7 +569,7 @@ TypeResult typeVirtualKeys(HWND target, std::wstring_view text, const std::atomi
                 return result;
             }
             if (checkFocus && (!isForeground(target)
-                    || (haveFocusIdentity && !passwordFocusStillSame(focus)))) {
+                    || (haveFocusIdentity && !passwordFocusStillSame(*identity)))) {
                 result.outcome = TypeResult::Outcome::FocusLost;
                 return result;
             }
