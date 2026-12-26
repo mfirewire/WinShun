@@ -576,6 +576,12 @@ QString ClipModel::detail(const Clip& clip) const
     default:
         break;
     }
+    // Carrying formats a paste would keep (the keepRich test in Clipboard):
+    // the same words copied plain and formatted are two entries now, and
+    // this is what tells them apart in the list.
+    if ((clip.kind == ClipKind::Text || clip.kind == ClipKind::Link || clip.kind == ClipKind::Path)
+        && (clip.html || clip.rtf || clip.formats))
+        appendPart(tr("富文本"));
     if (fileMissing(clip))
         appendPart(tr("已不存在"));
     return out;

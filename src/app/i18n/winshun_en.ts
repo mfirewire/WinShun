@@ -11493,6 +11493,10 @@ Double-click grip: expand/collapse search panel</translation>
         </translation>
     </message>
     <message>
+        <source>富文本</source>
+        <translation>rich text</translation>
+    </message>
+    <message>
         <source>已不存在</source>
         <translation>gone</translation>
     </message>

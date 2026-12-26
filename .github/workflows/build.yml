@@ -180,7 +180,9 @@ jobs:
       #      hot runs climb from ~9-11 min toward ~15 min and the marker
       #      stamp count below keeps growing). (e3 bumped 2026-12-26 for
       #      exactly this: the e2 tree frozen 2026-12-23 had accumulated
-      #      the eight-item round's rebuild surface, Build 13-23 min.)
+      #      the eight-item round's rebuild surface, Build 13-23 min.
+      #      e4 bumped 2026-12-26 with the first batch of the next round,
+      #      per the bump-at-round-start rule.)
       #   7. The scripts/build.ps1 configure invocation/arguments change.
       # Pointer comments at each pin site repeat this; this list is the
       # canonical one. The marker file written before the save step
@@ -190,8 +192,8 @@ jobs:
         id: cache-restore
         with:
           path: build/release
-          key: lean-build-win2022-deps-qt6.12.1-e3-${{ hashFiles('CMakePresets.json', 'cmake/**') }}
-          restore-keys: lean-build-win2022-deps-qt6.12.1-e3-
+          key: lean-build-win2022-deps-qt6.12.1-e4-${{ hashFiles('CMakePresets.json', 'cmake/**') }}
+          restore-keys: lean-build-win2022-deps-qt6.12.1-e4-
 
       # The restore outputs do not appear in the log by themselves, and
       # hashFiles returns an empty string when its patterns match nothing,

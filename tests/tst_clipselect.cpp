@@ -453,6 +453,57 @@ private slots:
         QVERIFY(!role(plain, ClipModel::DetailRole).contains(u"example.org"_s));
     }
 
+    // The detail line ends in 富文本 for an entry carrying formats a paste
+    // would keep, so the same words copied plain and formatted (two entries
+    // since format-aware dedup) can be told apart in the list.
+    void richTextMarkedInDetail()
+    {
+        QTemporaryDir dir;
+        ClipStore store(dir.path());
+        QVERIFY(store.open(kStart));
+        const auto capture = [](const QString& words, const QByteArray& html = {}, const QByteArray& rtf = {},
+                                 const QByteArray& formats = {}) {
+            ClipCapture c;
+            c.kind = kindOfText(words);
+            c.text = words;
+            c.html = html;
+            c.rtf = rtf;
+            c.formats = formats;
+            c.source = u"记事本"_s;
+            return c;
+        };
+        const QString words = u"同一段文字"_s;
+        const qint64 plain = store.add(capture(words), kStart);
+        const qint64 html = store.add(capture(words, "<b>同一段文字</b>"), kStart + 1);
+        const qint64 rtf = store.add(capture(words, {}, "{\\rtf1 words}"), kStart + 2);
+        const qint64 formats = store.add(capture(words, {}, {}, "fmt"), kStart + 3);
+        const qint64 link = store.add(capture(u"https://example.com/page"_s, "<a href=x>page</a>"), kStart + 4);
+        const qint64 plainLink = store.add(capture(u"https://example.org/page"_s), kStart + 5);
+        ClipCapture file;
+        file.kind = ClipKind::Files;
+        file.text = u"C:\\a.txt"_s;
+        file.html = "<b>a</b>"; // a stored row of that shape: files are not marked
+        const qint64 files = store.add(file, kStart + 6);
+        QVERIFY(plain != html && html != rtf && rtf != formats);
+
+        ClipModel model(&store);
+        model.setRows(store.find({}), {});
+        const auto detail = [&](qint64 id) {
+            return model.data(model.index(model.rowOf(id)), ClipModel::DetailRole).toString();
+        };
+        QVERIFY(!detail(plain).contains(u"富文本"_s));
+        QVERIFY(detail(html).endsWith(u" · 富文本"_s));
+        QVERIFY(detail(rtf).endsWith(u" · 富文本"_s));
+        QVERIFY(detail(formats).endsWith(u" · 富文本"_s));
+        QVERIFY(detail(link).endsWith(u" · 富文本"_s));
+        QVERIFY(!detail(plainLink).contains(u"富文本"_s));
+        QVERIFY(!detail(files).contains(u"富文本"_s));
+        // Kept from view: the mark would say what it is, so it goes too.
+        store.setMasked(std::array {html}, true);
+        QVERIFY(detail(html).contains(u"已遮住"_s));
+        QVERIFY(!detail(html).contains(u"富文本"_s));
+    }
+
     void manyEntries()
     {
         QTemporaryDir dir;
