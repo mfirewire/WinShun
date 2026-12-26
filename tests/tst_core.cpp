@@ -23157,6 +23157,253 @@ private slots:
         QVERIFY(!store.clip(plain)->html);
     }
 
+    // RW6: the formats a copy came with are part of its identity, and an
+    // entry saved before that (old hash) is matched by content and upgraded
+    // where it stands, never bulk-migrated.
+    void formatAwareDuplicateDetection()
+    {
+        const QString words = u"same words"_s;
+        const QByteArray htmlA = "<b>same words</b>";
+        const QByteArray htmlB = "<i>same words</i>";
+        // The hash itself, normalised as stored.
+        QVERIFY(clipHash(ClipKind::Text, words) != clipHash(ClipKind::Text, words, htmlA));
+        QVERIFY(clipHash(ClipKind::Text, words, htmlA) != clipHash(ClipKind::Text, words, htmlB));
+        QVERIFY(clipHash(ClipKind::Text, words, {}, "rtf") != clipHash(ClipKind::Text, words));
+        QVERIFY(clipHash(ClipKind::Text, words, {}, {}, "fmt") != clipHash(ClipKind::Text, words));
+        QCOMPARE(clipHash(ClipKind::Files, words, {}, {}, "fmt"), clipHash(ClipKind::Files, words));
+        // An image's fallback identity is its text alone (delta P3-1).
+        QCOMPARE(clipHash(ClipKind::Image, words, htmlA, "rtf", "fmt", ClipFormula::Latex, true),
+            clipHash(ClipKind::Image, words));
+        // A formula counts only with its look.
+        QCOMPARE(clipHash(ClipKind::Text, words, {}, {}, {}, ClipFormula::Latex, false),
+            clipHash(ClipKind::Text, words));
+        QVERIFY(clipHash(ClipKind::Text, words, {}, {}, {}, ClipFormula::Latex, true)
+            != clipHash(ClipKind::Text, words, {}, {}, {}, ClipFormula::Markdown, true));
+        QVERIFY(clipHashLegacy(ClipKind::Text, words) != clipHash(ClipKind::Text, words));
+
+        const auto capture = [](const QString& text, const QByteArray& html = {}, const QByteArray& rtf = {},
+                                 const QByteArray& formats = {}) {
+            ClipCapture c;
+            c.kind = ClipKind::Text;
+            c.text = text;
+            c.html = html;
+            c.rtf = rtf;
+            c.formats = formats;
+            return c;
+        };
+        {
+            QTemporaryDir dir;
+            QVERIFY(dir.isValid());
+            ClipStore store(dir.path());
+            QVERIFY(store.open(1000));
+            const qint64 plain = store.add(capture(words), 1000);
+            const qint64 richA = store.add(capture(words, htmlA), 2000);
+            const qint64 richB = store.add(capture(words, htmlB), 3000);
+            const qint64 rtf = store.add(capture(words, {}, "rtf"), 4000);
+            const qint64 formats = store.add(capture(words, {}, {}, "fmt"), 5000);
+            QVERIFY(plain != richA && richA != richB && richB != rtf && rtf != formats);
+            QCOMPARE(store.clips().size(), std::size_t(5));
+            // Each recopy merges with its own; the plain one stays plain.
+            QCOMPARE(store.add(capture(words), 6000), plain);
+            QCOMPARE(store.add(capture(words, htmlA), 7000), richA);
+            QCOMPARE(store.clips().size(), std::size_t(5));
+            QVERIFY(store.payload(plain).html.isEmpty());
+            QCOMPARE(store.payload(richA).html, htmlA);
+            // A formula with its look is its own entry per form; the same
+            // form again keeps the first look; without a look it is plain.
+            ClipCapture formula = capture(u"x^2"_s);
+            formula.look = "look-one";
+            formula.width = 10;
+            formula.height = 5;
+            formula.formula = ClipFormula::Latex;
+            const qint64 latex = store.add(formula, 8000);
+            const qint64 plainFormula = store.add(capture(u"x^2"_s), 9000);
+            formula.formula = ClipFormula::Markdown;
+            const qint64 markdown = store.add(formula, 10000);
+            QVERIFY(latex != plainFormula && latex != markdown);
+            formula.formula = ClipFormula::Latex;
+            formula.look = "look-two";
+            formula.width = 20;
+            QCOMPARE(store.add(formula, 11000), latex);
+            QCOMPARE(store.clip(latex)->width, 10); // the first look stays
+            ClipCapture noLook = capture(u"x^2"_s);
+            noLook.formula = ClipFormula::Latex;
+            QCOMPARE(store.add(noLook, 12000), plainFormula);
+            // Files keep no program formats, in identity either.
+            ClipCapture files;
+            files.kind = ClipKind::Files;
+            files.text = u"C:\\a.txt"_s;
+            files.formats = "fmt";
+            const qint64 fileEntry = store.add(files, 13000);
+            files.formats.clear();
+            QCOMPARE(store.add(files, 14000), fileEntry);
+            // Rich blanks of different HTML are two entries, plain a third.
+            const qint64 blankA = store.add(capture(u" \t"_s, htmlA), 15000);
+            const qint64 blankB = store.add(capture(u" \t"_s, htmlB), 16000);
+            const qint64 blankPlain = store.add(capture(u" \t"_s), 17000);
+            QVERIFY(blankA != blankB && blankA != blankPlain);
+        }
+        {
+            // Legacy entries: matched by content, upgraded in place.
+            QTemporaryDir dir;
+            QVERIFY(dir.isValid());
+            qint64 legacyRich = 0;
+            {
+                ClipStore store(dir.path());
+                QVERIFY(store.open(1000));
+                ClipCapture seeded = capture(words, htmlA);
+                seeded.hash = clipHashLegacy(ClipKind::Text, words);
+                legacyRich = store.add(seeded, 1000);
+                QCOMPARE(store.clip(legacyRich)->hash, clipHashLegacy(ClipKind::Text, words));
+                // Another format is a new entry; the legacy one is untouched.
+                const qint64 other = store.add(capture(words, htmlB), 2000);
+                QVERIFY(other != legacyRich);
+                QCOMPARE(store.clip(legacyRich)->hash, clipHashLegacy(ClipKind::Text, words));
+                // The same copy merges and upgrades.
+                QCOMPARE(store.add(capture(words, htmlA), 3000), legacyRich);
+                QCOMPARE(store.clip(legacyRich)->hash, clipHash(ClipKind::Text, words, htmlA));
+                QCOMPARE(store.clips().size(), std::size_t(2));
+                // A legacy formula entry is not swallowed by plain words.
+                ClipCapture formula = capture(u"y^2"_s);
+                formula.look = "look";
+                formula.width = 8;
+                formula.height = 4;
+                formula.formula = ClipFormula::Latex;
+                formula.hash = clipHashLegacy(ClipKind::Text, u"y^2"_s);
+                const qint64 legacyFormula = store.add(formula, 4000);
+                const qint64 plainY = store.add(capture(u"y^2"_s), 5000);
+                QVERIFY(plainY != legacyFormula);
+                QCOMPARE(store.clip(legacyFormula)->hash, clipHashLegacy(ClipKind::Text, u"y^2"_s));
+                formula.hash.clear();
+                QCOMPARE(store.add(formula, 6000), legacyFormula);
+                QCOMPARE(store.clip(legacyFormula)->hash,
+                    clipHash(ClipKind::Text, u"y^2"_s, {}, {}, {}, ClipFormula::Latex, true));
+                // A picture whose pixel hash collides with a text's old hash
+                // is never a legacy candidate.
+                ClipCapture picture;
+                picture.kind = ClipKind::Image;
+                picture.imageData = "png-bytes";
+                picture.hash = clipHashLegacy(ClipKind::Text, u"words2"_s);
+                const qint64 image = store.add(picture, 7000);
+                const qint64 text2 = store.add(capture(u"words2"_s), 8000);
+                QVERIFY(text2 != image);
+                // A stored row whose words are not the capture's (damaged)
+                // is not merged into.
+                ClipRecord damaged;
+                damaged.clip.id = 900;
+                damaged.clip.kind = ClipKind::Text;
+                damaged.clip.text = u"words3"_s;
+                damaged.clip.textLength = 6;
+                damaged.clip.hash = clipHashLegacy(ClipKind::Text, u"words3"_s);
+                damaged.clip.html = true;
+                damaged.clip.created = damaged.clip.used = 9000;
+                damaged.text = u"other!"_s;
+                damaged.html = htmlA;
+                store.restore({damaged});
+                const qint64 text3 = store.add(capture(u"words3"_s, htmlA), 10000);
+                QVERIFY(text3 != 900);
+                store.flush();
+            }
+            // The upgrade is on disk, and a recopy after reopening merges.
+            ClipStore store(dir.path());
+            QVERIFY(store.open(20000));
+            QCOMPARE(store.clip(legacyRich)->hash, clipHash(ClipKind::Text, words, htmlA));
+            const std::size_t count = store.clips().size();
+            QCOMPARE(store.add(capture(words, htmlA), 21000), legacyRich);
+            QCOMPARE(store.clips().size(), count);
+            // Initial: a legacy entry matching what is on the clipboard at
+            // start is recognised, not duplicated, and upgraded.
+            ClipCapture seeded = capture(u"initial words"_s, htmlA);
+            seeded.hash = clipHashLegacy(ClipKind::Text, u"initial words"_s);
+            const qint64 initialLegacy = store.add(seeded, 22000);
+            ClipCapture initial = capture(u"initial words"_s, htmlA);
+            initial.initial = true;
+            QCOMPARE(store.add(initial, 23000), initialLegacy);
+            QCOMPARE(store.clip(initialLegacy)->hash, clipHash(ClipKind::Text, u"initial words"_s, htmlA));
+        }
+        {
+            // setText: legacy plain words are a duplicate, legacy rich or
+            // formula words are not; the candidate is not upgraded.
+            QTemporaryDir dir;
+            QVERIFY(dir.isValid());
+            ClipStore store(dir.path());
+            QVERIFY(store.open(1000));
+            ClipCapture seeded = capture(u"target"_s);
+            seeded.hash = clipHashLegacy(ClipKind::Text, u"target"_s);
+            const qint64 legacyPlain = store.add(seeded, 1000);
+            const qint64 edited = store.add(capture(u"before"_s), 2000);
+            QCOMPARE(store.setText(edited, u"target"_s), ClipStore::TextChange::Duplicate);
+            QCOMPARE(store.clip(legacyPlain)->hash, clipHashLegacy(ClipKind::Text, u"target"_s));
+            ClipCapture seededRich = capture(u"rich target"_s, htmlA);
+            seededRich.hash = clipHashLegacy(ClipKind::Text, u"rich target"_s);
+            store.add(seededRich, 3000);
+            QCOMPARE(store.setText(edited, u"rich target"_s), ClipStore::TextChange::Changed);
+        }
+        {
+            // Import: legacy duplicates counted and upgraded (even with
+            // nothing fresh to write), per-group only within its group.
+            QTemporaryDir dir;
+            QVERIFY(dir.isValid());
+            ClipStore store(dir.path());
+            QVERIFY(store.open(1000));
+            ClipCapture seeded = capture(words, htmlA);
+            seeded.hash = clipHashLegacy(ClipKind::Text, words);
+            const qint64 legacy = store.add(seeded, 1000);
+            const auto item = [](const QString& text, const QByteArray& html = {}) {
+                ClipImportItem it;
+                it.kind = ClipKind::Text;
+                it.text = text;
+                it.html = html;
+                it.created = it.used = 500;
+                return it;
+            };
+            bool written = false;
+            ClipImportResult result = store.importClips({item(words, htmlA), item(words, htmlA)}, u"in"_s,
+                [&written] { written = true; });
+            QCOMPARE(result.added, 0);
+            QCOMPARE(result.duplicates, 2); // legacy first, then the new hash
+            store.flush();
+            QVERIFY(written);
+            QCOMPARE(store.clip(legacy)->hash, clipHash(ClipKind::Text, words, htmlA));
+            result = store.importClips({item(words, htmlB)}, u"in"_s);
+            QCOMPARE(result.added, 1); // another format imports
+            // Per group: a legacy candidate in another group does not count.
+            ClipCapture grouped = capture(u"grouped"_s);
+            grouped.hash = clipHashLegacy(ClipKind::Text, u"grouped"_s);
+            const qint64 legacyGrouped = store.add(grouped, 2000);
+            const qint64 groupA = store.addGroup(u"A"_s);
+            QVERIFY(groupA > 0);
+            store.setGroup(std::span<const qint64>(&legacyGrouped, 1), groupA);
+            ClipImportItem perGroup = item(u"grouped"_s);
+            perGroup.perGroup = true;
+            perGroup.group = u"B"_s;
+            result = store.importClips({perGroup}, u"in"_s);
+            QCOMPARE(result.added, 1);
+            QCOMPARE(store.clip(legacyGrouped)->hash, clipHashLegacy(ClipKind::Text, u"grouped"_s));
+            perGroup.group = u"A"_s;
+            result = store.importClips({perGroup}, u"in"_s);
+            QCOMPARE(result.added, 0);
+            QCOMPARE(result.duplicates, 1);
+            QCOMPARE(store.clip(legacyGrouped)->hash, clipHash(ClipKind::Text, u"grouped"_s));
+        }
+        {
+            // Keeping duplicates: only the same copy within the window
+            // merges, and a different format is not the same copy.
+            QTemporaryDir dir;
+            QVERIFY(dir.isValid());
+            ClipStore store(dir.path());
+            QVERIFY(store.open(1000));
+            store.setKeepsDuplicates(true);
+            const qint64 richA = store.add(capture(words, htmlA), 1000);
+            const qint64 richB = store.add(capture(words, htmlB), 1100);
+            QVERIFY(richB != richA);
+            QCOMPARE(store.add(capture(words, htmlB), 1200), richB);
+            const qint64 plain = store.add(capture(words), 1300);
+            QVERIFY(plain != richA && plain != richB);
+            QCOMPARE(store.clips().size(), std::size_t(3));
+        }
+    }
+
     void serviceStateFromScm()
     {
         using ntfs::ServiceState;

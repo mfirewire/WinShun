@@ -7774,7 +7774,7 @@ Window {
                     objectName: "clipboardDuplicatesRow"
                     title: qsTr("保留重复项")
                     keywords: qsTr("重复;去重;合并;多次复制;再次复制;允许重复;Ditto;duplicate").split(";")
-                    description: qsTr("同样的内容再复制一次，也记成新的一条；关闭时只留一条，移到最前。纯空白和空内容除外，始终只留一条")
+                    description: qsTr("同样的内容再复制一次，也记成新的一条；关闭时只留一条，移到最前。同样的文字格式不同（纯文本、网页、Word）各记一条。纯空白和空内容除外，始终只留一条")
                     tip: qsTr("连着复制同样的内容也各记一条。只有半秒内的重复才算同一次复制（有的程序复制一次会写两遍剪贴板）。从剪贴板里粘贴出去不算复制，不会多出一条。纯空白和空内容始终只留一条")
 
                     ToggleSwitch {

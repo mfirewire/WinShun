@@ -506,7 +506,7 @@ Report importDitto(const QString& path, const Hooks& hooks)
                         }
                         item.kind = kind;
                         item.text = std::move(text);
-                        item.hash = clipHash(item.kind, item.text);
+                        item.hash = clipHash(item.kind, item.text, item.html, item.rtf);
                         feeder.add(std::move(item));
                     }
                     feeder.flush();
@@ -556,7 +556,8 @@ bool fromCopyQ(const copyq::Item& data, ClipImportItem& item)
     const auto asText = [&item](const QString& text) {
         item.kind = kindOfText(text);
         item.text = text;
-        item.hash = clipHash(item.kind, text);
+        // No hash yet: the HTML/RTF that are part of it are read after this,
+        // and importClips works it out from the finished item.
     };
     // The same order the watcher reads in: files, text, a picture.
     QStringList files;
@@ -575,8 +576,7 @@ bool fromCopyQ(const copyq::Item& data, ClipImportItem& item)
     if (!files.isEmpty()) {
         item.kind = ClipKind::Files;
         item.text = files.join(u'\n');
-        item.hash = clipHash(item.kind, item.text);
-        return true;
+        return true; // hash worked out by importClips, as for text
     }
     QString text = QString::fromUtf8(data.value(u"text/plain;charset=utf-8"_s));
     if (text.isEmpty())

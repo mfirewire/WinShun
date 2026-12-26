@@ -134,12 +134,45 @@ QString searchFillOf(const QString& copied)
     return words.size() > kSearchFillLength || words.contains(u'\n') || words.contains(u'\r') ? QString() : words;
 }
 
-QByteArray clipHash(ClipKind kind, const QString& text)
+QByteArray clipHashLegacy(ClipKind kind, const QString& text)
 {
     QCryptographicHash hash(QCryptographicHash::Sha1);
     const char tag = static_cast<char>(kind == ClipKind::Files ? 'f' : 't'); // a path as text and as a file differ
     hash.addData(QByteArrayView(&tag, 1));
     hash.addData(QByteArrayView(reinterpret_cast<const char*>(text.utf16()), text.size() * 2));
+    return hash.result();
+}
+
+QByteArray clipHash(ClipKind kind, const QString& text, const QByteArray& html, const QByteArray& rtf,
+    const QByteArray& formats, ClipFormula formula, bool lookPresent)
+{
+    // Normalised as stored (ClipStore::add): an image is its pixels, so the
+    // fallback identity is its text alone; files keep no program formats; a
+    // formula is kept only with its look. Raw bytes, no CF_HTML header
+    // stripping: the same words from another page are another entry.
+    const bool image = kind == ClipKind::Image;
+    const QByteArrayView htmlSeg = image ? QByteArrayView() : QByteArrayView(html);
+    const QByteArrayView rtfSeg = image ? QByteArrayView() : QByteArrayView(rtf);
+    const QByteArrayView formatsSeg = image || kind == ClipKind::Files ? QByteArrayView() : QByteArrayView(formats);
+    const auto formulaByte = static_cast<char>(
+        !image && kind != ClipKind::Files && lookPresent ? static_cast<int>(formula) : 0);
+    QCryptographicHash hash(QCryptographicHash::Sha1);
+    hash.addData("WinShun.clip.v2");
+    const char tag = static_cast<char>(kind == ClipKind::Files ? 'f' : 't'); // a path as text and as a file differ
+    hash.addData(QByteArrayView(&tag, 1));
+    const auto seg = [&hash](QByteArrayView bytes) {
+        char length[8];
+        const auto n = static_cast<quint64>(bytes.size()); // bytes, the text segment's UTF-16 bytes included
+        for (int i = 0; i < 8; ++i)
+            length[i] = static_cast<char>((n >> (8 * i)) & 0xFF);
+        hash.addData(QByteArrayView(length, 8));
+        hash.addData(bytes);
+    };
+    seg(QByteArrayView(reinterpret_cast<const char*>(text.utf16()), text.size() * 2));
+    seg(htmlSeg);
+    seg(rtfSeg);
+    seg(formatsSeg);
+    hash.addData(QByteArrayView(&formulaByte, 1));
     return hash.result();
 }
 
@@ -884,11 +917,57 @@ void ClipStore::moveToFront(std::size_t index)
             m_clips.begin() + static_cast<std::ptrdiff_t>(index) + 1);
 }
 
+bool ClipStore::legacySame(const Clip& clip, ClipKind kind, const QString& text, const QByteArray& html,
+    const QByteArray& rtf, const QByteArray& formats, ClipFormula formula) const
+{
+    // Kinds that could have carried this copy under the old hash: files only
+    // as files, and never a picture (its pixel hash is 20 bytes too and
+    // could collide with a text's old hash). Text, link and path shared a
+    // tag and still merge.
+    if (kind == ClipKind::Image || clip.kind == ClipKind::Image
+        || (kind == ClipKind::Files) != (clip.kind == ClipKind::Files))
+        return false;
+    // The flags in memory first: plain against rich, one rich shape against
+    // another, and a stored formula against plain words all part here, with
+    // no disk read. The look itself is not compared (it is never pasted).
+    if (clip.html != !html.isEmpty() || clip.rtf != !rtf.isEmpty() || clip.formats != !formats.isEmpty()
+        || clip.formula != formula)
+        return false;
+    if (html.isEmpty() && rtf.isEmpty() && formats.isEmpty() && !clip.truncated())
+        return clip.textLength == text.size() && clip.text == text;
+    // A rich candidate (or a text too long for memory): its stored words and
+    // formats, byte for byte. The words are checked too, so a damaged row
+    // is never merged into. A read that finds nothing matches nothing.
+    const ClipPayload stored = payload(clip.id);
+    return stored.text == text && stored.html == html && stored.rtf == rtf && stored.formats == formats;
+}
+
 qint64 ClipStore::add(const ClipCapture& capture, qint64 now)
 {
     if (!m_open)
         return 0;
-    const QByteArray hash = capture.hash.isEmpty() ? clipHash(capture.kind, capture.text) : capture.hash;
+    const QByteArray ownHash = clipHash(capture.kind, capture.text, capture.html, capture.rtf, capture.formats,
+        capture.formula, !capture.look.isEmpty());
+    const QByteArray hash = capture.hash.isEmpty() ? ownHash : capture.hash;
+    // An entry saved before RW6 carries the old hash (kind and text alone):
+    // it is the same copy only if its formats match byte for byte
+    // (legacySame), and then its hash is upgraded where it stands -- the
+    // stored history is never bulk-migrated. Only a capture whose identity
+    // is its own hash is checked this way; a picture's pixel hash is not.
+    const QByteArray legacyHash = clipHashLegacy(capture.kind, capture.text);
+    const bool legacyCheck = capture.kind != ClipKind::Image && hash == ownHash;
+    const QByteArray legacyFormats = capture.kind == ClipKind::Files ? QByteArray() : capture.formats;
+    const ClipFormula legacyFormula
+        = hasLook(capture.kind) && !capture.look.isEmpty() ? capture.formula : ClipFormula::None;
+    const auto findLegacy = [&](const auto& within) {
+        if (!legacyCheck)
+            return m_clips.end();
+        return std::ranges::find_if(m_clips, [&](const Clip& clip) {
+            return clip.hash == legacyHash && within(clip)
+                && legacySame(clip, capture.kind, capture.text, capture.html, capture.rtf, legacyFormats,
+                       legacyFormula);
+        });
+    };
     // A link's title, when the browser copied it with the address (Edge's bar).
     const QString copiedTitle = capture.kind == ClipKind::Link ? linkpage::copiedTitle(capture.html, capture.text) : QString();
     // Keeping duplicates, every copy is an entry of its own; only the newest
@@ -896,45 +975,84 @@ qint64 ClipStore::add(const ClipCapture& capture, qint64 now)
     // the clipboard as the history started is never a copy at all.
     // An empty or whitespace-only copy with no rich formats is always the
     // one entry, duplicates kept or not, and only ever merges with an
-    // entry as plain as itself: the hash is kind and text alone, so a
-    // plain blank and a blank table would otherwise pollute each other.
+    // entry as plain as itself: a plain blank and a blank table (or a blank
+    // with only a look, which the hash does not carry) would otherwise
+    // pollute each other.
     const bool captureRich = !capture.html.isEmpty() || !capture.rtf.isEmpty() || !capture.formats.isEmpty()
         || !capture.look.isEmpty();
     const bool alwaysDedupe = capture.kind == ClipKind::Text && capture.text.trimmed().isEmpty() && !captureRich;
+    const auto plainBlank = [](const Clip& clip) {
+        return clip.kind == ClipKind::Text && !clip.html && !clip.rtf && !clip.formats && !clip.look;
+    };
     const auto sameCopy = [&] {
-        if (m_clips.empty() || m_clips.front().hash != hash)
+        if (m_clips.empty())
+            return false;
+        const Clip& front = m_clips.front();
+        const qint64 since = now - front.used;
+        if (since < 0 || since >= kSameCopyMs)
+            return false; // before any legacy comparison reads stored formats
+        if (front.hash != hash
+            && !(legacyCheck && front.hash == legacyHash
+                 && legacySame(front, capture.kind, capture.text, capture.html, capture.rtf, legacyFormats,
+                        legacyFormula)))
             return false;
         if (capture.text.trimmed().isEmpty()) {
-            const Clip& front = m_clips.front();
             if (front.kind != ClipKind::Text)
                 return false; // a picture's empty text hashes as an empty entry's
             if ((front.html || front.rtf || front.formats || front.look) != captureRich)
                 return false; // a plain blank and a rich one are two copies
         }
-        const qint64 since = now - m_clips.front().used;
-        return since >= 0 && since < kSameCopyMs;
+        return true;
     };
-    const auto same = alwaysDedupe
-        ? std::ranges::find_if(m_clips, [&](const Clip& clip) {
-              return clip.kind == ClipKind::Text && clip.hash == hash && !clip.html && !clip.rtf && !clip.formats
-                  && !clip.look;
-          })
-        : capture.text.trimmed().isEmpty() && !(m_keepsDuplicates && !capture.initial)
-            ? std::ranges::find_if(m_clips,
-                  [&](const Clip& clip) { return clip.kind == ClipKind::Text && clip.hash == hash; })
-            : m_keepsDuplicates && !capture.initial ? (sameCopy() ? m_clips.begin() : m_clips.end())
-                                                     : std::ranges::find(m_clips, hash, &Clip::hash);
-    if (same != m_clips.end() && capture.initial)
+    auto same = m_clips.end();
+    if (alwaysDedupe) {
+        same = std::ranges::find_if(m_clips, [&](const Clip& clip) { return clip.hash == hash && plainBlank(clip); });
+        if (same == m_clips.end())
+            same = findLegacy(plainBlank);
+    } else if (capture.text.trimmed().isEmpty() && !(m_keepsDuplicates && !capture.initial)) {
+        same = std::ranges::find_if(
+            m_clips, [&](const Clip& clip) { return clip.kind == ClipKind::Text && clip.hash == hash; });
+        if (same == m_clips.end())
+            same = findLegacy([](const Clip& clip) { return clip.kind == ClipKind::Text; });
+    } else if (m_keepsDuplicates && !capture.initial) {
+        if (sameCopy())
+            same = m_clips.begin();
+    } else {
+        same = std::ranges::find(m_clips, hash, &Clip::hash);
+        if (same == m_clips.end())
+            same = findLegacy([](const Clip&) { return true; });
+    }
+    const bool legacyHit = same != m_clips.end() && same->hash != hash;
+    if (same != m_clips.end() && capture.initial) {
+        if (legacyHit) { // upgraded where it stands, or every start re-reads it
+            same->hash = hash;
+            const qint64 id = same->id;
+            m_writer->post([id, hash](QSqlDatabase& db) {
+                QSqlQuery query(db);
+                query.prepare(u"UPDATE clips SET hash = ? WHERE id = ?"_s);
+                query.addBindValue(hash);
+                query.addBindValue(id);
+                run(query, "Upgrading an entry's hash");
+            });
+        }
         return same->id; // listed already, and not copied just now
+    }
     if (same != m_clips.end()) {
-        // Copied again: to the top, from where it was copied this time, with
-        // the formats it came with this time if it has them.
+        // Copied again: to the top, from where it was copied this time. Its
+        // formats are the capture's already (the hash carries them, a legacy
+        // match was compared byte for byte), but for a picture, whose
+        // identity is its pixels: an equation copied again keeps the
+        // formats it came with this time, as before.
         const qint64 id = same->id;
+        const bool image = same->kind == ClipKind::Image;
+        same->hash = hash; // a legacy entry is upgraded in the same write below
         same->used = now;
         same->source = capture.source;
         same->sourcePath = capture.sourcePath;
-        same->html = same->html || !capture.html.isEmpty();
-        same->rtf = same->rtf || !capture.rtf.isEmpty();
+        if (image) {
+            same->html = same->html || !capture.html.isEmpty();
+            same->rtf = same->rtf || !capture.rtf.isEmpty();
+        }
         // A screenshot stays one (copied again from wherever it was pasted).
         same->screenshot = same->kind == ClipKind::Image && (same->screenshot || capture.screenshot);
         const bool screenshot = same->screenshot;
@@ -943,12 +1061,12 @@ qint64 ClipStore::add(const ClipCapture& capture, qint64 now)
         const bool newProject = same->kind == ClipKind::Image && !capture.project.isEmpty();
         same->project = same->project || newProject;
         const bool project = same->project;
-        // A program's own formats (an equation's, WPS's, a web editor's): the
-        // new ones. A picture or words alone, from somewhere else, keep the
-        // old, as HTML and RTF; words with HTML of their own do not, for a
-        // program that reads its own format would paste the old copy.
-        const QByteArray formats = same->kind != ClipKind::Files ? capture.formats : QByteArray();
-        const bool newFormats = !formats.isEmpty() || !capture.html.isEmpty();
+        // A picture's own formats (an equation's, WPS's, a web editor's): the
+        // new ones. A picture alone, from somewhere else, keeps the old, as
+        // HTML and RTF; words with HTML of their own do not, for a program
+        // that reads its own format would paste the old copy.
+        const QByteArray formats = image ? capture.formats : QByteArray();
+        const bool newFormats = image && (!formats.isEmpty() || !capture.html.isEmpty());
         if (newFormats)
             same->formats = !formats.isEmpty();
         // A text's look: the one it has stays (the same words look the same
@@ -962,22 +1080,23 @@ qint64 ClipStore::add(const ClipCapture& capture, qint64 now)
             m_picturesPending.insert(id);
         }
         moveToFront(static_cast<std::size_t>(same - m_clips.begin()));
-        m_writer->post([this, context = m_context.get(), id, now, capture, screenshot, project, newProject, formats,
-                           newFormats, newLook](QSqlDatabase& db) {
+        m_writer->post([this, context = m_context.get(), id, now, hash, capture, screenshot, project, newProject,
+                           formats, newFormats, newLook](QSqlDatabase& db) {
             bool projectSaved = true;
             if (newProject)
                 projectSaved = writeProject(id, capture.project);
             if (newLook)
                 writeLook(db, context, id, capture);
             QSqlQuery query(db);
-            query.prepare(u"UPDATE clips SET used = ?, source = ?, sourcePath = ?, html = COALESCE(?, html), "
-                          u"rtf = COALESCE(?, rtf), screenshot = ?, project = ?, "
+            query.prepare(u"UPDATE clips SET used = ?, source = ?, sourcePath = ?, hash = ?, "
+                          u"html = COALESCE(?, html), rtf = COALESCE(?, rtf), screenshot = ?, project = ?, "
                           u"formats = CASE WHEN ? THEN ? ELSE formats END WHERE id = ?"_s);
             query.addBindValue(now);
             query.addBindValue(text(capture.source));
             query.addBindValue(text(capture.sourcePath));
-            query.addBindValue(blob(capture.html));
-            query.addBindValue(blob(capture.rtf));
+            query.addBindValue(hash);
+            query.addBindValue(blob(capture.kind == ClipKind::Image ? capture.html : QByteArray()));
+            query.addBindValue(blob(capture.kind == ClipKind::Image ? capture.rtf : QByteArray()));
             query.addBindValue(screenshot ? 1 : 0);
             query.addBindValue(project && (projectSaved || QFile::exists(projectPath(id))) ? 1 : 0);
             query.addBindValue(newFormats ? 1 : 0);
@@ -1571,7 +1690,21 @@ ClipStore::TextChange ClipStore::setText(qint64 id, const QString& edited)
         return TextChange::Unchanged;
     const ClipKind kind = kindOfText(words);
     const QByteArray hash = clipHash(kind, words);
-    if (!m_keepsDuplicates && std::ranges::any_of(m_clips, [&](const Clip& c) { return c.id != id && c.hash == hash; }))
+    // The edited entry is plain words: another entry is its duplicate only
+    // as plain words too. One still carrying a pre-RW6 hash counts when it
+    // has no formats and no formula (zero reads; its hash is left for a
+    // later copy or import to upgrade).
+    const QByteArray legacyHash = clipHashLegacy(kind, words);
+    if (!m_keepsDuplicates
+        && std::ranges::any_of(m_clips, [&](const Clip& c) {
+               if (c.id == id)
+                   return false;
+               if (c.hash == hash)
+                   return true;
+               return c.hash == legacyHash && c.kind != ClipKind::Image && c.kind != ClipKind::Files && !c.html
+                   && !c.rtf && !c.formats && c.formula == ClipFormula::None && c.textLength == words.size()
+                   && c.text == words.left(kTextInMemory);
+           }))
         return TextChange::Duplicate;
     it->kind = kind;
     it->text = words.left(kTextInMemory);
@@ -1712,9 +1845,36 @@ ClipImportResult ClipStore::importClips(std::vector<ClipImportItem> items, const
     }
     QHash<QString, qint64> groupIds; // by name, for this batch
     QHash<qint64, qint64> nextRank; // per group: after what it has
+    // Entries still carrying a pre-RW6 hash that an item proved to be the
+    // same copy of: upgraded in the batch's own transaction below.
+    std::vector<std::pair<qint64, QByteArray>> upgrades;
+    const auto registerUpgrade = [&](Clip& candidate, const QByteArray& newHash) {
+        candidate.hash = newHash; // the rest of the batch meets it by its new hash
+        known.insert(newHash);
+        if (candidate.group != 0)
+            inGroups.insert({candidate.group, newHash});
+        if (std::ranges::none_of(upgrades, [&](const auto& u) { return u.first == candidate.id; }))
+            upgrades.emplace_back(candidate.id, newHash);
+    };
     for (ClipImportItem& item : items) {
-        const QByteArray hash = item.hash.isEmpty() ? clipHash(item.kind, item.text) : item.hash;
-        if (!item.perGroup && known.contains(hash)) {
+        const QByteArray ownHash = clipHash(item.kind, item.text, item.html, item.rtf);
+        const QByteArray hash = item.hash.isEmpty() ? ownHash : item.hash;
+        const QByteArray legacyHash = clipHashLegacy(item.kind, item.text);
+        const bool legacyCheck = item.kind != ClipKind::Image && hash == ownHash;
+        const auto legacyDuplicate = [&](qint64 onlyGroup) {
+            if (!legacyCheck)
+                return false;
+            for (Clip& candidate : m_clips) {
+                if (candidate.hash != legacyHash || (onlyGroup >= 0 && candidate.group != onlyGroup))
+                    continue;
+                if (legacySame(candidate, item.kind, item.text, item.html, item.rtf, {}, ClipFormula::None)) {
+                    registerUpgrade(candidate, hash);
+                    return true;
+                }
+            }
+            return false;
+        };
+        if (!item.perGroup && (known.contains(hash) || legacyDuplicate(-1))) {
             ++result.duplicates;
             continue;
         }
@@ -1729,7 +1889,9 @@ ClipImportResult ClipStore::importClips(std::vector<ClipImportItem> items, const
             }
             groupIds.insert(name, groupId);
         }
-        if (item.perGroup && inGroups.contains({groupId, hash})) {
+        // Per group: only its own group is checked, legacy candidates of
+        // another group are imported past (and not upgraded).
+        if (item.perGroup && (inGroups.contains({groupId, hash}) || legacyDuplicate(groupId))) {
             ++result.duplicates;
             continue;
         }
@@ -1772,7 +1934,7 @@ ClipImportResult ClipStore::importClips(std::vector<ClipImportItem> items, const
     }
     items.clear();
     result.added = static_cast<int>(fresh.size());
-    if (fresh.empty()) {
+    if (fresh.empty() && upgrades.empty()) {
         if (written)
             written();
         return result;
@@ -1792,9 +1954,17 @@ ClipImportResult ClipStore::importClips(std::vector<ClipImportItem> items, const
     m_clips.insert(m_clips.end(), std::make_move_iterator(added.begin()), std::make_move_iterator(added.end()));
     std::inplace_merge(m_clips.begin(), m_clips.begin() + middle, m_clips.end(), newer);
 
-    m_writer->post([this, context = m_context.get(), fresh = std::move(fresh), written = std::move(written)](QSqlDatabase& db) {
+    m_writer->post([this, context = m_context.get(), fresh = std::move(fresh), upgrades = std::move(upgrades),
+                       written = std::move(written)](QSqlDatabase& db) {
         std::vector<std::pair<qint64, bool>> pictures; // id, saved
         db.transaction();
+        QSqlQuery upgrade(db);
+        upgrade.prepare(u"UPDATE clips SET hash = ? WHERE id = ?"_s);
+        for (const auto& [id, newHash] : upgrades) {
+            upgrade.addBindValue(newHash);
+            upgrade.addBindValue(id);
+            run(upgrade, "Upgrading an entry's hash");
+        }
         QSqlQuery query(db);
         query.prepare(u"INSERT INTO clips (id, kind, text, length, html, rtf, hash, created, used, source, sourcePath, "
                       u"groupId, rank, width, height, bytes, imageFormat, animated, note) "

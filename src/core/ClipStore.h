@@ -45,8 +45,18 @@ constexpr qsizetype kSearchFillLength = 200;
 QString searchFillOf(const QString& copied);
 
 // What tells copied text (or files) from any other: the same again is the
-// same entry. Any thread.
-QByteArray clipHash(ClipKind kind, const QString& text);
+// same entry. The formats it came with are part of it (RW6): the same words
+// plain, as a web page and as a Word copy are three entries, each pasting as
+// it was copied. Normalised here as stored: an image's identity is its
+// pixels (or, with no pixel hash, its text alone), files keep no program
+// formats, and a formula counts only with the look that shows it; the look
+// itself and the source are not part of it. Any thread.
+QByteArray clipHash(ClipKind kind, const QString& text, const QByteArray& html = {}, const QByteArray& rtf = {},
+    const QByteArray& formats = {}, ClipFormula formula = ClipFormula::None, bool lookPresent = false);
+// The hash before RW6 (kind and text alone), which entries saved by an older
+// Win顺 still carry: matched against by content, then upgraded in place
+// (ClipStore::add), never bulk-migrated. Any thread.
+QByteArray clipHashLegacy(ClipKind kind, const QString& text);
 
 // Whether text copied with this RTF and HTML ("HTML Format", with its
 // header) shows more than its words: a formula (Word's math, which WPS
@@ -518,6 +528,12 @@ public:
 private:
     class Writer;
 
+    // Whether an entry still carrying a pre-RW6 hash is the very copy the
+    // identity describes (same words, same formats byte for byte): the
+    // in-memory flags first, the stored formats only for a rich candidate.
+    // `formats`/`formula` as clipHash normalises them.
+    bool legacySame(const Clip& clip, ClipKind kind, const QString& text, const QByteArray& html,
+        const QByteArray& rtf, const QByteArray& formats, ClipFormula formula) const;
     void prune(qint64 now);
     void dropRows(const std::vector<qint64>& ids); // and their pictures and projects
     void moveToFront(std::size_t index);

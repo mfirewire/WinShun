@@ -8447,8 +8447,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>duplicate;dedupe;merge;copy again;copied twice;allow duplicates;Ditto;repeat</translation>
     </message>
     <message>
-        <source>同样的内容再复制一次，也记成新的一条；关闭时只留一条，移到最前。纯空白和空内容除外，始终只留一条</source>
-        <translation>Copying the same content again adds a new entry; when off, only one is kept and moved to the top. Whitespace-only and empty copies are the exception: always one entry</translation>
+        <source>同样的内容再复制一次，也记成新的一条；关闭时只留一条，移到最前。同样的文字格式不同（纯文本、网页、Word）各记一条。纯空白和空内容除外，始终只留一条</source>
+        <translation>Copying the same content again adds a new entry; when off, only one is kept and moved to the top. The same words in different formats (plain text, web page, Word) are separate entries. Whitespace-only and empty copies are the exception: always one entry</translation>
     </message>
     <message>
         <source>连着复制同样的内容也各记一条。只有半秒内的重复才算同一次复制（有的程序复制一次会写两遍剪贴板）。从剪贴板里粘贴出去不算复制，不会多出一条。纯空白和空内容始终只留一条</source>

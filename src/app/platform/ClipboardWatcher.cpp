@@ -1619,7 +1619,8 @@ void ClipboardWatcher::read()
         m_lastTextAt = std::chrono::steady_clock::now();
     }
     if (capture.hash.isEmpty()) // here, not on the GUI thread: megabytes of text take a while
-        capture.hash = clipHash(capture.kind, capture.text);
+        capture.hash = clipHash(capture.kind, capture.text, capture.html, capture.rtf, capture.formats,
+            capture.formula, !capture.look.isEmpty());
     capture.sourcePath = QString::fromStdWString(path);
     capture.source = programName(path);
     capture.initial = initial;
