@@ -2173,9 +2173,10 @@ private slots:
         fill(side, 0, side.height(), qRgb(243, 243, 243));
         for (int y = 0; y < side.height(); ++y)
             side.setPixel(sideW - 1, y, qRgb(215, 215, 215));
-        // Narrow text, the same line every 48 px: the periodic-alias face.
+        // Narrow text (120 px; sadDy pre-calibration), the same line
+        // every 48 px: the periodic-alias face.
         for (int y = 16; y < side.height() - 24; y += 48)
-            text(side, y, 14, 94, 500);
+            text(side, y, 14, 134, 500);
         QImage body(W, 2400, QImage::Format_RGB32);
         fill(body, 0, body.height(), kPaper);
         for (int y = 16, i = 0; y < body.height() - 24; y += 22, ++i)
@@ -2242,7 +2243,7 @@ private slots:
         for (int y = 0; y < rside.height(); ++y)
             rside.setPixel(0, y, qRgb(215, 215, 215));
         for (int y = 16; y < rside.height() - 24; y += 48)
-            text(rside, y, 14, 94, 500);
+            text(rside, y, 14, 134, 500);
         const auto rframeAt = [&](int bodyOff, int sideOff) {
             QImage f = rbody.copy(0, bodyOff, W, H);
             for (int y = 0; y < H; ++y)
@@ -2332,14 +2333,25 @@ private slots:
         }
         {
             // Anchor small steps: dy=6 a step, sidebar offset = body/32.
-            // A moving highlight band keeps level A out even on pairs
-            // where the sidebar slice is identical to the anchor's.
+            // Narrow sidebar text (2 disagreeing segments) so anchor
+            // matches pass the 0.80 score gate and the baseline grows;
+            // a moving highlight band over the text keeps level A out
+            // even on pairs where the sidebar slice equals the anchor's.
+            QImage aside(sideW, 1600, QImage::Format_RGB32);
+            fill(aside, 0, aside.height(), qRgb(243, 243, 243));
+            for (int y = 0; y < aside.height(); ++y)
+                aside.setPixel(sideW - 1, y, qRgb(215, 215, 215));
+            for (int y = 16, i = 0; y < aside.height() - 24; y += 22, ++i)
+                text(aside, y, 14, 94, uint32_t(8200 + i));
             const auto anchorFrame = [&](int step) {
-                QImage f = frameAt(6 * step, 6 * step / 32);
-                const int hlTop = 120 + (44 * step) % 640;
-                for (int y = hlTop; y < hlTop + 40; ++y) {
+                QImage f = body.copy(0, 6 * step, W, H);
+                const int sideOff = 6 * step / 32;
+                for (int y = 0; y < H; ++y)
+                    std::memcpy(f.scanLine(y), aside.constScanLine(sideOff + y), size_t(sideW) * 4);
+                const int hlTop = 120 + (64 * step) % 640;
+                for (int y = hlTop; y < hlTop + 60; ++y) {
                     auto* row = reinterpret_cast<QRgb*>(f.scanLine(y));
-                    std::fill(row + 8, row + 301, qRgb(180, 200, 230));
+                    std::fill(row + 8, row + 101, qRgb(214, 226, 242));
                 }
                 return f;
             };
@@ -2564,7 +2576,7 @@ private slots:
             QImage side(430, 1600, QImage::Format_RGB32);
             fill(side, 0, side.height(), qRgb(243, 243, 243));
             for (int y = 16, i = 0; y < side.height() - 24; y += 48, ++i)
-                text(side, y, 14, 414, uint32_t(8600 + i));
+                text(side, y, 14, 350, uint32_t(8600 + i));
             QImage body(W, 2400, QImage::Format_RGB32);
             fill(body, 0, body.height(), kPaper);
             for (int y = 16, i = 0; y < body.height() - 24; y += 48, ++i)
