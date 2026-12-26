@@ -6948,8 +6948,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>type;keyboard;keystroke;simulate;paste disabled;password;remote desktop;vm</translation>
     </message>
     <message>
-        <source>适合禁止 Ctrl+V 的密码框、远程桌面或虚拟机；只对 2000 字以内的纯文本生效，更长文字、图片和文件仍用常规粘贴。不开启时也可在列表右键菜单选“逐字输入”</source>
-        <translation>For password fields, remote desktops or VMs that block Ctrl+V; applies to plain text up to 2000 characters, while longer text, pictures and files still paste normally. Even when off, you can choose “Type text” from an entry&apos;s right-click menu</translation>
+        <source>适合禁止 Ctrl+V 的密码框、远程桌面或虚拟机；只对 2000 字以内的文字生效，带格式的条目粘进密码框时逐字输入纯文本、粘进其他程序仍保留格式，更长文字、图片和文件仍用常规粘贴。不开启时也可在列表右键菜单选“逐字输入”</source>
+        <translation>For password fields, remote desktops or VMs that block Ctrl+V; applies to text up to 2000 characters — a formatted entry types its plain text into a password field and keeps its formatting elsewhere, while longer text, pictures and files still paste normally. Even when off, you can choose “Type text” from an entry&apos;s right-click menu</translation>
     </message>
     <message>
         <source>输入中途按 Esc 或切换窗口会立即停止，且不会覆盖系统剪贴板；管理员身份运行的程序里无法模拟输入</source>
@@ -11931,6 +11931,10 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>窗口已切换，已停止逐字输入</source>
         <translation>Window switched; stopped typing</translation>
+    </message>
+    <message>
+        <source>窗口已切换，未粘贴</source>
+        <translation>Window switched; nothing was pasted</translation>
     </message>
     <message>
         <source>模拟键盘输入失败</source>

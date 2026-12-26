@@ -292,6 +292,34 @@ private slots:
         }
         QCOMPARE(shiftDowns, shiftUps);
         QVERIFY(shiftDowns >= 1);
+
+        // RW5: a rich entry defers to the password probe only with the typing
+        // switch on, formatting to keep, a single text entry within the cap,
+        // and a usable non-elevated target.
+        QVERIFY(paste::richPasteDefersToPasswordProbe(true, true, true, 16, true, false));
+        QVERIFY(paste::richPasteDefersToPasswordProbe(true, true, true, 2000, true, false));
+        QVERIFY(!paste::richPasteDefersToPasswordProbe(false, true, true, 16, true, false));
+        QVERIFY(!paste::richPasteDefersToPasswordProbe(true, false, true, 16, true, false));
+        QVERIFY(!paste::richPasteDefersToPasswordProbe(true, true, false, 16, true, false));
+        QVERIFY(!paste::richPasteDefersToPasswordProbe(true, true, true, 0, true, false));
+        QVERIFY(!paste::richPasteDefersToPasswordProbe(true, true, true, 2001, true, false));
+        QVERIFY(!paste::richPasteDefersToPasswordProbe(true, true, true, 16, false, false));
+        QVERIFY(!paste::richPasteDefersToPasswordProbe(true, true, true, 16, true, true));
+
+        // RW5 single-capture entry: an ordinary Edit (and no target) yields
+        // nullopt with no key sent, so the caller can fall back to pasting;
+        // a password Edit engages and types.
+        recorded.clear();
+        cancel.store(false);
+        QVERIFY(!paste::sendTypedTextIfPassword(nullptr, L"Ab1!", cancel, fakeSend, 12, 0));
+        QVERIFY(!paste::sendTypedTextIfPassword(m_root, L"Ab1!", cancel, fakeSend, 12, 0));
+        QVERIFY(recorded.empty());
+        ::SendMessageW(m_edit, EM_SETPASSWORDCHAR, L'*', 0);
+        const auto engaged = paste::sendTypedTextIfPassword(m_root, L"Ab1!", cancel, fakeSend, 12, 0);
+        ::SendMessageW(m_edit, EM_SETPASSWORDCHAR, 0, 0);
+        QVERIFY(engaged.has_value());
+        QCOMPARE(engaged->outcome, paste::TypeResult::Outcome::Done);
+        QVERIFY(!recorded.empty());
     }
 
     void passwordFieldReceivesTypedTextWithoutVkPacket()

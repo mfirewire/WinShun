@@ -267,9 +267,23 @@ Clipboard::Clipboard(ClipStore* store, ClipboardWatcher* watcher, QObject* paren
         if (front && !m_frontClock.isValid())
             m_frontClock.start();
         if (m_into == Into::TypeProgram) {
+            const bool pendingRich = m_typeRichFallback.has_value();
+            // Esc while a rich paste waits for its probe cancels it outright:
+            // no typing, and no fallback Ctrl+V either (RW5).
+            if (pendingRich && paste::escapeHeld()) {
+                cancelPendingType();
+                return;
+            }
             if (front && paste::modifiersDown()) {
-                if (m_pasteClock.elapsed() >= kModifierWaitMs)
-                    failPaste(tr("请松开修饰键后再逐字输入"));
+                if (m_pasteClock.elapsed() >= kModifierWaitMs) {
+                    // A pending rich paste falls back to a normal paste, whose
+                    // own key wait matches an ordinary paste; plain typing
+                    // still asks for the modifiers to be released first.
+                    if (pendingRich)
+                        finishRichFallback();
+                    else
+                        failPaste(tr("请松开修饰键后再逐字输入"));
+                }
                 return;
             }
             if (front ? m_frontClock.elapsed() < kSettleMs : m_pasteClock.elapsed() < kFocusWaitMs)
@@ -287,22 +301,54 @@ Clipboard::Clipboard(ClipStore* store, ClipboardWatcher* watcher, QObject* paren
             const HWND target = m_pasteWindow;
             if (!m_typeWorker)
                 m_typeWorker = std::make_unique<ComWorker>();
-            m_typeCancel.store(false, std::memory_order_relaxed);
-            m_typeWorker->post([this, target, wide = text.toStdWString()] {
-                const paste::TypeResult result = paste::sendTypedText(target, wide, m_typeCancel);
+            if (!pendingRich)
+                m_typeCancel.store(false, std::memory_order_relaxed);
+            m_typeWorker->post([this, target, pendingRich, wide = text.toStdWString()] {
+                // A pending rich paste types only into a password field (one
+                // identity capture for probe and keys); anything else falls
+                // back to the rich paste. Escape either side of the probe
+                // cancels without falling back.
+                enum class Pending { Typed, Cancelled, Fallback };
+                Pending pending = Pending::Typed;
+                paste::TypeResult result;
+                if (pendingRich) {
+                    if (m_typeCancel.load(std::memory_order_relaxed) || paste::escapeHeld()) {
+                        pending = Pending::Cancelled;
+                    } else if (const auto typed = paste::sendTypedTextIfPassword(target, wide, m_typeCancel)) {
+                        result = *typed;
+                    } else if (m_typeCancel.load(std::memory_order_relaxed) || paste::escapeHeld()) {
+                        pending = Pending::Cancelled;
+                    } else {
+                        pending = Pending::Fallback;
+                    }
+                } else {
+                    result = paste::sendTypedText(target, wide, m_typeCancel);
+                }
                 QMetaObject::invokeMethod(
                     this,
-                    [this, result] {
+                    [this, pendingRich, pending, result] {
+                        if (pendingRich && pending == Pending::Cancelled) {
+                            cancelPendingType(); // silent; nothing was pasted or typed
+                            return;
+                        }
+                        if (pendingRich && pending == Pending::Fallback) {
+                            finishRichFallback(); // records as an ordinary paste
+                            return;
+                        }
+                        m_typeRichFallback.reset();
+                        m_typeGuard.reset();
                         m_pasting = false;
-                        diagnostics::record(u"clipboard-type"_s,
-                            {{u"chars_typed"_s, qint64(result.charsTyped)},
-                             {u"chars_total"_s, qint64(result.charsTotal)},
-                             {u"mode"_s, result.usedVirtualKeys ? u"virtual-keys"_s : u"unicode"_s},
-                             {u"error"_s, qint64(result.error)},
-                             {u"outcome"_s, result.outcome == paste::TypeResult::Outcome::Done ? u"done"_s
-                                 : result.outcome == paste::TypeResult::Outcome::Cancelled     ? u"cancelled"_s
-                                 : result.outcome == paste::TypeResult::Outcome::FocusLost     ? u"focus-lost"_s
-                                                                                               : u"failed"_s}});
+                        QJsonObject fields {{u"chars_typed"_s, qint64(result.charsTyped)},
+                            {u"chars_total"_s, qint64(result.charsTotal)},
+                            {u"mode"_s, result.usedVirtualKeys ? u"virtual-keys"_s : u"unicode"_s},
+                            {u"error"_s, qint64(result.error)},
+                            {u"outcome"_s, result.outcome == paste::TypeResult::Outcome::Done ? u"done"_s
+                                : result.outcome == paste::TypeResult::Outcome::Cancelled     ? u"cancelled"_s
+                                : result.outcome == paste::TypeResult::Outcome::FocusLost     ? u"focus-lost"_s
+                                                                                              : u"failed"_s}};
+                        if (pendingRich)
+                            fields.insert(u"route"_s, u"rich-password"_s); // literal, not m_route
+                        diagnostics::record(u"clipboard-type"_s, fields);
                         if (result.outcome == paste::TypeResult::Outcome::FocusLost)
                             flash(tr("窗口已切换，已停止逐字输入"));
                         else if (result.outcome == paste::TypeResult::Outcome::Failed)
@@ -1370,6 +1416,8 @@ void Clipboard::failPaste(const QString& message)
     m_focusTimer.stop();
     m_typeCancel.store(true, std::memory_order_relaxed);
     m_typeText.clear();
+    m_typeRichFallback.reset();
+    m_typeGuard.reset();
     m_pasteGuard.reset();
     m_pasting = false;
     flash(message);
@@ -1981,6 +2029,25 @@ void Clipboard::pasteClips(const std::vector<const Clip*>& clips, bool other)
                 return;
             }
         }
+        if (keepRich) {
+            // A rich entry pasted into a password field types its plain text
+            // instead of keeping formatting the field would refuse (RW5);
+            // the decision waits until the target's focus can be probed.
+            ClipWrite plainWrite = writeFor(clips, true, &problem, m_target);
+            const HWND window = paste::usableTarget(m_target);
+            if (paste::richPasteDefersToPasswordProbe(m_typeTextPaste, keepRich, allWords,
+                    static_cast<std::size_t>(plainWrite.text.size()), window != nullptr,
+                    window && integrity::higherThanOurs(window))) {
+                ClipWrite richWrite = writeFor(clips, false, &problem, m_target);
+                if (!richWrite.empty()) {
+                    if (touched.empty())
+                        touched.push_back(clips.front()->id);
+                    startTypeText(std::move(plainWrite.text), std::move(touched),
+                        std::move(richWrite));
+                    return;
+                }
+            }
+        }
     }
     ClipWrite write = writeFor(clips, plainText, &problem, m_target);
     if (write.empty()) {
@@ -2024,7 +2091,45 @@ void Clipboard::typeEntry(int row)
     startTypeText(std::move(write.text), std::move(touched));
 }
 
-void Clipboard::startTypeText(QString text, std::vector<qint64> touched)
+void Clipboard::cancelPendingType()
+{
+    m_focusTimer.stop();
+    m_typeCancel.store(true, std::memory_order_relaxed);
+    m_typeText.clear();
+    m_typeRichFallback.reset();
+    m_typeGuard.reset();
+    m_pasting = false;
+}
+
+void Clipboard::finishRichFallback()
+{
+    // Shared by the probe's fallback and the modifier-timeout path; the
+    // latter still has the focus timer running and the text held.
+    m_focusTimer.stop();
+    m_typeText.clear();
+    if (m_typeCancel.load(std::memory_order_relaxed) || paste::escapeHeld()) {
+        cancelPendingType();
+        return;
+    }
+    if (!m_typeRichFallback)
+        return;
+    if (!paste::isForeground(m_pasteWindow)) {
+        // Switched away while probing: do not drag the target back, and the
+        // clipboard was never written, so nothing was pasted or copied.
+        m_typeRichFallback.reset();
+        m_typeGuard.reset();
+        m_pasting = false;
+        flash(tr("窗口已切换，未粘贴"));
+        return;
+    }
+    ClipWrite write = std::move(*m_typeRichFallback);
+    m_typeRichFallback.reset();
+    m_nextGuard = std::move(m_typeGuard);
+    startPaste(std::move(write), Into::Program, {}, {});
+}
+
+void Clipboard::startTypeText(QString text, std::vector<qint64> touched,
+    std::optional<ClipWrite> richFallback)
 {
     m_pasteWindow = paste::usableTarget(m_target);
     if (!m_pasteWindow) {
@@ -2047,6 +2152,10 @@ void Clipboard::startTypeText(QString text, std::vector<qint64> touched)
     m_into = Into::TypeProgram;
     m_typeText = std::move(text);
     m_typeCancel.store(false, std::memory_order_relaxed);
+    // Stored only past the early returns above, overwriting any stale
+    // pending state; ordinary typing clears both members (RW5).
+    m_typeRichFallback = std::move(richFallback);
+    m_typeGuard = m_typeRichFallback ? std::move(m_nextGuard) : nullptr;
     m_pasteGuard.reset();
     m_pasteClock.restart();
     if ((m_keysRouted || m_pinned) && paste::isForeground(m_pasteWindow)) {
@@ -2538,6 +2647,16 @@ bool Clipboard::pasteEntry(qint64 id, HWND target)
             ClipWrite plainWrite = writeFor({clip}, true, &problem, window);
             if (!plainWrite.text.isEmpty() && static_cast<std::size_t>(plainWrite.text.size()) <= paste::kMaxTypedChars) {
                 startTypeText(std::move(plainWrite.text), {clip->id});
+                return true;
+            }
+        } else {
+            // Rich entry: defer to the password probe, as in pasteClips (RW5).
+            // `write` already holds the rich form to fall back to.
+            ClipWrite plainWrite = writeFor({clip}, true, &problem, window);
+            if (paste::richPasteDefersToPasswordProbe(m_typeTextPaste, keepRich, true,
+                    static_cast<std::size_t>(plainWrite.text.size()), window != nullptr,
+                    integrity::higherThanOurs(window))) {
+                startTypeText(std::move(plainWrite.text), {clip->id}, std::move(write));
                 return true;
             }
         }

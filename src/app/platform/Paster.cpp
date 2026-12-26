@@ -402,6 +402,11 @@ bool focusedControlIsPassword(HWND target)
     return capturePasswordFocus(target, focus);
 }
 
+bool escapeHeld()
+{
+    return held(VK_ESCAPE);
+}
+
 std::vector<INPUT> buildTypeInputs(std::wstring_view text)
 {
     std::vector<INPUT> out;
@@ -475,21 +480,19 @@ std::vector<TypeKeyStroke> buildVirtualKeyStrokes(std::wstring_view text, HKL la
     return out;
 }
 
-TypeResult sendTypedText(HWND target, std::wstring_view text, const std::atomic<bool>& cancelled,
-    InputSender send, int batchChars, int batchDelayMs, TypeMode mode)
+namespace {
+
+// The virtual-key typing core shared by sendTypedText (Auto/VirtualKeys) and
+// sendTypedTextIfPassword. `identity`, when given, is the password control
+// captured before typing; it is re-checked before every key (B-P2-1).
+// Without one (tests, forced mode on a non-password field) only the
+// foreground check applies.
+TypeResult typeVirtualKeys(HWND target, std::wstring_view text, const std::atomic<bool>& cancelled,
+    InputSender send, int batchDelayMs, const PasswordFocus* identity)
 {
     const bool checkFocus = target != nullptr;
-    // Auto captures the password control's identity once; the loop below
-    // re-checks it before every key (B-P2-1). Forced VirtualKeys with a
-    // target captures too when it can; without an identity (tests, forced
-    // mode on a non-password field) only the foreground check applies.
-    PasswordFocus focus;
-    const bool haveFocusIdentity = checkFocus && mode != TypeMode::Unicode
-        && capturePasswordFocus(target, focus);
-    const bool useVirtualKeys = mode == TypeMode::VirtualKeys
-        || (mode == TypeMode::Auto && haveFocusIdentity);
-
-    if (useVirtualKeys) {
+    const bool haveFocusIdentity = identity != nullptr;
+    {
         const HKL layout = layoutFor(target);
         const bool capsLockOn = (::GetKeyState(VK_CAPITAL) & 1) != 0;
         const std::vector<TypeKeyStroke> strokes = buildVirtualKeyStrokes(text, layout, capsLockOn);
@@ -546,7 +549,7 @@ TypeResult sendTypedText(HWND target, std::wstring_view text, const std::atomic<
                 return false;
             }
             if (checkFocus && (!isForeground(target)
-                    || (haveFocusIdentity && !passwordFocusStillSame(focus)))) {
+                    || (haveFocusIdentity && !passwordFocusStillSame(*identity)))) {
                 result.outcome = TypeResult::Outcome::FocusLost;
                 return false;
             }
@@ -634,6 +637,23 @@ TypeResult sendTypedText(HWND target, std::wstring_view text, const std::atomic<
         }
         return result;
     }
+}
+
+} // namespace
+
+TypeResult sendTypedText(HWND target, std::wstring_view text, const std::atomic<bool>& cancelled,
+    InputSender send, int batchChars, int batchDelayMs, TypeMode mode)
+{
+    const bool checkFocus = target != nullptr;
+    // Auto captures the password control's identity once; the typing core
+    // re-checks it before every key (B-P2-1). Forced VirtualKeys with a
+    // target captures too when it can.
+    PasswordFocus focus;
+    const bool haveFocusIdentity = checkFocus && mode != TypeMode::Unicode
+        && capturePasswordFocus(target, focus);
+    if (mode == TypeMode::VirtualKeys || (mode == TypeMode::Auto && haveFocusIdentity))
+        return typeVirtualKeys(target, text, cancelled, send, batchDelayMs,
+            haveFocusIdentity ? &focus : nullptr);
 
     const std::vector<INPUT> all = buildTypeInputs(text);
     const std::size_t totalChars = all.size() / 2;
@@ -671,6 +691,16 @@ TypeResult sendTypedText(HWND target, std::wstring_view text, const std::atomic<
             ::Sleep(static_cast<DWORD>(batchDelayMs));
     }
     return result;
+}
+
+std::optional<TypeResult> sendTypedTextIfPassword(HWND target, std::wstring_view text,
+    const std::atomic<bool>& cancelled, InputSender send, int batchChars, int batchDelayMs)
+{
+    (void)batchChars; // virtual-key typing paces per key, not per batch
+    PasswordFocus focus;
+    if (!capturePasswordFocus(target, focus))
+        return std::nullopt; // not a password field: no key sent, caller pastes
+    return typeVirtualKeys(target, text, cancelled, send, batchDelayMs, &focus);
 }
 
 } // namespace ws::paste

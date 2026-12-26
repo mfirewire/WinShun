@@ -86,6 +86,22 @@ inline constexpr std::size_t kMaxTypedChars = 2000;
 // (VK_PACKET) events; typing into them uses physical virtual-key strokes (#864).
 bool focusedControlIsPassword(HWND target);
 
+// Whether Escape is physically held right now (pending-typing cancellation).
+bool escapeHeld();
+
+// Whether a rich entry should defer its paste-vs-type decision until the
+// target is back in front and its focused control can be probed: typing
+// switch on, the entry would keep its formatting, it is a single text entry
+// whose plain text fits the typing cap, and the target is usable and not
+// elevated (an elevated target cannot receive simulated keys at all, and
+// its rich paste through the service must not regress into a refusal).
+inline bool richPasteDefersToPasswordProbe(bool typeTextPaste, bool keepRich, bool allWords,
+    std::size_t plainChars, bool hasUsableTarget, bool elevated)
+{
+    return typeTextPaste && keepRich && allWords && plainChars > 0 && plainChars <= kMaxTypedChars
+        && hasUsableTarget && !elevated;
+}
+
 enum class TypeMode { Auto, Unicode, VirtualKeys };
 
 struct TypeKeyStroke {
@@ -121,5 +137,16 @@ struct TypeResult {
 TypeResult sendTypedText(HWND target, std::wstring_view text, const std::atomic<bool>& cancelled,
     InputSender send = &::SendInput, int batchChars = 12, int batchDelayMs = 10,
     TypeMode mode = TypeMode::Auto);
+
+// Types `text` only if the focused control inside `target` is a password
+// field: the control's identity is captured once and that same identity is
+// re-checked before every key, so probing and typing can never disagree
+// about where the keys go. Returns nullopt, with no key sent, when the
+// focus is not a password field (the caller falls back to a normal paste);
+// an engaged result (even Cancelled/FocusLost/Failed) must not fall back,
+// as part of the text may already be typed or the user has cancelled.
+std::optional<TypeResult> sendTypedTextIfPassword(HWND target, std::wstring_view text,
+    const std::atomic<bool>& cancelled, InputSender send = &::SendInput, int batchChars = 12,
+    int batchDelayMs = 10);
 
 } // namespace ws::paste
