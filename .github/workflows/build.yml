@@ -810,26 +810,26 @@ jobs:
       # B1, upstream PR #840 962cd421 temp NameId table;
       # B2, upstream #842 a63a2672 recency parity + trimmed
       # tst_preferred tiers/exclusions):
-      # tst_searchaccel is not in the gate, but its seven functions run
-      # here. Totals are exactly 9 passed / 0 failed / 0 skipped:
+      # tst_searchaccel is not in the gate, but its ten functions run
+      # here. Totals are exactly 12 passed / 0 failed / 0 skipped:
       # QtTest's own initTestCase and cleanupTestCase (both counted)
-      # plus the seven functions, which have
+      # plus the ten functions, which have
       # no data rows. QTEST_GUILESS_MAIN, so PATH only, no offscreen.
       - name: Lazy SearchAccel subset SA2+B1+B2 (tst_searchaccel)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $env:PATH = "$env:QTDIR\bin;$env:PATH"
-          & build/release/tst_searchaccel.exe -o searchaccel-subset.txt,txt searchAccelLazySections searchAccelLazyAfterLiveMutations searchAccelLazyCancellationAndGuards workerPoolExceptionPropagates searchAccelEntriesAcrossSlicesAndChunks searchAccelParityWithRecency documentRecencyBoostInBestMatch
+          & build/release/tst_searchaccel.exe -o searchaccel-subset.txt,txt searchAccelLazySections searchAccelLazyAfterLiveMutations searchAccelLazyCancellationAndGuards workerPoolExceptionPropagates searchAccelEntriesAcrossSlicesAndChunks searchAccelParityWithRecency documentRecencyBoostInBestMatch searchAccelOverlappingMatches searchWhileTrimming searchAccelSharedNames
           $code = $LASTEXITCODE
           $body = Get-Content searchaccel-subset.txt -Raw
           Write-Host $body
           if ($code -ne 0) { throw "tst_searchaccel subset exited $code" }
           if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_searchaccel subset output' }
-          if ([int]$Matches[1] -ne 9 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
-            throw "tst_searchaccel subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 9/0/0"
+          if ([int]$Matches[1] -ne 12 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_searchaccel subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 12/0/0"
           }
-          Write-Host 'lazy SearchAccel subset SA2+B1+B2 (tst_searchaccel) ok: 9 passed, 0 failed, 0 skipped'
+          Write-Host 'lazy SearchAccel subset SA2+B1+B2 (tst_searchaccel) ok: 12 passed, 0 failed, 0 skipped'
 
       # Delegate-storm guard subset (B3, upstream #846 core): the QML
       # reveal() port is guarded by one tst_qmlsignatures function; the

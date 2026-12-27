@@ -25,13 +25,14 @@ private slots:
     {
         // buildSearchAccel fills only the always-needed name lookup core; the
         // Han and program name tables, the extension index and the NameId ->
-        // EntryId CSR are built by the first query that needs each of them.
+        // EntryId table are built by the first query that needs each of them.
         FileIndex index;
         const EntryId root = index.addRoot("C:");
         const EntryId dir = index.add(root, "资料", EntryFlag::Directory);
         index.add(dir, "报告.txt", 0);
         index.add(dir, "a_1.md", 0);
         index.add(dir, "setup.exe", 0);
+        const EntryId numbered = index.add(dir, "1_2.exe", 0);
         WorkerPool pool(4);
 
         QVERIFY(ws::warmSearchAccel(index, pool));
@@ -41,7 +42,7 @@ private slots:
         QVERIFY(accel);
         QCOMPARE(accel->lazyBuilt.load(std::memory_order_acquire), std::uint8_t {0});
         QVERIFY(accel->hanNames.empty() && accel->programNames.empty());
-        QVERIFY(accel->extTable.empty() && accel->nameEntryStart.empty() && accel->nameEntries.empty());
+        QVERIFY(accel->extTable.empty() && accel->nameEntry.empty() && accel->nameEntries.empty());
         QVERIFY(accel->entriesOf(0).empty());
         QVERIFY(accel->entriesOf(SearchAccel::kNoName).empty());
 
@@ -49,8 +50,8 @@ private slots:
         const auto plain = searchNames(index, NameMatcher(ws::parseQuery(u"a_1"_s)), {.limit = 10}, pool, {});
         QCOMPARE(plain.totalMatches, std::size_t {1});
         QCOMPARE(accel->lazyBuilt.load(std::memory_order_acquire), SearchAccel::kLazyEntries);
-        QCOMPARE(accel->nameEntryStart.size(), static_cast<std::size_t>(accel->distinctNames + 1));
-        QVERIFY(!accel->nameEntries.empty());
+        QCOMPARE(accel->nameEntry.size(), static_cast<std::size_t>(accel->distinctNames));
+        QVERIFY(accel->nameEntries.empty()); // every name here has one entry
         QVERIFY(accel->extTable.empty());
 
         // ext: query: the extension index is made on first use.
@@ -59,6 +60,15 @@ private slots:
         QCOMPARE(accel->lazyBuilt.load(std::memory_order_acquire),
             static_cast<std::uint8_t>(SearchAccel::kLazyEntries | SearchAccel::kLazyExt));
         QVERIFY(!accel->extTable.empty());
+
+        // Digits can be the initials of a program, but never need pinyin masks.
+        const auto digits = searchNames(index, NameMatcher(ws::parseQuery(u"12"_s)), {.limit = 10}, pool, {});
+        QCOMPARE(digits.totalMatches, std::size_t {1});
+        QCOMPARE(digits.hits.front().id, numbered);
+        QCOMPARE(accel->lazyBuilt.load(std::memory_order_acquire),
+            static_cast<std::uint8_t>(SearchAccel::kLazyEntries | SearchAccel::kLazyExt | SearchAccel::kLazyPrograms));
+        QVERIFY(!accel->programNames.empty());
+        QVERIFY(accel->hanNames.empty());
 
         // Pinyin query: the Han name table is made on first use.
         const auto pinyin = searchNames(index, NameMatcher(ws::parseQuery(u"baogao"_s)), {.limit = 10}, pool, {});
@@ -74,9 +84,120 @@ private slots:
             static_cast<std::uint8_t>(SearchAccel::kLazyEntries | SearchAccel::kLazyExt | SearchAccel::kLazyNames));
     }
 
+    void searchAccelOverlappingMatches()
+    {
+        // A name matching both literally and by pinyin is held once.
+        FileIndex index;
+        const auto root = index.addRoot("D:");
+        index.add(root, "报告_bg.txt", 0); // both literal and pinyin
+        index.add(root, "报告.pdf", 0);
+        index.add(root, "Budget Guide.exe", 0);
+        WorkerPool pool(4);
+        for (const auto& text : {u"bg"_s, u"bg bg"_s}) {
+            const NameMatcher matcher(parseQuery(text));
+            const auto out = searchNames(index, matcher, {}, pool, {});
+            QCOMPARE(out.totalMatches, std::size_t {3});
+            QCOMPARE(out.hits.size(), std::size_t {3});
+        }
+    }
+
+    void searchWhileTrimming()
+    {
+        FileIndex index;
+        const auto root = index.addRoot("D:");
+        const auto id = index.add(root, "record-9277.txt", 0);
+        const NameMatcher matcher(parseQuery(u"record-9277"_s));
+        WorkerPool pool(1);
+        // IdleTrim drops the index's reference, even while a reader is
+        // getting or publishing its prefix cache. The query must keep its own.
+        std::atomic<bool> failed = false;
+        std::jthread trim([&](std::stop_token stop) {
+            try {
+                while (!stop.stop_requested()) {
+                    index.trimCaches();
+                    std::this_thread::yield();
+                }
+            } catch (...) {
+                failed = true;
+            }
+        });
+        for (int i = 0; i < 4000; ++i) {
+            const auto lock = index.readLock();
+            const auto out = searchNames(index, matcher, {}, pool, {});
+            QCOMPARE(out.totalMatches, std::size_t {1});
+            QCOMPARE(out.hits.front().id, id);
+        }
+        trim.request_stop();
+        trim.join();
+        QVERIFY(!failed);
+    }
+
+    void searchAccelSharedNames()
+    {
+        // Names are stored before their entries and reused across slices.
+        // Exercise both sides of the short-list limit, including empty
+        // records and a shared name which becomes unique before the build.
+        FileIndex index;
+        const EntryId root = index.addRoot("D:");
+        const auto shared = index.storeName("shared.txt");
+        const auto pair = index.storeName("pair.txt");
+        const auto medium = index.storeName("medium.txt");
+        const auto longer = index.storeName("longer.txt");
+        const auto other = index.storeName("other.txt");
+        const auto unused = index.storeName("unused.txt");
+        std::vector<EntryId> expected;
+        for (int i = 0; i < 66000; ++i) {
+            const auto dir = index.add(root, "dir_" + std::to_string(i), EntryFlag::Directory);
+            expected.push_back(index.addStored(dir, shared, 0));
+            if (i < 2)
+                index.addStored(dir, pair, 0);
+            if (i < 254)
+                index.addStored(dir, medium, 0);
+            if (i < 255)
+                index.addStored(dir, longer, 0);
+        }
+        const auto only = index.addStored(root, other, 0);
+        const auto removed = index.addStored(index.parent(expected.front()), other, 0);
+        WorkerPool pool(4);
+        QVERIFY(warmSearchAccel(index, pool));
+        QVERIFY(index.remove(removed));
+        std::vector<EntryId> moved;
+        std::uint64_t epoch = 0;
+        const auto accel = index.cachedSearchAccel(moved, epoch);
+        QVERIFY(accel);
+        const auto before = accel->memoryBytes();
+        const NameMatcher matcher(parseQuery(u"shared.txt"_s));
+        const auto out = searchNames(index, matcher, {.limit = 20}, pool, {});
+        QCOMPARE(out.totalMatches, expected.size());
+        QCOMPARE(out.hits.size(), std::size_t {20});
+        for (std::size_t i = 0; i < out.hits.size(); ++i)
+            QCOMPARE(out.hits[i].id, expected[i]);
+        const auto entries = [&](std::uint32_t offset) { return accel->entriesOf(accel->locateExactOffset(offset)); };
+        const auto hits = entries(shared);
+        std::vector<EntryId> actual(hits.begin(), hits.end());
+        std::sort(actual.begin(), actual.end());
+        QCOMPARE(actual, expected);
+        QCOMPARE(entries(pair).size(), std::size_t {2});
+        QCOMPARE(entries(medium).size(), std::size_t {254});
+        QCOMPARE(entries(longer).size(), std::size_t {255});
+        QCOMPARE(entries(other).size(), std::size_t {1});
+        QCOMPARE(entries(other).front(), only);
+        QVERIFY(entries(unused).empty());
+        QVERIFY(entries(index.scan(root).nameOffset).empty());
+        // One word per name, with a separate list only for shared names.
+        QVERIFY(accel->memoryBytes() - before < (accel->distinctNames + expected.size() + 1000) * sizeof(EntryId));
+
+        // A cache hit on a single name may still have a long list to rank:
+        // cancellation is still polled while ranking it.
+        std::atomic<int> polls = 0;
+        const auto cancelled = searchNames(index, matcher, {.limit = 20}, pool, [&] { return ++polls >= 3; });
+        QVERIFY(cancelled.cancelled);
+        QVERIFY(cancelled.hits.empty());
+    }
+
     void searchAccelEntriesAcrossSlicesAndChunks()
     {
-        // The lazy EntryId CSR is built in 16,384-slot slices.  Keep matches
+        // The lazy EntryId table is built in 16,384-slot slices.  Keep matches
         // on both slice and 64K chunk boundaries so the direct EntryScan
         // second pass cannot silently skip a boundary or use the wrong chunk.
         FileIndex index;
@@ -141,7 +262,7 @@ private slots:
         // Confirm the cached SearchAccel is still in use (not invalidated).
         QCOMPARE(index.cachedSearchAccel(moved, epoch).get(), accel.get());
 
-        // Entries CSR must cover only [0, indexedSlots), never duplicating report2.
+        // Entries table must cover only [0, indexedSlots), never duplicating report2.
         const auto dupCheck = searchNames(index, NameMatcher(ws::parseQuery(u"报告.txt"_s)), {.limit = 10}, pool, {});
         QCOMPARE(dupCheck.totalMatches, std::size_t {2});
         QCOMPARE(dupCheck.hits.size(), std::size_t {2});
@@ -242,18 +363,18 @@ private slots:
         const auto alwaysCancelled = [] { return true; };
         {
             const auto lock = index.readLock();
-            QVERIFY(!ws::ensureSearchAccelNames(index, *accel, pool, alwaysCancelled));
+            QVERIFY(!ws::ensureSearchAccelNames(index, *accel, pool, true, true, alwaysCancelled));
             QVERIFY(!ws::ensureSearchAccelExt(index, *accel, pool, alwaysCancelled));
             QVERIFY(!ws::ensureSearchAccelEntries(index, *accel, pool, alwaysCancelled));
         }
         QCOMPARE(accel->lazyBuilt.load(std::memory_order_acquire), std::uint8_t {0});
         QVERIFY(accel->hanNames.empty() && accel->programNames.empty());
         QVERIFY(accel->extTable.empty() && accel->extNameIds.empty());
-        QVERIFY(accel->nameEntryStart.empty() && accel->nameEntries.empty());
+        QVERIFY(accel->nameEntry.empty() && accel->nameEntries.empty());
 
         {
             const auto lock = index.readLock();
-            QVERIFY(ws::ensureSearchAccelNames(index, *accel, pool, {}));
+            QVERIFY(ws::ensureSearchAccelNames(index, *accel, pool, true, true, {}));
             QVERIFY(ws::ensureSearchAccelExt(index, *accel, pool, {}));
             QVERIFY(ws::ensureSearchAccelEntries(index, *accel, pool, {}));
         }
@@ -261,7 +382,7 @@ private slots:
             static_cast<std::uint8_t>(SearchAccel::kLazyNames | SearchAccel::kLazyExt | SearchAccel::kLazyEntries));
         QVERIFY(!accel->hanNames.empty() && !accel->programNames.empty());
         QVERIFY(!accel->extTable.empty() && !accel->extNameIds.empty());
-        QVERIFY(!accel->nameEntryStart.empty() && !accel->nameEntries.empty());
+        QVERIFY(!accel->nameEntry.empty() && !accel->nameEntries.empty());
         QCOMPARE(accel->namesWithExtension(index, "txt").size(), std::size_t {1});
 
         // Fresh accel, three threads ensuring three different segments at
@@ -277,7 +398,7 @@ private slots:
         for (int t = 0; t < 3; ++t) {
             builders.emplace_back([&, t] {
                 const auto lock = index.readLock();
-                const bool built = t == 0 ? ws::ensureSearchAccelNames(index, *accel2, pool, {})
+                const bool built = t == 0 ? ws::ensureSearchAccelNames(index, *accel2, pool, true, true, {})
                     : t == 1 ? ws::ensureSearchAccelExt(index, *accel2, pool, {})
                              : ws::ensureSearchAccelEntries(index, *accel2, pool, {});
                 if (!built)
@@ -291,7 +412,7 @@ private slots:
             static_cast<std::uint8_t>(SearchAccel::kLazyNames | SearchAccel::kLazyExt | SearchAccel::kLazyEntries));
         QVERIFY(!accel2->hanNames.empty() && !accel2->programNames.empty());
         QVERIFY(!accel2->extTable.empty() && !accel2->extNameIds.empty());
-        QVERIFY(!accel2->nameEntryStart.empty() && !accel2->nameEntries.empty());
+        QVERIFY(!accel2->nameEntry.empty());
     }
 
     void workerPoolExceptionPropagates()

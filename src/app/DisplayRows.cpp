@@ -13,7 +13,7 @@ DisplayRows::DisplayRows(QObject* parent)
 {
     const QList<QByteArray> names {"clipId", "kind", "title", "detail", "icon", "image", "swatch", "order",
         "groupName", "pinned", "missing", "movable", "afterPinned", "screenshot", "pasted", "fileCount", "hotkey",
-        "formulaWidth", "formulaHeight"};
+        "formulaWidth", "formulaHeight", "spoken"};
     for (int i = 0; i < names.size(); ++i)
         m_roles.insert(Qt::UserRole + i + 1, names[i]);
 }
