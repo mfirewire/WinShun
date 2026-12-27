@@ -14,33 +14,26 @@ Item {
 
     required property int index
     required property string name
-    required property string nameHtml
+    // Read optional roles only for the cells using them. A required role
+    // would be computed on every row change even with its column hidden.
+    // Roles can be undefined as the list lets go of its model.
+    required property var model
     required property var nameMatches
     required property string folder
     required property var folderMatches
     required property string path
     required property bool isDir
     required property string icon
-    required property string snippetHtml
-    required property int line
     required property string location
     required property bool isApp
-    required property bool place
-    required property bool web
     required property bool plugin
     required property bool pluginFile // ... that stands for a file: dragged out as that file (GitHub #448)
     readonly property bool draggable: (!isApp || pluginFile) && !offline && !missing
-    required property string source
     required property bool selected
     required property string size // "1.2 MB"; empty for a folder, an app, or not known
     required property string modifiedDate // "2026-10-14 14:32"; empty when not known
-    required property string createdDate
-    required property string typeName
-    required property string folderName
     required property bool offline
     required property bool missing
-    required property bool favorite
-    required property bool recent
     // Where the columns start and how wide they are (Panel.qml's header).
     property var columns: []
     property var columnLayout: ({})
@@ -52,11 +45,11 @@ Item {
     readonly property real pathWidth: columnWidth("path")
     property NameTip nameTip: null // the window's tip for a name or folder cut short
 
-    readonly property bool contentMode: line > 0
+    readonly property bool contentMode: (model.line ?? 0) > 0
     readonly property bool current: ListView.isCurrentItem
     // Where the name starts: a rename's box has its text there, on the row below (GitHub #335).
     readonly property real nameLeft: title.x
-    readonly property int selectedCount: ListView.view && ListView.view.model ? ListView.view.model.selectedCount : 0
+    readonly property int selectedCount: results ? results.selectedCount : 0
     readonly property var results: ListView.view ? ListView.view.model : null
     // The window's device pixel ratio, passed by the panel: one Screen
     // attached object for all the rows (GitHub #111).
@@ -177,9 +170,8 @@ Item {
         width: Math.max(0, row.nameWidth - 28)
         y: row.onPixel((row.height - height) / 2)
         opacity: row.offline || row.missing ? 0.6 : 1
-        readonly property string renderedText: row.results && !row.isApp // the end kept, matches or none (see ResultRow)
-              ? row.results.elidedHtml(row.name, row.nameMatches, width, font, row.results.highlightColor, row.results.highlightWeight)
-              : row.nameHtml
+        readonly property string renderedText: !row.results ? "" : row.isApp ? (row.model.nameHtml ?? "")
+              : row.results.elidedHtml(row.name, row.nameMatches, width, font, row.results.highlightColor, row.results.highlightWeight)
         text: renderedText
         textFormat: renderedText.indexOf("<") < 0 && renderedText.indexOf("&") < 0 ? Text.PlainText : Text.StyledText
         elide: Text.ElideRight
@@ -190,12 +182,12 @@ Item {
 
     Text { // the folder (or the matching line; an app's origin), its matches in sight
         id: folderText
-        readonly property bool marked: !row.contentMode && row.folderMatches.length > 0 && row.results !== null
+        readonly property bool marked: row.pathWidth > 0 && !row.contentMode && row.folderMatches.length > 0 && row.results !== null
         visible: row.pathWidth > 0
         x: row.pathX
         width: Math.max(0, row.pathWidth)
         y: row.onPixel((row.height - height) / 2)
-        text: row.contentMode ? row.snippetHtml
+        text: row.pathWidth <= 0 ? "" : row.contentMode ? (row.model.snippetHtml ?? "")
             : marked ? row.results.elidedHtml(row.folder, row.folderMatches, width, font, row.results.highlightColor, row.results.highlightWeight)
             : row.folder
         textFormat: row.contentMode || marked ? Text.StyledText : Text.PlainText
@@ -208,9 +200,8 @@ Item {
     Repeater {
         model: row.columns
         delegate: Text {
-            required property var modelData
-            readonly property string columnId: modelData.id
-            visible: columnId !== "name" && columnId !== "path"
+            required property string modelData
+            readonly property string columnId: modelData
             x: row.columnX(columnId)
             width: Math.max(0, row.columnWidth(columnId))
             y: row.onPixel((row.height - height) / 2)
@@ -222,10 +213,10 @@ Item {
                         : row.contentMode ? row.location : row.isApp ? ""
                         : row.offline ? qsTr("离线") : row.missing ? qsTr("已不存在") : row.size
                 case "modified": return row.modifiedDate
-                case "created": return row.createdDate
-                case "type": return row.typeName
-                case "folder": return row.folderName
-                case "source": return row.source
+                case "created": return row.model.createdDate ?? ""
+                case "type": return row.model.typeName ?? ""
+                case "folder": return row.model.folderName ?? ""
+                case "source": return row.model.source ?? ""
                 default: return ""
                 }
             }

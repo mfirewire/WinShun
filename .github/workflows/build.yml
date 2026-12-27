@@ -306,9 +306,10 @@ jobs:
           # tst_archivepreview is build-only (D2, #739 part 1): its full run
           # has a 400 MB fixture and timing asserts, so only the deterministic
           # subset step below runs it, not the gate. tst_archive/tst_encoding
-          # are likewise build-only (D1/D2): tst_archive compiles Index.cpp,
-          # which includes the moved archive-reader Lister.h, so the new path
-          # at least compiles; running either stays a recorded residual.
+          # are likewise build-only (D1/D2): tst_archive compiles Index.cpp;
+          # only its words/foldedSearchOffsets functions run, in the subset
+          # step below (B2, SIMD folded search); tst_encoding stays a
+          # recorded residual.
           # tst_contentdetails is build-only too (R2): only its two legacy
           # document functions run, in the subset step below.
           # tst_favorites/tst_settingssync are build-only too (F1, held
@@ -489,6 +490,26 @@ jobs:
             throw "tst_archivepreview subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 23/0/0"
           }
           Write-Host 'archive preview subset ok: 23 passed, 0 failed, 0 skipped'
+
+      # Archive index subset (B2, upstream c73f938e SIMD folded search):
+      # tst_archive is not in the gate (fixture/timing face stays
+      # device-side), but the word-splitting and folded-offset functions
+      # run here. Totals are exactly init/cleanup + 2 = 4/0/0.
+      - name: Archive index subset (tst_archive)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:QTDIR\bin;$env:PATH"
+          & build/release/tst_archive.exe -o archive-subset.txt,txt words foldedSearchOffsets
+          $code = $LASTEXITCODE
+          $body = Get-Content archive-subset.txt -Raw
+          Write-Host $body
+          if ($code -ne 0) { throw "tst_archive subset exited $code" }
+          if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_archive subset output' }
+          if ([int]$Matches[1] -ne 4 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_archive subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 4/0/0"
+          }
+          Write-Host 'archive index subset ok: 4 passed, 0 failed, 0 skipped'
 
       # Legacy document subset (R2, ba7c1887): tst_contentdetails is not
       # in the gate, but the v9 upgrade and document-diagnostics cases

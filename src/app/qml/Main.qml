@@ -90,7 +90,7 @@ Window {
     property var copyTexts: [] // per row, "" for any other
     function refreshCopyTexts() { copyTexts = panel ? [] : launcher.results.copyTexts() }
     Connections {
-        target: window.launcher.results
+        target: window.panel ? null : window.launcher.results
         function onModelReset() { Qt.callLater(window.refreshCopyTexts) }
         function onRowsInserted() { Qt.callLater(window.refreshCopyTexts) }
         function onRowsRemoved() { Qt.callLater(window.refreshCopyTexts) }
@@ -1538,6 +1538,7 @@ Window {
                 window.panelPage.searchBar.syncQuery()
         }
         function onPanelChanged() { // the other bar has the keyboard now, the words as they were
+            Qt.callLater(window.refreshCopyTexts)
             if (window.launcher.panel) {
                 window.makePanel()
                 if (window.visible && window.panelPage)
@@ -2131,7 +2132,9 @@ Window {
                 clip: true
                 opacity: window.dimRows ? 0.45 : 1
                 Behavior on opacity { enabled: SystemTheme.animations && window.visible; NumberAnimation { duration: 150 } }
-                model: window.launcher.results
+                // A hidden ListView still builds rows and follows every
+                // dataChanged; the panel has its own list.
+                model: window.panel ? null : window.launcher.results
                 boundsBehavior: Flickable.StopAtBounds
                 // The current row's highlight, one for the whole list: it jumps,
                 // or slides as the style says (Theme.rowSlide).
