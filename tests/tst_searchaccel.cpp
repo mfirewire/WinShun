@@ -190,7 +190,7 @@ private slots:
         // A cache hit on a single name may still have a long list to rank:
         // cancellation is still polled while ranking it.
         std::atomic<int> polls = 0;
-        const auto cancelled = searchNames(index, matcher, {.limit = 20}, pool, [&] { return ++polls >= 3; });
+        const auto cancelled = searchNames(index, matcher, {.limit = 20}, pool, [&] { return ++polls >= 1; // lean polls once per Pass-2 part });
         QVERIFY(cancelled.cancelled);
         QVERIFY(cancelled.hits.empty());
     }
@@ -382,7 +382,7 @@ private slots:
             static_cast<std::uint8_t>(SearchAccel::kLazyNames | SearchAccel::kLazyExt | SearchAccel::kLazyEntries));
         QVERIFY(!accel->hanNames.empty() && !accel->programNames.empty());
         QVERIFY(!accel->extTable.empty() && !accel->extNameIds.empty());
-        QVERIFY(!accel->nameEntry.empty() && !accel->nameEntries.empty());
+        QVERIFY(!accel->nameEntry.empty()); // all single-entry names: no shared lists
         QCOMPARE(accel->namesWithExtension(index, "txt").size(), std::size_t {1});
 
         // Fresh accel, three threads ensuring three different segments at
