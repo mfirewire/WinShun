@@ -916,7 +916,15 @@ Item {
     property int previewRevision: 0
     Connections {
         target: page.clipboard.items
-        function onDataChanged() { page.previewRevision++ }
+        function onDataChanged(first, last) {
+            if (!page.previewOpen && !page.hoverShown && !page.pictureViewOpen)
+                return
+            // A background file probe can finish for any row. Only rebuild
+            // the preview if its entry was in the changed range.
+            const at = page.pictureViewOpen && !page.previewOpen ? list.currentIndex : page.previewIndex
+            if (at >= first.row && at <= last.row)
+                page.previewRevision++
+        }
         function onModelReset() { // an entry moved up (copied again): stay on a row
             page.clearHover()
             const held = page.clipboard.heldRow()

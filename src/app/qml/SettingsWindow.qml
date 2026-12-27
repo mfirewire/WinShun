@@ -123,7 +123,7 @@ Window {
             sections.push({ title: qsTr("搜索语法 · %1").arg(group.title), tab: keysSyntaxTab,
                             rows: group.rows.map(row => ({ keys: row.example, text: row.text })) })
         sections[sections.length - syntax.length].note =
-            qsTr("搜索框、搜索面板和快捷筛选里都能这样写，几种条件可以写在一起，比如 %1。搜索框底栏的 ⓘ 里也有这张表，点一下例子就加到搜索框里。")
+            qsTr("搜索框、搜索面板和快捷筛选里都能这样写，几种条件可以写在一起，比如 %1。点搜索框底栏的圆形 i 按钮，选择“搜索语法”，点一下例子就能填入搜索框。")
                 .arg(qsTr("报告 ext:docx dm:7d", "search syntax example"))
         return sections
     }
@@ -181,7 +181,7 @@ Window {
     }
     property int currentPage: 0
     // A category chosen in the list whose page is not made yet: the list
-    // shows the choice at once, the page follows a frame later (navigate). -1: none.
+    // shows the choice at once, the page follows when ready (navigate). -1: none.
     property int navPending: -1
     readonly property int navPage: navPending >= 0 ? navPending : currentPage
     property int navHovered: -1 // the category under the pointer (hoverNav)
@@ -271,6 +271,7 @@ Window {
         editor.hurryIncubation(window, false)
         navPrefetch.stop()
         navPending = -1
+        navLoading = null
         navHovered = -1
         edgeGate.cancel()
         navHistory.clear()
@@ -927,10 +928,8 @@ Window {
             edgeGate.noteSwitched(0)
     }
 
-    // A category chosen in the list (a press, ↑ ↓, Enter). Its page at once
-    // if it is made. If not (20–120 ms to make one never shown, measured
-    // 2026-11-19), the list shows the choice in the next frame and the page
-    // is made right after, instead of nothing moving until it is there.
+    // A press or arrow key selects immediately. Coalesce rapid choices and
+    // finish making the page between input events, as for hover prefetch.
     function navigate(index: int): void {
         navPrefetch.stop()
         if (searching || pageItem(index) !== null) {
@@ -938,19 +937,41 @@ Window {
             return
         }
         navPending = index
-        navFrames.frames = 0
+        Qt.callLater(window.prepareNavigation)
     }
-    FrameAnimation { // navPending's page made on the second tick: a frame with the choice has been synced in between
-        id: navFrames
-        property int frames: 0
-        running: window.navPending >= 0
-        onTriggered: {
-            if (++frames < 2)
+    function prepareNavigation(): void {
+        if (navLoading && navLoading.incubator)
+            return // finish just this one, then go to the latest choice
+        navLoading = null
+        if (!visible || searching || navPending < 0)
+            return
+        const slot = pageSlots[navPending]
+        if (!slot.item) {
+            slot.prefetch()
+            if (slot.incubator) {
+                navLoading = slot
+                editor.hurryIncubation(window, true)
                 return
-            const index = window.navPending
-            window.navPending = -1
-            if (!window.searching) // typed into the box meanwhile: the search's
-                window.showPage(index)
+            }
+            if (!slot.item) {
+                navPending = -1 // PageSlot reported the creation error
+                return
+            }
+        }
+        // The slot may have been put away meanwhile (leftPages): only show
+        // a page that is still made, for the choice still pending.
+        if (slot.item !== null && navPending === slot.index)
+            showPage(navPending)
+    }
+    property PageSlot navLoading: null
+    Connections {
+        target: window.navLoading
+        function onIncubatorChanged() {
+            if (window.navLoading && !window.navLoading.incubator) {
+                if (!window.navLoading.item && window.navPending === window.navLoading.index)
+                    window.navPending = -1
+                Qt.callLater(window.prepareNavigation) // another choice may have superseded this one
+            }
         }
     }
     // The pointer resting on a category whose page is not made: the page made
@@ -1788,7 +1809,12 @@ Window {
             onEscaped: window.clearFocus()
             // Typed before searchReady: nothing made at once, the page stays as
             // it is (no 没有找到 meanwhile) until the search can look (fillFast).
-            onQueryChanged: if (query.length === 0) window.activatePending = false
+            onQueryChanged: {
+                if (query.length === 0)
+                    window.activatePending = false
+                else
+                    window.navPending = -1 // typed into the box meanwhile: the search's
+            }
         }
 
         Flickable { // scrolls when the window is too low for all the categories

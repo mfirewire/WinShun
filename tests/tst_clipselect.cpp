@@ -521,6 +521,16 @@ private slots:
         QCOMPARE(model.selectListed(false), n);
         QVERIFY2(timer.elapsed() < 500, qPrintable(u"selecting took %1 ms"_s.arg(timer.elapsed())));
         QCOMPARE(model.selectedCount(), n);
+        // Shift up from the end, then extend an overlapping range down.
+        // The original paste order must survive, even for the overlap.
+        model.selectRange(n - 1, 2, false);
+        model.selectRange(0, n - 1, true);
+        QCOMPARE(model.selectedCount(), n);
+        const auto order = [&](int row) { return model.data(model.index(row), ClipModel::OrderRole).toInt(); };
+        QCOMPARE(order(n - 1), 1);
+        QCOMPARE(order(2), n - 2);
+        QCOMPARE(order(0), n - 1);
+        QCOMPARE(order(1), n);
         timer.restart();
         const std::vector<qint64> ids = model.listedIds(false);
         std::vector<ClipRecord> removed = store.remove(ids);

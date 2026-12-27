@@ -67,18 +67,21 @@ Item {
             words.push(section.title)
         return words
     }
-    // How the words typed fit (SettingsSearch.match); undefined when they don't.
-    readonly property var hit: searching
-                               ? search.match(search.revision, {
-                                     title: row.title,
-                                     description: row.tip.length > 0 ? (row.description.length > 0 ? row.description + " · " + row.tip : row.tip) : row.description,
-                                     keywords: row.keywords,
-                                     options: row.options,
-                                     context: row.context,
-                                     values: row.values,
-                                     inner: row.inner
-                                 })
-                               : undefined
+    // Keep the field dependencies separate from the query. Typing another
+    // letter reuses the converted fields, editing a control rebuilds them.
+    readonly property var prepared: searching
+                                    ? search.prepare({
+                                          title: row.title,
+                                          description: row.tip.length > 0 ? (row.description.length > 0 ? row.description + " · " + row.tip : row.tip) : row.description,
+                                          keywords: row.keywords,
+                                          options: row.options,
+                                          context: row.context,
+                                          values: row.values,
+                                          inner: row.inner
+                                      })
+                                    : undefined
+    // How the words typed fit (SettingsSearch.matchPrepared); undefined when they don't.
+    readonly property var hit: prepared && search ? search.matchPrepared(search.revision, prepared) : undefined
     readonly property bool found: !!hit
     // The titles of the rows this one keeps away that the words fit.
     readonly property var unlocked: {
@@ -161,10 +164,12 @@ Item {
             marks = madePart("SettingRowMarks.qml", row, { row: row })
         return marks
     }
-    onTipChanged: {
-        if (tip.length > 0 && !tipBadge)
+    function ensureTipBadge(): void {
+        if (visible && tip.length > 0 && !tipBadge)
             tipBadge = madePart("SettingRowTip.qml", titleRow, { row: row, title: titleText })
     }
+    onTipChanged: ensureTipBadge()
+    onVisibleChanged: if (visible) ensureTipBadge()
     onUnlockedChanged: {
         if (unlocked.length === 0 || unlockedLine)
             return
@@ -194,6 +199,7 @@ Item {
     visible: shown && (!searching || score >= 0)
 
     Hook { // separates rows inside a card (Theme.separator); the first row has none above it
+        lazy: true
         x: row.sub ? row.leftInset : row.edge
         width: parent.width - x - row.edge
         height: row.edge

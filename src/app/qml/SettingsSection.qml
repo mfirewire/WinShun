@@ -35,7 +35,7 @@ Column {
     readonly property int found: searching && search.total >= 0 ? search.sectionCount(section) : 0
     // While searching: the first section of its page on show, which carries the page's name.
     readonly property bool leads: {
-        if (!searching || !parent)
+        if (!searching || found === 0 || !parent)
             return false
         const siblings = parent.children
         for (let i = 0; i < siblings.length; ++i) {
@@ -120,6 +120,7 @@ Column {
         height: Theme.snap(card.implicitHeight, section.dpr) // whole device pixels: the bottom edge as crisp as the top
 
         Hook { // the style's card (Theme.cardPart): fill and 1 px edge
+            lazy: true
             anchors.fill: parent
             part: Theme.cardPart
             dpr: section.dpr

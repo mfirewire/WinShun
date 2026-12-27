@@ -17,6 +17,19 @@ QStringList stringsOf(const QVariant& value)
     return strings;
 }
 
+settingsmatch::Fields fieldsOf(const QVariantMap& fields)
+{
+    settingsmatch::Fields f;
+    f.title = fields.value(u"title"_s).toString();
+    f.description = fields.value(u"description"_s).toString();
+    f.keywords = stringsOf(fields.value(u"keywords"_s));
+    f.options = stringsOf(fields.value(u"options"_s));
+    f.context = stringsOf(fields.value(u"context"_s));
+    f.values = stringsOf(fields.value(u"values"_s));
+    f.inner = stringsOf(fields.value(u"inner"_s));
+    return f;
+}
+
 } // namespace
 
 SettingsSearch::SettingsSearch(QObject* parent)
@@ -69,18 +82,21 @@ void SettingsSearch::setCurrent(QObject* row)
     emit currentChanged();
 }
 
-QVariant SettingsSearch::match(int /*revision*/, const QVariantMap& fields) const
+QVariant SettingsSearch::prepare(const QVariantMap& fields) const
 {
-    if (m_parsed.isEmpty())
+    return QVariant::fromValue(fieldsOf(fields));
+}
+
+QVariant SettingsSearch::match(int revision, const QVariantMap& fields) const
+{
+    return matchPrepared(revision, prepare(fields));
+}
+
+QVariant SettingsSearch::matchPrepared(int /*revision*/, const QVariant& prepared) const
+{
+    if (!prepared.canConvert<settingsmatch::Fields>() || m_parsed.isEmpty())
         return {};
-    settingsmatch::Fields f;
-    f.title = fields.value(u"title"_s).toString();
-    f.description = fields.value(u"description"_s).toString();
-    f.keywords = stringsOf(fields.value(u"keywords"_s));
-    f.options = stringsOf(fields.value(u"options"_s));
-    f.context = stringsOf(fields.value(u"context"_s));
-    f.values = stringsOf(fields.value(u"values"_s));
-    f.inner = stringsOf(fields.value(u"inner"_s));
+    const settingsmatch::Fields f = prepared.value<settingsmatch::Fields>();
 
     const settingsmatch::Match found = settingsmatch::match(m_parsed, f);
     if (found.score < 0)

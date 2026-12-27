@@ -250,7 +250,7 @@ qint64 ClipModel::idAt(int row) const
 
 QHash<int, QByteArray> ClipModel::roleNames() const
 {
-    return {
+    static const QHash<int, QByteArray> roles {
         {IdRole, "clipId"},
         {KindRole, "kind"},
         {TitleRole, "title"},
@@ -272,6 +272,7 @@ QHash<int, QByteArray> ClipModel::roleNames() const
         {FormulaHeightRole, "formulaHeight"},
         {SpokenRole, "spoken"},
     };
+    return roles;
 }
 
 QVariant ClipModel::data(const QModelIndex& index, int role) const
@@ -851,10 +852,27 @@ void ClipModel::selectRange(int from, int to, bool add)
     to = std::clamp(to, 0, count() - 1);
     if (!add)
         m_selected.clear();
+    // Every id occurs once in the list. Only the previous picks can
+    // overlap the range, never the rows just appended. Avoid allocating a
+    // hash for ordinary small selections or a Shift selection from scratch.
+    const qsizetype previous = m_selected.size();
+    const int length = std::abs(to - from) + 1;
+    QSet<qint64> picked;
+    if (previous > 16 && length > 1)
+        picked = QSet<qint64>(m_selected.cbegin(), m_selected.cend());
+    if (previous == 0)
+        m_selected.reserve(length);
     const int step = from <= to ? 1 : -1;
+    const auto alreadyPicked = [&](qint64 id) {
+        if (!picked.isEmpty())
+            return picked.contains(id);
+        const auto end = m_selected.cbegin() + previous;
+        return std::find(m_selected.cbegin(), end, id) != end;
+    };
     for (int row = from;; row += step) {
-        if (const Clip* c = at(row); c && !m_selected.contains(c->id))
-            m_selected.append(c->id);
+        const qint64 id = idAt(row);
+        if (id != 0 && (previous == 0 || !alreadyPicked(id)))
+            m_selected.append(id);
         if (row == to)
             break;
     }
