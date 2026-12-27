@@ -190,7 +190,8 @@ private slots:
         // A cache hit on a single name may still have a long list to rank:
         // cancellation is still polled while ranking it.
         std::atomic<int> polls = 0;
-        const auto cancelled = searchNames(index, matcher, {.limit = 20}, pool, [&] { return ++polls >= 1; // lean polls once per Pass-2 part });
+        // Lean polls cancellation once per Pass-2 part, so trip on the first.
+        const auto cancelled = searchNames(index, matcher, {.limit = 20}, pool, [&] { return ++polls >= 1; });
         QVERIFY(cancelled.cancelled);
         QVERIFY(cancelled.hits.empty());
     }
