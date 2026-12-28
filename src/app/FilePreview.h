@@ -119,7 +119,7 @@ class FilePreview : public QObject {
     Q_PROPERTY(int markdownBlockCount READ markdownBlockCount NOTIFY contentChanged FINAL)
     Q_PROPERTY(QVariantList markdownHeadings READ markdownHeadings NOTIFY contentChanged FINAL)
     Q_PROPERTY(bool markdownOutline READ markdownOutline NOTIFY markdownOutlineChanged FINAL)
-    // A document's structure (an EPUB's chapters and headings) shown on the
+    // A document's structure (an EPUB's chapters, a Word document's headings) shown on the
     // Markdown face: no source to toggle to, the outline is its headings.
     Q_PROPERTY(bool structDocument READ structDocument NOTIFY contentChanged FINAL)
     // Archive (GitHub #739): the tree of what is inside it, a folder a click

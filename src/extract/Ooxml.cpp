@@ -262,6 +262,441 @@ Status readWord(Zip& zip, const std::string& main, Writer& out, doctext::DocText
     return Status::Ok;
 }
 
+// ---- Word structure ------------------------------------------------------------
+//
+// The structured preview of a Word document (docx and its kin, WPS files
+// saved in them): headings, paragraphs, list items and table rows as
+// blocks (StructProtocol.h), page breaks where the file marks them (the
+// breaks Word laid out when last saving, hard breaks, pageBreakBefore and
+// section breaks; the first label says the paging is as saved), then
+// footnotes, endnotes, comments, headers and footers set after the body,
+// each labelled. No fonts or layout: structure only.
+
+struct WordStyle {
+    std::string name;
+    std::string basedOn;
+    int outline = -1; // w:outlineLvl in its pPr: 0..8 a heading, 9 body text
+    int ilvl = -1; // w:numPr/w:ilvl in its pPr
+    bool hasNum = false;
+};
+
+using WordStyles = std::unordered_map<std::string, WordStyle>;
+
+constexpr std::size_t kMaxWordStyles = 65536;
+constexpr int kMaxStyleChain = 32; // basedOn hops followed; a cycle or a longer chain is no heading
+constexpr std::size_t kMaxParaBytes = 1u << 20; // accumulated before the block cap cuts it, and says so
+
+int parseSigned(std::string_view s)
+{
+    int v = -1;
+    const auto res = std::from_chars(s.data(), s.data() + s.size(), v);
+    return res.ec == std::errc {} && res.ptr == s.data() + s.size() ? v : -1;
+}
+
+// An on/off property (w:pageBreakBefore): present without a value is on.
+bool onOff(XmlReader& xml)
+{
+    const std::string val = xml.attribute("val");
+    return val.empty() || !(val == "0" || val == "false" || val == "off");
+}
+
+// A built-in heading style by id or name, in English or Chinese Word/WPS:
+// "Heading1", "heading 1", the Chinese heading names, and Title. 0: none.
+int builtInHeading(std::string_view raw)
+{
+    std::string name;
+    for (const char c : raw) {
+        if (c != ' ' && c != '\t')
+            name += c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    }
+    const std::string_view title = "\xE6\xA0\x87\xE9\xA2\x98"; // the Chinese word for a title
+    if (name == "title" || name == title)
+        return 1;
+    for (const std::string_view head : {std::string_view("heading"), title}) {
+        if (name.size() == head.size() + 1 && name.starts_with(head) && name.back() >= '1' && name.back() <= '9')
+            return std::min(name.back() - '0', 6);
+    }
+    return 0;
+}
+
+// The paragraph styles of styles.xml, by styleId.
+WordStyles readWordStyles(Zip& zip, std::string_view part)
+{
+    WordStyles styles;
+    readPart(zip, part, [&](XmlReader& xml) {
+        std::vector<std::string> stack;
+        std::string id;
+        WordStyle current;
+        bool inStyle = false;
+        for (Token t = xml.next(); t != Token::Done; t = xml.next()) {
+            if (t == Token::Start) {
+                const std::string_view name = xml.name();
+                const std::string parent = stack.empty() ? std::string() : stack.back();
+                stack.emplace_back(name);
+                if (name == "style" && parent == "styles") {
+                    const std::string type = xml.attribute("type");
+                    inStyle = type.empty() || type == "paragraph";
+                    id = xml.attribute("styleId");
+                    current = {};
+                } else if (inStyle && parent == "style" && name == "name") {
+                    current.name = xml.attribute("val");
+                } else if (inStyle && parent == "style" && name == "basedOn") {
+                    current.basedOn = xml.attribute("val");
+                } else if (inStyle && parent == "pPr" && name == "outlineLvl") {
+                    current.outline = parseSigned(xml.attribute("val"));
+                } else if (inStyle && parent == "pPr" && name == "numPr") {
+                    current.hasNum = true;
+                } else if (inStyle && parent == "numPr" && name == "ilvl") {
+                    current.ilvl = parseSigned(xml.attribute("val"));
+                }
+            } else if (t == Token::End) {
+                const std::string_view name = xml.name();
+                if (!stack.empty())
+                    stack.pop_back();
+                if (name == "style" && inStyle) {
+                    if (!id.empty() && styles.size() < kMaxWordStyles)
+                        styles.emplace(id, std::move(current)); // the first of an id wins
+                    inStyle = false;
+                    id.clear();
+                    current = {};
+                }
+            }
+        }
+    });
+    return styles;
+}
+
+// The heading level of a paragraph: its own outlineLvl first (9 is body
+// text, whatever its style says), then its style and the styles it is
+// based on. A basedOn cycle or a chain past kMaxStyleChain hops, met
+// before any heading is found, is no heading.
+int wordHeadingLevel(const WordStyles& styles, const std::string& styleId, int directOutline)
+{
+    if (directOutline >= 0 && directOutline <= 8)
+        return std::min(directOutline + 1, 6);
+    if (directOutline == 9)
+        return 0;
+    std::string id = styleId;
+    std::vector<std::string> visited;
+    for (int depth = 0; !id.empty(); ++depth) {
+        if (std::find(visited.begin(), visited.end(), id) != visited.end())
+            return 0; // a cycle
+        visited.push_back(id);
+        const auto it = styles.find(id);
+        if (it == styles.end())
+            return builtInHeading(id); // no styles.xml, or a style it does not hold
+        const WordStyle& style = it->second;
+        if (style.outline >= 0 && style.outline <= 8)
+            return std::min(style.outline + 1, 6);
+        if (style.outline == 9)
+            return 0;
+        if (const int builtIn = std::max(builtInHeading(style.name), builtInHeading(id)))
+            return builtIn;
+        if (style.basedOn.empty() || depth >= kMaxStyleChain)
+            return 0; // no parent, or a chain too long to trust
+        id = style.basedOn;
+    }
+    return 0;
+}
+
+// The list nesting of a paragraph (1..), from its own numPr or its
+// style's; 0: not a list item. The chain is walked as for a heading.
+int wordListLevel(const WordStyles& styles, const std::string& styleId, bool directNum, int directIlvl)
+{
+    if (directNum)
+        return directIlvl >= 0 ? directIlvl + 1 : 1;
+    std::string id = styleId;
+    std::vector<std::string> visited;
+    for (int depth = 0; !id.empty(); ++depth) {
+        if (std::find(visited.begin(), visited.end(), id) != visited.end())
+            return 0;
+        visited.push_back(id);
+        const auto it = styles.find(id);
+        if (it == styles.end())
+            return 0;
+        if (it->second.hasNum)
+            return it->second.ilvl >= 0 ? it->second.ilvl + 1 : 1;
+        if (it->second.basedOn.empty() || depth >= kMaxStyleChain)
+            return 0;
+        id = it->second.basedOn;
+    }
+    return 0;
+}
+
+std::string trimmed(std::string_view text)
+{
+    while (!text.empty() && (text.front() == ' ' || text.front() == '\t' || text.front() == '\r' || text.front() == '\n'))
+        text.remove_prefix(1);
+    while (!text.empty() && (text.back() == ' ' || text.back() == '\t' || text.back() == '\r' || text.back() == '\n'))
+        text.remove_suffix(1);
+    return std::string(text);
+}
+
+// One Word part (the body, or a notes/header/footer part) as blocks.
+// Paragraphs inside a table cell join the cell; a nested paragraph (a
+// text box) is its own block. In a notes part every block is a Note, the
+// first of a footnote/endnote/comment carrying its number or author.
+class WordStruct {
+public:
+    WordStruct(structproto::Builder& out, const WordStyles& styles, bool notes)
+        : m_out(out)
+        , m_styles(styles)
+        , m_notes(notes)
+    {
+    }
+
+    void read(XmlReader& xml)
+    {
+        for (Token t = xml.next(); t != Token::Done && !m_out.full(); t = xml.next()) {
+            if (t == Token::Start)
+                start(xml);
+            else if (t == Token::End)
+                end(xml.name());
+            else if (m_inText > 0 && m_skip == 0 && !m_paras.empty())
+                append(m_paras.back().text, xml.text());
+        }
+    }
+
+    // After the body: a page break with nothing after it is dropped, and
+    // the first page is labelled (saying the paging is as saved) when
+    // the file marks any page at all. A document with no page mark gets
+    // no page labels: its pages are not known.
+    void finishBody()
+    {
+        auto& blocks = m_out.document().blocks;
+        while (!blocks.empty() && blocks.back().kind == structproto::Kind::PageBreak)
+            blocks.pop_back();
+        const bool anyBreak = m_startPage > 1
+            || std::any_of(blocks.begin(), blocks.end(),
+                [](const structproto::Block& b) { return b.kind == structproto::Kind::PageBreak; });
+        if (anyBreak && !blocks.empty() && blocks.size() < structproto::kMaxBlocks) {
+            // "Page N (paging as marked when the file was saved)", in Chinese.
+            const std::string label = "\xE7\xAC\xAC " + std::to_string(m_startPage)
+                + " \xE9\xA1\xB5\xEF\xBC\x88\xE5\x88\x86\xE9\xA1\xB5\xE6\x8C\x89\xE6\x96\x87\xE4\xBB\xB6"
+                  "\xE4\xBF\x9D\xE5\xAD\x98\xE6\x97\xB6\xE7\x9A\x84\xE6\xA0\x87\xE8\xAE\xB0\xEF\xBC\x89";
+            structproto::Block first;
+            first.kind = structproto::Kind::PageBreak;
+            first.text = label;
+            blocks.insert(blocks.begin(), std::move(first));
+        }
+    }
+
+private:
+    struct Para {
+        std::string text;
+        std::string styleId;
+        int outline = -1;
+        int ilvl = -1;
+        bool hasNum = false;
+        bool pageBreakBefore = false;
+        bool sectionBreak = false; // its pPr ends a section on a new page
+        bool breakAfter = false; // a page break inside it: it counts on the page it starts
+        bool inCell = false;
+    };
+    struct Table {
+        std::vector<std::string> cells;
+        std::string cell;
+        bool inRow = false;
+        bool inCell = false;
+    };
+
+    void append(std::string& into, std::string_view text)
+    {
+        if (into.size() >= kMaxParaBytes) {
+            m_out.document().truncated = true;
+            return;
+        }
+        into.append(text.substr(0, kMaxParaBytes - into.size()));
+        if (text.size() > kMaxParaBytes)
+            m_out.document().truncated = true;
+    }
+
+    void pageBreak()
+    {
+        if (m_notes || m_pendingBreak || (m_breaks > 0 && !m_textSinceBreak))
+            return; // the same break twice (hard, then as laid out), or one already waiting
+        ++m_page;
+        ++m_breaks;
+        m_pendingBreak = true;
+        m_textSinceBreak = false;
+    }
+
+    // A break inside a paragraph waits until the paragraph is out.
+    void breakHere()
+    {
+        if (!m_paras.empty() && !m_paras.back().inCell)
+            m_paras.back().breakAfter = true;
+        else
+            pageBreak();
+    }
+
+    void emit(structproto::Kind kind, std::uint8_t level, const std::string& text)
+    {
+        if (m_pendingBreak) {
+            m_pendingBreak = false;
+            if (m_out.blocks() == 0) {
+                m_startPage = m_page; // the first words are already on a later page
+            } else {
+                // "Page N", in Chinese.
+                m_out.add(structproto::Kind::PageBreak, 0,
+                    "\xE7\xAC\xAC " + std::to_string(m_page) + " \xE9\xA1\xB5");
+            }
+        }
+        std::string shown = text;
+        if (m_notes && !m_prefix.empty()) {
+            shown = m_prefix + shown;
+            m_prefix.clear();
+        }
+        m_out.add(kind, level, shown);
+        m_textSinceBreak = true;
+    }
+
+    void start(XmlReader& xml)
+    {
+        const std::string_view name = xml.name();
+        const std::string parent = m_stack.empty() ? std::string() : m_stack.back();
+        const std::string grandparent = m_stack.size() >= 2 ? m_stack[m_stack.size() - 2] : std::string();
+        m_stack.emplace_back(name);
+        if (m_skip > 0 || name == "Fallback" || name == "del" || name == "moveFrom" || name == "rPh") {
+            ++m_skip; // mc:Fallback repeats mc:Choice; deleted and phonetic text is not the document's
+            return;
+        }
+        if ((name == "footnote" || name == "endnote") && m_notes) {
+            const std::string type = xml.attribute("type");
+            if (type == "separator" || type == "continuationSeparator" || type == "continuationNotice") {
+                ++m_skip; // the rule above the notes, not a note
+                return;
+            }
+            m_prefix = "[" + std::to_string(++m_noteNumber) + "] ";
+        } else if (name == "comment" && m_notes) {
+            const std::string author = xml.attribute("author");
+            // "Author: ", with the fullwidth colon, when the comment names one.
+            m_prefix = author.empty() ? std::string() : author + "\xEF\xBC\x9A";
+        } else if (name == "t") {
+            ++m_inText;
+        } else if (name == "p") {
+            Para para;
+            para.inCell = !m_tables.empty() && m_tables.back().inCell;
+            m_paras.push_back(std::move(para));
+        } else if (name == "tbl") {
+            m_tables.push_back({});
+        } else if (name == "tr" && !m_tables.empty()) {
+            m_tables.back().inRow = true;
+            m_tables.back().cells.clear();
+        } else if (name == "tc" && !m_tables.empty()) {
+            m_tables.back().inCell = true;
+            m_tables.back().cell.clear();
+        } else if (!m_paras.empty() && parent == "pPr" && name == "pStyle") {
+            m_paras.back().styleId = xml.attribute("val");
+        } else if (!m_paras.empty() && parent == "pPr" && name == "outlineLvl") {
+            m_paras.back().outline = parseSigned(xml.attribute("val"));
+        } else if (!m_paras.empty() && parent == "pPr" && name == "numPr") {
+            m_paras.back().hasNum = true;
+        } else if (!m_paras.empty() && parent == "numPr" && grandparent == "pPr" && name == "ilvl") {
+            m_paras.back().ilvl = parseSigned(xml.attribute("val"));
+        } else if (!m_paras.empty() && parent == "pPr" && name == "pageBreakBefore") {
+            m_paras.back().pageBreakBefore = onOff(xml);
+        } else if (!m_paras.empty() && parent == "pPr" && name == "sectPr") {
+            m_paras.back().sectionBreak = true; // a section ends here; its type may say otherwise
+        } else if (!m_paras.empty() && parent == "sectPr" && grandparent == "pPr" && name == "type") {
+            const std::string val = xml.attribute("val");
+            m_paras.back().sectionBreak = val.empty() || val == "nextPage" || val == "oddPage" || val == "evenPage";
+        } else if ((name == "tab" || name == "ptab") && parent == "r" && !m_paras.empty()) {
+            append(m_paras.back().text, "\t"); // a tab in the text; <w:tab> elsewhere is a tab stop
+        } else if (name == "br") {
+            if (xml.attribute("type") == "page")
+                breakHere();
+            else if (!m_paras.empty())
+                append(m_paras.back().text, " "); // a line break within the paragraph
+        } else if (name == "cr") {
+            if (!m_paras.empty())
+                append(m_paras.back().text, " ");
+        } else if (name == "lastRenderedPageBreak") {
+            breakHere();
+        } else if (name == "noBreakHyphen" && !m_paras.empty()) {
+            append(m_paras.back().text, "-");
+        }
+    }
+
+    void end(std::string_view name)
+    {
+        if (!m_stack.empty())
+            m_stack.pop_back();
+        if (m_skip > 0) {
+            --m_skip;
+            return;
+        }
+        if (name == "t") {
+            m_inText = std::max(0, m_inText - 1);
+        } else if (name == "p" && !m_paras.empty()) {
+            Para para = std::move(m_paras.back());
+            m_paras.pop_back();
+            const std::string text = trimmed(para.text);
+            if (para.inCell) {
+                if (!m_tables.empty() && m_tables.back().inCell && !text.empty()) {
+                    if (!m_tables.back().cell.empty())
+                        append(m_tables.back().cell, " ");
+                    append(m_tables.back().cell, text);
+                }
+                return;
+            }
+            if (para.pageBreakBefore)
+                pageBreak();
+            if (!text.empty()) {
+                if (m_notes) {
+                    emit(structproto::Kind::Note, 0, text);
+                } else if (const int heading = wordHeadingLevel(m_styles, para.styleId, para.outline)) {
+                    emit(structproto::Kind::Heading, static_cast<std::uint8_t>(heading), text);
+                } else if (const int list = wordListLevel(m_styles, para.styleId, para.hasNum, para.ilvl)) {
+                    emit(structproto::Kind::ListItem,
+                        static_cast<std::uint8_t>(std::min(list, static_cast<int>(structproto::kMaxLevel))), text);
+                } else {
+                    emit(structproto::Kind::Para, 0, text);
+                }
+            }
+            if (para.breakAfter || para.sectionBreak)
+                pageBreak();
+        } else if (name == "tc" && !m_tables.empty()) {
+            m_tables.back().cells.push_back(trimmed(m_tables.back().cell));
+            m_tables.back().cell.clear();
+            m_tables.back().inCell = false;
+        } else if (name == "tr" && !m_tables.empty() && m_tables.back().inRow) {
+            const std::vector<std::string> cells = std::move(m_tables.back().cells);
+            m_tables.back().cells.clear();
+            m_tables.back().inRow = false;
+            const bool any = std::any_of(cells.begin(), cells.end(),
+                [](const std::string& c) { return !c.empty(); });
+            if (any) {
+                std::string row;
+                for (std::size_t i = 0; i < cells.size(); ++i) {
+                    if (i > 0)
+                        row += '\t';
+                    row += cells[i];
+                }
+                emit(structproto::Kind::TableRow, 0, row);
+            }
+        } else if (name == "tbl" && !m_tables.empty()) {
+            m_tables.pop_back();
+        }
+    }
+
+    structproto::Builder& m_out;
+    const WordStyles& m_styles;
+    bool m_notes;
+    std::vector<std::string> m_stack;
+    std::vector<Para> m_paras;
+    std::vector<Table> m_tables;
+    int m_skip = 0;
+    int m_inText = 0;
+    std::string m_prefix; // a note's number or author, for its first block
+    int m_noteNumber = 0;
+    std::uint32_t m_page = 1;
+    std::uint32_t m_startPage = 1;
+    int m_breaks = 0;
+    bool m_pendingBreak = false;
+    bool m_textSinceBreak = false;
+};
+
 // ---- PowerPoint ----------------------------------------------------------------
 
 Status readPresentation(Zip& zip, const std::string& main, Writer& out)
@@ -797,6 +1232,80 @@ Status extractOoxmlTable(Zip& zip, const Options& options, tableproto::Workbook&
             return Status::Ok;
     }
     return Status::NoText;
+}
+
+Status extractOoxmlStruct(Zip& zip, structproto::Document& out)
+{
+    out = {};
+    std::string main;
+    for (const Relationship& r : readRelationships(zip, "")) {
+        if (isKind(r.type, "officeDocument")) {
+            main = r.target;
+            break;
+        }
+    }
+    if (main.empty() || main.ends_with(".bin"))
+        return Status::Unsupported;
+    const auto index = zip.find(main);
+    if (!index)
+        return Status::Broken;
+    if (rootElementOf(zip, *index) != "document")
+        return Status::Unsupported; // a workbook or a presentation: no structured reader yet
+
+    const std::vector<Relationship> rels = readRelationships(zip, main);
+    std::string stylesPart;
+    for (const Relationship& r : rels) {
+        if (isKind(r.type, "styles")) {
+            stylesPart = r.target;
+            break;
+        }
+    }
+    if (stylesPart.empty()) { // no relationship for it: where Word keeps it, if it is there
+        const std::size_t slash = main.rfind('/');
+        const std::string beside = (slash == std::string::npos ? std::string() : main.substr(0, slash + 1)) + "styles.xml";
+        if (zip.find(beside))
+            stylesPart = beside;
+    }
+    const WordStyles styles = stylesPart.empty() ? WordStyles() : readWordStyles(zip, stylesPart);
+
+    structproto::Builder made;
+    WordStruct body(made, styles, false);
+    if (!readPart(zip, main, [&](XmlReader& xml) { body.read(xml); }))
+        return Status::Broken;
+    body.finishBody();
+
+    // Then what is outside the body, labelled: notes, comments, headers
+    // and footers, as the text reader sets them after it.
+    const struct {
+        const char* kind;
+        const char* label; // in Chinese, as the preview's own words are
+    } parts[] = {
+        {"footnotes", "\xE8\x84\x9A\xE6\xB3\xA8\xEF\xBC\x9A"}, // footnotes:
+        {"endnotes", "\xE5\xB0\xBE\xE6\xB3\xA8\xEF\xBC\x9A"}, // endnotes:
+        {"comments", "\xE6\x89\xB9\xE6\xB3\xA8\xEF\xBC\x9A"}, // comments:
+        {"header", "\xE9\xA1\xB5\xE7\x9C\x89\xEF\xBC\x9A"}, // header:
+        {"footer", "\xE9\xA1\xB5\xE8\x84\x9A\xEF\xBC\x9A"}, // footer:
+    };
+    for (const auto& part : parts) {
+        for (const Relationship& r : rels) {
+            if (!isKind(r.type, part.kind) || made.full())
+                continue;
+            structproto::Builder notes;
+            WordStruct reader(notes, styles, true);
+            readPart(zip, r.target, [&](XmlReader& xml) { reader.read(xml); });
+            if (notes.blocks() == 0)
+                continue;
+            made.add(structproto::Kind::Note, 0, part.label);
+            for (const structproto::Block& block : notes.document().blocks) {
+                if (!made.add(block.kind, block.level, block.text, block.imageIndex))
+                    break;
+            }
+            if (notes.document().truncated)
+                made.document().truncated = true;
+        }
+    }
+    out = made.take();
+    return out.blocks.empty() ? Status::NoText : Status::Ok;
 }
 
 } // namespace ws::extract

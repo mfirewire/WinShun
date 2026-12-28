@@ -107,13 +107,13 @@ Status extractStruct(Source& source, unsigned codePage, structproto::Document& o
     const std::size_t got = source.read(0, buffer, sizeof buffer);
     const std::string_view head(buffer, got);
     if (!head.starts_with("PK\x03\x04"))
-        return Status::Unsupported; // only an EPUB has a structured reader so far
+        return Status::Unsupported; // an EPUB and a Word document have structured readers so far
     Zip zip(source, 1ull << 30);
     if (!zip.ok())
         return Status::Broken;
-    if (!zip.find("META-INF/container.xml"))
-        return Status::Unsupported;
-    return extractEpubStruct(zip, page, out);
+    if (zip.find("META-INF/container.xml")) // an EPUB; Office's packages have none
+        return extractEpubStruct(zip, page, out);
+    return extractOoxmlStruct(zip, out);
 }
 
 Status extractTable(Source& source, const Options& options, tableproto::Workbook& out)

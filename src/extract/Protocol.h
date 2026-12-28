@@ -32,8 +32,9 @@
 // kFontMagic for a font's first-face specimen picture and metadata
 // (FontProtocol.h, the preview of a .ttf/.otf/.ttc; WOFF/WOFF2 answer
 // Unsupported). A request with kStructMagic asks for a document's structure
-// (StructProtocol.h, the structured preview of an .epub; a kind with no
-// structured reader yet answers Unsupported and its text is shown instead).
+// (StructProtocol.h, the structured preview of an .epub or a Word
+// document; a kind with no structured reader yet answers Unsupported and
+// its text is shown instead).
 // Qt-free.
 
 #include <cstdint>

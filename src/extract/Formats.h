@@ -26,6 +26,10 @@ Status extractEpub(Zip& zip, Writer& out, unsigned codePage);
 // An e-book's structure for its preview: title, authors, then each spine
 // page's chapter block and its headings, paragraphs, list items and quotes.
 Status extractEpubStruct(Zip& zip, unsigned codePage, structproto::Document& out);
+// A Word document's structure for its preview: headings, paragraphs, list
+// items, table rows and page breaks, then its notes, comments, headers
+// and footers labelled. A workbook or a presentation is Unsupported.
+Status extractOoxmlStruct(Zip& zip, structproto::Document& out);
 // Rich Text Format (often saved with a ".doc" extension by WordPad/WPS/OA systems).
 Status extractRtf(std::string_view bytes, Writer& out, unsigned codePage);
 bool looksLikeRtf(std::string_view head);

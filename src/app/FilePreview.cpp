@@ -593,7 +593,7 @@ struct FilePreview::Loaded {
     int rows = 0; // Text: lines as shown, long ones wrapped (about)
     markdownpreview::Document markdownDoc; // virtualized Markdown blocks prepared off the GUI thread
     QUrl markdownBase;
-    bool structDocument = false; // markdownDoc is a document's structure (an EPUB's)
+    bool structDocument = false; // markdownDoc is a document's structure (an EPUB's or a Word document's)
     QString message;
     QUuid handler; // Handler: the preview handler's CLSID
     QList<ArchiveRows::Row> archive; // Archive: the tree
@@ -2043,12 +2043,16 @@ void FilePreview::load(const Item& item, LoadMode mode)
                         ? QCoreApplication::translate("ws::FilePreview", "读取邮件的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
                         : QCoreApplication::translate("ws::FilePreview", "没能读出这封邮件，文件可能已损坏");
                 }
-            } else if (!cloudOnly && suffix == u"epub" && mode != LoadMode::Handler) {
-                // Its chapters and headings, read in the document reader's
-                // process and shown on the Markdown face. One that cannot
-                // be read so (too large, encrypted, damaged) falls through
-                // to its text below, as before.
-                step("reading its chapters (the document reader)");
+            } else if (!cloudOnly && mode != LoadMode::Handler
+                && (suffix == u"epub" || suffix == u"docx" || suffix == u"docm" || suffix == u"dotx"
+                    || suffix == u"dotm" || suffix == u"wps" || suffix == u"wpt")) {
+                // Its structure (an e-book's chapters and headings, a Word
+                // document's headings, lists, tables and saved page
+                // breaks), read in the document reader's process and shown
+                // on the Markdown face. One that cannot be read so (too
+                // large, encrypted, damaged, a WPS file in the older
+                // binary form) falls through to its text below, as before.
+                step("reading its structure (the document reader)");
                 DocExtractor::StructResult read = previewReader().structFile(native, kDocumentBytes, stale);
                 if (stale())
                     return;
@@ -2058,10 +2062,12 @@ void FilePreview::load(const Item& item, LoadMode mode)
                         loaded->kind = Text;
                         loaded->structDocument = true;
                         loaded->markdownDoc = std::move(shown.document);
-                        loaded->markdownBase = QUrl(); // nothing of the book's is loaded from disk
+                        loaded->markdownBase = QUrl(); // nothing of the document's is loaded from disk
                         step("its lines and their colours");
                         split(shown.plain, *loaded);
-                        summary.insert(1, QCoreApplication::translate("ws::FilePreview", "内置预览 · 电子书结构"));
+                        summary.insert(1, suffix == u"epub"
+                                ? QCoreApplication::translate("ws::FilePreview", "内置预览 · 电子书结构")
+                                : QCoreApplication::translate("ws::FilePreview", "内置预览 · 文档结构"));
                         done = true;
                     }
                 }

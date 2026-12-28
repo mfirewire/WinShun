@@ -13569,6 +13569,10 @@ Content index: %5</translation>
         <translation>Built-in preview · e-book structure</translation>
     </message>
     <message>
+        <source>内置预览 · 文档结构</source>
+        <translation>Built-in preview · document structure</translation>
+    </message>
+    <message>
         <source>章节</source>
         <translation>Chapter</translation>
     </message>

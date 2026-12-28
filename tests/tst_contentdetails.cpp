@@ -26,7 +26,9 @@
 #include <miniz.h>
 
 #include <cstring>
+#include <initializer_list>
 #include <numeric>
+#include <utility>
 #include <thread>
 
 using namespace Qt::StringLiterals;
@@ -645,6 +647,177 @@ private slots:
         extract::MemorySource plain("hello");
         structproto::Document none;
         QCOMPARE(extract::extractStruct(plain, 936, none), extract::Status::Unsupported);
+    }
+    void docxStructBlocks()
+    {
+        // A real .docx: a custom heading style based on a built-in one, a
+        // direct outline level, a basedOn cycle and a chain past 32 hops
+        // (both no heading), list levels from numPr and from a style, a
+        // table, saved page breaks (hard and as laid out, counted once),
+        // and footnotes, a comment, a header and a footer set after the
+        // body, labelled. Deleted and field text is not the document's.
+        QString deepStyles;
+        for (int i = 0; i <= 40; ++i) {
+            deepStyles += u"<w:style w:type=\"paragraph\" w:styleId=\"Deep%1\"><w:name w:val=\"deep %1\"/>"_s.arg(i);
+            if (i < 40)
+                deepStyles += u"<w:basedOn w:val=\"Deep%1\"/>"_s.arg(i + 1);
+            else
+                deepStyles += u"<w:pPr><w:outlineLvl w:val=\"0\"/></w:pPr>"_s;
+            deepStyles += u"</w:style>"_s;
+        }
+        const auto makeZip = [](const std::initializer_list<std::pair<const char*, QByteArray>>& parts) {
+            mz_zip_archive zip {};
+            mz_zip_writer_init_heap(&zip, 0, 0);
+            for (const auto& [name, bytes] : parts)
+                mz_zip_writer_add_mem(&zip, name, bytes.constData(), static_cast<size_t>(bytes.size()), MZ_BEST_SPEED);
+            void* raw = nullptr;
+            size_t len = 0;
+            mz_zip_writer_finalize_heap_archive(&zip, &raw, &len);
+            const std::string out(static_cast<const char*>(raw), len);
+            mz_free(raw);
+            mz_zip_writer_end(&zip);
+            return out;
+        };
+        const QByteArray relsHead = "<?xml version=\"1.0\"?>"
+            "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">";
+        const std::string docx = makeZip({
+            {"_rels/.rels", relsHead
+                + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>"
+                  "</Relationships>"},
+            {"word/_rels/document.xml.rels", relsHead
+                + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>"
+                  "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes\" Target=\"footnotes.xml\"/>"
+                  "<Relationship Id=\"rId3\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments\" Target=\"comments.xml\"/>"
+                  "<Relationship Id=\"rId4\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/header\" Target=\"header1.xml\"/>"
+                  "<Relationship Id=\"rId5\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer\" Target=\"footer1.xml\"/>"
+                  "</Relationships>"},
+            {"word/styles.xml", (u"<?xml version=\"1.0\"?><w:styles xmlns:w=\"urn:w\">"
+                "<w:style w:type=\"paragraph\" w:styleId=\"Heading2\"><w:name w:val=\"heading 2\"/>"
+                "<w:pPr><w:outlineLvl w:val=\"1\"/></w:pPr></w:style>"
+                "<w:style w:type=\"paragraph\" w:styleId=\"BaseHead\"><w:name w:val=\"基础标题\"/>"
+                "<w:basedOn w:val=\"Heading2\"/></w:style>"
+                "<w:style w:type=\"paragraph\" w:styleId=\"MyHead\"><w:name w:val=\"我的标题\"/>"
+                "<w:basedOn w:val=\"BaseHead\"/></w:style>"
+                "<w:style w:type=\"paragraph\" w:styleId=\"CycleA\"><w:name w:val=\"cycle a\"/>"
+                "<w:basedOn w:val=\"CycleB\"/></w:style>"
+                "<w:style w:type=\"paragraph\" w:styleId=\"CycleB\"><w:name w:val=\"cycle b\"/>"
+                "<w:basedOn w:val=\"CycleA\"/></w:style>"
+                "<w:style w:type=\"paragraph\" w:styleId=\"ListStyle\"><w:name w:val=\"清单样式\"/>"
+                "<w:pPr><w:numPr><w:ilvl w:val=\"2\"/></w:numPr></w:pPr></w:style>"_s
+                + deepStyles + u"</w:styles>"_s).toUtf8()},
+            {"word/document.xml", u"<?xml version=\"1.0\"?><w:document xmlns:w=\"urn:w\"><w:body>"
+                "<w:p><w:pPr><w:pStyle w:val=\"MyHead\"/></w:pPr><w:r><w:t>自定义标题</w:t></w:r></w:p>"
+                "<w:p><w:pPr><w:outlineLvl w:val=\"0\"/></w:pPr><w:r><w:t>直接大纲标题</w:t></w:r></w:p>"
+                "<w:p><w:pPr><w:pStyle w:val=\"Heading3\"/></w:pPr><w:r><w:t>内置三级</w:t></w:r></w:p>"
+                "<w:p><w:pPr><w:pStyle w:val=\"CycleA\"/></w:pPr><w:r><w:t>环样式段落</w:t></w:r></w:p>"
+                "<w:p><w:pPr><w:pStyle w:val=\"Deep0\"/></w:pPr><w:r><w:t>深链段落</w:t></w:r></w:p>"
+                "<w:p><w:pPr><w:pStyle w:val=\"Heading2\"/><w:outlineLvl w:val=\"9\"/></w:pPr>"
+                "<w:r><w:t>大纲九级正文</w:t></w:r></w:p>"
+                "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/></w:numPr></w:pPr><w:r><w:t>条目一</w:t></w:r></w:p>"
+                "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"1\"/></w:numPr></w:pPr><w:r><w:t>条目二</w:t></w:r></w:p>"
+                "<w:p><w:pPr><w:pStyle w:val=\"ListStyle\"/></w:pPr><w:r><w:t>样式条目</w:t></w:r></w:p>"
+                "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>甲一</w:t></w:r></w:p><w:p><w:r><w:t>甲二</w:t></w:r></w:p></w:tc>"
+                "<w:tc><w:p><w:r><w:t>乙</w:t></w:r></w:p></w:tc></w:tr>"
+                "<w:tr><w:tc><w:p><w:r><w:t>丙</w:t></w:r></w:p></w:tc><w:tc><w:p/></w:tc></w:tr></w:tbl>"
+                "<w:p><w:r><w:t>第一页末</w:t></w:r><w:r><w:br w:type=\"page\"/></w:r>"
+                "<w:r><w:lastRenderedPageBreak/></w:r></w:p>"
+                "<w:p><w:r><w:t>第二页首</w:t></w:r><w:r><w:footnoteReference w:id=\"1\"/></w:r>"
+                "<w:del><w:r><w:delText>DELETEDSECRET</w:delText></w:r></w:del>"
+                "<w:r><w:instrText>FIELDSECRET</w:instrText></w:r></w:p>"
+                "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/><w:pageBreakBefore/></w:pPr>"
+                "<w:r><w:t>第三页标题</w:t></w:r></w:p>"
+                "<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>"
+                "</w:body></w:document>"_s.toUtf8()},
+            {"word/footnotes.xml", u"<?xml version=\"1.0\"?><w:footnotes xmlns:w=\"urn:w\">"
+                "<w:footnote w:type=\"separator\" w:id=\"0\"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"
+                "<w:footnote w:id=\"1\"><w:p><w:r><w:t>脚注内容</w:t></w:r></w:p></w:footnote>"
+                "</w:footnotes>"_s.toUtf8()},
+            {"word/comments.xml", u"<?xml version=\"1.0\"?><w:comments xmlns:w=\"urn:w\">"
+                "<w:comment w:id=\"0\" w:author=\"张三\"><w:p><w:r><w:t>批注内容</w:t></w:r></w:p></w:comment>"
+                "</w:comments>"_s.toUtf8()},
+            {"word/header1.xml", u"<?xml version=\"1.0\"?><w:hdr xmlns:w=\"urn:w\">"
+                "<w:p><w:r><w:t>页眉内容</w:t></w:r></w:p></w:hdr>"_s.toUtf8()},
+            {"word/footer1.xml", u"<?xml version=\"1.0\"?><w:ftr xmlns:w=\"urn:w\">"
+                "<w:p><w:r><w:t>页脚内容</w:t></w:r></w:p></w:ftr>"_s.toUtf8()},
+        });
+        extract::MemorySource mem(docx);
+        structproto::Document doc;
+        QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Ok);
+        const auto kindAt = [&](std::size_t i) { return doc.blocks.at(i).kind; };
+        const auto textAt = [&](std::size_t i) { return doc.blocks.at(i).text; };
+        const auto levelAt = [&](std::size_t i) { return int(doc.blocks.at(i).level); };
+        QCOMPARE(doc.blocks.size(), 25u);
+        QCOMPARE(kindAt(0), structproto::Kind::PageBreak);
+        QCOMPARE(textAt(0), std::string("第 1 页（分页按文件保存时的标记）"));
+        QCOMPARE(kindAt(1), structproto::Kind::Heading);
+        QCOMPARE(levelAt(1), 2);
+        QCOMPARE(textAt(1), std::string("自定义标题"));
+        QCOMPARE(kindAt(2), structproto::Kind::Heading);
+        QCOMPARE(levelAt(2), 1);
+        QCOMPARE(kindAt(3), structproto::Kind::Heading);
+        QCOMPARE(levelAt(3), 3);
+        QCOMPARE(kindAt(4), structproto::Kind::Para); // the basedOn cycle
+        QCOMPARE(kindAt(5), structproto::Kind::Para); // the chain past 32 hops
+        QCOMPARE(kindAt(6), structproto::Kind::Para); // outlineLvl 9 is body text
+        QCOMPARE(kindAt(7), structproto::Kind::ListItem);
+        QCOMPARE(levelAt(7), 1);
+        QCOMPARE(kindAt(8), structproto::Kind::ListItem);
+        QCOMPARE(levelAt(8), 2);
+        QCOMPARE(kindAt(9), structproto::Kind::ListItem);
+        QCOMPARE(levelAt(9), 3);
+        QCOMPARE(kindAt(10), structproto::Kind::TableRow);
+        QCOMPARE(textAt(10), std::string("甲一 甲二\t乙"));
+        QCOMPARE(kindAt(11), structproto::Kind::TableRow);
+        QCOMPARE(textAt(11), std::string("丙\t"));
+        QCOMPARE(textAt(12), std::string("第一页末"));
+        QCOMPARE(kindAt(13), structproto::Kind::PageBreak); // hard and laid-out breaks counted once
+        QCOMPARE(textAt(13), std::string("第 2 页"));
+        QCOMPARE(textAt(14), std::string("第二页首"));
+        QCOMPARE(kindAt(15), structproto::Kind::PageBreak);
+        QCOMPARE(textAt(15), std::string("第 3 页"));
+        QCOMPARE(kindAt(16), structproto::Kind::Heading);
+        QCOMPARE(levelAt(16), 1);
+        QCOMPARE(kindAt(17), structproto::Kind::Note);
+        QCOMPARE(textAt(17), std::string("脚注："));
+        QCOMPARE(textAt(18), std::string("[1] 脚注内容"));
+        QCOMPARE(textAt(19), std::string("批注："));
+        QCOMPARE(textAt(20), std::string("张三：批注内容"));
+        QCOMPARE(textAt(21), std::string("页眉："));
+        QCOMPARE(textAt(22), std::string("页眉内容"));
+        QCOMPARE(textAt(23), std::string("页脚："));
+        QCOMPARE(textAt(24), std::string("页脚内容"));
+        for (const auto& block : doc.blocks)
+            QVERIFY(block.text.find("SECRET") == std::string::npos);
+        QVERIFY(structproto::parse(structproto::serialize(doc)).has_value());
+
+        // No styles.xml and no page marks: built-in style names still
+        // head, and no page is claimed.
+        const std::string plain = makeZip({
+            {"_rels/.rels", relsHead
+                + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>"
+                  "</Relationships>"},
+            {"word/document.xml", u"<?xml version=\"1.0\"?><w:document xmlns:w=\"urn:w\"><w:body>"
+                "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>无样式标题</w:t></w:r></w:p>"
+                "<w:p><w:r><w:t>正文一段</w:t></w:r></w:p></w:body></w:document>"_s.toUtf8()},
+        });
+        extract::MemorySource plainMem(plain);
+        structproto::Document plainDoc;
+        QCOMPARE(extract::extractStruct(plainMem, 936, plainDoc), extract::Status::Ok);
+        QCOMPARE(plainDoc.blocks.size(), 2u);
+        QCOMPARE(plainDoc.blocks[0].kind, structproto::Kind::Heading);
+        QCOMPARE(int(plainDoc.blocks[0].level), 1);
+        QCOMPARE(plainDoc.blocks[1].kind, structproto::Kind::Para);
+
+        // A workbook has no structured reader: its table face is shown.
+        const std::string book = makeZip({
+            {"_rels/.rels", relsHead
+                + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/>"
+                  "</Relationships>"},
+            {"xl/workbook.xml", QByteArray("<?xml version=\"1.0\"?><workbook/>")},
+        });
+        extract::MemorySource bookMem(book);
+        structproto::Document bookDoc;
+        QCOMPARE(extract::extractStruct(bookMem, 936, bookDoc), extract::Status::Unsupported);
     }
     void excelDateRecognitionAndFormatting()
     {
