@@ -1301,6 +1301,12 @@ void FilePreview::load(const Item& item, LoadMode mode)
         pdf.widthIsWindow = true;
     }
     const bool noHandler = !m_noHandlerFor.isEmpty();
+    struct FailedInfo { int step = 0; long error = 0; unsigned detail = 0; bool viaHelper = false; QUuid handler; bool recorded = false; };
+    std::optional<FailedInfo> failed;
+    if (noHandler && m_host) {
+        const PreviewHost::Failure why = m_host->failure();
+        failed = FailedInfo {static_cast<int>(why.step), why.error, why.detail, why.viaHelper, m_host->lastHandler(), false};
+    }
     QPointer<FilePreview> self(this);
     const auto stale = [self, generation] { return !self || self->m_generation.load() != generation; };
     // Text as rows: a line a row, long ones in pieces (never splitting a
