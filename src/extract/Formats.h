@@ -62,6 +62,19 @@ bool isOdfPackage(Zip& zip);
 // and fragments are spliced back first (a combined file reads its
 // KF8 half). DRM is Encrypted; HUFF/CDIC compression is Unsupported.
 Status extractMobiStruct(Source& source, structproto::Document& out);
+// The PDF inside a print-replica book (.azw4, the same container):
+// where it lies in the file when the records holding it are whole
+// (offset/length, read in place through an OffsetSource), or the
+// PDF itself spliced out of its records, their trailing data
+// stripped (bytes). DRM is Encrypted, never decrypted; no PDF in
+// the records, or a spliced one past the cap, is Unsupported; a
+// container that does not parse is Broken.
+struct Azw4Pdf {
+    std::uint64_t offset = 0; // continuous: where in the file
+    std::uint64_t length = 0; // ... and how much of it
+    std::string bytes; // spliced: the PDF itself; empty when continuous
+};
+Status locateAzw4Pdf(Source& source, Azw4Pdf& out);
 // Rich Text Format (often saved with a ".doc" extension by WordPad/WPS/OA systems).
 Status extractRtf(std::string_view bytes, Writer& out, unsigned codePage);
 // RTF's structure: headings from its stylesheet, paragraphs, list items,

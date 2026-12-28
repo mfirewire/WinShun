@@ -1081,4 +1081,141 @@ Status extractMobiStruct(Source& source, structproto::Document& out)
     return words ? Status::Ok : Status::NoText;
 }
 
+// The PDF a print-replica book (.azw4) carries in its records. The
+// records holding it are whole when the book's text records carry no
+// trailing data: the PDF is then one stretch of the file, from its
+// %PDF- to its last %%EOF, and is read where it lies. With trailing
+// data flagged, each record's share is stripped of it and the shares
+// spliced in memory (capped; past the cap Unsupported, said among
+// the facts). The mobi type is not gated on -- a print replica's
+// value is not one this reader can name with certainty -- the PDF
+// in the records is the mark; a book with none is Unsupported.
+Status locateAzw4Pdf(Source& source, Azw4Pdf& out)
+{
+    out = {};
+    constexpr std::size_t kMaxSplicedPdf = 256u << 20;
+    const std::uint64_t fileSize = source.size();
+    if (fileSize < kPalmDbHeader)
+        return Status::Broken;
+    std::string head(kPalmDbHeader, '\0');
+    if (!source.readExact(0, head.data(), head.size()))
+        return Status::Broken;
+    if (std::string_view(head).substr(60, 8) != "BOOKMOBI")
+        return Status::Unsupported; // not a Mobipocket book at all
+    const std::uint32_t records = be16(std::string_view(head).substr(76));
+    if (records < 2 || kPalmDbHeader + 8ull * records > fileSize)
+        return Status::Broken;
+    std::string table(static_cast<std::size_t>(8ull * records), '\0');
+    if (!source.readExact(kPalmDbHeader, table.data(), table.size()))
+        return Status::Broken;
+    std::vector<std::uint32_t> offsets;
+    offsets.reserve(records);
+    for (std::uint32_t i = 0; i < records; ++i) {
+        const std::uint32_t offset = be32(std::string_view(table).substr(8ull * i));
+        if (offset < kPalmDbHeader + 8ull * records || offset > fileSize
+            || (!offsets.empty() && offset < offsets.back()))
+            return Status::Broken;
+        offsets.push_back(offset);
+    }
+    const auto recordSize = [&](std::uint32_t i) -> std::uint64_t {
+        const std::uint64_t end = i + 1 < records ? offsets[i + 1] : fileSize;
+        return end - offsets[i];
+    };
+    // Record 0's word on it: DRM first (never decrypted, whatever
+    // PDF-shaped bytes the records hold), then whether its records
+    // carry trailing data to strip. A short or absent MOBI header
+    // says neither; the records are then taken whole.
+    std::uint32_t extraFlags = 0;
+    if (recordSize(0) >= 16) {
+        std::string record0(static_cast<std::size_t>(
+                                std::min<std::uint64_t>(recordSize(0), 256)),
+            '\0');
+        if (!source.readExact(offsets[0], record0.data(), record0.size()))
+            return Status::Broken;
+        if (be16(std::string_view(record0).substr(12)) != 0)
+            return Status::Encrypted;
+        if (record0.size() >= 24 && std::string_view(record0).substr(16, 4) == "MOBI") {
+            const std::uint32_t headerLength = be32(std::string_view(record0).substr(20));
+            if (240 + 4 <= record0.size() && 240 - 16 + 4 <= headerLength)
+                extraFlags = be32(std::string_view(record0).substr(240)) & 0xFFFFu;
+        }
+    }
+    // A needle in the file from `from`, chunked so a book-sized PDF
+    // is never held whole to be searched; the first hit, or the last
+    // when `last` (a PDF's %%EOF is its last one: streams may hold
+    // the same bytes earlier). npos when there is none; a read that
+    // fails is npos too, and the caller tells damage from absence
+    // by whether the needle had to be there.
+    const auto search = [&](std::uint64_t from, std::string_view needle, bool last) {
+        constexpr std::size_t kChunk = 1u << 20;
+        std::uint64_t found = std::string_view::npos;
+        std::string carry; // the chunk's tail, for a needle across chunks
+        for (std::uint64_t at = from; at < fileSize;) {
+            const std::size_t take = static_cast<std::size_t>(
+                std::min<std::uint64_t>(kChunk, fileSize - at));
+            std::string chunk(carry.size() + take, '\0');
+            if (!source.readExact(at, chunk.data() + carry.size(), take))
+                return found;
+            std::memcpy(chunk.data(), carry.data(), carry.size());
+            const std::uint64_t base = at - carry.size();
+            for (std::size_t pos = chunk.find(needle); pos != std::string::npos;
+                 pos = chunk.find(needle, pos + 1)) {
+                found = base + pos;
+                if (!last)
+                    return found;
+            }
+            carry = chunk.size() >= needle.size() - 1
+                ? chunk.substr(chunk.size() - (needle.size() - 1))
+                : chunk;
+            at += take;
+        }
+        return found;
+    };
+    const std::uint64_t pdfAt = search(offsets[1], "%PDF-", false);
+    if (pdfAt == std::string_view::npos)
+        return Status::Unsupported; // no PDF in its records
+    if (extraFlags == 0) {
+        // Whole records: one stretch of the file, read in place.
+        const std::uint64_t eofAt = search(pdfAt, "%%EOF", true);
+        if (eofAt == std::string_view::npos)
+            return Status::Broken; // a PDF with no end: damaged
+        out.offset = pdfAt;
+        out.length = eofAt + 5 - pdfAt;
+        return Status::Ok;
+    }
+    // Shares with trailing data: stripped and spliced, to the
+    // %%EOF that ends it (which may itself straddle two shares).
+    std::uint32_t at = 1;
+    while (at + 1 < records && offsets[at + 1] <= pdfAt)
+        ++at;
+    std::string bytes;
+    for (; at < records; ++at) {
+        if (recordSize(at) > kMaxSplicedPdf)
+            return Status::Unsupported; // one share alone past the cap
+        std::string record(static_cast<std::size_t>(recordSize(at)), '\0');
+        if (!record.empty() && !source.readExact(offsets[at], record.data(), record.size()))
+            return Status::Broken;
+        const std::size_t trailing = trailingBytes(record, extraFlags);
+        if (trailing == std::string_view::npos)
+            return Status::Broken; // the tail is mis-sized: not trusted
+        std::string_view share = std::string_view(record).substr(0, record.size() - trailing);
+        if (pdfAt > offsets[at]) { // the first share may begin before the PDF
+            if (pdfAt - offsets[at] > share.size())
+                return Status::Broken; // the %PDF- was in trailing data, not the PDF
+            share = share.substr(static_cast<std::size_t>(pdfAt - offsets[at]));
+        }
+        if (share.size() > kMaxSplicedPdf - bytes.size())
+            return Status::Unsupported; // past the spliced cap, said so
+        const std::size_t searchFrom = bytes.size() > 4 ? bytes.size() - 4 : 0;
+        bytes.append(share);
+        if (const std::size_t eof = bytes.find("%%EOF", searchFrom);
+            eof != std::string::npos) {
+            bytes.resize(eof + 5);
+            out.bytes = std::move(bytes);
+            return Status::Ok;
+        }
+    }
+    return Status::Broken; // the records end before the PDF does
+}
+
 } // namespace ws::extract

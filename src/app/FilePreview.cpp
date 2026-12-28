@@ -695,6 +695,7 @@ struct FilePreview::Loaded {
     int page = 0; // ... that page
     double down = 0; // ... how far down it the words searched for are
     bool pagesAsText = false; // a PDF's text (togglePages)
+    bool ebookPdf = false; // a print-replica book (.azw4): pages, no text face
     int startRow = -1;
     QString plainNote; // why it is plain, when plainer words than the kind's (a PDF's)
     Plain plain = Formatted;
@@ -743,7 +744,7 @@ static QString sqliteTableError(const DocExtractor::TableResult& result)
 // Opens a PDF for its pages and draws the one it opens at: `at`, or the first
 // with a word searched for. Returns why it cannot be shown; empty: it can.
 QString FilePreview::openPages(Loaded& loaded, const std::wstring& path, const QStringList& words, int at, qreal width, qreal dpr,
-    bool widthIsWindow, bool showThumbs, const std::function<bool()>& stale)
+    bool widthIsWindow, bool showThumbs, bool ebookPdf, const std::function<bool()>& stale)
 {
     std::vector<std::u16string> marked;
     for (const QString& word : words)
@@ -758,6 +759,17 @@ QString FilePreview::openPages(Loaded& loaded, const std::wstring& path, const Q
                 opened.retry ? ", the document reader did not start" : "");
             diagnostics::record(u"pdf-pages-failed"_s, {{u"status"_s, static_cast<int>(opened.status)}, {u"retry"_s, opened.retry}});
         }
+        // A print-replica book's failures are the book's, said as an
+        // e-book's are: its DRM is not a password to type, and no PDF
+        // found in it is not a PDF too large.
+        if (ebookPdf)
+            return opened.retry
+                ? QCoreApplication::translate("ws::FilePreview", "读取电子书的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
+                : opened.status == Status::Encrypted
+                ? QCoreApplication::translate("ws::FilePreview", "此电子书受 DRM 保护，无法预览内容，请打开查看")
+                : opened.status == Status::Unsupported
+                ? QCoreApplication::translate("ws::FilePreview", "没能在这本电子书里找到可预览的 PDF，请打开查看")
+                : QCoreApplication::translate("ws::FilePreview", "没能读出这本电子书，文件可能已损坏");
         return opened.retry ? QCoreApplication::translate("ws::FilePreview", "读取 PDF 的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
             : opened.status == Status::Encrypted
             ? QCoreApplication::translate("ws::FilePreview", "加了密码，要用 PDF 阅读器打开并输入密码才能看")
@@ -1356,6 +1368,7 @@ void FilePreview::follow(const std::optional<Item>& item)
         m_structDocument = false;
         m_html = false;
         m_sourceMode = false;
+        m_ebookPdf = false;
         m_images->clearStruct();
         clearTable();
         setSelection(0, 0, 0, 0);
@@ -1456,6 +1469,7 @@ void FilePreview::clearTable()
     m_rowsFile = false;
     m_rowsMode = false;
     m_subtitle = false;
+    m_ebookPdf = false;
     m_fontFaces.clear();
     m_fontFaceIndex = 0;
     m_fontFaceFor.clear();
@@ -1598,8 +1612,8 @@ void FilePreview::copyTableColumn(int column) const
 
 void FilePreview::togglePages()
 {
-    if (!m_open || m_external || m_reading || !paged())
-        return;
+    if (!m_open || m_external || m_reading || !paged() || m_ebookPdf)
+        return; // a print-replica book has no text face to toggle to
     if (m_kind == Pages) {
         m_pagesTextFor = m_item.path;
         m_pagesAt = m_pages.currentPage() - 1;
@@ -1908,6 +1922,10 @@ void FilePreview::load(const Item& item, LoadMode mode)
             // laid-out face on 原样预览. Not in the content index (its
             // suffixes are the preview's own, as a database's are).
             const bool ebook = !cloudOnly && (suffix == u"mobi" || suffix == u"azw" || suffix == u"azw3");
+            // A print-replica book: the PDF inside it, drawn as a
+            // PDF's pages are -- never a handler's, and no text face.
+            const bool ebookPdf = !cloudOnly && suffix == u"azw4";
+            loaded->ebookPdf = ebookPdf;
             loaded->html = webPage;
             const std::optional<rowsproto::Kind> rowsKind = cloudOnly ? std::nullopt : rowsKindFor(suffix);
             loaded->rowsFile = rowsKind.has_value();
@@ -1927,7 +1945,7 @@ void FilePreview::load(const Item& item, LoadMode mode)
             const bool builtinKind = isDir || cloudOnly || loaded->spreadsheet || loaded->document || suffix == u"pdf"
                 || isVideo(suffix) || isPicture(suffix) || isDrawn(suffix) || isArchive(suffix)
                 || isText(suffix, textTypes) || font || audio || mail || outlook || webPage || savedPage
-                || openDocument || ebook;
+                || openDocument || ebook || ebookPdf;
             if ((loaded->spreadsheet && !loaded->delimited) || loaded->switchable || !builtinKind) {
                 loaded->hasHandler = PreviewHost::handlerFor(item.path).has_value();
                 if (!builtinKind && loaded->hasHandler)
@@ -2487,7 +2505,7 @@ void FilePreview::load(const Item& item, LoadMode mode)
                     if (done && !rowsNote.isEmpty())
                         summary.insert(1, rowsNote);
                 }
-            } else if (!cloudOnly && !isPdf && !savedPage && !ebook
+            } else if (!cloudOnly && !isPdf && !ebookPdf && !savedPage && !ebook
                 // A spreadsheet export can be HTML. Let the document reader try
                 // its cells and then its text, before treating markup as plain text.
                 && !(loaded->spreadsheet && !loaded->delimited && mode != LoadMode::LeaveTable)
@@ -2507,7 +2525,7 @@ void FilePreview::load(const Item& item, LoadMode mode)
             step("where it came from, and its preview handler");
             const bool fromInternet = !done && !isDir && !cloudOnly && (loaded->fromInternet || fromTheInternet(native));
             const bool pdfAsText = isPdf && pdf.asText;
-            if (!done && !isDir && !cloudOnly && !isPdf && !noHandler && !fromInternet && !webPage && !savedPage
+            if (!done && !isDir && !cloudOnly && !isPdf && !ebookPdf && !noHandler && !fromInternet && !webPage && !savedPage
                 && !(ebook && mode != LoadMode::Handler) // its structure, or its facts: a handler only when asked
                 && !(loaded->spreadsheet && mode != LoadMode::LeaveTable)
                 && !(loaded->switchable && mode != LoadMode::Handler)) {
@@ -2527,9 +2545,9 @@ void FilePreview::load(const Item& item, LoadMode mode)
             // offline document reader (GitHub #813) so every PDF gets instant
             // opening, sidebar thumbnails, a scrollbar, keyword highlights and
             // text-mode switching regardless of installed COM handlers.
-            if (!done && isPdf && !cloudOnly && !pdfAsText) {
+            if (!done && (isPdf || ebookPdf) && !cloudOnly && !pdfAsText) {
                 step("its pages (the document reader)");
-                pdfWhy = openPages(*loaded, native, item.words, pdf.at, pdf.width, pdf.dpr, pdf.widthIsWindow, pdf.showThumbs, stale);
+                pdfWhy = openPages(*loaded, native, item.words, pdf.at, pdf.width, pdf.dpr, pdf.widthIsWindow, pdf.showThumbs, ebookPdf, stale);
                 done = pdfWhy.isEmpty();
                 if (done) {
                     loaded->kind = Pages;
@@ -2541,7 +2559,7 @@ void FilePreview::load(const Item& item, LoadMode mode)
             // should: why, said under it. A switchable file's built-in face
             // is already up then (its text, specimen, body or facts): the
             // failure is still said, and the button retries the handler.
-            if ((!done || (loaded->switchable && mode != LoadMode::Handler)) && !isDir && !cloudOnly && !isPdf
+            if ((!done || (loaded->switchable && mode != LoadMode::Handler)) && !isDir && !cloudOnly && !isPdf && !ebookPdf
                 && !webPage && !savedPage) {
                 if (noHandler || PreviewHost::gaveUpOn(item.path)) {
                     const bool skippedEarlier = !noHandler;
@@ -2692,6 +2710,7 @@ void FilePreview::apply(quint64 generation, std::shared_ptr<Loaded> loaded)
     m_handlerMode = loaded->handlerMode;
     m_html = loaded->html;
     m_sourceMode = loaded->sourceMode;
+    m_ebookPdf = loaded->ebookPdf;
     m_rowsFile = loaded->rowsFile;
     m_rowsMode = loaded->rowsMode;
     m_subtitle = loaded->subtitle;

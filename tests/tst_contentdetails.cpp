@@ -8,6 +8,7 @@
 #include "Documents.h"
 #include "Extract.h"
 #include "Font.h"
+#include "Formats.h"
 #include "FileIndex.h"
 #include "ContentTable.h"
 #include "ExcelDate.h"
@@ -3682,6 +3683,103 @@ private slots:
                          doc),
                 extract::Status::Ok);
             QVERIFY(texts(doc).contains(u"结构重构失败，按原始顺序显示"_s));
+        }
+    }
+    void azw4PdfLocate()
+    {
+        // A print-replica book stays out of the content index, as the
+        // other e-book suffixes do.
+        QVERIFY(!isDocumentExtension("azw4"));
+        QVERIFY(!isTextDocumentExtension("azw4"));
+
+        const auto putBe16 = [](std::string& at, std::size_t offset, std::uint16_t v) {
+            at[offset] = static_cast<char>(v >> 8);
+            at[offset + 1] = static_cast<char>(v);
+        };
+        const auto putBe32 = [](std::string& at, std::size_t offset, std::uint32_t v) {
+            at[offset] = static_cast<char>(v >> 24);
+            at[offset + 1] = static_cast<char>(v >> 16);
+            at[offset + 2] = static_cast<char>(v >> 8);
+            at[offset + 3] = static_cast<char>(v);
+        };
+        // Record 0 as the MOBI offset table lays it out (the sample is
+        // built from the table, not from the reader): compression,
+        // encryption, the MOBI identifier and header length, extra
+        // data flags at 240.
+        const auto record0 = [&](std::uint16_t encryption, std::uint32_t extraFlags) {
+            std::string out(256, '\0');
+            putBe16(out, 0, 1); // no compression
+            putBe16(out, 12, encryption);
+            out.replace(16, 4, "MOBI");
+            putBe32(out, 20, 232); // header length, from the identifier
+            putBe32(out, 240, extraFlags);
+            return out;
+        };
+        const auto assemble = [&](const std::vector<std::string>& records) {
+            std::string out(78 + 8 * records.size() + 2, '\0');
+            out.replace(60, 8, "BOOKMOBI");
+            putBe16(out, 76, static_cast<std::uint16_t>(records.size()));
+            std::size_t at = out.size();
+            for (std::size_t i = 0; i < records.size(); ++i) {
+                putBe32(out, 78 + 8 * i, static_cast<std::uint32_t>(at));
+                at += records[i].size();
+            }
+            for (const std::string& record : records)
+                out += record;
+            return out;
+        };
+        const auto locate = [](const std::string& bytes, extract::Azw4Pdf& pdf) {
+            extract::MemorySource mem(bytes);
+            return extract::locateAzw4Pdf(mem, pdf);
+        };
+        const std::string pdf = "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF";
+
+        // Whole records: the PDF is one stretch of the file, located
+        // in place; what follows it in the container is not its.
+        {
+            const std::string bytes = assemble({record0(0, 0), "GUIDE", pdf, "NCX"});
+            extract::Azw4Pdf found;
+            QCOMPARE(locate(bytes, found), extract::Status::Ok);
+            QVERIFY(found.bytes.empty());
+            QCOMPARE(found.length, pdf.size());
+            QCOMPARE(bytes.substr(static_cast<std::size_t>(found.offset),
+                         static_cast<std::size_t>(found.length)),
+                pdf);
+            // And read through an OffsetSource, clamped to its range.
+            extract::MemorySource mem(bytes);
+            extract::OffsetSource range(mem, found.offset, found.length);
+            QCOMPARE(range.size(), pdf.size());
+            std::string read(pdf.size() + 8, '\0');
+            QCOMPARE(range.read(0, read.data(), read.size()), pdf.size());
+            QCOMPARE(read.substr(0, pdf.size()), pdf);
+            QCOMPARE(range.read(pdf.size(), read.data(), 8), std::size_t {0});
+        }
+        // Shares with trailing data (extra flags bit 0: the last byte
+        // counts the overlap): stripped and spliced, the %%EOF
+        // itself straddling two shares.
+        {
+            const std::string trailing("\xAA\x01", 2); // two bytes of it
+            const std::size_t split = pdf.size() - 2; // "%%EO" | "F"
+            const std::string bytes = assemble({record0(0, 1),
+                pdf.substr(0, split) + trailing, pdf.substr(split) + trailing, "NCX"});
+            extract::Azw4Pdf found;
+            QCOMPARE(locate(bytes, found), extract::Status::Ok);
+            QCOMPARE(found.bytes, pdf);
+        }
+        // DRM is Encrypted, whatever PDF-shaped bytes follow; no PDF
+        // in the records, and not a Mobipocket book at all, are
+        // Unsupported; a PDF with no end is Broken.
+        {
+            extract::Azw4Pdf found;
+            QCOMPARE(locate(assemble({record0(2, 0), pdf}), found),
+                extract::Status::Encrypted);
+            QCOMPARE(locate(assemble({record0(0, 0), "<html>words</html>"}), found),
+                extract::Status::Unsupported);
+            std::string renamed = assemble({record0(0, 0), pdf});
+            renamed.replace(60, 8, "BOOKXXXX");
+            QCOMPARE(locate(renamed, found), extract::Status::Unsupported);
+            QCOMPARE(locate(assemble({record0(0, 0), "%PDF-1.4\nno end here"}), found),
+                extract::Status::Broken);
         }
     }
     void sqliteTableBlocks()

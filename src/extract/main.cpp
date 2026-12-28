@@ -21,6 +21,7 @@
 #include "DocText.h"
 #include "Extract.h"
 #include "Font.h"
+#include "Formats.h"
 #include "Mail.h"
 #include "PdfPages.h"
 #include "Protocol.h"
@@ -65,19 +66,29 @@ bool writeExact(HANDLE pipe, const void* buffer, std::size_t n)
 }
 
 // The PDF whose pages are looked at (kPagesMagic), and the file it is read from.
+// A print-replica book's (.azw4) PDF is read where it lies in the
+// container (an OffsetSource over the file) or from the bytes spliced
+// out of its records (a MemorySource over pdfBytes); a plain PDF is
+// the file itself. Member order is the lifetime: pages first to go,
+// then the source it reads through, then the bytes behind that, then
+// the file.
 struct OpenPdf {
     OpenPdf(HANDLE handle, std::uint64_t size)
         : file(handle)
-        , source(handle, size)
+        , fileSource(handle, size)
     {
     }
     ~OpenPdf()
     {
         pages.reset();
+        source.reset();
         ::CloseHandle(file);
     }
+    ws::extract::Source& pdfSource() { return source ? *source : fileSource; }
     HANDLE file;
-    ws::extract::HandleSource source;
+    ws::extract::HandleSource fileSource;
+    std::string pdfBytes; // an .azw4 PDF spliced out of its records
+    std::unique_ptr<ws::extract::Source> source; // over fileSource or pdfBytes; null: the file itself
     std::unique_ptr<ws::extract::PdfPages> pages;
 };
 
@@ -155,7 +166,31 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
             }
             auto opened = std::make_unique<OpenPdf>(file, request.fileSize);
             ws::extractproto::Status status = ws::extractproto::Status::Broken;
-            opened->pages = ws::extract::PdfPages::open(opened->source, std::move(words), status);
+            // A Mobipocket container (.azw4) holds its PDF in its
+            // records: locate it first, and open that; anything else
+            // is the PDF itself. The sniff is by the bytes, as ever.
+            bool mobi = false;
+            if (request.fileSize >= 68) {
+                char head[68] {};
+                mobi = opened->fileSource.readExact(0, head, sizeof head)
+                    && std::string_view(head + 60, 8) == "BOOKMOBI";
+            }
+            if (mobi) {
+                ws::extract::Azw4Pdf located;
+                status = ws::extract::locateAzw4Pdf(opened->fileSource, located);
+                if (status == ws::extractproto::Status::Ok) {
+                    if (!located.bytes.empty()) {
+                        opened->pdfBytes = std::move(located.bytes);
+                        opened->source = std::make_unique<ws::extract::MemorySource>(opened->pdfBytes);
+                    } else {
+                        opened->source = std::make_unique<ws::extract::OffsetSource>(
+                            opened->fileSource, located.offset, located.length);
+                    }
+                    opened->pages = ws::extract::PdfPages::open(opened->pdfSource(), std::move(words), status);
+                }
+            } else {
+                opened->pages = ws::extract::PdfPages::open(opened->fileSource, std::move(words), status);
+            }
             if (!opened->pages) {
                 if (!answer(status, nullptr, 0))
                     return 0;

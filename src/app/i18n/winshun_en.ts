@@ -13737,6 +13737,10 @@ Content index: %5</translation>
         <translation>Could not read this e-book; the file may be damaged</translation>
     </message>
     <message>
+        <source>没能在这本电子书里找到可预览的 PDF，请打开查看</source>
+        <translation>No previewable PDF could be found in this e-book; open it to read it</translation>
+    </message>
+    <message>
         <source>没能读出这封邮件的正文，文件可能已损坏</source>
         <translation>Could not read this mail's body; the file may be damaged</translation>
     </message>

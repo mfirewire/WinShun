@@ -137,6 +137,9 @@ class FilePreview : public QObject {
     // one shown so, or its text in place of them (togglePages).
     Q_PROPERTY(ws::PdfPageModel* pages READ pages CONSTANT FINAL)
     Q_PROPERTY(bool paged READ paged NOTIFY contentChanged FINAL)
+    // A print-replica book (.azw4): its pages, but no text face to
+    // toggle to (the PDF inside it is not extracted as text).
+    Q_PROPERTY(bool ebookPdf READ ebookPdf NOTIFY contentChanged FINAL)
     Q_PROPERTY(bool spreadsheet READ spreadsheet NOTIFY contentChanged FINAL)
     Q_PROPERTY(bool delimited READ delimited NOTIFY contentChanged FINAL)
     Q_PROPERTY(bool hasHandler READ hasHandler NOTIFY contentChanged FINAL)
@@ -330,6 +333,7 @@ public:
     Q_INVOKABLE void toggleArchiveFolder(int row) { m_archive.toggle(row); }
     PdfPageModel* pages() { return &m_pages; }
     bool paged() const { return m_kind == Pages || m_pagesAsText; }
+    bool ebookPdf() const { return m_ebookPdf; }
     bool pdfThumbnails() const { return s_pdfThumbnails; }
     Q_INVOKABLE void togglePdfThumbnails();
     static void setPdfThumbnails(bool on, std::function<void(bool)> keep);
@@ -446,7 +450,7 @@ private:
     void showExternal(const Item& item);
     void setWaiting(bool slow, bool stalled = false);
     static QString openPages(Loaded& loaded, const std::wstring& path, const QStringList& words, int at, qreal width, qreal dpr,
-        bool widthIsWindow, bool showThumbs, const std::function<bool()>& stale); // on the reading thread
+        bool widthIsWindow, bool showThumbs, bool ebookPdf, const std::function<bool()>& stale); // on the reading thread
     void closePages();
     Lane* laneForNext();
 
@@ -479,6 +483,7 @@ private:
     QString m_pagesTextFor; // togglePages: the file whose text is shown
     int m_pagesAt = 0; // ... the page it was at then (from 0)
     bool m_pagesAsText = false; // ... and it is shown now
+    bool m_ebookPdf = false; // a print-replica book (.azw4): pages, no text face
     bool m_spreadsheet = false;
     bool m_delimited = false; // csv/tsv: the switch is table <-> text, no handler
     bool m_hasHandler = false; // a handler is registered (the switch has somewhere to go)

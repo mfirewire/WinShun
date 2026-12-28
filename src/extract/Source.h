@@ -75,4 +75,30 @@ private:
     std::uint64_t m_size;
 };
 
+// A range of another source, as a source of its own: the PDF inside
+// an .azw4 book, read where it lies in the container. The inner
+// source has to outlive it; reads are clamped to the range.
+class OffsetSource final : public Source {
+public:
+    OffsetSource(Source& inner, std::uint64_t offset, std::uint64_t length)
+        : m_inner(inner)
+        , m_offset(offset)
+        , m_length(length)
+    {
+    }
+    std::uint64_t size() const override { return m_length; }
+    std::size_t read(std::uint64_t offset, void* buffer, std::size_t n) override
+    {
+        if (offset >= m_length)
+            return 0;
+        n = static_cast<std::size_t>(std::min<std::uint64_t>(n, m_length - offset));
+        return m_inner.read(m_offset + offset, buffer, n);
+    }
+
+private:
+    Source& m_inner;
+    std::uint64_t m_offset;
+    std::uint64_t m_length;
+};
+
 } // namespace ws::extract
