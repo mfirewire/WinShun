@@ -5,6 +5,7 @@
 #include "FontProtocol.h"
 #include "MailProtocol.h"
 #include "Protocol.h"
+#include "StructProtocol.h"
 #include "TableProtocol.h"
 #include "Win32Util.h"
 
@@ -158,6 +159,18 @@ public:
         bool large = false;
     };
     FontResult fontFile(std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled);
+    // A document's structure for its structured preview (an .epub's
+    // chapters and headings), read in WinShunExtract.exe
+    // (extract::extractStruct), never in WinShun. Unsupported: no
+    // structured reader for its kind yet, and its text is shown instead.
+    // As mailFile otherwise.
+    struct StructResult {
+        extractproto::Status status = extractproto::Status::Failed;
+        structproto::Document document; // when Ok
+        bool retry = false;
+        bool large = false;
+    };
+    StructResult structFile(std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled);
     void closeIdle(); // ends the extractor processes not reading now
 
     static std::wstring programPath(); // WinShunExtract.exe, next to this program

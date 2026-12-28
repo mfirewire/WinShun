@@ -166,6 +166,8 @@ DocExtractor& previewReader()
 constexpr std::int64_t kDocumentBytes = 64ll << 20; // a larger document is not read for its text
 constexpr std::int64_t kFontBytes = 32ll << 20; // a larger font is not sent to the reader for its specimen
 constexpr qsizetype kMailChars = 512 << 10; // a mail's body shown: 512K characters
+constexpr qsizetype kStructDisplayChars = 512 << 10; // a structured document shown: 512K characters
+constexpr std::size_t kStructDisplayBlocks = 20'000; // ... and 20,000 blocks, whichever comes first
 // The words searched for are looked for this long before a PDF is shown, so
 // that it opens at them; found later, it goes there (PdfPageRenderer).
 constexpr std::chrono::milliseconds kFindFirst {120};
@@ -227,6 +229,205 @@ DocumentLines documentLines(const doctext::DocText& doc, qsizetype maxChars)
         ++line;
     }
     return out;
+}
+
+// A structured document (StructProtocol.h) on the Markdown face: each
+// block a Rich block of escaped text (the document's own words, never its
+// markup), a chapter/page/slide a rule and its label, headings the
+// outline. Shown: kStructDisplayChars characters and kStructDisplayBlocks
+// blocks at the most, cut short said in a last block. `plain` is the same
+// words a line a block, for the search marks and copying.
+struct StructPreview {
+    markdownpreview::Document document;
+    QString plain;
+};
+
+QString escapeStructText(const QString& text)
+{
+    QString out;
+    out.reserve(text.size());
+    for (qsizetype i = 0; i < text.size(); ++i) {
+        const QChar c = text[i];
+        if (c == u'&')
+            out += u"&amp;"_s;
+        else if (c == u'<')
+            out += u"&lt;"_s;
+        else if (c == u'>')
+            out += u"&gt;"_s;
+        else if (c == u'\\' || c == u'`' || c == u'*' || c == u'_' || c == u'[' || c == u']' || c == u'~'
+            || (i == 0 && (c == u'#' || c == u'-' || c == u'+' || c == u'=' || c == u'|'))) {
+            out += u'\\';
+            out += c;
+        } else {
+            out += c;
+        }
+    }
+    return out;
+}
+
+QStringList chunkStructText(QString text, qsizetype most)
+{
+    QStringList chunks;
+    while (text.size() > most) {
+        qsizetype cut = text.lastIndexOf(u' ', most);
+        if (cut < most / 2) {
+            cut = most;
+            if (cut > 0 && text[cut - 1].isHighSurrogate())
+                --cut;
+            chunks.append(text.left(cut));
+            text = text.sliced(cut);
+        } else {
+            chunks.append(text.left(cut));
+            text = text.sliced(cut + 1);
+        }
+    }
+    if (!text.isEmpty() || chunks.isEmpty())
+        chunks.append(text);
+    return chunks;
+}
+
+StructPreview structPreview(const structproto::Document& source)
+{
+    using structproto::Kind;
+    StructPreview made;
+    qsizetype chars = 0;
+    bool overflow = source.truncated;
+    const auto add = [&](markdownpreview::Block block) {
+        if (made.document.blocks.size() >= kStructDisplayBlocks
+            || chars + block.plain.size() > kStructDisplayChars) {
+            overflow = true;
+            return false;
+        }
+        chars += block.plain.size();
+        made.document.blocks.push_back(std::move(block));
+        return true;
+    };
+    const auto rich = [&](const QString& markdown, const QString& plain, qreal topGap, qreal bottomGap) {
+        markdownpreview::Block block;
+        block.kind = markdownpreview::BlockKind::Rich;
+        block.text = markdown;
+        block.plain = plain;
+        block.topGap = topGap;
+        block.bottomGap = bottomGap;
+        return add(std::move(block));
+    };
+    for (const structproto::Block& block : source.blocks) {
+        if (made.document.blocks.size() >= kStructDisplayBlocks || chars >= kStructDisplayChars) {
+            overflow = true;
+            break;
+        }
+        QString text = QString::fromUtf8(block.text);
+        text.replace(u"\r\n"_s, u" "_s).replace(u'\r', u' ').replace(u'\n', u' ');
+        if (block.kind != Kind::TableRow)
+            text.replace(u'\t', u' ');
+        text = text.trimmed();
+        switch (block.kind) {
+        case Kind::Chapter:
+        case Kind::PageBreak:
+        case Kind::Slide: {
+            const QString label = !text.isEmpty() ? text
+                : block.kind == Kind::Chapter    ? QCoreApplication::translate("ws::FilePreview", "章节")
+                : block.kind == Kind::PageBreak  ? QCoreApplication::translate("ws::FilePreview", "分页")
+                                                  : QCoreApplication::translate("ws::FilePreview", "幻灯片");
+            markdownpreview::Block rule;
+            rule.kind = markdownpreview::BlockKind::Rule;
+            rule.topGap = 8;
+            rule.bottomGap = 2;
+            if (!add(std::move(rule)))
+                break;
+            const int at = static_cast<int>(made.document.blocks.size());
+            const QStringList chunks = chunkStructText(label, 1200);
+            for (qsizetype i = 0; i < chunks.size(); ++i) {
+                if (!rich(i == 0 ? u"**"_s + escapeStructText(chunks[i]) + u"**"_s : escapeStructText(chunks[i]),
+                        chunks[i], 0, i + 1 == chunks.size() ? 8 : 0))
+                    break;
+            }
+            if (block.kind == Kind::Chapter && at < static_cast<int>(made.document.blocks.size()))
+                made.document.headings.push_back({1, chunks.first(), at});
+            break;
+        }
+        case Kind::Heading: {
+            const int level = std::clamp<int>(block.level, 1, 6);
+            const int at = static_cast<int>(made.document.blocks.size());
+            const QStringList chunks = chunkStructText(text, 1200);
+            for (qsizetype i = 0; i < chunks.size(); ++i) {
+                const QString markdown = i == 0
+                    ? QString(level, u'#') + u' ' + escapeStructText(chunks[i])
+                    : escapeStructText(chunks[i]);
+                if (!rich(markdown, chunks[i], i == 0 ? 14 : 0, 8))
+                    break;
+            }
+            if (at < static_cast<int>(made.document.blocks.size()) && !chunks.first().isEmpty())
+                made.document.headings.push_back({level, chunks.first(), at});
+            break;
+        }
+        case Kind::ListItem: {
+            const QString indent(std::clamp<int>(block.level - 1, 0, 15) * 2, u' ');
+            const QStringList chunks = chunkStructText(text, 800);
+            for (qsizetype i = 0; i < chunks.size(); ++i) {
+                if (!rich(indent + (i == 0 ? u"- "_s : u"  "_s) + escapeStructText(chunks[i]), chunks[i], 0, 3))
+                    break;
+            }
+            break;
+        }
+        case Kind::Quote:
+        case Kind::Note: {
+            const QStringList chunks = chunkStructText(text, 800);
+            for (qsizetype i = 0; i < chunks.size(); ++i) {
+                if (!rich(u"> "_s + escapeStructText(chunks[i]), chunks[i], 0, i + 1 == chunks.size() ? 8 : 0))
+                    break;
+            }
+            break;
+        }
+        case Kind::TableRow: {
+            QString shown = text;
+            shown.replace(u'\t', u" | "_s);
+            const QStringList chunks = chunkStructText(shown, 1200);
+            for (const QString& chunk : chunks) {
+                if (!rich(escapeStructText(chunk), chunk, 0, 3))
+                    break;
+            }
+            break;
+        }
+        case Kind::Image: {
+            const QString label = text.isEmpty()
+                ? QCoreApplication::translate("ws::FilePreview", "[图片]")
+                : QCoreApplication::translate("ws::FilePreview", "[图片：%1]").arg(text);
+            rich(escapeStructText(label), label, 0, 8);
+            break;
+        }
+        case Kind::Para: {
+            const QStringList chunks = chunkStructText(text, 1200);
+            for (qsizetype i = 0; i < chunks.size(); ++i) {
+                if (!rich(escapeStructText(chunks[i]), chunks[i], 0, i + 1 == chunks.size() ? 8 : 0))
+                    break;
+            }
+            break;
+        }
+        }
+    }
+    if (overflow) {
+        const QString note = QCoreApplication::translate("ws::FilePreview", "（已截断，切换原样预览看全文）");
+        while (!made.document.blocks.empty()
+            && (made.document.blocks.size() >= kStructDisplayBlocks || chars + note.size() > kStructDisplayChars)) {
+            chars -= made.document.blocks.back().plain.size();
+            made.document.blocks.pop_back();
+        }
+        rich(escapeStructText(note), note, 8, 8);
+    }
+    std::erase_if(made.document.headings, [&](const markdownpreview::Heading& heading) {
+        return heading.blockIndex >= static_cast<int>(made.document.blocks.size());
+    });
+    if (!made.document.blocks.empty())
+        made.document.blocks.front().topGap = 0;
+    QStringList lines;
+    for (const markdownpreview::Block& block : made.document.blocks) {
+        if (!block.plain.isEmpty())
+            lines.append(block.plain);
+    }
+    made.plain = lines.join(u'\n');
+    made.document.cleaned = made.plain;
+    return made;
 }
 
 // Videos Media Foundation opens with what Windows has (MP4, MOV, MKV, AVI,
@@ -392,6 +593,7 @@ struct FilePreview::Loaded {
     int rows = 0; // Text: lines as shown, long ones wrapped (about)
     markdownpreview::Document markdownDoc; // virtualized Markdown blocks prepared off the GUI thread
     QUrl markdownBase;
+    bool structDocument = false; // markdownDoc is a document's structure (an EPUB's)
     QString message;
     QUuid handler; // Handler: the preview handler's CLSID
     QList<ArchiveRows::Row> archive; // Archive: the tree
@@ -828,6 +1030,8 @@ qreal FilePreview::markdownBlockBottomGap(int index) const
 
 void FilePreview::toggleMarkdownSource()
 {
+    if (m_structDocument)
+        return; // a structured document has no source face (its button is hidden)
     s_markdownSource = !s_markdownSource;
     if (s_keepMarkdownSource)
         s_keepMarkdownSource(s_markdownSource);
@@ -999,6 +1203,8 @@ void FilePreview::follow(const std::optional<Item>& item)
         m_noHandlerFor.clear();
         m_reading = false;
         m_kind = Message;
+        m_markdownDoc = {};
+        m_structDocument = false;
         clearTable();
         setSelection(0, 0, 0, 0);
         closePages();
@@ -1064,6 +1270,7 @@ void FilePreview::close()
     m_marks.clear();
     m_firstMarkRow = -1;
     m_markdownDoc = {};
+    m_structDocument = false;
     setSelection(0, 0, 0, 0);
     m_images->set({}, {});
     m_imageUrl.clear();
@@ -1836,6 +2043,28 @@ void FilePreview::load(const Item& item, LoadMode mode)
                         ? QCoreApplication::translate("ws::FilePreview", "读取邮件的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
                         : QCoreApplication::translate("ws::FilePreview", "没能读出这封邮件，文件可能已损坏");
                 }
+            } else if (!cloudOnly && suffix == u"epub" && mode != LoadMode::Handler) {
+                // Its chapters and headings, read in the document reader's
+                // process and shown on the Markdown face. One that cannot
+                // be read so (too large, encrypted, damaged) falls through
+                // to its text below, as before.
+                step("reading its chapters (the document reader)");
+                DocExtractor::StructResult read = previewReader().structFile(native, kDocumentBytes, stale);
+                if (stale())
+                    return;
+                if (read.status == extractproto::Status::Ok && !read.document.blocks.empty()) {
+                    StructPreview shown = structPreview(read.document);
+                    if (!shown.document.blocks.empty() && !shown.plain.trimmed().isEmpty()) {
+                        loaded->kind = Text;
+                        loaded->structDocument = true;
+                        loaded->markdownDoc = std::move(shown.document);
+                        loaded->markdownBase = QUrl(); // nothing of the book's is loaded from disk
+                        step("its lines and their colours");
+                        split(shown.plain, *loaded);
+                        summary.insert(1, QCoreApplication::translate("ws::FilePreview", "内置预览 · 电子书结构"));
+                        done = true;
+                    }
+                }
             } else if (!cloudOnly && !isPdf
                 // A spreadsheet export can be HTML. Let the document reader try
                 // its cells and then its text, before treating markup as plain text.
@@ -2074,6 +2303,7 @@ void FilePreview::apply(quint64 generation, std::shared_ptr<Loaded> loaded)
     m_firstMarkRow = loaded->firstMark;
     m_markdownDoc = std::move(loaded->markdownDoc);
     m_markdownBase = loaded->markdownBase;
+    m_structDocument = loaded->structDocument;
     ++m_revision;
     setSelection(0, 0, 0, 0);
     if (loaded->workbook) {
@@ -2135,6 +2365,7 @@ void FilePreview::showReading()
     m_kind = Loading;
     closePages();
     m_markdownDoc = {};
+    m_structDocument = false;
     m_plain = Formatted;
     m_plainNote.clear();
     m_message.clear();

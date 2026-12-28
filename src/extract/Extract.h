@@ -3,6 +3,7 @@
 #include "DocText.h"
 #include "Protocol.h"
 #include "Source.h"
+#include "StructProtocol.h"
 #include "TableProtocol.h"
 
 #include <cstdint>
@@ -31,6 +32,12 @@ Status extract(Source& source, const Options& options, doctext::DocText& out);
 // Excel 97–2003 / BIFF5 (.xls, .et), and HTML / SpreadsheetML tables exported
 // as .xls. Returns Unsupported for non-tabular files.
 Status extractTable(Source& source, const Options& options, tableproto::Workbook& out);
+
+// A document's structure for its structured preview (StructProtocol.h).
+// An EPUB's chapters and headings so far; anything else answers
+// Unsupported, and the caller shows its text instead. A file over 64 MiB
+// is not read for its structure.
+Status extractStruct(Source& source, unsigned codePage, structproto::Document& out);
 
 const char* statusName(Status status) noexcept;
 

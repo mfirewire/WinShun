@@ -3,6 +3,7 @@
 // The readers behind extract(), one per family of formats.
 
 #include "Extract.h"
+#include "StructProtocol.h"
 #include "Writer.h"
 
 #include <string>
@@ -22,6 +23,9 @@ Status extractPpt(Cfb& cfb, Writer& out); // PowerPoint 97–2003
 Status extractPdf(Source& source, Writer& out);
 // An e-book: the title, the authors and the pages' text in reading order.
 Status extractEpub(Zip& zip, Writer& out, unsigned codePage);
+// An e-book's structure for its preview: title, authors, then each spine
+// page's chapter block and its headings, paragraphs, list items and quotes.
+Status extractEpubStruct(Zip& zip, unsigned codePage, structproto::Document& out);
 // Rich Text Format (often saved with a ".doc" extension by WordPad/WPS/OA systems).
 Status extractRtf(std::string_view bytes, Writer& out, unsigned codePage);
 bool looksLikeRtf(std::string_view head);
@@ -31,6 +35,9 @@ bool looksLikeMhtml(std::string_view head);
 // A text file under a document's name: HTML or XML (an "xls" or "doc" exported
 // by a web system), or plain text (a "csv" saved as xls).
 Status extractMarkup(std::string_view bytes, Writer& out, unsigned codePage);
+// A page's structure (an EPUB chapter's XHTML): h1-h6, paragraphs, list
+// items and blockquotes as blocks. Styles and scripts are not read.
+void extractMarkupStruct(std::string_view bytes, unsigned codePage, structproto::Builder& out);
 Status extractMarkupTable(std::string_view bytes, unsigned codePage, const Options& options, tableproto::Workbook& out);
 Status extractPlain(std::string_view bytes, Writer& out, unsigned codePage);
 bool looksLikeMarkup(std::string_view head); // <html, <?xml, <table...

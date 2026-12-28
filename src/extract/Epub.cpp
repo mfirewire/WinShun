@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace ws::extract {
 
@@ -87,7 +88,30 @@ struct Item {
     std::string id;
     std::string path; // in the zip, resolved
     std::string type; // media type
+    std::string href; // as the manifest wrote it, percent-escapes read
 };
+
+// A manifest or container path the structured preview refuses: absolute,
+// or with a ".." step in it. Nothing is ever written to disk, so this is
+// belt and braces; the text reader still reads such a book (it resolves
+// the path inside the zip), so refusing here only falls back to text.
+bool refusedPath(std::string_view path)
+{
+    if (path.starts_with('/') || path.starts_with('\\'))
+        return true;
+    if (path.size() >= 2 && path[1] == ':' && ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')))
+        return true;
+    std::size_t start = 0;
+    while (start <= path.size()) {
+        std::size_t end = path.find_first_of("/\\", start);
+        if (end == std::string_view::npos)
+            end = path.size();
+        if (path.substr(start, end - start) == "..")
+            return true;
+        start = end + 1;
+    }
+    return false;
+}
 
 struct Package {
     std::string title;
@@ -97,7 +121,8 @@ struct Package {
 };
 
 // The package file META-INF/container.xml points to, as a path in the zip.
-std::string packagePath(Zip& zip)
+// `written` (when asked for) is the path as the container wrote it.
+std::string packagePath(Zip& zip, std::string* written = nullptr)
 {
     const auto index = zip.find("META-INF/container.xml");
     if (!index)
@@ -109,8 +134,11 @@ std::string packagePath(Zip& zip)
     for (Token t = xml.next(); t != Token::Done; t = xml.next()) {
         if (t == Token::Start && xml.name() == "rootfile") {
             const std::string path = pathOfHref(xml.attribute("full-path"));
-            if (!path.empty())
+            if (!path.empty()) {
+                if (written)
+                    *written = path;
                 return resolvePartPath({}, path);
+            }
         }
     }
     return {};
@@ -138,8 +166,9 @@ bool readPackage(Zip& zip, const std::string& opf, Package& out)
                 field = name == "title" ? Field::Title : Field::Creator;
                 text.clear();
             } else if (name == "item" && out.manifest.size() < kMaxItems) {
-                out.manifest.push_back(
-                    {xml.attribute("id"), resolvePartPath(opf, pathOfHref(xml.attribute("href"))), xml.attribute("media-type")});
+                std::string href = pathOfHref(xml.attribute("href"));
+                out.manifest.push_back({xml.attribute("id"), resolvePartPath(opf, href),
+                    xml.attribute("media-type"), std::move(href)});
             } else if (name == "itemref" && out.spine.size() < kMaxItems) {
                 out.spine.push_back(xml.attribute("idref"));
             }
@@ -248,6 +277,82 @@ Status extractEpub(Zip& zip, Writer& out, unsigned codePage)
         extractMarkup(bytes, out, codePage);
     }
     return Status::Ok;
+}
+
+Status extractEpubStruct(Zip& zip, unsigned codePage, structproto::Document& out)
+{
+    out = {};
+    std::string written;
+    const std::string opf = packagePath(zip, &written);
+    Package package;
+    if (opf.empty() || refusedPath(written) || !readPackage(zip, opf, package))
+        return Status::Broken;
+
+    std::unordered_map<std::string_view, const Item*> byId;
+    for (const Item& item : package.manifest)
+        byId.emplace(item.id, &item);
+    std::vector<const Item*> pages;
+    for (const std::string& id : package.spine) {
+        const auto it = byId.find(id);
+        if (it != byId.end() && isPage(*it->second) && !refusedPath(it->second->href))
+            pages.push_back(it->second);
+    }
+    if (pages.empty()) {
+        for (const Item& item : package.manifest) {
+            if (isPage(item) && !refusedPath(item.href))
+                pages.push_back(&item);
+        }
+    }
+    if (pages.empty())
+        return Status::Broken;
+
+    const std::unordered_set<std::string> scrambled = scrambledFiles(zip);
+    const auto readable = [&](const Item* page) { return !scrambled.contains(folded(page->path)); };
+    if (std::none_of(pages.begin(), pages.end(), readable))
+        return Status::Encrypted;
+
+    structproto::Builder made;
+    if (!package.title.empty())
+        made.add(structproto::Kind::Heading, 1, package.title);
+    for (const std::string& author : package.authors)
+        made.add(structproto::Kind::Para, 0, author);
+    std::string bytes;
+    int chapters = 0;
+    for (const Item* page : pages) {
+        if (made.full())
+            break;
+        const auto index = zip.find(page->path);
+        // The entry's own name too: one that climbs out of the zip is not
+        // read, though nothing here would ever write it to disk.
+        if (!readable(page) || !index || refusedPath(zip.name(*index))
+            || !zip.readAll(*index, bytes, kMaxPageBytes) || looksScrambled(bytes))
+            continue;
+        structproto::Builder chapter;
+        extractMarkupStruct(bytes, codePage, chapter);
+        if (chapter.blocks() == 0)
+            continue;
+        ++chapters;
+        // The page's own first heading names the chapter and is not said
+        // twice; a page with none is numbered.
+        std::size_t first = 0;
+        std::string label;
+        const structproto::Block& head = chapter.document().blocks.front();
+        if (head.kind == structproto::Kind::Heading && !head.text.empty()) {
+            label = head.text;
+            first = 1;
+        } else {
+            label = "\xE7\xAC\xAC " + std::to_string(chapters) + " \xE7\xAB\xA0"; // 第 N 章
+        }
+        made.add(structproto::Kind::Chapter, 0, label);
+        for (std::size_t i = first; i < chapter.blocks() && !made.full(); ++i) {
+            const structproto::Block& block = chapter.document().blocks[i];
+            made.add(block.kind, block.level, block.text, block.imageIndex);
+        }
+        if (chapter.document().truncated)
+            made.document().truncated = true;
+    }
+    out = made.take();
+    return out.blocks.empty() ? Status::NoText : Status::Ok;
 }
 
 } // namespace ws::extract

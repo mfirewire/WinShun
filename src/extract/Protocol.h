@@ -31,7 +31,10 @@
 // and attachment list (MailProtocol.h, the preview of an .eml); one with
 // kFontMagic for a font's first-face specimen picture and metadata
 // (FontProtocol.h, the preview of a .ttf/.otf/.ttc; WOFF/WOFF2 answer
-// Unsupported). Qt-free.
+// Unsupported). A request with kStructMagic asks for a document's structure
+// (StructProtocol.h, the structured preview of an .epub; a kind with no
+// structured reader yet answers Unsupported and its text is shown instead).
+// Qt-free.
 
 #include <cstdint>
 
@@ -50,6 +53,7 @@ inline constexpr std::uint32_t kMaxWords = 64 * 1024; // bytes
 inline constexpr std::uint32_t kTableMagic = 0x42545857; // "WXTB": a Request for structured spreadsheet cells
 inline constexpr std::uint32_t kMailMagic = 0x4C4D5857; // "WXML": a Request for a mail's headers, body and attachments
 inline constexpr std::uint32_t kFontMagic = 0x54465857; // "WXFT": a Request for a font's specimen
+inline constexpr std::uint32_t kStructMagic = 0x54535857; // "WXST": a Request for a document's structure
 
 enum class Status : std::uint8_t {
     Ok, // text found

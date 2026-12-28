@@ -310,8 +310,8 @@ jobs:
           # only its words/foldedSearchOffsets functions run, in the subset
           # step below (B2, SIMD folded search); tst_encoding stays a
           # recorded residual.
-          # tst_contentdetails is build-only too (R2): only its two legacy
-          # document functions run, in the subset step below.
+          # tst_contentdetails is build-only too (R2): only the named
+          # functions run, in the subset step below.
           # tst_favorites/tst_settingssync are build-only too (F1, held
           # files): only their held-file functions run, in the subset steps
           # below; the full suites stay device-side. Same for
@@ -515,24 +515,24 @@ jobs:
       # in the gate, but the v9/v10 upgrade, emoji-match and
       # document-diagnostics cases run here against the real
       # WinShunExtract.exe. Totals are exactly
-      # 10 passed / 0 failed / 0 skipped: QtTest's own initTestCase and
+      # 12 passed / 0 failed / 0 skipped: QtTest's own initTestCase and
       # cleanupTestCase (neither defined in the file, both counted) plus
-      # the eight functions, which have no data rows.
+      # the ten functions, which have no data rows.
       - name: Legacy document subset (tst_contentdetails)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $env:PATH = "$env:QTDIR\bin;$env:PATH"
-          & build/release/tst_contentdetails.exe -o contentdetails-subset.txt,txt contentIndexLegacyDocUpgrade contentIndexV9Upgrade nonEmptyMatchesAfterEmoji contentIndexerDocumentDiagnostics tableProtocolRoundTripAndValidation excelDateRecognitionAndFormatting extractTableOoxmlAndMarkup csvTsvParsingAndTableModel
+          & build/release/tst_contentdetails.exe -o contentdetails-subset.txt,txt contentIndexLegacyDocUpgrade contentIndexV9Upgrade nonEmptyMatchesAfterEmoji contentIndexerDocumentDiagnostics tableProtocolRoundTripAndValidation excelDateRecognitionAndFormatting extractTableOoxmlAndMarkup csvTsvParsingAndTableModel structProtocolRoundTripAndValidation epubStructBlocks
           $code = $LASTEXITCODE
           $body = Get-Content contentdetails-subset.txt -Raw
           Write-Host $body
           if ($code -ne 0) { throw "tst_contentdetails subset exited $code" }
           if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_contentdetails subset output' }
-          if ([int]$Matches[1] -ne 10 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
-            throw "tst_contentdetails subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 10/0/0"
+          if ([int]$Matches[1] -ne 12 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_contentdetails subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 12/0/0"
           }
-          Write-Host 'legacy document subset ok: 10 passed, 0 failed, 0 skipped'
+          Write-Host 'legacy document subset ok: 12 passed, 0 failed, 0 skipped'
 
       # Held-file subset (F1+F2, 4bea6ee6 part): tst_favorites is not in
       # the gate, but its held-favorites case (with the F2 History part)

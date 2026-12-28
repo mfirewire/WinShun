@@ -119,6 +119,9 @@ class FilePreview : public QObject {
     Q_PROPERTY(int markdownBlockCount READ markdownBlockCount NOTIFY contentChanged FINAL)
     Q_PROPERTY(QVariantList markdownHeadings READ markdownHeadings NOTIFY contentChanged FINAL)
     Q_PROPERTY(bool markdownOutline READ markdownOutline NOTIFY markdownOutlineChanged FINAL)
+    // A document's structure (an EPUB's chapters and headings) shown on the
+    // Markdown face: no source to toggle to, the outline is its headings.
+    Q_PROPERTY(bool structDocument READ structDocument NOTIFY contentChanged FINAL)
     // Archive (GitHub #739): the tree of what is inside it, a folder a click
     // opens or closes (toggleArchiveFolder); what the archive holds in all
     // ("3 个文件夹，12 个文件 · 解压后 4.1 MB"); and what is not all there is
@@ -258,7 +261,8 @@ public:
     Q_INVOKABLE QString selectedText() const;
     bool hasSelection() const { return !m_picked.isEmpty() || m_selFromRow != m_selToRow || m_selFromPos != m_selToPos; }
     bool markdown() const { return m_kind == Text && !m_markdownDoc.blocks.empty() && m_firstMarkRow < 0; }
-    bool markdownRendered() const { return markdown() && !s_markdownSource; }
+    bool markdownRendered() const { return markdown() && (m_structDocument || !s_markdownSource); }
+    bool structDocument() const { return m_structDocument; }
     QString markdownText() const { return markdownRendered() ? m_markdownDoc.cleaned : QString(); }
     QUrl markdownBase() const { return m_markdownBase; }
     int markdownBlockCount() const { return markdownRendered() ? static_cast<int>(m_markdownDoc.blocks.size()) : 0; }
@@ -460,6 +464,7 @@ private:
     int m_textRows = 0;
     markdownpreview::Document m_markdownDoc; // virtualized blocks prepared on the worker thread
     QUrl m_markdownBase;
+    bool m_structDocument = false; // m_markdownDoc is a document's structure, not a Markdown file's
     QString m_picked; // setPickedText
     static inline bool s_markdownSource = false;
     static inline std::function<void(bool)> s_keepMarkdownSource;

@@ -13565,6 +13565,34 @@ Content index: %5</translation>
         <translation>Built-in preview · mail</translation>
     </message>
     <message>
+        <source>内置预览 · 电子书结构</source>
+        <translation>Built-in preview · e-book structure</translation>
+    </message>
+    <message>
+        <source>章节</source>
+        <translation>Chapter</translation>
+    </message>
+    <message>
+        <source>分页</source>
+        <translation>Page break</translation>
+    </message>
+    <message>
+        <source>幻灯片</source>
+        <translation>Slide</translation>
+    </message>
+    <message>
+        <source>[图片]</source>
+        <translation>[Picture]</translation>
+    </message>
+    <message>
+        <source>[图片：%1]</source>
+        <translation>[Picture: %1]</translation>
+    </message>
+    <message>
+        <source>（已截断，切换原样预览看全文）</source>
+        <translation>(Truncated; switch to the original preview for the full text)</translation>
+    </message>
+    <message>
         <source>内置预览 · 音频播放</source>
         <translation>Built-in preview · audio</translation>
     </message>

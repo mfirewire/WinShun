@@ -129,7 +129,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
             && request.magic != ws::extractproto::kListMagic && request.magic != ws::extractproto::kPagesMagic
             && request.magic != ws::extractproto::kDrawMagic && request.magic != ws::extractproto::kFindMagic
             && request.magic != ws::extractproto::kTableMagic && request.magic != ws::extractproto::kMailMagic
-            && request.magic != ws::extractproto::kFontMagic)
+            && request.magic != ws::extractproto::kFontMagic && request.magic != ws::extractproto::kStructMagic)
             return 3;
         const auto file = reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(request.file));
         const auto answer = [pipe](ws::extractproto::Status status, const void* payload, std::size_t bytes) {
@@ -218,6 +218,17 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
             ::CloseHandle(file);
             const std::string payload
                 = status == ws::extractproto::Status::Ok ? ws::fontproto::serialize(specimen) : std::string();
+            if (!answer(status, payload.data(), payload.size()))
+                return 0;
+            continue;
+        }
+        if (request.magic == ws::extractproto::kStructMagic) { // a document's structure
+            ws::structproto::Document document;
+            ws::extract::HandleSource source(file, request.fileSize);
+            const ws::extractproto::Status status = ws::extract::extractStruct(source, request.codePage, document);
+            ::CloseHandle(file);
+            const std::string payload
+                = status == ws::extractproto::Status::Ok ? ws::structproto::serialize(document) : std::string();
             if (!answer(status, payload.data(), payload.size()))
                 return 0;
             continue;

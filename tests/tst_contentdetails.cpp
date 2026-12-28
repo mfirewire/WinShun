@@ -11,6 +11,7 @@
 #include "ContentTable.h"
 #include "ExcelDate.h"
 #include "FileText.h"
+#include "StructProtocol.h"
 #include "TableProtocol.h"
 #include "platform/ContentReportPrint.h"
 
@@ -500,6 +501,150 @@ private slots:
         tableproto::Workbook badCol;
         badCol.sheets.push_back({"S", 0, {{1, {{static_cast<std::uint16_t>(tableproto::kMaxCol + 1), "x"}}}}});
         QVERIFY(!tableproto::parse(tableproto::serialize(badCol)).has_value());
+    }
+    void structProtocolRoundTripAndValidation()
+    {
+        structproto::Document doc;
+        doc.truncated = true;
+        doc.blocks.push_back({structproto::Kind::Heading, 2, -1, "第二章 标题"});
+        doc.blocks.push_back({structproto::Kind::Para, 0, -1, "正文 😀 一段"});
+        doc.blocks.push_back({structproto::Kind::ListItem, 3, -1, "嵌套条目"});
+        doc.blocks.push_back({structproto::Kind::Quote, 1, -1, "引文"});
+        doc.blocks.push_back({structproto::Kind::Chapter, 0, -1, "第三章"});
+        doc.blocks.push_back({structproto::Kind::Image, 0, -1, "插图说明"});
+        const std::string bytes = structproto::serialize(doc);
+        const auto parsed = structproto::parse(bytes);
+        QVERIFY(parsed.has_value());
+        QVERIFY(parsed->truncated);
+        QCOMPARE(parsed->blocks.size(), 6u);
+        QCOMPARE(parsed->blocks[0].kind, structproto::Kind::Heading);
+        QCOMPARE(int(parsed->blocks[0].level), 2);
+        QCOMPARE(parsed->blocks[1].text, std::string("正文 😀 一段"));
+        QCOMPARE(int(parsed->blocks[2].level), 3);
+        QCOMPARE(parsed->blocks[5].imageIndex, -1);
+
+        // Reject malformed inputs from the untrusted child process: cut
+        // short, trailing bytes, bad magic, an unknown kind, a heading
+        // level out of range, a picture index on a paragraph, invalid
+        // UTF-8, and a block past the character cap.
+        QVERIFY(!structproto::parse(std::string_view(bytes).substr(0, bytes.size() - 1)).has_value());
+        QVERIFY(!structproto::parse(bytes + "x").has_value());
+        std::string bad = bytes;
+        bad[0] = 'X';
+        QVERIFY(!structproto::parse(bad).has_value());
+        bad = bytes;
+        bad[16] = 99; // the first block's kind
+        QVERIFY(!structproto::parse(bad).has_value());
+        bad = bytes;
+        bad[17] = 0; // a heading's level
+        QVERIFY(!structproto::parse(bad).has_value());
+        bad = bytes;
+        bad[17] = 7;
+        QVERIFY(!structproto::parse(bad).has_value());
+        structproto::Document badUtf8;
+        badUtf8.blocks.push_back({structproto::Kind::Para, 0, -1, std::string("ok\xFF", 3)});
+        // serialize cuts at the malformed byte; a hand-made payload with it
+        // whole is refused.
+        std::string payload = structproto::serialize(badUtf8);
+        QCOMPARE(structproto::parse(payload)->blocks[0].text, std::string("ok"));
+        payload += '\xFF';
+        payload[24] = 3; // textBytes of the only block (header 16 + 8)
+        QVERIFY(!structproto::parse(payload).has_value());
+
+        // The caps: one block cut at 64K characters and said, the text
+        // total and the block count held, whatever the builder is fed.
+        structproto::Builder builder;
+        QVERIFY(builder.add(structproto::Kind::Para, 0, std::string(structproto::kMaxBlockChars + 10, 'a')));
+        QVERIFY(builder.document().truncated);
+        QCOMPARE(builder.document().blocks[0].text.size(), structproto::kMaxBlockChars);
+        structproto::Builder many;
+        for (int i = 0; i < 300; ++i)
+            many.add(structproto::Kind::Para, 0, std::string(60'000, 'b'));
+        QVERIFY(many.document().truncated);
+        std::size_t total = 0;
+        for (const auto& block : many.document().blocks)
+            total += block.text.size();
+        QVERIFY(total <= structproto::kMaxTextBytes);
+        QVERIFY(structproto::parse(structproto::serialize(many.document())).has_value());
+    }
+    void epubStructBlocks()
+    {
+        // A real .epub: two spine chapters, headings, a nested list, a
+        // quote, a stylesheet that must not be read, and a manifest entry
+        // climbing out with ../ that must be refused (its page is skipped,
+        // the book still reads).
+        mz_zip_archive zip {};
+        QVERIFY(mz_zip_writer_init_heap(&zip, 0, 0));
+        const auto put = [&](const char* name, const QByteArray& bytes) {
+            return mz_zip_writer_add_mem(&zip, name, bytes.constData(), static_cast<size_t>(bytes.size()), MZ_BEST_SPEED);
+        };
+        QVERIFY(put("mimetype", "application/epub+zip"));
+        QVERIFY(put("META-INF/container.xml",
+            "<?xml version=\"1.0\"?><container><rootfiles>"
+            "<rootfile full-path=\"OEBPS/content.opf\"/></rootfiles></container>"));
+        QVERIFY(put("OEBPS/content.opf",
+            u"<?xml version=\"1.0\"?><package><metadata><title>结构之书</title><creator>作者甲</creator></metadata>"
+            "<manifest>"
+            "<item id=\"c1\" href=\"Text/ch1.xhtml\" media-type=\"application/xhtml+xml\"/>"
+            "<item id=\"c2\" href=\"Text/ch2.xhtml\" media-type=\"application/xhtml+xml\"/>"
+            "<item id=\"evil\" href=\"../evil.xhtml\" media-type=\"application/xhtml+xml\"/>"
+            "<item id=\"css\" href=\"Styles/book.css\" media-type=\"text/css\"/>"
+            "</manifest><spine><itemref idref=\"c1\"/><itemref idref=\"evil\"/><itemref idref=\"c2\"/></spine></package>"_s.toUtf8()));
+        QVERIFY(put("OEBPS/Styles/book.css", "p { content: 'CSSSECRET'; }"));
+        QVERIFY(put("OEBPS/Text/ch1.xhtml",
+            u"<html><head><title>第一章</title><style>.x{content:'STYLESECRET'}</style></head><body>"
+            "<h1>第一章 起点</h1><p>第一段 &amp; 实体。</p><h2>小节</h2>"
+            "<ul><li>条目一<ul><li>嵌套条目</li></ul></li><li>条目二</li></ul>"
+            "<blockquote><p>引文一段</p></blockquote>"
+            "<script>var s='SCRIPTSECRET';</script></body></html>"_s.toUtf8()));
+        QVERIFY(put("evil.xhtml", u"<html><body><h1>EVILSECRET</h1></body></html>"_s.toUtf8()));
+        QVERIFY(put("OEBPS/Text/ch2.xhtml",
+            u"<html><body><p>第二章没有标题的第一段。</p><h3>深层标题</h3></body></html>"_s.toUtf8()));
+        void* raw = nullptr;
+        size_t len = 0;
+        QVERIFY(mz_zip_writer_finalize_heap_archive(&zip, &raw, &len));
+        const std::string epub(static_cast<const char*>(raw), len);
+        mz_free(raw);
+        mz_zip_writer_end(&zip);
+
+        extract::MemorySource mem(epub);
+        structproto::Document doc;
+        QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Ok);
+        const auto kindAt = [&](std::size_t i) { return doc.blocks.at(i).kind; };
+        const auto textAt = [&](std::size_t i) { return doc.blocks.at(i).text; };
+        // Title, author, chapter (named by its h1, not said twice), body.
+        QCOMPARE(kindAt(0), structproto::Kind::Heading);
+        QCOMPARE(textAt(0), std::string("结构之书"));
+        QCOMPARE(textAt(1), std::string("作者甲"));
+        QCOMPARE(kindAt(2), structproto::Kind::Chapter);
+        QCOMPARE(textAt(2), std::string("第一章 起点"));
+        QCOMPARE(kindAt(3), structproto::Kind::Para);
+        QCOMPARE(textAt(3), std::string("第一段 & 实体。"));
+        QCOMPARE(kindAt(4), structproto::Kind::Heading);
+        QCOMPARE(int(doc.blocks.at(4).level), 2);
+        QCOMPARE(kindAt(5), structproto::Kind::ListItem);
+        QCOMPARE(int(doc.blocks.at(5).level), 1);
+        QCOMPARE(kindAt(6), structproto::Kind::ListItem);
+        QCOMPARE(int(doc.blocks.at(6).level), 2);
+        QCOMPARE(textAt(6), std::string("嵌套条目"));
+        QCOMPARE(kindAt(8), structproto::Kind::Quote);
+        QCOMPARE(textAt(8), std::string("引文一段"));
+        // The ../ entry is refused; the second chapter is numbered.
+        QCOMPARE(kindAt(9), structproto::Kind::Chapter);
+        QCOMPARE(textAt(9), std::string("第 2 章"));
+        QCOMPARE(kindAt(10), structproto::Kind::Para);
+        QCOMPARE(kindAt(11), structproto::Kind::Heading);
+        QCOMPARE(int(doc.blocks.at(11).level), 3);
+        QCOMPARE(doc.blocks.size(), 12u);
+        for (const auto& block : doc.blocks) {
+            QVERIFY(block.text.find("SECRET") == std::string::npos);
+        }
+        // And the whole document crosses the protocol.
+        QVERIFY(structproto::parse(structproto::serialize(doc)).has_value());
+        // Not an EPUB: no structured reader, the caller shows its text.
+        extract::MemorySource plain("hello");
+        structproto::Document none;
+        QCOMPARE(extract::extractStruct(plain, 936, none), extract::Status::Unsupported);
     }
     void excelDateRecognitionAndFormatting()
     {

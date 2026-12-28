@@ -49,6 +49,7 @@ add_library(wsextract STATIC
     PdfPages.cpp PdfPages.h
     Ppt.cpp
     Protocol.h
+    StructProtocol.h
     Psd.cpp
     Render.h
     Rtf.cpp

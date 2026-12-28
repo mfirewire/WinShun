@@ -137,7 +137,7 @@ Window {
                 id: sourceButton
                 objectName: "previewSource"
                 dpr: window.dpr
-                visible: window.preview.markdown
+                visible: window.preview.markdown && !window.preview.structDocument
                 flat: true
                 width: 32
                 height: 32

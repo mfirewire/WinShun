@@ -417,6 +417,196 @@ bool looksLikeMarkup(std::string_view head)
             || startsWithFolded(rest, "<style") || startsWithFolded(rest, "<div") || startsWithFolded(rest, "<p"));
 }
 
+
+void extractMarkupStruct(std::string_view bytes, unsigned codePage, structproto::Builder& out)
+{
+    const std::u16string text = decodeText(bytes, codePage, true);
+    const std::u16string_view s(text);
+    std::vector<std::string> stack; // the block elements open now, outermost first
+    std::u16string buffer; // the block being read, its spaces already single
+    std::string skipping; // inside this element (head/script/style): nothing is read
+    int skipDepth = 0;
+
+    const auto isBlock = [](std::string_view name) {
+        return name == "p" || name == "div" || name == "section" || name == "article" || name == "main"
+            || name == "header" || name == "footer" || name == "nav" || name == "aside" || name == "figure"
+            || name == "figcaption" || name == "pre" || name == "table" || name == "ul" || name == "ol"
+            || name == "dl" || name == "dt" || name == "dd" || name == "li" || name == "blockquote" || name == "tr"
+            || (name.size() == 2 && name[0] == 'h' && name[1] >= '1' && name[1] <= '6');
+    };
+    const auto append = [&](char32_t c) {
+        if (buffer.size() > 200'000) { // past a block's cap many times over: the rest is cut, and said
+            out.document().truncated = true;
+            return;
+        }
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == 0xA0) {
+            if (!buffer.empty() && buffer.back() != u' ' && buffer.back() != u'\t')
+                buffer.push_back(u' ');
+            return;
+        }
+        if (c < 0x20 || c == 0x7F || (c >= 0xD800 && c <= 0xDFFF))
+            return;
+        if (c > 0xFFFF) {
+            const char32_t rest = c - 0x10000;
+            buffer.push_back(static_cast<char16_t>(0xD800 + (rest >> 10)));
+            buffer.push_back(static_cast<char16_t>(0xDC00 + (rest & 0x3FF)));
+        } else {
+            buffer.push_back(static_cast<char16_t>(c));
+        }
+    };
+    const auto flush = [&] {
+        std::u16string_view made(buffer);
+        while (!made.empty() && (made.front() == u' ' || made.front() == u'\t'))
+            made.remove_prefix(1);
+        while (!made.empty() && (made.back() == u' ' || made.back() == u'\t'))
+            made.remove_suffix(1);
+        if (!made.empty()) {
+            // The innermost heading/list/quote/row decides; a paragraph
+            // inside a quote or a list item is that quote's or item's.
+            structproto::Kind kind = structproto::Kind::Para;
+            std::uint8_t level = 0;
+            int items = 0;
+            int quotes = 0;
+            for (const std::string& name : stack) {
+                items += name == "li" ? 1 : 0;
+                quotes += name == "blockquote" ? 1 : 0;
+            }
+            for (auto it = stack.rbegin(); it != stack.rend(); ++it) {
+                const std::string& name = *it;
+                if (name.size() == 2 && name[0] == 'h' && name[1] >= '1' && name[1] <= '6') {
+                    kind = structproto::Kind::Heading;
+                    level = static_cast<std::uint8_t>(name[1] - '0');
+                    break;
+                }
+                if (name == "li" || name == "dd") {
+                    kind = structproto::Kind::ListItem;
+                    level = static_cast<std::uint8_t>(std::max(1, items));
+                    break;
+                }
+                if (name == "blockquote") {
+                    kind = structproto::Kind::Quote;
+                    level = static_cast<std::uint8_t>(std::max(1, quotes));
+                    break;
+                }
+                if (name == "tr") {
+                    kind = structproto::Kind::TableRow;
+                    break;
+                }
+            }
+            out.add(kind, level, utf16ToUtf8(made));
+        }
+        buffer.clear();
+    };
+
+    std::size_t i = 0;
+    while (i < s.size() && !out.full()) {
+        const char16_t c = s[i];
+        if (c == '&') {
+            const std::size_t semi = s.find(u';', i);
+            if (semi != std::u16string_view::npos && semi - i <= 10) {
+                if (const char32_t e = entity(s.substr(i + 1, semi - i - 1))) {
+                    if (skipping.empty())
+                        append(e);
+                    i = semi + 1;
+                    continue;
+                }
+            }
+            if (skipping.empty())
+                append('&');
+            ++i;
+            continue;
+        }
+        if (c != '<') {
+            if (skipping.empty())
+                append(c);
+            ++i;
+            continue;
+        }
+        if (s.substr(i).starts_with(u"<!--")) {
+            const std::size_t end = s.find(u"-->", i + 4);
+            i = end == std::u16string_view::npos ? s.size() : end + 3;
+            continue;
+        }
+        if (s.substr(i).starts_with(u"<![CDATA[")) {
+            const std::size_t end = s.find(u"]]>", i + 9);
+            const std::size_t textEnd = end == std::u16string_view::npos ? s.size() : end;
+            if (skipping.empty()) {
+                for (std::size_t k = i + 9; k < textEnd; ++k)
+                    append(s[k]);
+            }
+            i = end == std::u16string_view::npos ? s.size() : end + 3;
+            continue;
+        }
+        std::size_t end = i + 1;
+        char16_t quote = 0;
+        while (end < s.size() && (quote || s[end] != '>')) {
+            if (quote && s[end] == quote)
+                quote = 0;
+            else if (!quote && (s[end] == '"' || s[end] == '\''))
+                quote = s[end];
+            ++end;
+        }
+        std::string name;
+        std::size_t k = i + 1;
+        const bool closing = k < end && s[k] == '/';
+        if (closing)
+            ++k;
+        for (; k < end && !isSpace(s[k]) && s[k] != '/' && name.size() < 16; ++k)
+            name.push_back(s[k] < 0x80 ? lower(static_cast<char>(s[k])) : '?');
+        if (const std::size_t colon = name.find(':'); colon != std::string::npos)
+            name.erase(0, colon + 1);
+        const bool selfClosing = end > i + 1 && end <= s.size() && s[end - 1] == '/';
+        i = end < s.size() ? end + 1 : s.size();
+
+        if (!skipping.empty()) {
+            if (name == skipping && !selfClosing)
+                skipDepth += closing ? -1 : 1;
+            if (skipDepth <= 0)
+                skipping.clear();
+            continue;
+        }
+        if ((name == "head" || name == "script" || name == "style") && !closing && !selfClosing) {
+            flush();
+            skipping = name;
+            skipDepth = 1;
+            continue;
+        }
+        if (name == "br") {
+            if (!closing)
+                append(' ');
+            continue;
+        }
+        if (name == "hr") {
+            if (!closing) {
+                flush();
+                out.add(structproto::Kind::Para, 0, "\xE2\x80\x94\xE2\x80\x94\xE2\x80\x94"); // a scene break
+            }
+            continue;
+        }
+        if (name == "td" || name == "th") {
+            if (!closing && !buffer.empty() && buffer.back() != u'\t' && buffer.back() != u' ')
+                buffer.push_back(u'\t');
+            continue;
+        }
+        if (!isBlock(name))
+            continue; // inline markup, links, pictures: the text is what shows
+        if (closing) {
+            flush(); // with the element still open, so the block is its kind
+            for (std::size_t at = stack.size(); at-- > 0;) {
+                if (stack[at] == name) {
+                    stack.resize(at);
+                    break;
+                }
+            }
+        } else {
+            flush();
+            if (!selfClosing && stack.size() < 256)
+                stack.push_back(name);
+        }
+    }
+    flush();
+}
+
 namespace {
 
 // Attribute lookup inside a raw "<...>" markup tag (case-insensitive local name, ignoring namespace prefix).

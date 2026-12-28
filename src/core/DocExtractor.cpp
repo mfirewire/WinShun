@@ -813,6 +813,43 @@ DocExtractor::FontResult DocExtractor::fontFile(
     return result;
 }
 
+DocExtractor::StructResult DocExtractor::structFile(
+    std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled)
+{
+    StructResult result;
+    const win32::UniqueHandle file(::CreateFileW(win32::longPath(path).c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN,
+        nullptr));
+    FILE_BASIC_INFO basic {};
+    LARGE_INTEGER size {};
+    if (!file.valid() || !::GetFileInformationByHandleEx(file.get(), FileBasicInfo, &basic, sizeof basic)
+        || !::GetFileSizeEx(file.get(), &size))
+        return result;
+    constexpr DWORD kNotHere = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN
+        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+    if ((basic.FileAttributes & kNotHere) || size.QuadPart <= 0)
+        return result;
+    if (size.QuadPart > maxBytes) {
+        result.large = true;
+        return result;
+    }
+    std::string payload;
+    extractproto::Status status = extractproto::Status::Failed;
+    // The process is ended after it: a structured document can hold
+    // 16 MiB of text, and previews come one at a time (as fontFile).
+    if (!ask(file.get(), static_cast<std::uint64_t>(size.QuadPart), extractproto::kStructMagic, 0,
+            structproto::kMaxPayload, true, cancelled, status, payload, result.retry))
+        return result;
+    result.status = status;
+    if (status == extractproto::Status::Ok) {
+        if (auto document = structproto::parse(payload))
+            result.document = std::move(*document);
+        else
+            result.status = extractproto::Status::Failed;
+    }
+    return result;
+}
+
 DocExtractor::Result DocExtractor::extract(HANDLE file, std::uint64_t size, const std::function<bool()>& cancelled)
 {
     Result result;

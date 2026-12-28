@@ -97,6 +97,25 @@ Status extract(Source& source, const Options& options, doctext::DocText& out)
     return status;
 }
 
+Status extractStruct(Source& source, unsigned codePage, structproto::Document& out)
+{
+    out = {};
+    if (source.size() > (64ull << 20)) // a larger file is not read for its structure
+        return Status::Unsupported;
+    const unsigned page = codePage != 0 ? codePage : ::GetACP();
+    char buffer[2048];
+    const std::size_t got = source.read(0, buffer, sizeof buffer);
+    const std::string_view head(buffer, got);
+    if (!head.starts_with("PK\x03\x04"))
+        return Status::Unsupported; // only an EPUB has a structured reader so far
+    Zip zip(source, 1ull << 30);
+    if (!zip.ok())
+        return Status::Broken;
+    if (!zip.find("META-INF/container.xml"))
+        return Status::Unsupported;
+    return extractEpubStruct(zip, page, out);
+}
+
 Status extractTable(Source& source, const Options& options, tableproto::Workbook& out)
 {
     out = {};
