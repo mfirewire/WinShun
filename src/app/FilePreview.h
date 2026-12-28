@@ -19,6 +19,7 @@
 #include <QVector>
 #include <QtQml/qqmlregistration.h>
 
+#include "ContentTable.h"
 #include "MarkdownPreview.h"
 #include "ArchiveRows.h"
 #include "PdfPageModel.h"
@@ -41,6 +42,9 @@ namespace ws {
 
 class ComWorker;
 class PreviewHost;
+namespace preview {
+struct SpreadsheetProbe;
+}
 namespace extpreview {
 enum class Engine;
 }
@@ -64,6 +68,7 @@ enum class Engine;
 class FilePreview : public QObject {
     Q_OBJECT
     QML_ELEMENT
+    friend struct preview::SpreadsheetProbe;
     QML_UNCREATABLE("Provided by the application")
     Q_PROPERTY(Kind kind READ kind NOTIFY contentChanged FINAL)
     Q_PROPERTY(QString name READ name NOTIFY contentChanged FINAL)
@@ -100,6 +105,7 @@ class FilePreview : public QObject {
     // A document shown without its formatting (its text, or only what is
     // known of it): why, which PreviewBody says under it.
     Q_PROPERTY(Plain plain READ plain NOTIFY contentChanged FINAL)
+    // Specific reason when plain === HandlerFailed or NoHandler (what failed and what to do).
     Q_PROPERTY(QString plainNote READ plainNote NOTIFY contentChanged FINAL)
     // A Markdown file (GitHub #691): shown laid out unless its user chose
     // the source (toggleMarkdownSource) or words searched for are in it
@@ -122,6 +128,13 @@ class FilePreview : public QObject {
     // one shown so, or its text in place of them (togglePages).
     Q_PROPERTY(ws::PdfPageModel* pages READ pages CONSTANT FINAL)
     Q_PROPERTY(bool paged READ paged NOTIFY contentChanged FINAL)
+    Q_PROPERTY(bool spreadsheet READ spreadsheet NOTIFY contentChanged FINAL)
+    Q_PROPERTY(bool delimited READ delimited NOTIFY contentChanged FINAL)
+    Q_PROPERTY(bool hasHandler READ hasHandler NOTIFY contentChanged FINAL)
+    Q_PROPERTY(bool fromInternet READ fromInternet NOTIFY contentChanged FINAL)
+    Q_PROPERTY(bool tableMode READ tableMode NOTIFY contentChanged FINAL)
+    Q_PROPERTY(ws::ContentTableModel* tableModel READ tableModel NOTIFY contentChanged FINAL)
+    Q_PROPERTY(QStringList sheetNames READ sheetNames NOTIFY contentChanged FINAL)
     // Sidebar page thumbnails for multi-page PDFs (togglePdfThumbnails), kept
     // across previews; auto-hidden when the preview area is too narrow.
     Q_PROPERTY(bool pdfThumbnails READ pdfThumbnails NOTIFY pdfThumbnailsChanged FINAL)
@@ -129,7 +142,7 @@ class FilePreview : public QObject {
     Q_PROPERTY(int startRow READ startRow NOTIFY contentChanged FINAL)
 
 public:
-    enum Kind { Loading, Picture, Text, Handler, Facts, Message, Video, Archive, Pages };
+    enum Kind { Loading, Picture, Text, Handler, Facts, Message, Video, Archive, Pages, Table };
     Q_ENUM(Kind)
     // Formatted: nothing to say. NoHandler: nothing on this PC draws its
     // kind. HandlerFailed: what does would not, this time. FromInternet:
@@ -234,6 +247,20 @@ public:
     // of one long line joined again. Gone with the content.
     Q_INVOKABLE void setSelection(int fromRow, int fromPos, int toRow, int toPos);
     Q_INVOKABLE QString selectedText() const;
+    Q_INVOKABLE QString allText() const;
+    Q_INVOKABLE void copySelection() const; // to the clipboard; nothing picked: nothing
+    Q_INVOKABLE bool selectAll(); // selects all loaded text/Markdown (GitHub #755)
+    bool canScroll() const
+    {
+        return m_open && (m_kind == Handler || m_kind == Text || m_kind == Archive || m_kind == Picture || m_kind == Pages || m_kind == Table);
+    }
+    bool canZoom() const { return m_open && (m_kind == Picture || m_kind == Pages); }
+    Q_INVOKABLE bool scroll(ScrollAction action); // scroll/page preview content without taking focus (#795)
+    Q_INVOKABLE bool zoom(ZoomAction action); // zoom previewed picture or pages (#795)
+    Q_INVOKABLE void markTextInteracted() { m_textInteracted = true; }
+    Q_INVOKABLE void setPointerInText(bool inside) { m_pointerInText = inside; }
+    Q_INVOKABLE bool textInteracted() const { return m_textInteracted || m_pointerInText || hasSelection(); }
+    void clearTextInteracted() { m_textInteracted = false; }
     bool hasSelection() const { return !m_picked.isEmpty() || m_selFromRow != m_selToRow || m_selFromPos != m_selToPos; }
     bool markdown() const { return m_kind == Text && !m_markdownDoc.blocks.empty() && m_firstMarkRow < 0; }
     bool markdownRendered() const { return markdown() && !s_markdownSource; }
@@ -283,6 +310,17 @@ public:
     // A PDF's text instead of its pages (to pick and copy), from the page it
     // is at; or its pages again, at that one. For as long as it is the file shown.
     Q_INVOKABLE void togglePages();
+    bool spreadsheet() const { return m_spreadsheet; }
+    bool delimited() const { return m_delimited; }
+    bool hasHandler() const { return m_hasHandler; }
+    bool fromInternet() const { return m_fromInternet; }
+    bool tableMode() const { return m_tableMode; }
+    ContentTableModel* tableModel() const { return m_table.get(); }
+    QStringList sheetNames() const;
+    Q_INVOKABLE void toggleTable();
+    Q_INVOKABLE void showSheet(int sheet);
+    Q_INVOKABLE void copyTableRow(int row, bool withHeader) const;
+    Q_INVOKABLE void copyTableColumn(int column) const;
     QStringList facts() const { return m_facts; }
     QString message() const { return m_message; }
     bool slow() const { return m_slow; }
@@ -339,7 +377,10 @@ private:
     struct Lane; // a thread files are read on, and what it is at
     class Images;
 
-    void load(const Item& item, bool followed = false); // followed: a handler waits until the row stayed
+    QString textRange(int firstRow, int firstPos, int lastRow, int lastPos) const;
+    enum class LoadMode { Default, Follow, Table, LeaveTable }; // Follow: a handler waits until the row stayed
+    void load(const Item& item, LoadMode mode = LoadMode::Default);
+    void clearTable();
     void showReading(); // nothing of the file yet: its name, and that it is being read
     void apply(quint64 generation, std::shared_ptr<Loaded> loaded);
     void showWindow(QSize wanted); // logical
@@ -386,6 +427,13 @@ private:
     QString m_pagesTextFor; // togglePages: the file whose text is shown
     int m_pagesAt = 0; // ... the page it was at then (from 0)
     bool m_pagesAsText = false; // ... and it is shown now
+    bool m_spreadsheet = false;
+    bool m_delimited = false; // csv/tsv: the switch is table <-> text, no handler
+    bool m_hasHandler = false; // a handler is registered (the switch has somewhere to go)
+    bool m_fromInternet = false; // mark of the web: unlock before any handler
+    bool m_tableMode = false; // also true when reading the cells failed, to allow switching back
+    std::shared_ptr<const tableproto::Workbook> m_workbook;
+    std::unique_ptr<ContentTableModel> m_table;
     bool m_keepPlace = false; // ... in the window as it is: the button stays under the pointer
     int m_startRow = -1;
 

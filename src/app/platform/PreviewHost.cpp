@@ -47,6 +47,84 @@ constexpr wchar_t kClass[] = L"WinShun.PreviewHost";
 constexpr int kGiveUpAfter = 2;
 std::mutex g_hungMutex;
 std::map<QUuid, int> g_hung;
+// When the default preview handler for (ext, primary) fails with missing COM registration
+// (e.g. dual-installed WPS + Office conflict, GitHub #764) and an alternate previewer works,
+// remember it for the rest of this run until tryAgain() clears it.
+std::map<std::pair<QString, QUuid>, QUuid> g_fallback;
+
+constexpr wchar_t kPreviewHandlerIid[] = L"{8895b1c6-b41f-4c1c-a562-0d564250836f}";
+const QUuid kWordPreviewer(u"{84F66100-FF7C-4fb4-B0C0-02CD7FB668FE}"_s);
+const QUuid kExcelPreviewer(u"{00020827-0000-0000-C000-000000000046}"_s);
+const QUuid kWpsSpreadsheetPreviewer(u"{e260f96c-8ef4-4c24-a2b9-455f1d116531}"_s);
+const QUuid kPowerPointPreviewer(u"{65235197-874B-4A07-BDC5-E65EA825B718}"_s);
+
+std::optional<QUuid> parseUuid(const QString& text)
+{
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty())
+        return std::nullopt;
+    GUID guid {};
+    if (FAILED(::CLSIDFromString(trimmed.toStdWString().c_str(), &guid)))
+        return std::nullopt;
+    return QUuid(guid);
+}
+
+bool isOfficeBuiltinClsid(const QUuid& clsid)
+{
+    return !clsid.isNull() && (clsid == kWordPreviewer || clsid == kExcelPreviewer || clsid == kPowerPointPreviewer);
+}
+
+bool isPresentationExtension(const QString& ext)
+{
+    static const QStringList kPpt {u".ppt"_s, u".pptx"_s, u".pptm"_s, u".pps"_s, u".ppsx"_s, u".ppsm"_s, u".pot"_s,
+        u".potx"_s, u".potm"_s, u".dps"_s, u".dpt"_s};
+    return kPpt.contains(ext.toLower());
+}
+
+bool isMsOfficeHandler(const PreviewHost::HandlerInfo& info)
+{
+    const QString lowerProg = info.progId.toLower();
+    const QString lowerName = info.name.toLower();
+    const QString lowerBin = (info.localServer + u' ' + info.inproc).toLower();
+    return lowerProg.startsWith(u"word."_s) || lowerProg.startsWith(u"excel."_s)
+        || lowerProg.startsWith(u"powerpoint."_s) || lowerName.contains(u"microsoft word"_s)
+        || lowerName.contains(u"microsoft excel"_s) || lowerName.contains(u"microsoft powerpoint"_s)
+        || lowerBin.contains(u"winword"_s) || lowerBin.contains(u"excel"_s) || lowerBin.contains(u"powerpnt"_s)
+        || isOfficeBuiltinClsid(info.clsid);
+}
+
+std::optional<QUuid> officePreviewerFor(const QString& ext)
+{
+    static const QStringList kWord {u".doc"_s, u".docx"_s, u".docm"_s, u".dotx"_s, u".dotm"_s, u".rtf"_s};
+    static const QStringList kExcel {u".xls"_s, u".xlsx"_s, u".xlsm"_s, u".xlsb"_s};
+    static const QStringList kPpt {u".ppt"_s, u".pptx"_s, u".pptm"_s, u".pps"_s, u".ppsx"_s, u".ppsm"_s, u".pot"_s,
+        u".potx"_s, u".potm"_s};
+    const QString lower = ext.toLower();
+    if (kWord.contains(lower))
+        return kWordPreviewer;
+    if (kExcel.contains(lower))
+        return kExcelPreviewer;
+    if (kPpt.contains(lower))
+        return kPowerPointPreviewer;
+    return std::nullopt;
+}
+
+bool registrationError(HRESULT hr)
+{
+    return hr == REGDB_E_CLASSNOTREG || hr == CO_E_CLASSSTRING || hr == CO_E_DLLNOTFOUND
+        || hr == HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND) || hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)
+        || hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+}
+
+QString extensionOf(const QString& pathOrExtension)
+{
+    const qsizetype dot = pathOrExtension.lastIndexOf(u'.');
+    if (dot >= 0 && pathOrExtension.indexOf(u'\\', dot) < 0 && pathOrExtension.indexOf(u'/', dot) < 0)
+        return pathOrExtension.mid(dot).toLower();
+    if (!pathOrExtension.isEmpty() && !pathOrExtension.contains(u'\\') && !pathOrExtension.contains(u'/'))
+        return u'.' + pathOrExtension.toLower();
+    return {};
+}
 
 // IPreviewHandler's shellex key as Explorer finds it: the type's ProgID (the
 // user's choice) first, then the extension, its perceived type,
@@ -357,12 +435,31 @@ struct PreviewHost::Worker {
             forgetFactory(r.handler);
             hr = open(r, hwnd, step);
         }
-        if (FAILED(hr)) {
-            // The kind of file, never its name.
-            const QString path = QString::fromStdWString(r.path);
-            qWarning("Preview: %s could not show a .%s file (%s, 0x%08lX)",
-                qUtf8Printable(serverProgram(QUuid(r.handler))),
-                qUtf8Printable(path.mid(path.lastIndexOf(u'.') + 1).toLower()), step, static_cast<unsigned long>(hr));
+        if (SUCCEEDED(hr))
+            return std::nullopt;
+        Failure primaryFailure {step, hr, detail, false};
+        if (missingRegistration(primaryFailure)) {
+            const QList<QUuid> alts = PreviewHost::alternateHandlers(r.path, r.handler, true);
+            for (const QUuid& alt : alts) {
+                primaryFailure.detail |= Failure::TriedAlternate;
+                qInfo("Preview: primary handler %s failed for %s (%s, 0x%08lX); trying alternate %s (%s)",
+                    qUtf8Printable(r.handler.toString(QUuid::WithBraces)),
+                    qUtf8Printable(extensionOf(r.path)), nameOf(step), static_cast<unsigned long>(hr),
+                    qUtf8Printable(alt.toString(QUuid::WithBraces)), qUtf8Printable(logServerName(alt)));
+                unload();
+                Request altReq = r;
+                altReq.handler = alt;
+                Failure::Step altStep = Failure::Starting;
+                unsigned altDetail = Failure::NoDetail;
+                const HRESULT altHr = open(altReq, hwnd, altStep, altDetail);
+                if (SUCCEEDED(altHr)) {
+                    usedHandler = alt;
+                    return std::nullopt;
+                }
+                qWarning("Preview: alternate handler %s (%s) also failed for %s (%s, 0x%08lX)",
+                    qUtf8Printable(alt.toString(QUuid::WithBraces)), qUtf8Printable(logServerName(alt)),
+                    qUtf8Printable(extensionOf(r.path)), nameOf(altStep), static_cast<unsigned long>(altHr));
+            }
         }
         return SUCCEEDED(hr);
     }
@@ -674,6 +771,399 @@ void PreviewHost::tryAgain(const QString& path)
         std::lock_guard lock(g_hungMutex);
         g_hung.erase(*handler);
     }
+}
+
+QList<QUuid> PreviewHost::alternateHandlers(const QString& pathOrExtension, const QUuid& primary, bool checkFile)
+{
+    QList<QUuid> result;
+    const QString ext = extensionOf(pathOrExtension);
+    if (ext.isEmpty())
+        return result;
+    QList<QUuid> seen;
+    if (!primary.isNull())
+        seen << primary;
+    const auto consider = [&](const QUuid& candidate) {
+        if (candidate.isNull() || seen.contains(candidate))
+            return;
+        seen << candidate;
+        if (givenUp(candidate))
+            return;
+        const HandlerInfo info = inspect(ext, candidate, checkFile);
+        if (info.scope == u"missing"_s)
+            return;
+        if (info.localServer.isEmpty() && info.surrogate.isEmpty())
+            return;
+        if (info.serverFileExists == std::optional<bool>(false))
+            return;
+        result << candidate;
+    };
+    const std::wstring wext = ext.toStdWString();
+    const std::wstring extShellex = wext + L"\\shellex\\" + kPreviewHandlerIid;
+    // Direct extension shellex in both HKCU and HKLM (HKCU shadows HKLM in HKCR).
+    if (const auto id = parseUuid(registryTextInClassRoot(HKEY_CURRENT_USER, extShellex, nullptr)))
+        consider(*id);
+    if (const auto id = parseUuid(registryTextInClassRoot(HKEY_LOCAL_MACHINE, extShellex, nullptr)))
+        consider(*id);
+    // ProgIDs associated with this extension (default ProgID + OpenWithProgids in HKCU and HKLM).
+    QStringList progIds;
+    const auto addProgId = [&](const QString& p) {
+        const QString trimmed = p.trimmed();
+        if (!trimmed.isEmpty() && !progIds.contains(trimmed, Qt::CaseInsensitive))
+            progIds << trimmed;
+    };
+    addProgId(registryTextInClassRoot(HKEY_CURRENT_USER, wext, nullptr));
+    addProgId(registryTextInClassRoot(HKEY_LOCAL_MACHINE, wext, nullptr));
+    const std::wstring owp = L"Software\\Classes\\" + wext + L"\\OpenWithProgids";
+    for (const QString& p : enumValueNames(HKEY_CURRENT_USER, owp, KEY_WOW64_64KEY))
+        addProgId(p);
+    for (const QString& p : enumValueNames(HKEY_LOCAL_MACHINE, owp, KEY_WOW64_64KEY))
+        addProgId(p);
+    const std::wstring fileExtsOwp = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\" + wext + L"\\OpenWithProgids";
+    for (const QString& p : enumValueNames(HKEY_CURRENT_USER, fileExtsOwp, KEY_WOW64_64KEY))
+        addProgId(p);
+    for (const QString& progId : progIds) {
+        const std::wstring progShellex = progId.toStdWString() + L"\\shellex\\" + kPreviewHandlerIid;
+        if (const auto id = parseUuid(registryTextInClassRoot(HKEY_CURRENT_USER, progShellex, nullptr)))
+            consider(*id);
+        if (const auto id = parseUuid(registryTextInClassRoot(HKEY_LOCAL_MACHINE, progShellex, nullptr)))
+            consider(*id);
+    }
+    // Microsoft Office registers its previewers under .docx/.xlsx/.pptx\shellex
+    // rather than Word.Document.12\shellex, so a conflicting suite overwriting
+    // the extension key hides an intact Office previewer.
+    if (const auto office = officePreviewerFor(ext))
+        consider(*office);
+    return result;
+}
+
+PreviewHost::HandlerInfo PreviewHost::inspect(const QString& pathOrExtension, const QUuid& knownClsid, bool checkFile)
+{
+    HandlerInfo info;
+    info.extension = extensionOf(pathOrExtension);
+    if (!info.extension.isEmpty()) {
+        info.progId = assocString(info.extension, ASSOCSTR_PROGID);
+        const std::wstring extShellex = info.extension.toStdWString() + L"\\shellex\\" + kPreviewHandlerIid;
+        info.hkcuShellex = registryTextInClassRoot(HKEY_CURRENT_USER, extShellex, nullptr).trimmed();
+        info.hklmShellex = registryTextInClassRoot(HKEY_LOCAL_MACHINE, extShellex, nullptr).trimmed();
+    }
+    info.clsid = !knownClsid.isNull() ? knownClsid
+        : !info.extension.isEmpty()   ? registeredHandler(info.extension).value_or(QUuid())
+                                      : QUuid();
+    if (info.clsid.isNull())
+        return info;
+    const std::wstring clsidKey = L"CLSID\\" + info.clsid.toString(QUuid::WithBraces).toStdWString();
+    const std::wstring classKey = L"Software\\Classes\\" + clsidKey;
+    QStringList scopes;
+    if (registryKeyExists(HKEY_CURRENT_USER, classKey, KEY_WOW64_64KEY))
+        scopes << u"hkcu"_s;
+    if (registryKeyExists(HKEY_LOCAL_MACHINE, classKey, KEY_WOW64_64KEY))
+        scopes << u"hklm"_s;
+    if (registryKeyExists(HKEY_CURRENT_USER, classKey, KEY_WOW64_32KEY))
+        scopes << u"hkcu-wow64"_s;
+    if (registryKeyExists(HKEY_LOCAL_MACHINE, classKey, KEY_WOW64_32KEY))
+        scopes << u"hklm-wow64"_s;
+    info.scope = scopes.isEmpty() ? u"missing"_s : scopes.join(u',');
+    info.name = registryText(clsidKey, nullptr).trimmed();
+    const QString localRaw = registryText(clsidKey + L"\\LocalServer32", nullptr);
+    const QString inprocRaw = registryText(clsidKey + L"\\InprocServer32", nullptr);
+    const QString localTarget = extractTargetPath(localRaw, true);
+    const QString inprocTarget = extractTargetPath(inprocRaw, false);
+    info.localServer = baseNameOf(localTarget);
+    info.inproc = baseNameOf(inprocTarget);
+    info.appId = registryText(clsidKey, L"AppID").trimmed();
+    if (!info.appId.isEmpty()) {
+        bool surrogatePresent = false;
+        const QString surrogateRaw = registryText(L"AppID\\" + info.appId.toStdWString(), L"DllSurrogate", &surrogatePresent);
+        if (surrogatePresent)
+            info.surrogate = surrogateRaw.trimmed().isEmpty() ? u"dllhost.exe"_s : baseNameOf(extractTargetPath(surrogateRaw, true));
+    }
+    info.server = !info.localServer.isEmpty() ? info.localServer : info.surrogate;
+    if (checkFile) {
+        if (!localTarget.isEmpty())
+            info.serverFileExists = localTargetExists(localTarget);
+        else if (!inprocTarget.isEmpty())
+            info.serverFileExists = localTargetExists(inprocTarget);
+    }
+    return info;
+}
+
+QString PreviewHost::stepName(Failure::Step step)
+{
+    return QString::fromLatin1(nameOf(step));
+}
+
+QStringList PreviewHost::initAttempts(unsigned detail)
+{
+    QStringList list;
+    if (detail & Failure::TriedStream)
+        list << u"stream"_s;
+    if (detail & Failure::TriedFile)
+        list << u"file"_s;
+    if (detail & Failure::TriedItem)
+        list << u"item"_s;
+    return list;
+}
+
+bool PreviewHost::missingRegistration(const Failure& failure)
+{
+    return (failure.step == Failure::Starting || failure.step == Failure::Making) && registrationError(failure.error);
+}
+
+bool PreviewHost::HandlerInfo::isWps() const
+{
+    // The preview class and the default application can belong to different suites.
+    if (clsid == kWpsSpreadsheetPreviewer)
+        return true;
+    if (isOfficeBuiltinClsid(clsid))
+        return false;
+    const QString prog = progId.toLower();
+    const QString bin = (localServer + u' ' + inproc).toLower();
+    return prog.startsWith(u"kwps."_s) || prog.startsWith(u"ket."_s) || prog.startsWith(u"kwpp."_s)
+        || prog.startsWith(u"wps."_s) || prog.startsWith(u"et."_s) || prog.startsWith(u"wpp."_s)
+        || name.contains(u"wps"_s, Qt::CaseInsensitive) || name.contains(u"kingsoft"_s, Qt::CaseInsensitive)
+        || bin.contains(u"wps"_s) || bin.contains(u"kso"_s);
+}
+
+QString PreviewHost::failureMessage(const Failure& failure, const HandlerInfo& info, bool skippedEarlier)
+{
+    static const QStringList kOffice {u".doc"_s, u".docx"_s, u".docm"_s, u".dot"_s, u".dotx"_s, u".dotm"_s, u".xls"_s,
+        u".xlsx"_s, u".xlsm"_s, u".xlsb"_s, u".xlt"_s, u".xltx"_s, u".xltm"_s, u".ppt"_s, u".pptx"_s, u".pptm"_s,
+        u".pps"_s, u".ppsx"_s, u".ppsm"_s, u".pot"_s, u".potx"_s, u".potm"_s, u".rtf"_s, u".wps"_s, u".wpt"_s,
+        u".et"_s, u".ett"_s, u".dps"_s, u".dpt"_s};
+    const bool office = kOffice.contains(info.extension.toLower());
+    const bool presentation = isPresentationExtension(info.extension);
+    const bool genericSurrogate = info.server == u"prevhost.exe"_s || info.server == u"dllhost.exe"_s;
+    const QString who = !info.server.isEmpty() && !genericSurrogate ? info.server
+        : !info.name.isEmpty()                                      ? info.name
+                                                                    : info.server;
+    const QString code = failure.error != 0
+        ? u"0x"_s + QString::number(static_cast<quint32>(failure.error), 16).rightJustified(8, u'0').toUpper()
+        : QString();
+
+    if (skippedEarlier) {
+        return who.isEmpty()
+            ? QCoreApplication::translate("ws::FilePreview", "预览程序之前多次没有响应，已暂时跳过；可点“重试”再试一次，或导出诊断包发给开发者")
+            : QCoreApplication::translate("ws::FilePreview", "预览程序（%1）之前多次没有响应，已暂时跳过；可点“重试”再试一次，或导出诊断包发给开发者")
+                  .arg(who);
+    }
+    if (failure.step == Failure::NoAnswer) {
+        return who.isEmpty()
+            ? QCoreApplication::translate("ws::FilePreview", "预览程序长时间没有响应，可能正在启动或卡住，可点“重试”；若一直如此，请导出诊断包发给开发者")
+            : QCoreApplication::translate("ws::FilePreview", "预览程序（%1）长时间没有响应，可能正在启动或卡住，可点“重试”；若一直如此，请导出诊断包发给开发者")
+                  .arg(who);
+    }
+    if (failure.step == Failure::AreaNotReady)
+        return QCoreApplication::translate("ws::FilePreview", "预览区域还没准备好，请点“重试”；若仍无法显示，请导出诊断包发给开发者");
+
+    const HRESULT hr = static_cast<HRESULT>(failure.error);
+    if (registrationError(hr)
+        || (failure.step == Failure::Starting && (info.scope == u"missing"_s || info.serverFileExists == false))) {
+        const QString detail = code.isEmpty() ? QString() : QCoreApplication::translate("ws::FilePreview", "（%1）").arg(code);
+        const bool isMsOffice = isMsOfficeHandler(info);
+        if (info.isWps()) {
+            return presentation
+                ? QCoreApplication::translate("ws::FilePreview",
+                    "WPS 预览不可用%1，暂不支持内置幻灯片排版预览。请在 WPS 首页「设置 › 系统预览窗格设置」开启该格式的预览。若已开启，请在「配置和修复工具 › 高级 › 重置修复」点“重新注册组件”。仍有问题请导出诊断发给开发者")
+                      .arg(detail)
+                : QCoreApplication::translate("ws::FilePreview",
+                    "WPS 预览不可用%1。请在 WPS 首页「设置 › 系统预览窗格设置」开启该格式的预览。若已开启，请在「配置和修复工具 › 高级 › 重置修复」点“重新注册组件”。仍有问题请导出诊断发给开发者")
+                      .arg(detail);
+        }
+        if (isMsOffice) {
+            return presentation
+                ? QCoreApplication::translate("ws::FilePreview",
+                    "Microsoft Office 的预览组件未注册或已失效%1，暂不支持内置幻灯片排版预览。可在系统「已安装的应用」里对 Office 执行“快速修复”后再点“重试”；仍有问题请导出诊断包发给开发者")
+                      .arg(detail)
+                : QCoreApplication::translate("ws::FilePreview",
+                    "Microsoft Office 的预览组件未注册或已失效%1。可在系统「已安装的应用」里对 Office 执行“快速修复”后再点“重试”；仍有问题请导出诊断包发给开发者")
+                      .arg(detail);
+        }
+        if (presentation) {
+            return QCoreApplication::translate("ws::FilePreview",
+                "WPS 预览不可用%1。请在 WPS 首页「设置 › 系统预览窗格设置」开启该格式的预览。若已开启，请在「配置和修复工具 › 高级 › 重置修复」点“重新注册组件”。仍有问题请导出诊断发给开发者")
+                .arg(detail);
+        if (isMsOffice)
+            return QCoreApplication::translate("ws::FilePreview",
+                "Microsoft Office 的预览组件未注册或已失效%1。可在系统「已安装的应用」里对 Office 执行“快速修复”后再点“重试”；仍有问题请导出诊断包发给开发者")
+                .arg(detail);
+        }
+        return office
+            ? QCoreApplication::translate("ws::FilePreview",
+                "系统的 Office / WPS 预览组件未注册或已失效%1。可在「WPS 配置工具 › 重置修复」或系统「已安装的应用 › Office 快速修复」修复后再点“重试”；仍有问题请导出诊断包发给开发者")
+                  .arg(detail)
+            : QCoreApplication::translate("ws::FilePreview", "系统的预览组件未注册或已失效%1，可尝试修复安装对应软件；仍有问题请导出诊断包发给开发者")
+                  .arg(detail);
+    }
+    if (hr == HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION) || hr == HRESULT_FROM_WIN32(ERROR_LOCK_VIOLATION)
+        || hr == STG_E_SHAREVIOLATION || hr == STG_E_LOCKVIOLATION) {
+        return QCoreApplication::translate("ws::FilePreview", "文件正被其他程序占用，关闭后再点“重试”（%1）").arg(code);
+    }
+    if (hr == E_ACCESSDENIED || hr == STG_E_ACCESSDENIED || hr == CO_E_SERVER_EXEC_FAILURE
+        || hr == CO_E_RUNAS_CREATEPROCESS_FAILURE) {
+        return QCoreApplication::translate("ws::FilePreview", "预览程序启动被拒绝或没有权限（%1），可能被安全软件拦截或权限不匹配；可点“重试”或导出诊断包发给开发者")
+            .arg(code);
+    }
+
+    QString stage;
+    switch (failure.step) {
+    case Failure::Starting: stage = QCoreApplication::translate("ws::FilePreview", "启动组件"); break;
+    case Failure::Making: stage = QCoreApplication::translate("ws::FilePreview", "创建预览器"); break;
+    case Failure::Giving: stage = QCoreApplication::translate("ws::FilePreview", "加载文件"); break;
+    case Failure::SettingWindow: stage = QCoreApplication::translate("ws::FilePreview", "绑定窗口"); break;
+    case Failure::Drawing: stage = QCoreApplication::translate("ws::FilePreview", "渲染页面"); break;
+    case Failure::NoAnswer: stage = QCoreApplication::translate("ws::FilePreview", "响应超时"); break;
+    case Failure::AreaNotReady: stage = QCoreApplication::translate("ws::FilePreview", "准备预览区域"); break;
+    }
+    if (!who.isEmpty() && !code.isEmpty())
+        return QCoreApplication::translate("ws::FilePreview", "预览程序（%1）没能打开它（%2，%3）。可先确认资源管理器预览窗格（Alt+P）能否显示，或导出诊断包发给开发者")
+            .arg(who, stage, code);
+    if (!code.isEmpty())
+        return QCoreApplication::translate("ws::FilePreview", "预览程序没能打开它（%1，%2）。可先确认资源管理器预览窗格（Alt+P）能否显示，或导出诊断包发给开发者")
+            .arg(stage, code);
+    return who.isEmpty()
+        ? QCoreApplication::translate("ws::FilePreview", "预览程序没能打开它（%1）。可先确认资源管理器预览窗格（Alt+P）能否显示，或导出诊断包发给开发者").arg(stage)
+        : QCoreApplication::translate("ws::FilePreview", "预览程序（%1）没能打开它（%2）。可先确认资源管理器预览窗格（Alt+P）能否显示，或导出诊断包发给开发者")
+              .arg(who, stage);
+}
+
+QString PreviewHost::noHandlerMessage(const HandlerInfo& info)
+{
+    const QString ext = info.extension.toLower();
+    const bool presentation = isPresentationExtension(ext);
+    const bool wpsOnly = ext == u".dps"_s || ext == u".dpt"_s;
+    if (info.isWps()) {
+        return presentation
+            ? QCoreApplication::translate("ws::FilePreview",
+                "暂不支持内置幻灯片排版预览。请在 WPS 首页「设置 › 系统预览窗格设置」开启该格式的预览；若已开启，请在「配置和修复工具 › 高级 › 重置修复」点“重新注册组件”")
+            : QCoreApplication::translate("ws::FilePreview",
+                "WPS 未开启该格式的预览，不能按原样显示。请在 WPS 首页「设置 › 系统预览窗格设置」开启；若已开启，请在「配置和修复工具 › 高级 › 重置修复」点“重新注册组件”");
+    }
+    if (isMsOfficeHandler(info)) {
+        return presentation
+            ? QCoreApplication::translate("ws::FilePreview",
+                "暂不支持内置幻灯片排版预览，Microsoft Office 预览组件未注册。可在系统「已安装的应用」里对 Office 执行“快速修复”")
+            : QCoreApplication::translate("ws::FilePreview",
+                "Microsoft Office 预览组件未注册，不能按原样显示。可在系统「已安装的应用」里对 Office 执行“快速修复”");
+    }
+    if (wpsOnly) {
+        return QCoreApplication::translate("ws::FilePreview",
+            "电脑上没有它的预览程序，暂不支持内置幻灯片排版预览（WPS 演示文件请安装较新的 WPS Office 并开启系统预览窗格）");
+    }
+    if (presentation) {
+        return QCoreApplication::translate("ws::FilePreview",
+            "电脑上没有它的预览程序，暂不支持内置幻灯片排版预览（请安装 Microsoft Office 或较新的 WPS Office 并开启预览）");
+    }
+    return {};
+}
+
+QJsonObject PreviewHost::handlerJson(const HandlerInfo& info)
+{
+    QJsonObject o;
+    if (!info.progId.isEmpty())
+        o[u"prog_id"_s] = info.progId;
+    if (!info.clsid.isNull())
+        o[u"clsid"_s] = info.clsid.toString(QUuid::WithBraces);
+    if (!info.name.isEmpty())
+        o[u"name"_s] = info.name;
+    if (!info.server.isEmpty())
+        o[u"server"_s] = info.server;
+    if (!info.localServer.isEmpty())
+        o[u"local_server"_s] = info.localServer;
+    if (!info.inproc.isEmpty())
+        o[u"inproc"_s] = info.inproc;
+    if (!info.appId.isEmpty())
+        o[u"app_id"_s] = info.appId;
+    if (!info.surrogate.isEmpty())
+        o[u"surrogate"_s] = info.surrogate;
+    if (!info.scope.isEmpty())
+        o[u"scope"_s] = info.scope;
+    if (!info.hkcuShellex.isEmpty())
+        o[u"hkcu_shellex"_s] = info.hkcuShellex;
+    if (!info.hklmShellex.isEmpty())
+        o[u"hklm_shellex"_s] = info.hklmShellex;
+    if (info.serverFileExists.has_value())
+        o[u"server_file_exists"_s] = *info.serverFileExists;
+    return o;
+}
+
+QJsonObject PreviewHost::failureJson(const Failure& failure, const HandlerInfo& info, bool elevated)
+{
+    QJsonObject o {
+        {u"ext"_s, info.extension},
+        {u"step"_s, stepName(failure.step)},
+        {u"hresult"_s, u"0x"_s + QString::number(static_cast<quint32>(failure.error), 16).rightJustified(8, u'0').toUpper()},
+        {u"via_helper"_s, failure.viaHelper},
+        {u"elevated"_s, elevated},
+    };
+    if (const QStringList tried = initAttempts(failure.detail); !tried.isEmpty())
+        o[u"init"_s] = QJsonArray::fromStringList(tried);
+    if (failure.detail & Failure::Retried)
+        o[u"retried"_s] = true;
+    if (failure.detail & Failure::TriedAlternate)
+        o[u"tried_alternate"_s] = true;
+    o[u"handler"_s] = handlerJson(info);
+    return o;
+}
+
+QJsonArray PreviewHost::registeredPreviewers()
+{
+    static constexpr wchar_t kKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\PreviewHandlers";
+    struct Root {
+        HKEY hive;
+        REGSAM view;
+        const char* label;
+    };
+    const Root kRoots[] = {
+        {HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, "hklm"},
+        {HKEY_CURRENT_USER, KEY_WOW64_64KEY, "hkcu"},
+        {HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, "hklm-wow64"},
+        {HKEY_CURRENT_USER, KEY_WOW64_32KEY, "hkcu-wow64"},
+    };
+    QJsonArray out;
+    QStringList seen;
+    for (const Root& root : kRoots) {
+        HKEY handle = nullptr;
+        if (::RegOpenKeyExW(root.hive, kKey, 0, KEY_QUERY_VALUE | root.view, &handle) != ERROR_SUCCESS)
+            continue;
+        wchar_t name[128] {};
+        wchar_t data[256] {};
+        for (DWORD index = 0; index < 64 && out.size() < 64; ++index) {
+            DWORD nameLen = static_cast<DWORD>(std::size(name));
+            DWORD dataBytes = sizeof data;
+            DWORD type = 0;
+            const LSTATUS status = ::RegEnumValueW(
+                handle, index, name, &nameLen, nullptr, &type, reinterpret_cast<LPBYTE>(data), &dataBytes);
+            if (status == ERROR_NO_MORE_ITEMS)
+                break;
+            if (status != ERROR_SUCCESS || nameLen == 0)
+                continue;
+            const QString clsid = QString::fromWCharArray(name, static_cast<qsizetype>(nameLen)).trimmed();
+            const std::optional<QUuid> parsed = parseUuid(clsid);
+            if (!parsed)
+                continue;
+            const QString key = parsed->toString(QUuid::WithBraces).toLower() + u'@' + QString::fromLatin1(root.label);
+            if (seen.contains(key))
+                continue;
+            seen << key;
+            QString label;
+            if ((type == REG_SZ || type == REG_EXPAND_SZ) && dataBytes >= sizeof(wchar_t)) {
+                const auto chars = static_cast<qsizetype>(dataBytes / sizeof(wchar_t));
+                label = QString::fromWCharArray(data, chars).trimmed();
+                while (!label.isEmpty() && label.back() == u'\0')
+                    label.chop(1);
+                label = label.trimmed();
+            }
+            QJsonObject entry {
+                {u"clsid"_s, parsed->toString(QUuid::WithBraces)},
+                {u"hive"_s, QString::fromLatin1(root.label)},
+            };
+            if (!label.isEmpty())
+                entry[u"name"_s] = label;
+            out.append(entry);
+        }
+        ::RegCloseKey(handle);
+    }
+    return out;
 }
 
 void PreviewHost::show(quint64 ticket, const QString& path, const QUuid& handler, int left, int top, int right,

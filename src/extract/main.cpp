@@ -125,7 +125,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
             return 0; // WinShun closed the pipe
         if (request.magic != ws::extractproto::kRequestMagic && request.magic != ws::extractproto::kRenderMagic
             && request.magic != ws::extractproto::kListMagic && request.magic != ws::extractproto::kPagesMagic
-            && request.magic != ws::extractproto::kDrawMagic && request.magic != ws::extractproto::kFindMagic)
+            && request.magic != ws::extractproto::kDrawMagic && request.magic != ws::extractproto::kFindMagic
+            && request.magic != ws::extractproto::kTableMagic)
             return 3;
         const auto file = reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(request.file));
         const auto answer = [pipe](ws::extractproto::Status status, const void* payload, std::size_t bytes) {
@@ -179,6 +180,21 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
                 = pdf->pages->find(static_cast<std::uint32_t>(std::min<std::uint64_t>(request.maxText, ws::extractproto::kMaxPages)),
                     std::chrono::milliseconds(request.codePage));
             if (!answer(ws::extractproto::Status::Ok, &match, sizeof match))
+                return 0;
+            continue;
+        }
+        if (request.magic == ws::extractproto::kTableMagic) { // structured spreadsheet cells
+            ws::extract::Options options;
+            options.maxText = static_cast<std::size_t>(std::min<std::uint64_t>(request.maxText, ws::tableproto::kMaxTextBytes));
+            options.codePage = request.codePage;
+            ws::tableproto::Workbook workbook;
+            ws::extract::HandleSource source(file, request.fileSize);
+            const ws::extractproto::Status status = ws::extract::extractTable(source, options, workbook);
+            ::CloseHandle(file);
+            const std::string payload = status == ws::extractproto::Status::Ok
+                ? ws::tableproto::serialize(workbook)
+                : std::string();
+            if (!answer(status, payload.data(), payload.size()))
                 return 0;
             continue;
         }

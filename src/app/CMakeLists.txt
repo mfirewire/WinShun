@@ -213,6 +213,7 @@ set(qml_files
     qml/ContentChip.qml
     qml/ContentMatchesView.qml
     qml/ContentLinesView.qml
+    qml/ContentTableView.qml
     qml/ContentSummaryView.qml
     qml/ContentPreviewView.qml
     qml/ContentReportView.qml
@@ -265,6 +266,7 @@ set(qml_files
     qml/MarkdownOutlineButton.qml
     qml/PdfPreview.qml
     qml/PdfTextButton.qml
+    qml/SpreadsheetButton.qml
     qml/PdfThumbnailsButton.qml
     qml/VideoPreview.qml
     qml/HoverTip.qml
@@ -421,6 +423,7 @@ qt_add_qml_module(WinShun
         ReadingStyle.cpp ReadingStyle.h # a plugin's 使用说明 and 更新内容 laid out for reading
         TableRules.h # the lines of a TextEdit's tables, even at 150 % (GitHub #732)
         ContentPane.cpp ContentPane.h
+        ContentTable.cpp ContentTable.h
         PictureFile.cpp PictureFile.h
         FolderMenu.cpp FolderMenu.h
         HostedExplorer.cpp HostedExplorer.h # 360文件夹's folder, told by what it shows

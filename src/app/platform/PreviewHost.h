@@ -55,6 +55,62 @@ public:
     // taking the focus as it starts).
     bool owns(HWND window) const;
     std::optional<QRect> visibleRect() const;
+    HWND popup() const;
+
+    // Why the last file that failed did: where its handler stopped, with the
+    // error it gave there (an HRESULT), or that it did not answer in time.
+    struct Failure {
+        enum Step { Starting, Making, Giving, SettingWindow, Drawing, NoAnswer, AreaNotReady } step = Starting;
+        long error = 0;
+        enum Detail : unsigned {
+            NoDetail = 0,
+            TriedStream = 1u << 0,
+            TriedFile = 1u << 1,
+            TriedItem = 1u << 2,
+            Retried = 1u << 3,
+            TriedAlternate = 1u << 4,
+        };
+        unsigned detail = NoDetail;
+        bool viaHelper = false;
+    };
+    // Registry metadata for a type's preview handler (never user paths or file names).
+    struct HandlerInfo {
+        QString extension; // ".docx"
+        QString progId;
+        QUuid clsid;
+        QString name; // CLSID default value
+        QString server; // LocalServer32 or DllSurrogate executable basename
+        QString inproc; // InprocServer32 DLL basename
+        QString localServer; // LocalServer32 executable basename
+        QString appId;
+        QString surrogate; // DllSurrogate basename, "dllhost.exe" when empty REG_SZ, "" when absent
+        QString scope; // comma-joined hkcu/hklm/hkcu-wow64/hklm-wow64, or "missing"
+        QString hkcuShellex; // CLSID directly under HKCU\Software\Classes\<ext>\shellex
+        QString hklmShellex; // CLSID directly under HKLM\Software\Classes\<ext>\shellex
+        std::optional<bool> serverFileExists; // local drive target exists; nullopt when bare/remote/absent
+        bool isWps() const;
+    };
+    static HandlerInfo inspect(const QString& pathOrExtension, const QUuid& knownClsid = {}, bool checkFile = true);
+    // Healthy registered alternate preview handlers for `pathOrExtension` besides `primary`
+    // (HKCU/HKLM shellex, OpenWithProgids, and intact Microsoft Office previewers for Office types).
+    static QList<QUuid> alternateHandlers(const QString& pathOrExtension, const QUuid& primary, bool checkFile = true);
+    static QString stepName(Failure::Step step);
+    static QStringList initAttempts(unsigned detail);
+    static bool missingRegistration(const Failure& failure);
+    static QString failureMessage(const Failure& failure, const HandlerInfo& info, bool skippedEarlier = false);
+    static QString noHandlerMessage(const HandlerInfo& info);
+    static QJsonObject handlerJson(const HandlerInfo& info);
+    static QJsonObject failureJson(const Failure& failure, const HandlerInfo& info, bool elevated);
+    // Registered Windows preview handlers under HKLM/HKCU ...\CurrentVersion\PreviewHandlers
+    // (CLSID + display name + registry view; no file paths or user data), for diagnostics (#764).
+    static QJsonArray registeredPreviewers();
+
+    Failure failure() const { return m_failure; }
+    QUuid lastHandler() const { return m_handler; }
+
+    // The end of it: the handler unloaded and the programs kept for the next
+    // file let go, waited for (the helper's process only; Win顺 does not wait).
+    void finish(std::chrono::milliseconds atMost);
 
 signals:
     void failed(quint64 ticket);

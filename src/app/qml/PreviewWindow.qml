@@ -89,6 +89,20 @@ Window {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 4
 
+            // Reserve the file name and every icon first. A translated label
+            // can be wider than the name even before the window is narrow.
+            FontMetrics {
+                id: labels
+                font.pixelSize: Theme.fontBody
+                font.weight: Theme.fontStrong
+            }
+            function labelCost(label: string): int {
+                return Math.ceil(labels.advanceWidth(label)) + 16
+            }
+            readonly property real labelRoom: window.width - 160 - visibleChildren.length * (32 + spacing)
+            readonly property real afterTable: labelRoom - (spreadsheetButton.showLabel ? labelCost(spreadsheetButton.label) : 0)
+            readonly property real afterOpen: afterTable - (openButton.text.length ? labelCost(openButton.text) : 0)
+
             FlatButton {
                 dpr: window.dpr
                 id: openButton
@@ -97,9 +111,23 @@ Window {
                 flat: true
                 height: 32
                 glyph: "" // OpenInNewWindow
-                text: qsTr("打开")
-                onClicked: window.preview.openFile()
+                readonly property string label: qsTr("打开")
+                text: !window.narrow && buttons.afterTable >= buttons.labelCost(label) ? label : ""
+                Accessible.name: qsTr("打开")
+                onClicked: {
+                    openTip.dismiss()
+                    window.preview.openFile()
+                }
                 Component.onCompleted: window.frame.addControl(openButton)
+
+                HoverTip {
+                    id: openTip
+                    target: !openButton.text.length && openButton.hovered ? openButton : null
+                    text: openButton.Accessible.name
+                    dpr: window.dpr
+                    host: window.preview
+                    floor: window.tipFloor
+                }
             }
             // A Markdown file's source, or laid out again (GitHub #691).
             FlatButton {
@@ -140,6 +168,15 @@ Window {
                 width: 32
                 height: 32
                 Component.onCompleted: window.frame.addControl(pdfThumbsButton)
+            }
+            SpreadsheetButton {
+                id: spreadsheetButton
+                dpr: window.dpr
+                preview: window.preview
+                tipFloor: window.tipFloor
+                showLabel: visible && window.width >= 560 && buttons.labelRoom >= buttons.labelCost(label)
+                height: 32
+                Component.onCompleted: window.frame.addControl(spreadsheetButton)
             }
             PdfTextButton {
                 id: pdfTextButton

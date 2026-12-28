@@ -1694,6 +1694,77 @@
     </message>
 </context>
 <context>
+    <name>ContentTableView</name>
+    <message>
+        <source>复制单元格</source>
+        <translation>Copy cell</translation>
+    </message>
+    <message>
+        <source>复制整行（TSV）</source>
+        <translation>Copy row (TSV)</translation>
+    </message>
+    <message>
+        <source>复制整行（含表头）</source>
+        <translation>Copy row (with header)</translation>
+    </message>
+    <message>
+        <source>复制 %1 列全部值</source>
+        <translation>Copy all values in column %1</translation>
+    </message>
+    <message>
+        <source>恢复自动识别表头</source>
+        <translation>Restore automatic header detection</translation>
+    </message>
+    <message>
+        <source>将第 %1 行设为表头行</source>
+        <translation>Use row %1 as header row</translation>
+    </message>
+    <message>
+        <source>打开文件</source>
+        <translation>Open file</translation>
+    </message>
+    <message>
+        <source>自适应本列宽度</source>
+        <translation>Auto-fit column width</translation>
+    </message>
+    <message>
+        <source>隐藏表头行</source>
+        <translation>Hide header row</translation>
+    </message>
+    <message>
+        <source>已手动固定第 %1 行为表头（右键菜单可恢复自动识别）</source>
+        <translation>Row %1 is pinned as the header (right-click to restore auto-detection)</translation>
+    </message>
+    <message>
+        <source>已自动识别第 %1 行为表头（在任意数据行右键可重新指定）</source>
+        <translation>Auto-detected row %1 as header (right-click any row to change)</translation>
+    </message>
+    <message>
+        <source>行号列（在任意数据行右键可将其设为表头行）</source>
+        <translation>Row numbers (right-click any row to set as header)</translation>
+    </message>
+    <message>
+        <source>表格全文预览</source>
+        <translation>Full table preview</translation>
+    </message>
+    <message>
+        <source>表格匹配结果</source>
+        <translation>Matching table rows</translation>
+    </message>
+    <message>
+        <source>没有可显示的内容，请检查筛选条件或读取提示</source>
+        <translation>Nothing to display. Check the filter or reading status.</translation>
+    </message>
+    <message>
+        <source>选择左侧文件查看详情</source>
+        <translation>Select a file to view its details</translation>
+    </message>
+    <message>
+        <source>这张工作表没有可复制的单元格</source>
+        <translation>This sheet has no cells to copy</translation>
+    </message>
+</context>
+<context>
     <name>CopyLinkButton</name>
     <message>
         <source>复制下载地址</source>
@@ -10165,6 +10236,25 @@ Double-click grip: expand/collapse search panel</translation>
     </message>
 </context>
 <context>
+    <name>SpreadsheetButton</name>
+    <message>
+        <source>返回预览</source>
+        <translation>Back to preview</translation>
+    </message>
+    <message>
+        <source>表格</source>
+        <translation>Table</translation>
+    </message>
+    <message>
+        <source>返回文件预览</source>
+        <translation>Back to file preview</translation>
+    </message>
+    <message>
+        <source>以表格查看，可选中和复制单元格</source>
+        <translation>View as a table to select and copy cells</translation>
+    </message>
+</context>
+<context>
     <name>SyntaxSheet</name>
     <message>
         <source>点一下例子，就加到搜索框里</source>
@@ -13214,6 +13304,186 @@ Content index: %5</translation>
     <message>
         <source>%1，%2</source>
         <translation>%1, %2</translation>
+    </message>
+    <message>
+        <source>预览程序之前多次没有响应，已暂时跳过；可点“重试”再试一次，或导出诊断包发给开发者</source>
+        <translation>The preview handler stopped responding earlier and was skipped; click Try again, or export diagnostics for the developer</translation>
+    </message>
+    <message>
+        <source>预览程序（%1）之前多次没有响应，已暂时跳过；可点“重试”再试一次，或导出诊断包发给开发者</source>
+        <translation>The preview handler (%1) stopped responding earlier and was skipped; click Try again, or export diagnostics for the developer</translation>
+    </message>
+    <message>
+        <source>预览程序长时间没有响应，可能正在启动或卡住，可点“重试”；若一直如此，请导出诊断包发给开发者</source>
+        <translation>The preview handler took too long to respond (starting up or stuck). Click Try again, or export diagnostics for the developer if this keeps happening</translation>
+    </message>
+    <message>
+        <source>预览程序（%1）长时间没有响应，可能正在启动或卡住，可点“重试”；若一直如此，请导出诊断包发给开发者</source>
+        <translation>The preview handler (%1) took too long to respond (starting up or stuck). Click Try again, or export diagnostics for the developer if this keeps happening</translation>
+    </message>
+    <message>
+        <source>预览区域还没准备好，请点“重试”；若仍无法显示，请导出诊断包发给开发者</source>
+        <translation>The preview area was not ready yet. Click Try again, or export diagnostics for the developer if it still does not show</translation>
+    </message>
+    <message>
+        <source>（%1）</source>
+        <translation> (%1)</translation>
+    </message>
+    <message>
+        <source>WPS 预览不可用%1。请在 WPS 首页「设置 › 系统预览窗格设置」开启该格式的预览。若已开启，请在「配置和修复工具 › 高级 › 重置修复」点“重新注册组件”。仍有问题请导出诊断发给开发者</source>
+        <translation>WPS preview unavailable%1. Enable this format in WPS Settings › System Preview Pane Settings. If already on, re-register components in WPS Repair Tools › Advanced › Reset and Repair. Still stuck? Send diagnostics to the developer.</translation>
+    </message>
+    <message>
+        <source>WPS 预览不可用%1，暂不支持内置幻灯片排版预览。请在 WPS 首页「设置 › 系统预览窗格设置」开启该格式的预览。若已开启，请在「配置和修复工具 › 高级 › 重置修复」点“重新注册组件”。仍有问题请导出诊断发给开发者</source>
+        <translation>WPS preview unavailable%1; built-in slide layout preview is not supported. Enable this format in WPS Settings › System Preview Pane Settings. If already on, re-register components in WPS Repair Tools › Advanced › Reset and Repair. Still stuck? Send diagnostics to the developer.</translation>
+    </message>
+    <message>
+        <source>Microsoft Office 的预览组件未注册或已失效%1。可在系统「已安装的应用」里对 Office 执行“快速修复”后再点“重试”；仍有问题请导出诊断包发给开发者</source>
+        <translation>The Microsoft Office preview handler is not registered or is broken%1. Run Quick Repair for Office in Windows Installed apps, then click Try again; if it still fails, export diagnostics for the developer</translation>
+    </message>
+    <message>
+        <source>Microsoft Office 的预览组件未注册或已失效%1，暂不支持内置幻灯片排版预览。可在系统「已安装的应用」里对 Office 执行“快速修复”后再点“重试”；仍有问题请导出诊断包发给开发者</source>
+        <translation>The Microsoft Office preview handler is not registered or is broken%1; built-in slide layout preview is not supported. Run Quick Repair for Office in Windows Installed apps, then click Try again; if it still fails, export diagnostics for the developer</translation>
+    </message>
+    <message>
+        <source>系统的 Office / WPS 预览组件未注册或已失效%1。可在「WPS 配置工具 › 重置修复」或系统「已安装的应用 › Office 快速修复」修复后再点“重试”；仍有问题请导出诊断包发给开发者</source>
+        <translation>The Office / WPS preview handler is not registered or is broken%1. Run Reset &amp; Repair in WPS Configuration Tools or Quick Repair for Office in Windows Installed apps, then click Try again; if it still fails, export diagnostics for the developer</translation>
+    </message>
+    <message>
+        <source>系统的 Office / WPS 预览组件未注册或已失效%1，暂不支持内置幻灯片排版预览。可在「WPS 配置工具 › 重置修复」或系统「已安装的应用 › Office 快速修复」修复后再点“重试”；仍有问题请导出诊断包发给开发者</source>
+        <translation>The Office / WPS preview handler is not registered or is broken%1; built-in slide layout preview is not supported. Run Reset &amp; Repair in WPS Configuration Tools or Quick Repair for Office in Windows Installed apps, then click Try again; if it still fails, export diagnostics for the developer</translation>
+    </message>
+    <message>
+        <source>暂不支持内置幻灯片排版预览。请在 WPS 首页「设置 › 系统预览窗格设置」开启该格式的预览；若已开启，请在「配置和修复工具 › 高级 › 重置修复」点“重新注册组件”</source>
+        <translation>Built-in slide layout preview is not supported. Enable this format in WPS Settings › System Preview Pane Settings; if already on, re-register components in WPS Repair Tools › Advanced › Reset and Repair</translation>
+    </message>
+    <message>
+        <source>WPS 未开启该格式的预览，不能按原样显示。请在 WPS 首页「设置 › 系统预览窗格设置」开启；若已开启，请在「配置和修复工具 › 高级 › 重置修复」点“重新注册组件”</source>
+        <translation>WPS preview is not enabled for this format. Enable it in WPS Settings › System Preview Pane Settings; if already on, re-register components in WPS Repair Tools › Advanced › Reset and Repair</translation>
+    </message>
+    <message>
+        <source>暂不支持内置幻灯片排版预览，Microsoft Office 预览组件未注册。可在系统「已安装的应用」里对 Office 执行“快速修复”</source>
+        <translation>Built-in slide layout preview is not supported and the Microsoft Office preview handler is not registered. Run Quick Repair for Office in Windows Installed apps</translation>
+    </message>
+    <message>
+        <source>Microsoft Office 预览组件未注册，不能按原样显示。可在系统「已安装的应用」里对 Office 执行“快速修复”</source>
+        <translation>The Microsoft Office preview handler is not registered. Run Quick Repair for Office in Windows Installed apps</translation>
+    </message>
+    <message>
+        <source>电脑上没有它的预览程序，暂不支持内置幻灯片排版预览（WPS 演示文件请安装较新的 WPS Office 并开启系统预览窗格）</source>
+        <translation>No preview handler is installed and built-in slide layout preview is not supported (install a recent WPS Office and enable System Preview Pane for WPS presentations)</translation>
+    </message>
+    <message>
+        <source>电脑上没有它的预览程序，暂不支持内置幻灯片排版预览（请安装 Microsoft Office 或较新的 WPS Office 并开启预览）</source>
+        <translation>No preview handler is installed and built-in slide layout preview is not supported (install Microsoft Office or a recent WPS Office and enable preview)</translation>
+    </message>
+    <message>
+        <source>超过 64 MB，没有读取里面的文字，请直接打开查看</source>
+        <translation>Over 64 MB; text was not extracted. Open the file directly to view it</translation>
+    </message>
+    <message>
+        <source>文档已加密，请打开并输入密码查看</source>
+        <translation>This document is password-protected. Open it and enter the password to view</translation>
+    </message>
+    <message>
+        <source>没有可提取的文字（可能主要是图片），暂不支持内置幻灯片排版预览，请直接打开查看</source>
+        <translation>No extractable text (likely mostly images). Built-in slide layout preview is not supported; open the file directly to view it</translation>
+    </message>
+    <message>
+        <source>没有可提取的文字，请直接打开查看</source>
+        <translation>No extractable text. Open the file directly to view it</translation>
+    </message>
+    <message>
+        <source>没能读出里面的文字（格式不支持、文件被占用或已损坏），请直接打开查看</source>
+        <translation>Could not extract text (unsupported format, file in use, or damaged). Open the file directly to view it</translation>
+    </message>
+    <message>
+        <source>系统的预览组件未注册或已失效%1，可尝试修复安装对应软件；仍有问题请导出诊断包发给开发者</source>
+        <translation>The system preview handler is not registered or is broken%1. Try repairing the associated app, or export diagnostics for the developer</translation>
+    </message>
+    <message>
+        <source>文件正被其他程序占用，关闭后再点“重试”（%1）</source>
+        <translation>Another program is using this file. Close it and click Try again (%1)</translation>
+    </message>
+    <message>
+        <source>预览程序启动被拒绝或没有权限（%1），可能被安全软件拦截或权限不匹配；可点“重试”或导出诊断包发给开发者</source>
+        <translation>The preview handler was denied access or failed to start (%1), possibly blocked by security software or a permission mismatch. Click Try again, or export diagnostics for the developer</translation>
+    </message>
+    <message>
+        <source>启动组件</source>
+        <translation>starting handler</translation>
+    </message>
+    <message>
+        <source>创建预览器</source>
+        <translation>creating previewer</translation>
+    </message>
+    <message>
+        <source>加载文件</source>
+        <translation>loading file</translation>
+    </message>
+    <message>
+        <source>绑定窗口</source>
+        <translation>attaching window</translation>
+    </message>
+    <message>
+        <source>渲染页面</source>
+        <translation>rendering page</translation>
+    </message>
+    <message>
+        <source>响应超时</source>
+        <translation>timed out</translation>
+    </message>
+    <message>
+        <source>准备预览区域</source>
+        <translation>preparing area</translation>
+    </message>
+    <message>
+        <source>预览程序（%1）没能打开它（%2，%3）。可先确认资源管理器预览窗格（Alt+P）能否显示，或导出诊断包发给开发者</source>
+        <translation>The preview handler (%1) could not open it (%2, %3). Check whether File Explorer’s preview pane (Alt+P) shows it, or export diagnostics for the developer</translation>
+    </message>
+    <message>
+        <source>预览程序没能打开它（%1，%2）。可先确认资源管理器预览窗格（Alt+P）能否显示，或导出诊断包发给开发者</source>
+        <translation>The preview handler could not open it (%1, %2). Check whether File Explorer’s preview pane (Alt+P) shows it, or export diagnostics for the developer</translation>
+    </message>
+    <message>
+        <source>预览程序没能打开它（%1）。可先确认资源管理器预览窗格（Alt+P）能否显示，或导出诊断包发给开发者</source>
+        <translation>The preview handler could not open it (%1). Check whether File Explorer’s preview pane (Alt+P) shows it, or export diagnostics for the developer</translation>
+    </message>
+    <message>
+        <source>预览程序（%1）没能打开它（%2）。可先确认资源管理器预览窗格（Alt+P）能否显示，或导出诊断包发给开发者</source>
+        <translation>The preview handler (%1) could not open it (%2). Check whether File Explorer’s preview pane (Alt+P) shows it, or export diagnostics for the developer</translation>
+    </message>
+    <message>
+        <source>诊断包已生成，把 WinShun-diagnostics.zip 发给开发者即可</source>
+        <translation>Diagnostics ready. Send WinShun-diagnostics.zip to the developer.</translation>
+    </message>
+    <message>
+        <source>文件超过 64 MB，请用 Excel 或 WPS 打开后复制</source>
+        <translation>This file is over 64 MB. Open it in Excel or WPS to copy cells.</translation>
+    </message>
+    <message>
+        <source>表格已加密，请用 Excel 或 WPS 打开并输入密码</source>
+        <translation>Open this encrypted workbook in Excel or WPS and enter the password.</translation>
+    </message>
+    <message>
+        <source>没有可复制的单元格</source>
+        <translation>No cells to copy</translation>
+    </message>
+    <message>
+        <source>读取单元格时出错，文件可能被占用。请稍后重试，仍有问题请从设置导出 WinShun-diagnostics.zip</source>
+        <translation>Could not read the cells. The file may be in use. Try again later. If the problem persists, export WinShun-diagnostics.zip from Settings.</translation>
+    </message>
+    <message>
+        <source>表格格式不支持或文件已损坏，请用 Excel 或 WPS 打开后另存为 .xlsx</source>
+        <translation>The format is unsupported or the file is damaged. Open it in Excel or WPS and save a copy as .xlsx.</translation>
+    </message>
+    <message>
+        <source>仅显示部分单元格</source>
+        <translation>Only some cells are shown</translation>
+    </message>
+    <message>
+        <source>内置表格</source>
+        <translation>Built-in table</translation>
     </message>
 </context>
 <context>

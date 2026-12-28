@@ -37,6 +37,7 @@ add_library(wsextract STATIC
     Doc.cpp
     DocText.h
     Epub.cpp
+    ExcelDate.h
     Extract.cpp Extract.h
     Formats.h
     Markup.cpp
@@ -50,6 +51,7 @@ add_library(wsextract STATIC
     Render.h
     Rtf.cpp
     Source.h
+    TableProtocol.h
     Writer.cpp Writer.h
     Xls.cpp
     Xml.cpp Xml.h

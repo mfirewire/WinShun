@@ -25,6 +25,9 @@
 // PagePart follows; no payload. kFindMagic looks for the words from page
 // `maxText` on, for `codePage` milliseconds at the most: the payload is a
 // Match. Qt-free.
+// request with kTableMagic asks for a spreadsheet's sparse cells in their real
+// columns (TableProtocol.h, for the content pane's table preview): `maxText` is
+// the text-byte cap. Qt-free.
 
 #include <cstdint>
 
@@ -40,6 +43,7 @@ inline constexpr std::uint32_t kDrawMagic = 0x52445857; // "WXDR": a Request for
 inline constexpr std::uint32_t kFindMagic = 0x44465857; // "WXFD": a Request for the first of the words in it
 inline constexpr std::uint32_t kMaxPages = 100'000; // the rest of a PDF with more is not shown
 inline constexpr std::uint32_t kMaxWords = 64 * 1024; // bytes
+inline constexpr std::uint32_t kTableMagic = 0x42545857; // "WXTB": a Request for structured spreadsheet cells
 
 enum class Status : std::uint8_t {
     Ok, // text found

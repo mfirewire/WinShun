@@ -523,14 +523,14 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $env:PATH = "$env:QTDIR\bin;$env:PATH"
-          & build/release/tst_contentdetails.exe -o contentdetails-subset.txt,txt contentIndexLegacyDocUpgrade contentIndexV9Upgrade nonEmptyMatchesAfterEmoji contentIndexerDocumentDiagnostics
+          & build/release/tst_contentdetails.exe -o contentdetails-subset.txt,txt contentIndexLegacyDocUpgrade contentIndexV9Upgrade nonEmptyMatchesAfterEmoji contentIndexerDocumentDiagnostics tableProtocolRoundTripAndValidation excelDateRecognitionAndFormatting extractTableOoxmlAndMarkup csvTsvParsingAndTableModel
           $code = $LASTEXITCODE
           $body = Get-Content contentdetails-subset.txt -Raw
           Write-Host $body
           if ($code -ne 0) { throw "tst_contentdetails subset exited $code" }
           if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_contentdetails subset output' }
           if ([int]$Matches[1] -ne 6 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
-            throw "tst_contentdetails subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 6/0/0"
+            throw "tst_contentdetails subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 10/0/0"
           }
           Write-Host 'legacy document subset ok: 6 passed, 0 failed, 0 skipped'
 
@@ -963,7 +963,7 @@ jobs:
           if ($code -ne 0) { throw "tst_pinhistory subset exited $code" }
           if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_pinhistory subset output' }
           if ([int]$Matches[1] -ne 6 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
-            throw "tst_pinhistory subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 6/0/0"
+            throw "tst_pinhistory subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 10/0/0"
           }
           Write-Host 'pin-history subset C2 (tst_pinhistory) ok: 6 passed, 0 failed, 0 skipped'
 

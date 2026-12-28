@@ -3,6 +3,7 @@
 #include "ArchiveProtocol.h"
 #include "DocText.h"
 #include "Protocol.h"
+#include "TableProtocol.h"
 #include "Win32Util.h"
 
 #include <windows.h>
@@ -124,6 +125,16 @@ public:
     // As extractFile for what cannot be opened or is not on this computer.
     Opened openPages(std::wstring_view path, const std::vector<std::u16string>& words, const std::function<bool()>& cancelled);
 
+    // Structured cells of a spreadsheet (.xlsx, .xls, .et, HTML/XML .xls),
+    // preserving column indices and formatted dates for the content pane's
+    // table preview. Runs in WinShunExtract.exe, never in WinShun.
+    struct TableResult {
+        extractproto::Status status = extractproto::Status::Failed;
+        tableproto::Workbook workbook; // when Ok
+        bool retry = false;
+        bool large = false;
+    };
+    TableResult extractTableFile(std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled);
     void closeIdle(); // ends the extractor processes not reading now
 
     static std::wstring programPath(); // WinShunExtract.exe, next to this program
