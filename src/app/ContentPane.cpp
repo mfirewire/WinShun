@@ -216,8 +216,6 @@ struct ContentPane::Worker {
         last = {};
     }
 
-    Read read(const QString& path, filetext::Sources sources, qint64 limit, quint64 ticket)
-
     std::shared_ptr<const tableproto::Workbook> loadWorkbook(const QString& path,
         const std::shared_ptr<const contentdetails::Document>& doc, qint64 limit, const std::function<bool()>& cancel)
     {
@@ -260,15 +258,17 @@ struct ContentPane::Worker {
                 last.workbook = loadWorkbook(path, last.document, limit, cancel);
                 if (cancel()) return {};
                 last.tableAttempted = true;
-                lastKey.clear();
-        last = {};
-        if (auto* cached = cache.object(key)) {
+                if (auto* cached = cache.object(key)) {
                     cached->workbook = last.workbook;
                     cached->tableAttempted = true;
                 }
             }
             return {last.document, last.workbook, {}, last.fromIndex};
         }
+        // The last file can exceed the cache budget. A hit for another
+        // file must not keep that extra reference alive.
+        lastKey.clear();
+        last = {};
         if (auto* cached = cache.object(key)) {
             if (wantTable && !cached->tableAttempted) {
                 cached->workbook = loadWorkbook(path, cached->document, limit, cancel);
