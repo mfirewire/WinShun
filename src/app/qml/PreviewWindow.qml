@@ -20,6 +20,9 @@ Window {
     property QuickLook quickLook: null
 
     readonly property int padding: 16
+    // Dragged narrow, or a small picture's size: the header's words give way to the file's name.
+    readonly property bool narrow: width < 480
+    readonly property real tipFloor: window.preview.kind === FilePreview.Handler ? header.height : 0
     readonly property real dpr: Screen.devicePixelRatio
 
     flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
