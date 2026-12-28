@@ -956,7 +956,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $env:PATH = "$env:QTDIR\bin;$env:PATH"
-          & build/release/tst_pinhistory.exe -o pinhistory-subset.txt,txt orderedListRemoveAndImageSizePreservedAcrossEncoding captureHistorySummaryRemoveAndClear visibleBytesExcludesHiddenUnpinnedEntriesInPinsOnlyMode panelModelSkipsDecodeWhenInactive
+          & build/release/tst_pinhistory.exe -o pinhistory-subset.txt,txt orderedListRemoveAndImageSizePreservedAcrossEncoding captureHistorySummaryRemoveAndClear visibleBytesMatchesTotalWhileEnabled panelModelSkipsDecodeWhenInactive
           $code = $LASTEXITCODE
           $body = Get-Content pinhistory-subset.txt -Raw
           Write-Host $body

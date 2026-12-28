@@ -379,20 +379,16 @@ private slots:
         QVERIFY(history.enabled());
     }
 
-    void visibleBytesExcludesHiddenUnpinnedEntriesInPinsOnlyMode()
+    void visibleBytesMatchesTotalWhileEnabled()
     {
         PinHistory history;
         history.setLimit(10);
 
-        const quint64 rawId = history.record({.png = QByteArray(4000, 'r'), .pinned = false, .createdMs = 100});
-        const quint64 pinId = history.record({.png = QByteArray(1200, 'p'), .pinned = true, .createdMs = 200, .closedMs = 250});
+        const quint64 rawId = history.record({.png = QByteArray(4000, 'r'), .createdMs = 100});
+        const quint64 pinId = history.record({.png = QByteArray(1200, 'p'), .createdMs = 200, .closedMs = 250});
         QVERIFY(rawId != 0 && pinId != 0);
         QCOMPARE(history.totalBytes(), std::size_t {5200});
         QCOMPARE(history.visibleBytes(), std::size_t {5200});
-
-        history.setPinsOnly(true);
-        QCOMPARE(history.totalBytes(), std::size_t {5200});
-        QCOMPARE(history.visibleBytes(), std::size_t {1200});
 
         history.setLimit(0);
         QCOMPARE(history.visibleBytes(), std::size_t {0});
@@ -420,8 +416,8 @@ private slots:
         const QByteArray rawPng = PinHistory::encodePng(solidImage({80, 60}, Qt::red));
         const QByteArray pinPng = PinHistory::encodePng(solidImage({100, 70}, Qt::blue));
         QVERIFY(!rawPng.isEmpty() && !pinPng.isEmpty());
-        const quint64 rawId = history.record({.png = rawPng, .pinned = false, .createdMs = 100});
-        const quint64 pinId = history.record({.png = pinPng, .pinned = true, .createdMs = 200, .closedMs = 250});
+        const quint64 rawId = history.record({.png = rawPng, .createdMs = 100});
+        const quint64 pinId = history.record({.png = pinPng, .createdMs = 200, .closedMs = 250});
         QVERIFY(rawId != 0 && pinId != 0);
 
         ws::captureplugin::CapturePinHistory model;
@@ -430,17 +426,10 @@ private slots:
         QCOMPARE(model.count(), 3);
         QTRY_VERIFY(model.cachedThumbnails() == 3);
 
-        // Order: closed pin (t=250), unpinned capture (t=100), disk-only capture.
+        // Order: closed pin (t=250), capture (t=100), disk-only capture.
         QCOMPARE(model.data(model.index(0), ws::captureplugin::CapturePinHistory::DiskOnlyRole).toBool(), false);
         QCOMPARE(model.data(model.index(1), ws::captureplugin::CapturePinHistory::DiskOnlyRole).toBool(), false);
         QCOMPARE(model.data(model.index(2), ws::captureplugin::CapturePinHistory::DiskOnlyRole).toBool(), true);
-
-        // Switching to pins-only hides unpinned & disk entries and reports only visible bytes.
-        history.setPinsOnly(true);
-        model.refresh(history, noneOpen, folder, disk.ids(), u"F3"_s);
-        QCOMPARE(model.count(), 1);
-        QVERIFY(model.pinsOnly());
-        QVERIFY(model.usageText().contains(u"1 "_s));
 
         // Closing the window marks the model inactive, frees cached thumbnails, and ignores
         // subsequent passive refreshes so background decoding stays at zero while hidden.
@@ -448,7 +437,6 @@ private slots:
         QCOMPARE(model.count(), 0);
         QCOMPARE(model.cachedThumbnails(), 0);
 
-        history.setPinsOnly(false);
         model.refresh(history, noneOpen, folder, disk.ids(), u"F3"_s);
         QCoreApplication::processEvents();
         QCOMPARE(model.count(), 0);

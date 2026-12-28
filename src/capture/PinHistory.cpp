@@ -73,13 +73,9 @@ std::size_t PinHistory::visibleBytes() const
 {
     if (!enabled())
         return 0;
-    std::size_t total = 0;
-    for (const PinHistoryEntry& entry : m_entries) {
-        if (m_pinsOnly && !entry.pinned)
-            continue;
-        total += entryBytes(entry);
-    }
-    return total;
+    // Lean has no pinsOnly substrate (plan D3): every entry is visible,
+    // so this is totalBytes() while enabled.
+    return totalBytes();
 }
 
 quint64 PinHistory::record(PinHistoryEntry entry)
