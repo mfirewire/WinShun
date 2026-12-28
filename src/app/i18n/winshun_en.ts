@@ -10600,6 +10600,33 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Volume</translation>
     </message>
 </context>
+    <context>
+    <name>AudioPreview</name>
+    <message>
+        <source>取消静音</source>
+        <translation>Unmute</translation>
+    </message>
+    <message>
+        <source>播放</source>
+        <translation>Play</translation>
+    </message>
+    <message>
+        <source>播放进度</source>
+        <translation>Playback position</translation>
+    </message>
+    <message>
+        <source>暂停</source>
+        <translation>Pause</translation>
+    </message>
+    <message>
+        <source>静音</source>
+        <translation>Mute</translation>
+    </message>
+    <message>
+        <source>音量</source>
+        <translation>Volume</translation>
+    </message>
+    </context>
 <context>
     <name>WebShortcutForm</name>
     <message>
@@ -13512,6 +13539,102 @@ Content index: %5</translation>
     <message>
         <source>内置表格</source>
         <translation>Built-in table</translation>
+    </message>
+    <message>
+        <source>Outlook 邮件暂不支持内置正文预览，可点「原样预览」查看</source>
+        <translation>Outlook mail has no built-in body preview yet; choose Original preview to see it</translation>
+    </message>
+    <message>
+        <source>Outlook 邮件暂不支持内置正文预览，请用 Outlook 打开查看</source>
+        <translation>Outlook mail has no built-in body preview yet; open it in Outlook</translation>
+    </message>
+    <message>
+        <source>WOFF/WOFF2 字体暂不支持内置样张</source>
+        <translation>WOFF/WOFF2 fonts have no built-in specimen yet</translation>
+    </message>
+    <message>
+        <source>共 %1 个字体，只显示第一个</source>
+        <translation>%1 fonts in all; showing the first</translation>
+    </message>
+    <message>
+        <source>内置预览 · 字体样张</source>
+        <translation>Built-in preview · font specimen</translation>
+    </message>
+    <message>
+        <source>内置预览 · 邮件</source>
+        <translation>Built-in preview · mail</translation>
+    </message>
+    <message>
+        <source>内置预览 · 音频播放</source>
+        <translation>Built-in preview · audio</translation>
+    </message>
+    <message>
+        <source>播放不了这个音频：这台电脑没有它的解码器，或者文件已损坏</source>
+        <translation>This audio cannot be played: this PC has no decoder for it, or the file is damaged</translation>
+    </message>
+    <message>
+        <source>没能绘制字体样张，文件可能已损坏</source>
+        <translation>The font specimen could not be drawn; the file may be damaged</translation>
+    </message>
+    <message>
+        <source>没能读出这封邮件，文件可能已损坏</source>
+        <translation>This mail could not be read; the file may be damaged</translation>
+    </message>
+    <message>
+        <source>读取字体的后台程序没能启动，稍后再试；一直这样，请重启 Win顺</source>
+        <translation>The background font reader could not start; try again later, and restart WinShun if it keeps happening</translation>
+    </message>
+    <message>
+        <source>读取邮件的后台程序没能启动，稍后再试；一直这样，请重启 Win顺</source>
+        <translation>The background mail reader could not start; try again later, and restart WinShun if it keeps happening</translation>
+    </message>
+    <message>
+        <source>超过 32 MB，没有绘制字体样张</source>
+        <translation>Over 32 MB; the font specimen was not drawn</translation>
+    </message>
+    <message>
+        <source>超过 64 MB，没有读取这封邮件</source>
+        <translation>Over 64 MB; this mail was not read</translation>
+    </message>
+    <message>
+        <source>这个字体格式暂不支持内置样张</source>
+        <translation>This font format has no built-in specimen yet</translation>
+    </message>
+    <message>
+        <source>这台电脑没有媒体播放组件，播放不了这个音频</source>
+        <translation>This PC has no media playback components, so this audio cannot be played</translation>
+    </message>
+    <message>
+        <source>附件 %1</source>
+        <translation>Attachment %1</translation>
+    </message>
+    <message numerus="yes">
+        <source>附件（%n 个，只列出不打开）</source>
+        <translation><numerusform>Attachments (%n, listed only)</numerusform><numerusform>Attachments (%n, listed only)</numerusform></translation>
+    </message>
+    <message>
+        <source>（邮件太长或嵌套太深，只显示一部分）</source>
+        <translation>(The mail is long or deeply nested; only part of it is shown)</translation>
+    </message>
+    <message>
+        <source>发件人：%1</source>
+        <translation>From: %1</translation>
+    </message>
+    <message>
+        <source>收件人：%1</source>
+        <translation>To: %1</translation>
+    </message>
+    <message>
+        <source>抄送：%1</source>
+        <translation>Cc: %1</translation>
+    </message>
+    <message>
+        <source>主题：%1</source>
+        <translation>Subject: %1</translation>
+    </message>
+    <message>
+        <source>日期：%1</source>
+        <translation>Date: %1</translation>
     </message>
 </context>
 <context>

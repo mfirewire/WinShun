@@ -39,7 +39,9 @@ add_library(wsextract STATIC
     Epub.cpp
     ExcelDate.h
     Extract.cpp Extract.h
+    Font.cpp Font.h FontProtocol.h
     Formats.h
+    Mail.cpp Mail.h MailProtocol.h
     Markup.cpp
     Mhtml.cpp
     Ooxml.cpp
@@ -59,7 +61,7 @@ add_library(wsextract STATIC
 )
 target_link_libraries(wsextract
     PUBLIC wsextract_api winshun_options
-    PRIVATE miniz pdfium)
+    PRIVATE miniz pdfium dwrite)
 # pdfium.dll is loaded with the first PDF (Pdf.cpp), so a program starts without it.
 target_link_libraries(wsextract INTERFACE delayimp)
 target_link_options(wsextract INTERFACE /DELAYLOAD:pdfium.dll)

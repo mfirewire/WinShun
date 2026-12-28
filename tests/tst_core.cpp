@@ -17,6 +17,8 @@
 #include "DoubleTapDetector.h"
 #include "TapKey.h"
 #include "Extract.h"
+#include "Font.h"
+#include "Mail.h"
 #include "Render.h"
 #include "GameGuard.h"
 #include "JournalBudget.h"
@@ -106,6 +108,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <utility>
 #include <numeric>
 #include <optional>
 #include <random>
@@ -18799,6 +18802,81 @@ private slots:
         const Extracted outB64 = extractBytes(mhtmlB64);
         QCOMPARE(outB64.status, extract::Status::Ok);
         QCOMPARE(QString::fromUtf8(outB64.text.text), u"报销\t100\n"_s);
+
+        // A mail (.eml) for its preview: RFC 2047 headers, the plain part
+        // of an alternative pair (not the HTML), and the attachment listed
+        // by its RFC 2231 name and decoded size, never opened.
+        const auto parseMailBytes = [](const QByteArray& bytes) {
+            mailproto::Mail mail;
+            extract::MemorySource source({bytes.constData(), static_cast<std::size_t>(bytes.size())});
+            const extract::Status status = extract::parseMail(source, 936, mail);
+            return std::pair(status, std::move(mail));
+        };
+        const QByteArray eml = QByteArrayLiteral(
+                                   "From: =?utf-8?B?5byg5LiJ?= <zhang@example.com>\r\n"
+                                   "To: li@example.com\r\n"
+                                   "Subject: =?gb2312?B?")
+            + encode(u"合同"_s, 936).toBase64()
+            + QByteArrayLiteral(
+                  "?=\r\n"
+                  "Date: Mon, 28 Dec 2026 10:00:00 +0800\r\n"
+                  "MIME-Version: 1.0\r\n"
+                  "Content-Type: multipart/mixed; boundary=\"MIX\"\r\n"
+                  "\r\n"
+                  "--MIX\r\n"
+                  "Content-Type: multipart/alternative; boundary=\"ALT\"\r\n"
+                  "\r\n"
+                  "--ALT\r\n"
+                  "Content-Type: text/plain; charset=utf-8\r\n"
+                  "Content-Transfer-Encoding: quoted-printable\r\n"
+                  "\r\n"
+                  "=E4=BD=A0=E5=A5=BD=EF=BC=8C=E5=90=88=E5=90=8C=E8=A7=81=E9=99=84=E4=BB=B6=E3=80=82\r\n"
+                  "--ALT\r\n"
+                  "Content-Type: text/html; charset=utf-8\r\n"
+                  "\r\n"
+                  "<html><body><p>HTML 版不应出现</p></body></html>\r\n"
+                  "--ALT--\r\n"
+                  "--MIX\r\n"
+                  "Content-Type: application/pdf; name=\"report.pdf\"\r\n"
+                  "Content-Disposition: attachment; filename*=utf-8''%E5%90%88%E5%90%8C.pdf\r\n"
+                  "Content-Transfer-Encoding: base64\r\n"
+                  "\r\n"
+                  "aGVsbG8=\r\n"
+                  "--MIX--\r\n");
+        const auto [emlStatus, emlMail] = parseMailBytes(eml);
+        QCOMPARE(emlStatus, extract::Status::Ok);
+        QCOMPARE(QString::fromUtf8(emlMail.from), u"张三 <zhang@example.com>"_s);
+        QCOMPARE(QString::fromUtf8(emlMail.subject), u"合同"_s);
+        QCOMPARE(QString::fromUtf8(emlMail.body), u"你好，合同见附件。"_s);
+        QCOMPARE(emlMail.attachments.size(), std::size_t {1});
+        QCOMPARE(QString::fromUtf8(emlMail.attachments[0].name), u"合同.pdf"_s);
+        QCOMPARE(emlMail.attachments[0].size, std::uint64_t {5});
+        QVERIFY(!emlMail.truncated);
+        // The answer over the pipe, read back whole; a cut one is refused.
+        const std::string emlPayload = mailproto::serialize(emlMail);
+        const auto emlBack = mailproto::parse(emlPayload);
+        QVERIFY(emlBack && emlBack->subject == emlMail.subject && emlBack->attachments.size() == 1);
+        QVERIFY(!mailproto::parse(std::string_view(emlPayload).substr(0, emlPayload.size() - 1)));
+
+        // An HTML-only mail: its text. A file of key: value lines with no
+        // mail header is not a mail.
+        const auto [htmlStatus, htmlMail] = parseMailBytes(QByteArrayLiteral(
+            "From: a@example.com\r\nSubject: hi\r\nContent-Type: text/html; charset=utf-8\r\n\r\n"
+            "<html><body><p>只有 HTML</p><script>var x=1;</script></body></html>"));
+        QCOMPARE(htmlStatus, extract::Status::Ok);
+        QCOMPARE(QString::fromUtf8(htmlMail.body), u"只有 HTML"_s);
+        QCOMPARE(parseMailBytes(QByteArrayLiteral("key: value\nother: thing\n")).first, extract::Status::Broken);
+
+        // Nesting past the depth cap is cut and said, not followed.
+        QByteArray deep = QByteArrayLiteral("From: a@example.com\r\nSubject: deep\r\n");
+        for (int i = 0; i < 12; ++i)
+            deep += "Content-Type: multipart/mixed; boundary=\"B" + QByteArray::number(i) + "\"\r\n\r\n--B"
+                + QByteArray::number(i) + "\r\n";
+        deep += "Content-Type: text/plain\r\n\r\nbottom\r\n";
+        const auto [deepStatus, deepMail] = parseMailBytes(deep);
+        QCOMPARE(deepStatus, extract::Status::Ok);
+        QVERIFY(deepMail.truncated);
+        QVERIFY(!QString::fromUtf8(deepMail.body).contains(u"bottom"_s));
     }
 
     void extractWordXmlAndUtf16MarkupDoc()
@@ -18914,6 +18992,33 @@ private slots:
         std::memset(looped.data() + looped.size() - 512, 0, 512); // every sector's next is sector 0
         QVERIFY(extractBytes(looped).status != extract::Status::Ok);
         QVERIFY(extractBytes(cfb.left(1024)).status != extract::Status::Ok);
+
+        // A font for its preview specimen: WOFF/WOFF2 and what is not a font
+        // are Unsupported (the facts and the handler instead), never loaded.
+        const auto renderFontBytes = [](const QByteArray& bytes) {
+            fontproto::Specimen specimen;
+            extract::MemorySource source({bytes.constData(), static_cast<std::size_t>(bytes.size())});
+            return extract::renderFont(source, specimen);
+        };
+        QCOMPARE(renderFontBytes(QByteArrayLiteral("wOFF") + QByteArray(64, '\0')), extract::Status::Unsupported);
+        QCOMPARE(renderFontBytes(QByteArrayLiteral("wOF2") + QByteArray(64, '\0')), extract::Status::Unsupported);
+        QCOMPARE(renderFontBytes(QByteArray(64, 'x')), extract::Status::Unsupported);
+        QCOMPARE(renderFontBytes(QByteArrayLiteral("ttcf") + QByteArray(4, '\0')), extract::Status::Broken);
+        // The specimen over the pipe, read back whole; a picture whose size
+        // does not match its header is refused.
+        fontproto::Specimen specimen;
+        specimen.family = "Test Sans";
+        specimen.faces = 3;
+        specimen.width = 2;
+        specimen.height = 1;
+        specimen.bgra = std::string(8, '\x7f');
+        const std::string fontPayload = fontproto::serialize(specimen);
+        const auto fontBack = fontproto::parse(fontPayload);
+        QVERIFY(fontBack && fontBack->family == "Test Sans" && fontBack->faces == 3 && fontBack->bgra.size() == 8);
+        QVERIFY(!fontproto::parse(fontPayload + "x"));
+        std::string fontCut = fontPayload;
+        fontCut.resize(fontCut.size() - 4);
+        QVERIFY(!fontproto::parse(fontCut));
     }
 
     // An e-book (官网: epub 内容搜索): the title, the authors, then the pages

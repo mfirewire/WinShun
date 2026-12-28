@@ -269,6 +269,7 @@ set(qml_files
     qml/SpreadsheetButton.qml
     qml/PdfThumbnailsButton.qml
     qml/VideoPreview.qml
+    qml/AudioPreview.qml
     qml/HoverTip.qml
     qml/HoverTipBody.qml
     qml/HoverTipWindow.qml

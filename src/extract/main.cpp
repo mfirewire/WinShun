@@ -20,6 +20,8 @@
 #include "ArchiveList.h"
 #include "DocText.h"
 #include "Extract.h"
+#include "Font.h"
+#include "Mail.h"
 #include "PdfPages.h"
 #include "Protocol.h"
 #include "Render.h"
@@ -126,7 +128,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
         if (request.magic != ws::extractproto::kRequestMagic && request.magic != ws::extractproto::kRenderMagic
             && request.magic != ws::extractproto::kListMagic && request.magic != ws::extractproto::kPagesMagic
             && request.magic != ws::extractproto::kDrawMagic && request.magic != ws::extractproto::kFindMagic
-            && request.magic != ws::extractproto::kTableMagic)
+            && request.magic != ws::extractproto::kTableMagic && request.magic != ws::extractproto::kMailMagic
+            && request.magic != ws::extractproto::kFontMagic)
             return 3;
         const auto file = reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(request.file));
         const auto answer = [pipe](ws::extractproto::Status status, const void* payload, std::size_t bytes) {
@@ -194,6 +197,27 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
             const std::string payload = status == ws::extractproto::Status::Ok
                 ? ws::tableproto::serialize(workbook)
                 : std::string();
+            if (!answer(status, payload.data(), payload.size()))
+                return 0;
+            continue;
+        }
+        if (request.magic == ws::extractproto::kMailMagic) { // a mail's headers, body and attachments
+            ws::mailproto::Mail mail;
+            ws::extract::HandleSource source(file, request.fileSize);
+            const ws::extractproto::Status status = ws::extract::parseMail(source, request.codePage, mail);
+            ::CloseHandle(file);
+            const std::string payload = status == ws::extractproto::Status::Ok ? ws::mailproto::serialize(mail) : std::string();
+            if (!answer(status, payload.data(), payload.size()))
+                return 0;
+            continue;
+        }
+        if (request.magic == ws::extractproto::kFontMagic) { // a font's specimen
+            ws::fontproto::Specimen specimen;
+            ws::extract::HandleSource source(file, request.fileSize);
+            const ws::extractproto::Status status = ws::extract::renderFont(source, specimen);
+            ::CloseHandle(file);
+            const std::string payload
+                = status == ws::extractproto::Status::Ok ? ws::fontproto::serialize(specimen) : std::string();
             if (!answer(status, payload.data(), payload.size()))
                 return 0;
             continue;

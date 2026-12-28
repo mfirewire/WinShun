@@ -30,10 +30,15 @@ class VideoEngineNotify;
 // Plays as soon as it can. Hidden, its window hidden, or another source:
 // the engine goes (and so the sound, and the file is let go); shown again,
 // it starts over. The volume and muting are kept for the session.
+//
+// audioOnly: a sound file (the preview's Audio) on the same engine, with no
+// picture made of it (no Direct3D device, no frames read back); the controls
+// are AudioPreview.qml's, as VideoPreview.qml's are a video's.
 class VideoView : public QQuickItem {
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(QString source READ source WRITE setSource NOTIFY sourceChanged FINAL) // a file's path
+    Q_PROPERTY(bool audioOnly READ audioOnly WRITE setAudioOnly NOTIFY audioOnlyChanged FINAL)
     Q_PROPERTY(Status status READ status NOTIFY statusChanged FINAL)
     Q_PROPERTY(bool playing READ playing NOTIFY playingChanged FINAL)
     Q_PROPERTY(bool ended READ ended NOTIFY playingChanged FINAL)
@@ -54,6 +59,8 @@ public:
 
     QString source() const { return m_source; }
     void setSource(const QString& source);
+    bool audioOnly() const { return m_audioOnly; }
+    void setAudioOnly(bool audioOnly);
     Status status() const { return m_status; }
     bool playing() const { return m_playing; }
     bool ended() const { return m_ended; }
@@ -76,6 +83,7 @@ public:
 
 signals:
     void sourceChanged();
+    void audioOnlyChanged();
     void statusChanged();
     void playingChanged();
     void hasFrameChanged();
@@ -104,6 +112,7 @@ private:
     void setStatus(Status status);
 
     QString m_source;
+    bool m_audioOnly = false;
     Status m_status = Empty;
     bool m_playing = false;
     bool m_ended = false;

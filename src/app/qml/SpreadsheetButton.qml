@@ -1,8 +1,9 @@
 import QtQuick
 import WinShun
 
-// The 内置↔原样 switch in the header: a spreadsheet's table, or a
-// document's extracted text, against the handler's laid-out face.
+// The 内置↔原样 switch in the header: a spreadsheet's table, or a switchable
+// file's built-in face (a document's text, a font's specimen, a sound file
+// playing, a mail's body, a kind's facts), against the handler's face.
 FlatButton {
     id: button
     required property FilePreview preview
@@ -11,13 +12,13 @@ FlatButton {
 
     objectName: "previewSpreadsheet"
     visible: (preview.spreadsheet && (preview.delimited || preview.hasHandler || preview.fromInternet || !preview.tableMode))
-        || (preview.document && (preview.hasHandler || preview.fromInternet || preview.handlerMode
+        || (preview.switchable && (preview.hasHandler || preview.fromInternet || preview.handlerMode
             || preview.plain === FilePreview.HandlerFailed))
     enabled: preview.plain !== FilePreview.StaysLocked
     flat: true
-    glyph: preview.document ? (preview.handlerMode ? "ph:file-text" : "ph:file-doc")
+    glyph: preview.switchable ? (preview.handlerMode ? "ph:file-text" : "ph:file-doc")
         : preview.tableMode ? "ph:file-xls" : "ph:table"
-    readonly property string label: preview.document
+    readonly property string label: preview.switchable
         ? preview.handlerMode ? qsTr("内置预览")
             : preview.fromInternet ? qsTr("解除锁定并原样预览")
             : preview.plain === FilePreview.HandlerFailed ? qsTr("重试原样预览") : qsTr("原样预览")
@@ -26,8 +27,8 @@ FlatButton {
     Accessible.name: label
     onClicked: {
         tip.dismiss()
-        if (preview.document)
-            preview.toggleDocument()
+        if (preview.switchable)
+            preview.toggleHandler()
         else
             preview.toggleTable()
     }

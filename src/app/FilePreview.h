@@ -53,12 +53,14 @@ enum class Engine;
 // menu; the forum's #157, #162, #225): QuickLook (QL-Win) or Seer when one of
 // them runs in the background and the settings leave it to them (预览方式:
 // 自动), else Win顺's own window (PreviewWindow.qml): a picture (Windows
-// Imaging Component decodes it, any format Windows reads), a video (played
-// by Windows' media engine, VideoView), the start of a text file (decoded as the content search decodes), a document through
-// the preview handler Explorer's preview pane uses (PreviewHost), a PDF
-// drawn page by page here (PdfPageModel, GitHub #813), else a
-// large thumbnail and what is known of the file; a folder, its icon and
-// what it holds.
+// Imaging Component decodes it, any format Windows reads), a video or a
+// sound file (played by Windows' media engine, VideoView), the start of a
+// text file (decoded as the content search decodes), a PDF drawn page by
+// page here (PdfPageModel, GitHub #813), and by default a built-in face of
+// everything a preview handler would draw (a document's text, a spreadsheet's
+// cells, a font's specimen, a mail's body, else what is known of the file),
+// the handler Explorer's preview pane uses (PreviewHost) one click away
+// （原样预览）; a folder, its icon and what it holds.
 //
 // The launcher stays open and keeps the keyboard (the window never takes
 // the focus): Alt+P again or the × closes the preview (Esc closes the
@@ -133,10 +135,12 @@ class FilePreview : public QObject {
     Q_PROPERTY(bool hasHandler READ hasHandler NOTIFY contentChanged FINAL)
     Q_PROPERTY(bool fromInternet READ fromInternet NOTIFY contentChanged FINAL)
     Q_PROPERTY(bool tableMode READ tableMode NOTIFY contentChanged FINAL)
-    // A Word/slides/RTF/EPUB document: its extracted text by default, the
-    // handler's laid-out face on 原样预览 (toggleDocument); handlerMode: that
-    // face is the one shown.
-    Q_PROPERTY(bool document READ document NOTIFY contentChanged FINAL)
+    // A file whose handler's face is one click away, never the default
+    // (toggleHandler): a Word/slides/RTF/EPUB document's extracted text, a
+    // font's specimen, a sound file playing, a mail's headers and body, or
+    // only what is known of it (an Outlook .msg, any other kind a handler
+    // is registered for). handlerMode: the handler's face is the one shown.
+    Q_PROPERTY(bool switchable READ switchable NOTIFY contentChanged FINAL)
     Q_PROPERTY(bool handlerMode READ handlerMode NOTIFY contentChanged FINAL)
     Q_PROPERTY(ws::ContentTableModel* tableModel READ tableModel NOTIFY contentChanged FINAL)
     Q_PROPERTY(QStringList sheetNames READ sheetNames NOTIFY contentChanged FINAL)
@@ -147,7 +151,7 @@ class FilePreview : public QObject {
     Q_PROPERTY(int startRow READ startRow NOTIFY contentChanged FINAL)
 
 public:
-    enum Kind { Loading, Picture, Text, Handler, Facts, Message, Video, Archive, Pages, Table };
+    enum Kind { Loading, Picture, Text, Handler, Facts, Message, Video, Archive, Pages, Table, Audio };
     Q_ENUM(Kind)
     // Formatted: nothing to say. NoHandler: nothing on this PC draws its
     // kind. HandlerFailed: what does would not, this time. FromInternet:
@@ -309,9 +313,13 @@ public:
     ContentTableModel* tableModel() const { return m_table.get(); }
     QStringList sheetNames() const;
     Q_INVOKABLE void toggleTable();
-    bool document() const { return m_document; }
+    bool switchable() const { return m_switchable; }
     bool handlerMode() const { return m_handlerMode; }
-    Q_INVOKABLE void toggleDocument();
+    Q_INVOKABLE void toggleHandler();
+    // The sound file shown would not play (no decoder for it here, or it is
+    // damaged): what is known of it instead, the handler a click away. The
+    // engine is the QML item's (AudioPreview), so it says so from there.
+    Q_INVOKABLE void audioFailed();
     Q_INVOKABLE void showSheet(int sheet);
     Q_INVOKABLE void copyTableRow(int row, bool withHeader) const;
     Q_INVOKABLE void copyTableColumn(int column) const;
@@ -373,7 +381,7 @@ private:
 
     QString textRange(int firstRow, int firstPos, int lastRow, int lastPos) const;
     // Follow: a handler waits until the row stayed. Table/LeaveTable: a
-    // spreadsheet's faces. Handler: a document's laid-out face, asked for.
+    // spreadsheet's faces. Handler: a switchable file's handler face, asked for.
     enum class LoadMode { Default, Follow, Table, LeaveTable, Handler };
     void load(const Item& item, LoadMode mode = LoadMode::Default);
     void clearTable();
@@ -428,7 +436,7 @@ private:
     bool m_hasHandler = false; // a handler is registered (the switch has somewhere to go)
     bool m_fromInternet = false; // mark of the web: unlock before any handler
     bool m_tableMode = false; // also true when reading the cells failed, to allow switching back
-    bool m_document = false; // Word/slides/RTF/EPUB: text by default (toggleDocument)
+    bool m_switchable = false; // the built-in face by default, the handler's on 原样预览 (toggleHandler)
     bool m_handlerMode = false; // ... and its handler's face is the one shown
     std::shared_ptr<const tableproto::Workbook> m_workbook;
     std::unique_ptr<ContentTableModel> m_table;
@@ -481,6 +489,7 @@ private:
     QTimer m_relayout; // the launcher moved or changed size: placed again
     QTimer m_externalCheck; // Seer asked: did it show anything? (GitHub #131)
     QString m_noHandlerFor; // the file shown, its handler having failed: its text or facts instead
+    QString m_audioFailedFor; // the sound file shown, which would not play: its facts instead
 };
 
 } // namespace ws

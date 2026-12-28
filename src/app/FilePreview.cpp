@@ -164,6 +164,8 @@ DocExtractor& previewReader()
 }
 
 constexpr std::int64_t kDocumentBytes = 64ll << 20; // a larger document is not read for its text
+constexpr std::int64_t kFontBytes = 32ll << 20; // a larger font is not sent to the reader for its specimen
+constexpr qsizetype kMailChars = 512 << 10; // a mail's body shown: 512K characters
 // The words searched for are looked for this long before a PDF is shown, so
 // that it opens at them; found later, it goes there (PdfPageRenderer).
 constexpr std::chrono::milliseconds kFindFirst {120};
@@ -235,6 +237,23 @@ bool isVideo(const QString& suffix)
     static const QStringList kTypes {u"mp4"_s, u"m4v"_s, u"mov"_s, u"mkv"_s, u"webm"_s, u"avi"_s, u"wmv"_s, u"asf"_s,
         u"3gp"_s, u"3g2"_s, u"ts"_s, u"mts"_s, u"m2ts"_s};
     return kTypes.contains(suffix);
+}
+
+// Sound files played in the preview on the video's engine (VideoView,
+// audioOnly), the handler's face a click away. One whose codec this PC lacks
+// (a .flac or .opus without its extension, say) falls back to its facts.
+bool isAudio(const QString& suffix)
+{
+    static const QStringList kTypes {u"mp3"_s, u"wav"_s, u"flac"_s, u"m4a"_s, u"aac"_s, u"ogg"_s, u"opus"_s, u"wma"_s};
+    return kTypes.contains(suffix);
+}
+
+// Fonts shown as a specimen drawn in the document reader's process (never
+// loaded here), the handler's face a click away. WOFF/WOFF2 are not
+// decompressed there: their facts, and the button.
+bool isFont(const QString& suffix)
+{
+    return suffix == u"ttf" || suffix == u"otf" || suffix == u"ttc" || suffix == u"woff" || suffix == u"woff2";
 }
 
 // A video's frame size and length (100 ns units) as the shell's property
@@ -357,6 +376,7 @@ struct FilePreview::Loaded {
     bool fromInternet = false;
     bool tableMode = false;
     bool document = false; // Word/slides/RTF/EPUB: text by default
+    bool switchable = false; // a built-in face by default, the handler's on 原样预览
     bool handlerMode = false; // ... its handler's face asked for and shown
     std::shared_ptr<const tableproto::Workbook> workbook;
     QImage image; // Picture; Facts: the thumbnail or icon
@@ -1067,7 +1087,7 @@ void FilePreview::clearTable()
     m_hasHandler = false;
     m_fromInternet = false;
     m_tableMode = false;
-    m_document = false;
+    m_switchable = false;
     m_handlerMode = false;
     m_workbook.reset();
     if (m_table)
@@ -1100,12 +1120,13 @@ void FilePreview::toggleTable()
     m_keepPlace = true;
 }
 
-void FilePreview::toggleDocument()
+void FilePreview::toggleHandler()
 {
-    if (!m_open || m_external || m_reading || !m_document)
+    if (!m_open || m_external || m_reading || !m_switchable)
         return;
     if (m_handlerMode) {
-        load(m_item); // back to its text; the host is hidden by load()
+        m_audioFailedFor.clear(); // a sound file is tried again on its own face
+        load(m_item); // back to its built-in face; the host is hidden by load()
     } else if (m_fromInternet) {
         // 解除锁定并原样预览: as toggleTable, the mark goes only on this
         // explicit click, then the handler draws it.
@@ -1125,6 +1146,15 @@ void FilePreview::toggleDocument()
         }
         load(m_item, LoadMode::Handler);
     }
+    m_keepPlace = true;
+}
+
+void FilePreview::audioFailed()
+{
+    if (!m_open || m_external || m_reading || m_kind != Audio)
+        return;
+    m_audioFailedFor = m_item.path;
+    load(m_item); // its facts, with the way to its handler still there
     m_keepPlace = true;
 }
 
@@ -1284,6 +1314,8 @@ void FilePreview::load(const Item& item, LoadMode mode)
     // the way (the file held by another program, say) may be over.
     if (m_noHandlerFor.compare(item.path, Qt::CaseInsensitive) != 0)
         m_noHandlerFor.clear();
+    if (m_audioFailedFor.compare(item.path, Qt::CaseInsensitive) != 0)
+        m_audioFailedFor.clear();
     if (!m_shown.same(item)) { // another file: its pages, from the start
         m_pagesTextFor.clear();
         m_pagesAt = 0;
@@ -1307,6 +1339,7 @@ void FilePreview::load(const Item& item, LoadMode mode)
         pdf.widthIsWindow = true;
     }
     const bool noHandler = !m_noHandlerFor.isEmpty();
+    const bool audioFailed = !m_audioFailedFor.isEmpty();
     struct FailedInfo { int step = 0; long error = 0; unsigned detail = 0; bool viaHelper = false; QUuid handler; bool recorded = false; };
     std::optional<FailedInfo> failed;
     if (noHandler && m_host) {
@@ -1355,7 +1388,7 @@ void FilePreview::load(const Item& item, LoadMode mode)
         return count;
     };
     Lane* const lane = laneForNext();
-    lane->worker.post([self, lane, item, textTypes, noHandler, failed, generation, stale, split, language, pdf, mode] {
+    lane->worker.post([self, lane, item, textTypes, noHandler, audioFailed, failed, generation, stale, split, language, pdf, mode] {
         if (stale())
             return;
         // What the thread is at, until this file is done with (however it ends).
@@ -1419,12 +1452,31 @@ void FilePreview::load(const Item& item, LoadMode mode)
             loaded->delimited = !cloudOnly && (suffix == u"csv" || suffix == u"tsv");
             loaded->spreadsheet = !cloudOnly && (contenttable::isSpreadsheetSuffix(suffix) || loaded->delimited);
             loaded->document = !cloudOnly && isTextDocumentExtension(suffix.toStdString());
-            if ((loaded->spreadsheet && !loaded->delimited) || loaded->document) {
+            const bool font = !cloudOnly && isFont(suffix);
+            const bool audio = !cloudOnly && isAudio(suffix);
+            const bool mail = !cloudOnly && suffix == u"eml";
+            const bool outlook = !cloudOnly && suffix == u"msg";
+            // Shown built-in by default, the handler's face on 原样预览: a
+            // document's text, a font's specimen, a sound file playing, a
+            // mail's body, an Outlook mail's facts — and any other kind a
+            // handler is registered for, whose facts are the default. A kind
+            // already built in (a picture, a video, a text file, an archive,
+            // a PDF, a spreadsheet, a folder) is never switchable, and a
+            // cloud file is not read at all.
+            loaded->switchable = loaded->document || font || audio || mail || outlook;
+            const bool builtinKind = isDir || cloudOnly || loaded->spreadsheet || loaded->document || suffix == u"pdf"
+                || isVideo(suffix) || isPicture(suffix) || isDrawn(suffix) || isArchive(suffix)
+                || isText(suffix, textTypes) || font || audio || mail || outlook;
+            if ((loaded->spreadsheet && !loaded->delimited) || loaded->switchable || !builtinKind) {
                 loaded->hasHandler = PreviewHost::handlerFor(item.path).has_value();
-                loaded->fromInternet = fromTheInternet(native);
+                if (!builtinKind && loaded->hasHandler)
+                    loaded->switchable = true;
+                if (loaded->switchable || (loaded->spreadsheet && !loaded->delimited))
+                    loaded->fromInternet = fromTheInternet(native);
             }
             bool done = false;
             QString archiveWhy; // an archive that could not be listed: why, among its facts
+            QString builtInWhy; // a font/mail/sound file whose built-in face could not be made: why, among its facts
             const bool isPdf = suffix == u"pdf";
             QString pdfWhy; // a PDF whose pages could not be shown: why, among its facts
             QString docWhy; // a document whose text could not be read: why, among its facts
@@ -1666,11 +1718,129 @@ void FilePreview::load(const Item& item, LoadMode mode)
                         archiveWhy = tr("没能读出来");
                     break;
                 }
+            } else if (font && mode != LoadMode::Handler) {
+                // Its specimen, drawn in the document reader's process: the
+                // font itself is never loaded here. One that cannot be drawn
+                // (WOFF/WOFF2, too large, damaged) goes to its facts, with
+                // the reason and the button to its handler.
+                step("drawing its specimen (the document reader)");
+                DocExtractor::FontResult read = previewReader().fontFile(native, kFontBytes, stale);
+                if (stale())
+                    return;
+                if (read.status == extractproto::Status::Ok) {
+                    auto* pixels = new std::string(std::move(read.specimen.bgra));
+                    QImage image(reinterpret_cast<const uchar*>(pixels->data()),
+                        static_cast<int>(read.specimen.width), static_cast<int>(read.specimen.height),
+                        static_cast<qsizetype>(read.specimen.width) * 4, QImage::Format_RGB32,
+                        [](void* bytes) { delete static_cast<std::string*>(bytes); }, pixels);
+                    loaded->kind = Picture;
+                    loaded->imageSize = image.size();
+                    loaded->image = std::move(image);
+                    if (read.specimen.faces > 1)
+                        summary.insert(1, QCoreApplication::translate("ws::FilePreview", "共 %1 个字体，只显示第一个")
+                                              .arg(read.specimen.faces));
+                    summary.insert(1, QCoreApplication::translate("ws::FilePreview", "内置预览 · 字体样张"));
+                    done = true;
+                } else {
+                    builtInWhy = read.large
+                        ? QCoreApplication::translate("ws::FilePreview", "超过 32 MB，没有绘制字体样张")
+                        : read.status == extractproto::Status::Unsupported
+                        ? (suffix == u"woff" || suffix == u"woff2"
+                                  ? QCoreApplication::translate("ws::FilePreview", "WOFF/WOFF2 字体暂不支持内置样张")
+                                  : QCoreApplication::translate("ws::FilePreview", "这个字体格式暂不支持内置样张"))
+                        : read.retry
+                        ? QCoreApplication::translate("ws::FilePreview", "读取字体的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
+                        : QCoreApplication::translate("ws::FilePreview", "没能绘制字体样张，文件可能已损坏");
+                }
+            } else if (audio && mode != LoadMode::Handler) {
+                // Played in the window (VideoView, audioOnly, from the path);
+                // here its length, and a thumbnail (its cover, as the shell
+                // has it) over the controls. One that would not play comes
+                // back through audioFailed and lands on its facts below.
+                if (audioFailed) {
+                    builtInWhy = QCoreApplication::translate("ws::FilePreview",
+                        "播放不了这个音频：这台电脑没有它的解码器，或者文件已损坏");
+                } else if (!VideoView::available()) {
+                    builtInWhy = QCoreApplication::translate("ws::FilePreview",
+                        "这台电脑没有媒体播放组件，播放不了这个音频");
+                } else {
+                    step("its length (the shell)");
+                    const VideoProps props = videoProps(native);
+                    loaded->kind = Audio;
+                    if (props.duration > 0)
+                        summary.insert(1, durationText(props.duration));
+                    summary.insert(1, QCoreApplication::translate("ws::FilePreview", "内置预览 · 音频播放"));
+                    if (!stale()) {
+                        step("its thumbnail (the shell)");
+                        loaded->image = FileIconProvider::largeImage(item.path, kThumbnailPx);
+                    }
+                    done = true;
+                }
+            } else if (mail && mode != LoadMode::Handler) {
+                // Its headers, body and attachment list, parsed in the
+                // document reader's process (MIME is anyone's). One that
+                // cannot be read goes to its facts, with the reason.
+                step("reading its headers and body (the document reader)");
+                DocExtractor::MailResult read = previewReader().mailFile(native, kDocumentBytes, stale);
+                if (stale())
+                    return;
+                if (read.status == extractproto::Status::Ok) {
+                    const auto tr = [](const char* text, int n = -1) {
+                        return QCoreApplication::translate("ws::FilePreview", text, nullptr, n);
+                    };
+                    QStringList head;
+                    const auto field = [&](const char* label, const std::string& value) {
+                        if (!value.empty())
+                            head.append(tr(label).arg(QString::fromUtf8(value)));
+                    };
+                    field("发件人：%1", read.mail.from);
+                    field("收件人：%1", read.mail.to);
+                    field("抄送：%1", read.mail.cc);
+                    field("主题：%1", read.mail.subject);
+                    field("日期：%1", read.mail.date);
+                    QString text = head.join(u'\n');
+                    QString body = QString::fromUtf8(read.mail.body);
+                    const bool cut = read.mail.truncated || body.size() > kMailChars;
+                    if (body.size() > kMailChars) {
+                        body.truncate(kMailChars);
+                        if (!body.isEmpty() && body.back().isHighSurrogate())
+                            body.chop(1);
+                    }
+                    if (!body.isEmpty())
+                        text += (text.isEmpty() ? QString() : u"\n\n"_s) + body;
+                    if (!read.mail.attachments.empty()) {
+                        text += (text.isEmpty() ? QString() : u"\n\n"_s) + u"—— "_s + tr("附件（%n 个，只列出不打开）", static_cast<int>(read.mail.attachments.size()))
+                            + u" ——"_s;
+                        int place = 0;
+                        for (const mailproto::Attachment& attachment : read.mail.attachments) {
+                            ++place;
+                            const QString name = attachment.name.empty()
+                                ? tr("附件 %1").arg(place)
+                                : QString::fromUtf8(attachment.name);
+                            text += u'\n' + name + u"（"_s + sizeText(attachment.size)
+                                + (attachment.type.empty() ? QString() : u" · "_s + QString::fromUtf8(attachment.type))
+                                + u"）"_s;
+                        }
+                    }
+                    if (cut)
+                        text += (text.isEmpty() ? QString() : u"\n\n"_s) + tr("（邮件太长或嵌套太深，只显示一部分）");
+                    loaded->kind = Text;
+                    step("its lines and their colours");
+                    split(text, *loaded);
+                    summary.insert(1, tr("内置预览 · 邮件"));
+                    done = true;
+                } else {
+                    builtInWhy = read.large
+                        ? QCoreApplication::translate("ws::FilePreview", "超过 64 MB，没有读取这封邮件")
+                        : read.retry
+                        ? QCoreApplication::translate("ws::FilePreview", "读取邮件的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
+                        : QCoreApplication::translate("ws::FilePreview", "没能读出这封邮件，文件可能已损坏");
+                }
             } else if (!cloudOnly && !isPdf
                 // A spreadsheet export can be HTML. Let the document reader try
                 // its cells and then its text, before treating markup as plain text.
                 && !(loaded->spreadsheet && !loaded->delimited && mode != LoadMode::LeaveTable)
-                && !loaded->document
+                && !loaded->switchable
                 && (isText(suffix, textTypes) || suffix.isEmpty() || noHandler || !PreviewHost::handlerFor(item.path))) {
                 // A text kind; or no extension, or nothing else would show
                 // it: text if it reads as text.
@@ -1713,10 +1883,10 @@ void FilePreview::load(const Item& item, LoadMode mode)
             const bool pdfAsText = isPdf && pdf.asText;
             if (!done && !isDir && !cloudOnly && !isPdf && !noHandler && !fromInternet
                 && !(loaded->spreadsheet && mode != LoadMode::LeaveTable)
-                && !(loaded->document && mode != LoadMode::Handler)) {
+                && !(loaded->switchable && mode != LoadMode::Handler)) {
                 if (const std::optional<QUuid> handler = PreviewHost::handlerFor(item.path)) {
                     loaded->kind = Handler;
-                    loaded->handlerMode = loaded->document;
+                    loaded->handlerMode = loaded->switchable;
                     loaded->handler = *handler;
                     // Under the handler's window until that has drawn (Word
                     // and Edge take their time): the thumbnail Windows has
@@ -1741,8 +1911,10 @@ void FilePreview::load(const Item& item, LoadMode mode)
                 }
             }
             // Not drawn by a handler, though it has one or is a document that
-            // should: why, said under it.
-            if (!done && !isDir && !cloudOnly && !isPdf) {
+            // should: why, said under it. A switchable file's built-in face
+            // is already up then (its text, specimen, body or facts): the
+            // failure is still said, and the button retries the handler.
+            if ((!done || (loaded->switchable && mode != LoadMode::Handler)) && !isDir && !cloudOnly && !isPdf) {
                 if (noHandler || PreviewHost::gaveUpOn(item.path)) {
                     const bool skippedEarlier = !noHandler;
                     PreviewHost::Failure why;
@@ -1771,16 +1943,16 @@ void FilePreview::load(const Item& item, LoadMode mode)
                                 summary.prepend(FilePreview::tr("内置表格"));
                         }
                     }
-                    if (!done) {
+                    if (!done || loaded->switchable) {
                         loaded->plain = HandlerFailed;
                         loaded->plainNote = PreviewHost::failureMessage(why, info, skippedEarlier);
                     }
                     if (failed && !failed->recorded)
                         recordPreviewFailure(why, info, integrity::processElevated(), tableFallback);
-                } else if (const bool has = PreviewHost::handlerFor(item.path).has_value(); has && fromInternet
-                    && !loaded->document) {
+                } else if (const bool has = !done && PreviewHost::handlerFor(item.path).has_value(); has && fromInternet
+                    && !loaded->switchable) {
                     loaded->plain = FromInternet;
-                } else if (!has && isDocumentPath(native) && !loaded->document) {
+                } else if (!has && isDocumentPath(native) && !loaded->document && !done) {
                     loaded->plain = NoHandler; // (an e-book or RTF has no Office handler to wish for: its text is shown)
                     loaded->plainNote = PreviewHost::noHandlerMessage(PreviewHost::inspect(item.path, {}, false));
                 }
@@ -1841,9 +2013,14 @@ void FilePreview::load(const Item& item, LoadMode mode)
             }
             if (!done) {
                 loaded->kind = Facts;
+                if (outlook && builtInWhy.isEmpty())
+                    builtInWhy = loaded->hasHandler
+                        ? QCoreApplication::translate("ws::FilePreview", "Outlook 邮件暂不支持内置正文预览，可点「原样预览」查看")
+                        : QCoreApplication::translate("ws::FilePreview", "Outlook 邮件暂不支持内置正文预览，请用 Outlook 打开查看");
                 fact(QCoreApplication::translate("ws::FilePreview", "类型"), type);
                 fact(QCoreApplication::translate("ws::FilePreview", "里面的文件"), archiveWhy);
-                fact(QCoreApplication::translate("ws::FilePreview", "预览"), !pdfWhy.isEmpty() ? pdfWhy : docWhy);
+                fact(QCoreApplication::translate("ws::FilePreview", "预览"),
+                    !pdfWhy.isEmpty() ? pdfWhy : !builtInWhy.isEmpty() ? builtInWhy : docWhy);
                 if (!isDir)
                     fact(QCoreApplication::translate("ws::FilePreview", "大小"), sizeText(static_cast<std::uint64_t>(bytes)) + (bytes >= 1024 ? u" (%1 B)"_s.arg(QLocale().toString(bytes)) : QString()));
                 fact(QCoreApplication::translate("ws::FilePreview", "修改时间"), modified);
@@ -1883,7 +2060,7 @@ void FilePreview::apply(quint64 generation, std::shared_ptr<Loaded> loaded)
     m_hasHandler = loaded->hasHandler;
     m_fromInternet = loaded->fromInternet;
     m_tableMode = loaded->tableMode;
-    m_document = loaded->document;
+    m_switchable = loaded->switchable;
     m_handlerMode = loaded->handlerMode;
     m_plain = loaded->plain;
     m_plainNote = loaded->plainNote;
@@ -2293,8 +2470,9 @@ void FilePreview::showFormatted()
         return;
     }
     m_handlerNotBefore = {};
-    // A document's retry is for its handler face; its text is the default.
-    load(m_item, m_document ? LoadMode::Handler : LoadMode::Default);
+    // A switchable file's retry is for its handler face; the built-in face
+    // is the default.
+    load(m_item, m_switchable ? LoadMode::Handler : LoadMode::Default);
 }
 
 } // namespace ws

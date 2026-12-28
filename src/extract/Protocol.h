@@ -27,7 +27,11 @@
 // Match. Qt-free.
 // request with kTableMagic asks for a spreadsheet's sparse cells in their real
 // columns (TableProtocol.h, for the content pane's table preview): `maxText` is
-// the text-byte cap. Qt-free.
+// the text-byte cap. A request with kMailMagic asks for a mail's headers, body
+// and attachment list (MailProtocol.h, the preview of an .eml); one with
+// kFontMagic for a font's first-face specimen picture and metadata
+// (FontProtocol.h, the preview of a .ttf/.otf/.ttc; WOFF/WOFF2 answer
+// Unsupported). Qt-free.
 
 #include <cstdint>
 
@@ -44,6 +48,8 @@ inline constexpr std::uint32_t kFindMagic = 0x44465857; // "WXFD": a Request for
 inline constexpr std::uint32_t kMaxPages = 100'000; // the rest of a PDF with more is not shown
 inline constexpr std::uint32_t kMaxWords = 64 * 1024; // bytes
 inline constexpr std::uint32_t kTableMagic = 0x42545857; // "WXTB": a Request for structured spreadsheet cells
+inline constexpr std::uint32_t kMailMagic = 0x4C4D5857; // "WXML": a Request for a mail's headers, body and attachments
+inline constexpr std::uint32_t kFontMagic = 0x54465857; // "WXFT": a Request for a font's specimen
 
 enum class Status : std::uint8_t {
     Ok, // text found

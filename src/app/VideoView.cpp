@@ -138,6 +138,19 @@ void VideoView::setSource(const QString& source)
     updateActive();
 }
 
+void VideoView::setAudioOnly(bool audioOnly)
+{
+    if (audioOnly == m_audioOnly)
+        return;
+    m_audioOnly = audioOnly;
+    emit audioOnlyChanged();
+    if (m_engine) { // the engine was made the other way: made again
+        close();
+        setStatus(Empty);
+        updateActive();
+    }
+}
+
 double VideoView::volume() const
 {
     return s_volume;
@@ -240,24 +253,28 @@ bool VideoView::open()
         return false;
     }
     // A device of our own for the engine (decoding, and scaling the frames);
-    // used from its threads and this one, so guarded.
-    constexpr UINT flags = D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-    HRESULT hr = ::D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, nullptr, 0, D3D11_SDK_VERSION,
-        &m_device, nullptr, &m_context);
-    if (FAILED(hr))
-        hr = ::D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags, nullptr, 0, D3D11_SDK_VERSION, &m_device,
-            nullptr, &m_context);
-    if (FAILED(hr)) {
-        qWarning("WinShun: video preview: no Direct3D device (0x%08lx)", static_cast<unsigned long>(hr));
-        return false;
-    }
-    ComPtr<ID3D11Multithread> guarded;
-    if (SUCCEEDED(m_device.As(&guarded)))
-        guarded->SetMultithreadProtected(TRUE);
-    UINT token = 0;
-    if (FAILED(hr = ::MFCreateDXGIDeviceManager(&token, &m_manager)) || FAILED(hr = m_manager->ResetDevice(m_device.Get(), token))) {
-        qWarning("WinShun: video preview: no DXGI device manager (0x%08lx)", static_cast<unsigned long>(hr));
-        return false;
+    // used from its threads and this one, so guarded. A sound file has no
+    // frames: no device, and the engine decodes without one.
+    HRESULT hr = S_OK;
+    if (!m_audioOnly) {
+        constexpr UINT flags = D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+        hr = ::D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, nullptr, 0, D3D11_SDK_VERSION,
+            &m_device, nullptr, &m_context);
+        if (FAILED(hr))
+            hr = ::D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags, nullptr, 0, D3D11_SDK_VERSION, &m_device,
+                nullptr, &m_context);
+        if (FAILED(hr)) {
+            qWarning("WinShun: video preview: no Direct3D device (0x%08lx)", static_cast<unsigned long>(hr));
+            return false;
+        }
+        ComPtr<ID3D11Multithread> guarded;
+        if (SUCCEEDED(m_device.As(&guarded)))
+            guarded->SetMultithreadProtected(TRUE);
+        UINT token = 0;
+        if (FAILED(hr = ::MFCreateDXGIDeviceManager(&token, &m_manager)) || FAILED(hr = m_manager->ResetDevice(m_device.Get(), token))) {
+            qWarning("WinShun: video preview: no DXGI device manager (0x%08lx)", static_cast<unsigned long>(hr));
+            return false;
+        }
     }
     ComPtr<IMFMediaEngineClassFactory> factory;
     if (FAILED(hr = ::CoCreateInstance(CLSID_MFMediaEngineClassFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)))) {
@@ -268,8 +285,8 @@ bool VideoView::open()
     m_notify = new VideoEngineNotify(this, m_generation);
     ComPtr<IMFAttributes> attributes;
     if (FAILED(hr = ::MFCreateAttributes(&attributes, 3)) || FAILED(hr = attributes->SetUnknown(MF_MEDIA_ENGINE_CALLBACK, m_notify))
-        || FAILED(hr = attributes->SetUnknown(MF_MEDIA_ENGINE_DXGI_MANAGER, m_manager.Get()))
-        || FAILED(hr = attributes->SetUINT32(MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM))
+        || (!m_audioOnly && FAILED(hr = attributes->SetUnknown(MF_MEDIA_ENGINE_DXGI_MANAGER, m_manager.Get())))
+        || (!m_audioOnly && FAILED(hr = attributes->SetUINT32(MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM)))
         || FAILED(hr = factory->CreateInstance(0, attributes.Get(), &m_engine))) {
         qWarning("WinShun: video preview: the media engine did not start (0x%08lx)", static_cast<unsigned long>(hr));
         return false;
@@ -285,6 +302,7 @@ bool VideoView::open()
         return false;
     }
     setStatus(Loading);
+    m_tick.setInterval(m_audioOnly ? 250 : 8); // a sound file: its place, four times a second
     m_tick.start();
     return true;
 }
@@ -401,11 +419,13 @@ void VideoView::tick()
 {
     if (!m_engine)
         return;
-    LONGLONG time = 0;
-    const bool fresh = m_engine->OnVideoStreamTick(&time) == S_OK;
-    // A new frame; or the same at another size (the window resized while paused).
-    if (fresh || (!m_frame.isNull() && frameSize() != m_targetSize))
-        transferFrame();
+    if (!m_audioOnly) {
+        LONGLONG time = 0;
+        const bool fresh = m_engine->OnVideoStreamTick(&time) == S_OK;
+        // A new frame; or the same at another size (the window resized while paused).
+        if (fresh || (!m_frame.isNull() && frameSize() != m_targetSize))
+            transferFrame();
+    }
     if (m_playing) {
         const double position = m_engine->GetCurrentTime();
         if (!m_seeking && std::isfinite(position) && std::abs(position - m_position) >= 0.05) {

@@ -1151,6 +1151,13 @@ Item {
         dpr: body.dpr
     }
 
+    // A sound file, played by Windows, its controls under its cover.
+    AudioPreview {
+        anchors.fill: parent
+        preview: body.preview
+        dpr: body.dpr
+    }
+
     // A thumbnail (or the icon) and what is known about it: a folder, or
     // a file nothing else shows. A document's too, under its handler's
     // window until that has drawn it (Word, Edge's PDF take a moment, and

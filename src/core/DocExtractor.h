@@ -2,6 +2,8 @@
 
 #include "ArchiveProtocol.h"
 #include "DocText.h"
+#include "FontProtocol.h"
+#include "MailProtocol.h"
 #include "Protocol.h"
 #include "TableProtocol.h"
 #include "Win32Util.h"
@@ -135,6 +137,27 @@ public:
         bool large = false;
     };
     TableResult extractTableFile(std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled);
+    // A mail's headers, plain-text body and attachment list (.eml), parsed
+    // in WinShunExtract.exe (extract::parseMail), never in WinShun. As
+    // extractFile for what cannot be opened or is not on this computer;
+    // `large`: more than maxBytes, not read.
+    struct MailResult {
+        extractproto::Status status = extractproto::Status::Failed;
+        mailproto::Mail mail; // when Ok
+        bool retry = false;
+        bool large = false;
+    };
+    MailResult mailFile(std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled);
+    // A font's first-face specimen picture and metadata (.ttf/.otf/.ttc),
+    // drawn in WinShunExtract.exe (extract::renderFont): WinShun never loads
+    // the font. WOFF/WOFF2 answer Unsupported. As mailFile otherwise.
+    struct FontResult {
+        extractproto::Status status = extractproto::Status::Failed;
+        fontproto::Specimen specimen; // when Ok
+        bool retry = false;
+        bool large = false;
+    };
+    FontResult fontFile(std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled);
     void closeIdle(); // ends the extractor processes not reading now
 
     static std::wstring programPath(); // WinShunExtract.exe, next to this program
