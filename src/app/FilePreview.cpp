@@ -22,6 +22,7 @@
 #include "platform/WindowEffects.h"
 #include "VideoView.h"
 
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QFileInfo>
@@ -1322,7 +1323,7 @@ void FilePreview::load(const Item& item, LoadMode mode)
         return count;
     };
     Lane* const lane = laneForNext();
-    lane->worker.post([self, lane, item, textTypes, noHandler, failed, generation, stale, split, language, pdf, mode, drives = m_drives] {
+    lane->worker.post([self, lane, item, textTypes, noHandler, failed, generation, stale, split, language, pdf, mode] {
         if (stale())
             return;
         // What the thread is at, until this file is done with (however it ends).
@@ -1788,7 +1789,7 @@ void FilePreview::load(const Item& item, LoadMode mode)
                     docWhy = read.large
                         ? QCoreApplication::translate("ws::FilePreview", "超过 64 MB，没有读取里面的文字，请直接打开查看")
                         : read.retry
-                        ? extractorStartMessage(previewReader().lastStartFailure())
+                        ? QCoreApplication::translate("ws::FilePreview", "读取文档的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
                         : read.status == extractproto::Status::Encrypted
                         ? QCoreApplication::translate("ws::FilePreview", "文档已加密，请打开并输入密码查看")
                         : read.status == extractproto::Status::NoText || read.status == extractproto::Status::Ok

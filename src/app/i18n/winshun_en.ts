@@ -13286,6 +13286,10 @@ Content index: %5</translation>
         <translation>The background program that reads PDFs did not start. Try again in a moment; if it keeps happening, restart WinShun</translation>
     </message>
     <message>
+        <source>读取文档的后台程序没能启动，稍后再试；一直这样，请重启 Win顺</source>
+        <translation>The background program that reads documents did not start. Try again in a moment; if it keeps happening, restart WinShun</translation>
+    </message>
+    <message>
         <source>加了密码，要用 PDF 阅读器打开并输入密码才能看</source>
         <translation>Password-protected: open it in a PDF reader and enter the password</translation>
     </message>
