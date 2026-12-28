@@ -105,7 +105,7 @@ public:
     // (CLSID + display name + registry view; no file paths or user data), for diagnostics (#764).
     static QJsonArray registeredPreviewers();
 
-    Failure failure() const { return m_failure; }
+    Failure failure() const;
     QUuid lastHandler() const { return m_handler; }
 
     // The end of it: the handler unloaded and the programs kept for the next
@@ -125,7 +125,6 @@ private:
     QElapsedTimer m_since; // since show(): the handler's program counts as ours for a few seconds
     QString m_server; // the program that serves it ("excel.exe"), see owns()
     QUuid m_handler; // its handler: one that hangs is not tried again (handlerFor)
-    Failure m_failure; // why the last show() failed, for the repair guidance
 };
 
 } // namespace ws

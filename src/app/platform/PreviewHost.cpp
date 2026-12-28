@@ -279,6 +279,7 @@ struct PreviewHost::Worker {
     std::map<QUuid, ComPtr<IClassFactory>> factories; // kept (locked) while previews come: Word stays up
     HWND above = nullptr; // the preview window, which the popup goes just above
     bool busy = false; // inside a call to the handler: COM's loop may bring our messages meanwhile
+    Failure lastFailure; // why the last start() failed, for the repair guidance
     COLORREF background = RGB(249, 249, 249);
     quint64 shownTicket = 0; // waiting for the handler's window (kWaitChild)
     int waits = 0;
@@ -435,31 +436,17 @@ struct PreviewHost::Worker {
             forgetFactory(r.handler);
             hr = open(r, hwnd, step);
         }
-        if (SUCCEEDED(hr))
-            return std::nullopt;
-        Failure primaryFailure {step, hr, detail, false};
-        if (missingRegistration(primaryFailure)) {
-            const QList<QUuid> alts = PreviewHost::alternateHandlers(r.path, r.handler, true);
-            for (const QUuid& alt : alts) {
-                primaryFailure.detail |= Failure::TriedAlternate;
-                qInfo("Preview: primary handler %s failed for %s (%s, 0x%08lX); trying alternate %s (%s)",
-                    qUtf8Printable(r.handler.toString(QUuid::WithBraces)),
-                    qUtf8Printable(extensionOf(r.path)), nameOf(step), static_cast<unsigned long>(hr),
-                    qUtf8Printable(alt.toString(QUuid::WithBraces)), qUtf8Printable(logServerName(alt)));
-                unload();
-                Request altReq = r;
-                altReq.handler = alt;
-                Failure::Step altStep = Failure::Starting;
-                unsigned altDetail = Failure::NoDetail;
-                const HRESULT altHr = open(altReq, hwnd, altStep, altDetail);
-                if (SUCCEEDED(altHr)) {
-                    usedHandler = alt;
-                    return std::nullopt;
-                }
-                qWarning("Preview: alternate handler %s (%s) also failed for %s (%s, 0x%08lX)",
-                    qUtf8Printable(alt.toString(QUuid::WithBraces)), qUtf8Printable(logServerName(alt)),
-                    qUtf8Printable(extensionOf(r.path)), nameOf(altStep), static_cast<unsigned long>(altHr));
-            }
+        if (FAILED(hr)) {
+            const QString path = QString::fromStdWString(r.path);
+            qWarning("Preview: %s could not show a .%s file (%s, 0x%08lX)",
+                qUtf8Printable(serverProgram(QUuid(r.handler))),
+                qUtf8Printable(path.mid(path.lastIndexOf(u'.') + 1).toLower()), step, static_cast<unsigned long>(hr));
+            lastFailure = Failure {};
+            lastFailure.error = hr;
+            const QString at = QString::fromLatin1(step);
+            lastFailure.step = at.contains(u"making") ? Failure::Making
+                : at.contains(u"giving") ? Failure::Giving
+                : at.contains(u"drawing") ? Failure::Drawing : Failure::Starting;
         }
         return SUCCEEDED(hr);
     }
@@ -1164,6 +1151,11 @@ QJsonArray PreviewHost::registeredPreviewers()
         ::RegCloseKey(handle);
     }
     return out;
+}
+
+PreviewHost::Failure PreviewHost::failure() const
+{
+    return m_worker ? m_worker->lastFailure : Failure {};
 }
 
 void PreviewHost::show(quint64 ticket, const QString& path, const QUuid& handler, int left, int top, int right,
