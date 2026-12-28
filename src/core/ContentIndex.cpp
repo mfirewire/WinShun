@@ -42,9 +42,7 @@ constexpr std::size_t kOrderTail = 1024;
 // 7: texts shared by documents, segment files v5 (contents ordered by bisection);
 // 8: documents too large for the size limit flagged (kLarge; a 7 is read, its empty documents dirty)
 // 9: legacy doc/dot/wps/wpt/xls/xlt/et/ett documents re-read once (RTF/MHTML/Word-XML/Word-95 fixes)
-// 10: extraction/encoding fixes (0.99.30 search correctness): every
-//     extracted document is re-read once on upgrade
-constexpr std::uint32_t kStateVersion = 10;
+constexpr std::uint32_t kStateVersion = 9; // same as upstream: no lean-only bump
 constexpr std::uint32_t kReadableVersion = 7; // the oldest state restore() still reads
 // The text file is rewritten once texts no document has take more than
 // this, and more than the others.
@@ -3408,13 +3406,6 @@ bool ContentIndex::restore(std::span<const char> data, std::size_t entryCount, c
                     if (isLegacyDocExtension(nm, extLen))
                         m_docState[d] |= kDirty;
                 }
-            }
-            if (version < 10 && !isDead(state) && !(state & kLarge)) {
-                // The encoding/extraction fixes change what a document's
-                // grams should be, and the old state cannot say which
-                // documents were affected: re-read every extracted one
-                // once (too-large ones hold nothing and stay clean).
-                m_docState[d] |= kDirty;
             }
         }
         const auto pairs = r.get<std::uint32_t>();

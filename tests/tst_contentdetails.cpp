@@ -293,13 +293,14 @@ private slots:
         QCOMPARE(needOf(upgraded, emptyDoc), ContentIndex::Need::Read);
         QCOMPARE(needOf(upgraded, liveXls), ContentIndex::Need::Read);
         QCOMPARE(needOf(upgraded, emptyWps), ContentIndex::Need::Read);
-        // Too-large files stay clean; v10 re-reads every other extracted
-        // document once, whatever its format.
+        // Too-large files stay clean, and non-legacy formats keep their
+        // saved state: the state version stays at upstream's v9, so no
+        // wholesale re-read happens on upgrade.
         QCOMPARE(needOf(upgraded, largeDoc), ContentIndex::Need::None);
-        QCOMPARE(needOf(upgraded, liveDocx), ContentIndex::Need::Read);
-        QCOMPARE(needOf(upgraded, liveTxt), ContentIndex::Need::Read);
+        QCOMPARE(needOf(upgraded, liveDocx), ContentIndex::Need::None);
+        QCOMPARE(needOf(upgraded, liveTxt), ContentIndex::Need::None);
 
-        // Once re-saved as v10, restoring again does not dirty anything anew.
+        // Once re-saved as v9, restoring again does not dirty anything anew.
         QVERIFY(upgraded.add(liveDoc, gramsOf(u"合同"_s), false, 1, 0));
         QVERIFY(upgraded.add(emptyDoc, gramsOf(u"合同"_s), false, 2, 0));
         QVERIFY(upgraded.add(liveXls, gramsOf(u"表格"_s), false, 4, 0));
@@ -318,9 +319,9 @@ private slots:
         QCOMPARE(needOf(again, liveDocx), ContentIndex::Need::None);
         QCOMPARE(needOf(again, liveTxt), ContentIndex::Need::None);
     }
-    // v9 -> v10: the search-correctness extraction/encoding fixes re-read
-    // every extracted document once; too-large ones stay clean, and a
-    // re-saved v10 state restores clean.
+    // v9 stays v9 (same as upstream): restoring a v9 state keeps every
+    // document's saved state, so extraction/encoding fixes reach existing
+    // documents only when the file changes or the index is rebuilt.
     void contentIndexV9Upgrade()
     {
         QTemporaryDir dir;
@@ -341,7 +342,7 @@ private slots:
         saved[0] = 9; // v9 snapshot from before the extraction/encoding fixes
         ContentIndex upgraded(dir.path());
         QVERIFY(upgraded.restore(saved, files.slotCount(), &files));
-        QVERIFY(upgraded.takeChanged());
+        QVERIFY(!upgraded.takeChanged()); // same version: nothing to re-save
         const auto needOf = [](const ContentIndex& ci, EntryId id) {
             for (const auto& d : ci.documents()) {
                 if (d.entry == id)
@@ -349,15 +350,15 @@ private slots:
             }
             return ContentIndex::Need::None;
         };
-        QCOMPARE(needOf(upgraded, liveTxt), ContentIndex::Need::Read);
-        QCOMPARE(needOf(upgraded, emptyTxt), ContentIndex::Need::Read);
+        // Old-calibre data is kept as saved; no wholesale re-read.
+        QCOMPARE(needOf(upgraded, liveTxt), ContentIndex::Need::None);
+        QCOMPARE(needOf(upgraded, emptyTxt), ContentIndex::Need::None);
         QCOMPARE(needOf(upgraded, largeTxt), ContentIndex::Need::None);
-        QVERIFY(upgraded.add(liveTxt, grams::ofPhrase(u"笔记"_s), false, 1, 0));
-        QVERIFY(upgraded.add(emptyTxt, grams::ofPhrase(u"合同"_s), false, 2, 0));
-        std::vector<std::uint64_t> segmentsV10;
-        const std::vector<char> savedV10 = upgraded.serialize(ids, segmentsV10);
+        std::vector<std::uint64_t> segmentsV9;
+        const std::vector<char> savedV9 = upgraded.serialize(ids, segmentsV9);
+        QCOMPARE(int(savedV9[0]), 9);
         ContentIndex again(dir.path());
-        QVERIFY(again.restore(savedV10, files.slotCount(), &files));
+        QVERIFY(again.restore(savedV9, files.slotCount(), &files));
         QVERIFY(!again.takeChanged());
         QCOMPARE(needOf(again, liveTxt), ContentIndex::Need::None);
         QCOMPARE(needOf(again, emptyTxt), ContentIndex::Need::None);
