@@ -4,8 +4,8 @@
 // -- and its pictures from the package, decoded in the sandbox. Styles
 // are not read (a heading says its level itself), nor macros, nor an
 // encrypted package's content. A spreadsheet (ods) is Unsupported here:
-// its table face instead. Flat ODF (one XML file, no zip) never reaches
-// this reader.
+// its table face (below) reads the same content.xml as sheets of cells.
+// Flat ODF (one XML file, no zip) never reaches this reader.
 
 #include "Formats.h"
 #include "Xml.h"
@@ -588,6 +588,290 @@ private:
     bool m_firstNote = true;
 };
 
+
+// A spreadsheet's sheets of cells (ods/ots). A cell shows its formatted
+// text (text:p, as LibreOffice wrote it); with none, its typed value
+// attribute raw -- no number-format engine, a formula only its cached
+// result. Repeated empty rows and columns advance the row/column number
+// without materialising (a million-row empty tail is not in the model);
+// empty rows between content keep their numbers as placeholder rows, so
+// row numbers match the sheet. The table protocol's caps bound what is
+// materialised, and past them the workbook is truncated, and said.
+class OdfTable {
+public:
+    void read(XmlReader& xml)
+    {
+        for (Token t = xml.next(); t != Token::Done && !m_stop; t = xml.next()) {
+            if (t == Token::Text) {
+                text(xml.text());
+            } else if (t == Token::Start) {
+                start(xml);
+            } else if (t == Token::End) {
+                end(xml.name());
+            }
+        }
+        finishSheet();
+    }
+
+    bool unsupportedBody() const { return m_unsupported; }
+    bool sawBody() const { return m_body; }
+    tableproto::Workbook take()
+    {
+        m_book.truncated = m_book.truncated || m_textTruncated;
+        return std::move(m_book);
+    }
+
+private:
+    static constexpr unsigned kMaxRepeatCount = 100'000'000; // declared, not materialised
+
+    void start(XmlReader& xml)
+    {
+        const std::string name(xml.name());
+        m_stack.push_back(name);
+        if (m_skip > 0) {
+            ++m_skip;
+            return;
+        }
+        if (!m_body) {
+            if (name == "body") {
+                m_body = true;
+                m_bodyDepth = m_stack.size();
+            } else if (name == "automatic-styles" || name == "styles" || name == "font-face-decls"
+                || name == "scripts" || name == "settings" || name == "meta") {
+                m_skip = 1;
+            }
+            return;
+        }
+        if (m_stack.size() == m_bodyDepth + 1 && !m_bodyKindSeen) {
+            m_bodyKindSeen = true;
+            if (name == "spreadsheet")
+                m_spreadsheetDepth = m_stack.size();
+            else
+                m_unsupported = true; // a text, a presentation, a drawing
+            return;
+        }
+        if (m_spreadsheetDepth == 0)
+            return;
+        if (name == "scripts" || name == "annotation" || name == "frame" || name == "object"
+            || name == "object-ole" || name == "note" || name == "tracked-changes") {
+            m_skip = 1; // macros, comments, furniture: not read
+            return;
+        }
+        if (name == "table" && m_stack.size() == m_spreadsheetDepth + 1) {
+            finishSheet();
+            if (m_book.sheets.size() >= tableproto::kMaxSheets) {
+                m_book.truncated = true;
+                m_skip = 1;
+                return;
+            }
+            m_sheet = {};
+            std::string sheetName = xml.attribute("name");
+            if (sheetName.size() > 1024) {
+                sheetName.resize(1024);
+                m_book.truncated = true;
+            }
+            m_sheet.name = sheetName.empty()
+                ? "Table " + std::to_string(m_book.sheets.size() + 1)
+                : std::move(sheetName);
+            m_textBytes += m_sheet.name.size();
+            m_inSheet = true;
+            m_nextRow = 1;
+            m_pendingEmpty = 0;
+            m_pendingStart = 1;
+            return;
+        }
+        if (!m_inSheet)
+            return;
+        if (name == "table" && m_inCell) {
+            ++m_nestedTables; // a sub-table: its words are the cell's
+            return;
+        }
+        if (name == "table-row" && !m_inCell && m_nestedTables == 0) {
+            m_inRow = true;
+            m_rowRepeat = std::max(1u, parseUnsigned(xml.attribute("number-rows-repeated"), kMaxRepeatCount));
+            m_col = 0;
+            m_rowCells.clear();
+            m_rowTextBytes = 0;
+            return;
+        }
+        if ((name == "table-cell" || name == "covered-table-cell") && m_inRow && !m_inCell
+            && m_nestedTables == 0) {
+            m_inCell = true;
+            m_covered = name == "covered-table-cell";
+            m_cellRepeat = std::max(1u,
+                parseUnsigned(xml.attribute("number-columns-repeated"), kMaxRepeatCount));
+            m_cellBuf = {};
+            m_cellBuf.truncated = &m_textTruncated;
+            m_fallback.clear();
+            if (!m_covered) {
+                const std::string type = xml.attribute("value-type");
+                if (type == "date")
+                    m_fallback = xml.attribute("date-value");
+                else if (type == "time")
+                    m_fallback = xml.attribute("time-value");
+                else if (type == "boolean")
+                    m_fallback = xml.attribute("boolean-value");
+                else if (type == "string")
+                    m_fallback = xml.attribute("string-value");
+                else if (!type.empty())
+                    m_fallback = xml.attribute("value"); // float, percentage, currency
+            }
+            return;
+        }
+        if (m_inCell && (name == "s" || name == "tab" || name == "line-break"))
+            m_cellBuf.space();
+    }
+
+    void end(std::string_view nameView)
+    {
+        const std::string name(nameView);
+        if (m_skip > 0) {
+            --m_skip;
+            popTo(name);
+            return;
+        }
+        if (name == "table" && m_inCell && m_nestedTables > 0) {
+            --m_nestedTables;
+        } else if ((name == "table-cell" || name == "covered-table-cell") && m_inCell
+            && m_nestedTables == 0) {
+            finishCell();
+        } else if (name == "table-row" && m_inRow && !m_inCell && m_nestedTables == 0) {
+            finishRow();
+        } else if (name == "table" && m_inSheet && m_stack.size() == m_spreadsheetDepth + 1) {
+            finishSheet();
+        }
+        popTo(name);
+    }
+
+    void popTo(const std::string& name)
+    {
+        for (std::size_t at = m_stack.size(); at-- > 0;) {
+            if (m_stack[at] == name) {
+                m_stack.resize(at);
+                return;
+            }
+        }
+    }
+
+    void text(std::string_view words)
+    {
+        if (m_skip > 0 || !m_inCell || m_covered)
+            return;
+        m_cellBuf.append(words);
+    }
+
+    void finishCell()
+    {
+        m_inCell = false;
+        std::string words = m_covered ? std::string() : m_cellBuf.take();
+        if (words.empty() && !m_covered) {
+            TextBuf probe;
+            probe.append(m_fallback);
+            words = probe.take();
+        }
+        if (words.empty()) {
+            m_col += m_cellRepeat; // empty columns keep their places, unmaterialised
+            return;
+        }
+        for (unsigned i = 0; i < m_cellRepeat; ++i) {
+            const std::uint64_t col = m_col + i;
+            if (col > tableproto::kMaxCol) {
+                m_book.truncated = true;
+                break;
+            }
+            if (m_rowCells.size() >= tableproto::kMaxCells
+                || m_rowTextBytes + words.size() > tableproto::kMaxTextBytes) {
+                m_book.truncated = true;
+                break;
+            }
+            m_rowCells.push_back({static_cast<std::uint16_t>(col), words});
+            m_rowTextBytes += words.size();
+        }
+        m_col += m_cellRepeat;
+    }
+
+    bool addRow(std::uint64_t number, std::vector<tableproto::Cell> cells, std::size_t textBytes)
+    {
+        if (number > 0xFFFF'FFFFull || m_rowsUsed + 1 > tableproto::kMaxRows
+            || m_cellsUsed + cells.size() > tableproto::kMaxCells
+            || m_textBytes + textBytes > tableproto::kMaxTextBytes) {
+            m_book.truncated = true;
+            m_stop = true;
+            return false;
+        }
+        if (!cells.empty()) {
+            const auto lastCol = static_cast<std::uint16_t>(cells.back().col + 1);
+            if (lastCol > m_sheet.maxCol)
+                m_sheet.maxCol = lastCol;
+        }
+        ++m_rowsUsed;
+        m_cellsUsed += static_cast<std::uint32_t>(cells.size());
+        m_textBytes += textBytes;
+        m_sheet.rows.push_back({static_cast<std::uint32_t>(number), std::move(cells)});
+        return true;
+    }
+
+    void finishRow()
+    {
+        m_inRow = false;
+        if (m_rowCells.empty()) {
+            if (m_pendingEmpty == 0)
+                m_pendingStart = m_nextRow;
+            m_pendingEmpty += m_rowRepeat; // trailing ones are cut at the sheet's end
+            m_nextRow += m_rowRepeat;
+            return;
+        }
+        // Empty rows before content keep their numbers, as placeholders.
+        for (std::uint64_t i = 0; i < m_pendingEmpty && !m_stop; ++i)
+            addRow(m_pendingStart + i, {}, 0);
+        m_pendingEmpty = 0;
+        for (unsigned i = 0; i < m_rowRepeat && !m_stop; ++i)
+            addRow(m_nextRow + i, m_rowCells, m_rowTextBytes);
+        m_nextRow += m_rowRepeat;
+        m_rowCells.clear();
+    }
+
+    void finishSheet()
+    {
+        if (!m_inSheet)
+            return;
+        m_inSheet = false;
+        m_pendingEmpty = 0; // a trailing empty tail is not counted
+        m_book.sheets.push_back(std::move(m_sheet));
+        m_sheet = {};
+    }
+
+    tableproto::Workbook m_book;
+    tableproto::Sheet m_sheet;
+    std::vector<std::string> m_stack;
+    std::vector<tableproto::Cell> m_rowCells;
+    TextBuf m_cellBuf;
+    std::string m_fallback;
+    std::size_t m_bodyDepth = 0;
+    std::size_t m_spreadsheetDepth = 0;
+    std::size_t m_rowTextBytes = 0;
+    std::size_t m_textBytes = 0;
+    std::uint64_t m_nextRow = 1;
+    std::uint64_t m_pendingEmpty = 0;
+    std::uint64_t m_pendingStart = 1;
+    std::uint64_t m_col = 0;
+    std::uint32_t m_rowsUsed = 0;
+    std::uint32_t m_cellsUsed = 0;
+    unsigned m_rowRepeat = 1;
+    unsigned m_cellRepeat = 1;
+    int m_skip = 0;
+    int m_nestedTables = 0;
+    bool m_body = false;
+    bool m_bodyKindSeen = false;
+    bool m_unsupported = false;
+    bool m_inSheet = false;
+    bool m_inRow = false;
+    bool m_inCell = false;
+    bool m_covered = false;
+    bool m_textTruncated = false;
+    bool m_stop = false;
+};
+
 } // namespace
 
 bool isOdfPackage(Zip& zip)
@@ -604,10 +888,13 @@ bool isOdfPackage(Zip& zip)
     return zip.find("content.xml").has_value() && zip.find("META-INF/manifest.xml").has_value();
 }
 
-Status extractOdfStruct(Zip& zip, structproto::Document& out)
+namespace {
+
+// The package's content.xml, whole: an encrypted package says so in its
+// manifest and is not decrypted; content past the cap is Unsupported
+// (its facts, and said), never parsed truncated.
+Status readOdfContent(Zip& zip, std::string& bytes)
 {
-    out = {};
-    // An encrypted package says so in its manifest; it is not decrypted.
     if (const auto manifest = zip.find("META-INF/manifest.xml")) {
         if (const auto entry = zip.open(*manifest)) {
             std::size_t read = 0;
@@ -629,18 +916,33 @@ Status extractOdfStruct(Zip& zip, structproto::Document& out)
         return Status::Broken;
     if (zip.encrypted(*content))
         return Status::Encrypted;
-    std::string bytes;
     if (!zip.readAll(*content, bytes, kMaxContentBytes + 1))
         return Status::Broken;
     if (bytes.size() > kMaxContentBytes)
         return Status::Unsupported; // too large to preview: its facts, and said
-    std::size_t at = 0;
-    XmlReader xml([&](char* buffer, std::size_t capacity) {
+    return Status::Ok;
+}
+
+XmlReader contentReader(const std::string& bytes, std::size_t& at)
+{
+    return XmlReader([&](char* buffer, std::size_t capacity) {
         const std::size_t n = std::min(capacity, bytes.size() - at);
         std::memcpy(buffer, bytes.data() + at, n);
         at += n;
         return n;
     });
+}
+
+} // namespace
+
+Status extractOdfStruct(Zip& zip, structproto::Document& out)
+{
+    out = {};
+    std::string bytes;
+    if (const Status status = readOdfContent(zip, bytes); status != Status::Ok)
+        return status;
+    std::size_t at = 0;
+    XmlReader xml = contentReader(bytes, at);
     OdfStruct reader(zip);
     reader.read(xml);
     if (reader.unsupportedBody())
@@ -649,6 +951,24 @@ Status extractOdfStruct(Zip& zip, structproto::Document& out)
         return Status::Broken;
     out = reader.made().take();
     return out.blocks.empty() ? Status::NoText : Status::Ok;
+}
+
+Status extractOdfTable(Zip& zip, tableproto::Workbook& out)
+{
+    out = {};
+    std::string bytes;
+    if (const Status status = readOdfContent(zip, bytes); status != Status::Ok)
+        return status;
+    std::size_t at = 0;
+    XmlReader xml = contentReader(bytes, at);
+    OdfTable reader;
+    reader.read(xml);
+    if (reader.unsupportedBody())
+        return Status::Unsupported;
+    if (!reader.sawBody())
+        return Status::Broken;
+    out = reader.take();
+    return out.sheets.empty() ? Status::NoText : Status::Ok;
 }
 
 } // namespace ws::extract

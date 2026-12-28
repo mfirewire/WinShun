@@ -141,12 +141,17 @@ jobs:
       # CMakePresets.json + cmake/** are hashed; build.yml and the
       # CMakeLists.txt files change too often to hash (a CMakeLists change
       # still reconfigures and rebuilds by command-line hash). The
-      # restore-keys prefix is narrowed to the qt+epoch segment on
-      # purpose: it is a plain prefix match taking the newest entry, so a
+      # restore-keys prefixes are narrowed to the qt+epoch segment on
+      # purpose: a plain prefix match taking the newest entry, so a
       # wider prefix would restore the old Qt/toolchain tree after a bump
-      # and the purge would be fake. Bumping qt or epoch therefore means
-      # one full cold run (26-45 min) and a genuinely fresh tree; the
-      # deps- prefix also keeps the old per-sha entries out.
+      # and the purge would be fake. A decay-refresh bump (case 6 below)
+      # keeps the previous epoch as a second restore-keys line: the
+      # first run restores the old tree and saves the refreshed one
+      # under the new key, no cold run. A purge bump (cases 1-5) must
+      # drop that fallback line in the same commit -- restoring the old
+      # tree there is exactly what the bump exists to prevent -- and
+      # pays one full cold run (26-45 min) for a genuinely fresh tree.
+      # The deps- prefix also keeps the old per-sha entries out.
       #
       # Bump the epoch (or the qt segment) in the same commit, accepting
       # one cold run, when any of these happens:
@@ -182,7 +187,13 @@ jobs:
       #      exactly this: the e2 tree frozen 2026-12-23 had accumulated
       #      the eight-item round's rebuild surface, Build 13-23 min.
       #      e4 bumped 2026-12-26 with the first batch of the next round,
-      #      per the bump-at-round-start rule.)
+      #      per the bump-at-round-start rule. e5 bumped 2026-12-29: the
+      #      e4 tree had accumulated the 0.99.29, default-built-in and
+      #      structured-preview rounds. Every bump keeps the previous
+      #      epoch as a restore-keys fallback: the first e5 run restores
+      #      the e4 tree (no cold build) and saves the refreshed tree
+      #      under the e5 key; after that the fallback never matches and
+      #      the old entry ages out under LRU, no manual deletion.)
       #   7. The scripts/build.ps1 configure invocation/arguments change.
       # Pointer comments at each pin site repeat this; this list is the
       # canonical one. The marker file written before the save step
@@ -192,8 +203,10 @@ jobs:
         id: cache-restore
         with:
           path: build/release
-          key: lean-build-win2022-deps-qt6.12.1-e4-${{ hashFiles('CMakePresets.json', 'cmake/**') }}
-          restore-keys: lean-build-win2022-deps-qt6.12.1-e4-
+          key: lean-build-win2022-deps-qt6.12.1-e5-${{ hashFiles('CMakePresets.json', 'cmake/**') }}
+          restore-keys: |
+            lean-build-win2022-deps-qt6.12.1-e5-
+            lean-build-win2022-deps-qt6.12.1-e4-
 
       # The restore outputs do not appear in the log by themselves, and
       # hashFiles returns an empty string when its patterns match nothing,
@@ -515,24 +528,24 @@ jobs:
       # in the gate, but the v9/v10 upgrade, emoji-match and
       # document-diagnostics cases run here against the real
       # WinShunExtract.exe. Totals are exactly
-      # 19 passed / 0 failed / 0 skipped: QtTest's own initTestCase and
+      # 20 passed / 0 failed / 0 skipped: QtTest's own initTestCase and
       # cleanupTestCase (neither defined in the file, both counted) plus
-      # the seventeen functions, which have no data rows.
+      # the eighteen functions, which have no data rows.
       - name: Legacy document subset (tst_contentdetails)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $env:PATH = "$env:QTDIR\bin;$env:PATH"
-          & build/release/tst_contentdetails.exe -o contentdetails-subset.txt,txt contentIndexLegacyDocUpgrade contentIndexV9Upgrade nonEmptyMatchesAfterEmoji contentIndexerDocumentDiagnostics tableProtocolRoundTripAndValidation excelDateRecognitionAndFormatting extractTableOoxmlAndMarkup csvTsvParsingAndTableModel structProtocolRoundTripAndValidation epubStructBlocks docxStructBlocks rtfPptStructBlocks msgStructBlocks structImageCaps htmlStructBlocks mhtmlStructBlocks odfStructBlocks
+          & build/release/tst_contentdetails.exe -o contentdetails-subset.txt,txt contentIndexLegacyDocUpgrade contentIndexV9Upgrade nonEmptyMatchesAfterEmoji contentIndexerDocumentDiagnostics tableProtocolRoundTripAndValidation excelDateRecognitionAndFormatting extractTableOoxmlAndMarkup csvTsvParsingAndTableModel structProtocolRoundTripAndValidation epubStructBlocks docxStructBlocks rtfPptStructBlocks msgStructBlocks structImageCaps htmlStructBlocks mhtmlStructBlocks odfStructBlocks odsTableBlocks
           $code = $LASTEXITCODE
           $body = Get-Content contentdetails-subset.txt -Raw
           Write-Host $body
           if ($code -ne 0) { throw "tst_contentdetails subset exited $code" }
           if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_contentdetails subset output' }
-          if ([int]$Matches[1] -ne 19 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
-            throw "tst_contentdetails subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 19/0/0"
+          if ([int]$Matches[1] -ne 20 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_contentdetails subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 20/0/0"
           }
-          Write-Host 'legacy document subset ok: 19 passed, 0 failed, 0 skipped'
+          Write-Host 'legacy document subset ok: 20 passed, 0 failed, 0 skipped'
 
       # Held-file subset (F1+F2, 4bea6ee6 part): tst_favorites is not in
       # the gate, but its held-favorites case (with the F2 History part)

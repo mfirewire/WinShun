@@ -2248,6 +2248,140 @@ private slots:
             QCOMPARE(extract::extractStruct(hugeMem, 936, doc), extract::Status::Unsupported);
         }
     }
+    void odsTableBlocks()
+    {
+        const std::string manifest = "<?xml version=\"1.0\"?><manifest:manifest "
+            "xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\">"
+            "<manifest:file-entry manifest:full-path=\"/\" "
+            "manifest:media-type=\"application/vnd.oasis.opendocument.spreadsheet\"/></manifest:manifest>";
+        const auto contentOf = [](const std::string& body) {
+            return std::string("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                "<office:document-content "
+                "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" "
+                "xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" "
+                "xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\">")
+                + body + "</office:document-content>";
+        };
+        // Two sheets: formatted text wins, a formula shows its cached
+        // result, typed values without text show raw, a covered cell
+        // keeps its place, repeated cells and rows materialise, empty
+        // rows between content keep their numbers, and a million-row
+        // empty tail is not counted.
+        {
+            const std::string content = contentOf(
+                u"<office:body><office:spreadsheet>"
+                "<table:table table:name=\"销售\">"
+                "<table:table-row>"
+                "<table:table-cell office:value-type=\"string\"><text:p>订单号</text:p></table:table-cell>"
+                "<table:covered-table-cell/>"
+                "<table:table-cell office:value-type=\"string\"><text:p>金额</text:p></table:table-cell>"
+                "</table:table-row>"
+                "<table:table-row table:number-rows-repeated=\"2\">"
+                "<table:table-cell table:number-columns-repeated=\"16384\"/>"
+                "</table:table-row>"
+                "<table:table-row>"
+                "<table:table-cell office:value-type=\"string\"><text:p>ORD-1</text:p></table:table-cell>"
+                "<table:table-cell table:formula=\"of:=SUM(A1:A2)\" office:value-type=\"float\" "
+                "office:value=\"1234.5\"><text:p>1,234.50</text:p></table:table-cell>"
+                "<table:table-cell office:value-type=\"date\" office:date-value=\"2026-01-01\"/>"
+                "<table:table-cell office:value-type=\"boolean\" office:boolean-value=\"true\"/>"
+                "<table:table-cell office:value-type=\"float\" office:value=\"42\"/>"
+                "<table:table-cell table:number-columns-repeated=\"2\" office:value-type=\"string\">"
+                "<text:p>重</text:p></table:table-cell>"
+                "</table:table-row>"
+                "<table:table-row table:number-rows-repeated=\"2\">"
+                "<table:table-cell office:value-type=\"string\"><text:p>重复行</text:p></table:table-cell>"
+                "</table:table-row>"
+                "<table:table-row table:number-rows-repeated=\"1048576\">"
+                "<table:table-cell table:number-columns-repeated=\"16384\"/>"
+                "</table:table-row>"
+                "</table:table>"
+                "<table:table table:name=\"第二表\">"
+                "<table:table-row><table:table-cell office:value-type=\"string\">"
+                "<text:p>乙表</text:p></table:table-cell></table:table-row>"
+                "</table:table>"
+                "</office:spreadsheet></office:body>"_s.toUtf8().toStdString());
+            const std::string ods = zipOf({
+                {"mimetype", "application/vnd.oasis.opendocument.spreadsheet"},
+                {"META-INF/manifest.xml", manifest},
+                {"content.xml", content},
+            });
+            extract::MemorySource mem(ods);
+            tableproto::Workbook wb;
+            QCOMPARE(extract::extractTable(mem, {}, wb), extract::Status::Ok);
+            QVERIFY(!wb.truncated);
+            QCOMPARE(wb.sheets.size(), 2u);
+            QCOMPARE(wb.sheets[0].name, std::string("销售"));
+            QCOMPARE(wb.sheets[0].maxCol, static_cast<std::uint16_t>(6));
+            QCOMPARE(wb.sheets[0].rows.size(), 6u); // 1 + 2 empty + 1 + 2 repeated, no tail
+            QCOMPARE(wb.sheets[0].rows[0].number, 1u);
+            QCOMPARE(wb.sheets[0].rows[0].cells.size(), 2u);
+            QCOMPARE(wb.sheets[0].rows[0].cells[1].col, static_cast<std::uint16_t>(2));
+            QCOMPARE(wb.sheets[0].rows[1].number, 2u);
+            QVERIFY(wb.sheets[0].rows[1].cells.empty());
+            QCOMPARE(wb.sheets[0].rows[2].number, 3u);
+            const auto& data = wb.sheets[0].rows[3];
+            QCOMPARE(data.number, 4u);
+            QCOMPARE(data.cells.size(), 6u);
+            QCOMPARE(data.cells[1].text, std::string("1,234.50")); // cached, formatted
+            QCOMPARE(data.cells[2].text, std::string("2026-01-01"));
+            QCOMPARE(data.cells[3].text, std::string("true"));
+            QCOMPARE(data.cells[4].text, std::string("42"));
+            QCOMPARE(data.cells[4].col, static_cast<std::uint16_t>(4));
+            QCOMPARE(data.cells[5].col, static_cast<std::uint16_t>(5));
+            QCOMPARE(wb.sheets[0].rows[4].number, 5u);
+            QCOMPARE(wb.sheets[0].rows[5].number, 6u);
+            QCOMPARE(wb.sheets[1].name, std::string("第二表"));
+            QCOMPARE(wb.sheets[1].rows.size(), 1u);
+            QVERIFY(tableproto::parse(tableproto::serialize(wb)).has_value());
+        }
+        // Past the column cap and past 256 sheets: cut there, and said.
+        {
+            std::string tables = "<table:table table:name=\"宽\">"
+                "<table:table-row><table:table-cell table:number-columns-repeated=\"20000\" "
+                "office:value-type=\"string\"><text:p>宽</text:p></table:table-cell></table:table-row>"
+                "</table:table>";
+            for (int i = 0; i < 256; ++i)
+                tables += "<table:table table:name=\"S" + std::to_string(i) + "\"/>";
+            const std::string ods = zipOf({
+                {"mimetype", "application/vnd.oasis.opendocument.spreadsheet"},
+                {"META-INF/manifest.xml", manifest},
+                {"content.xml", contentOf("<office:body><office:spreadsheet>" + tables
+                    + "</office:spreadsheet></office:body>")},
+            });
+            extract::MemorySource mem(ods);
+            tableproto::Workbook wb;
+            QCOMPARE(extract::extractTable(mem, {}, wb), extract::Status::Ok);
+            QVERIFY(wb.truncated);
+            QCOMPARE(wb.sheets.size(), 256u);
+            QCOMPARE(wb.sheets[0].maxCol, static_cast<std::uint16_t>(16384));
+            QVERIFY(tableproto::parse(tableproto::serialize(wb)).has_value());
+        }
+        // Encrypted by its manifest, and a text body: each its own
+        // answer, neither read as a sheet.
+        {
+            const std::string encrypted = zipOf({
+                {"mimetype", "application/vnd.oasis.opendocument.spreadsheet"},
+                {"META-INF/manifest.xml",
+                    "<?xml version=\"1.0\"?><manifest:manifest "
+                    "xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\">"
+                    "<manifest:file-entry manifest:full-path=\"content.xml\">"
+                    "<manifest:encryption-data/></manifest:file-entry></manifest:manifest>"},
+                {"content.xml", contentOf("<office:body><office:spreadsheet/></office:body>")},
+            });
+            extract::MemorySource mem(encrypted);
+            tableproto::Workbook wb;
+            QCOMPARE(extract::extractTable(mem, {}, wb), extract::Status::Encrypted);
+
+            const std::string text = zipOf({
+                {"mimetype", "application/vnd.oasis.opendocument.text"},
+                {"META-INF/manifest.xml", manifest},
+                {"content.xml", contentOf("<office:body><office:text/></office:body>")},
+            });
+            extract::MemorySource textMem(text);
+            QCOMPARE(extract::extractTable(textMem, {}, wb), extract::Status::Unsupported);
+        }
+    }
     void excelDateRecognitionAndFormatting()
     {
         QCOMPARE(extract::builtInExcelDateKind(14), extract::ExcelDateKind::Date);

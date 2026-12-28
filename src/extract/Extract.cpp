@@ -163,6 +163,8 @@ Status extractTable(Source& source, const Options& options, tableproto::Workbook
             return Status::Broken;
         if (zip.find("META-INF/container.xml"))
             return Status::Unsupported;
+        if (isOdfPackage(zip)) // an OpenDocument spreadsheet
+            return extractOdfTable(zip, out);
         return extractOoxmlTable(zip, options, out);
     }
     if (Cfb::isCfb(head)) {

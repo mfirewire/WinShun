@@ -12,7 +12,8 @@ namespace ws::contenttable {
 bool isSpreadsheetSuffix(QStringView suffix)
 {
     return suffix == u"xlsx" || suffix == u"xlsm" || suffix == u"xls" || suffix == u"xlt"
-        || suffix == u"xltx" || suffix == u"xltm" || suffix == u"et" || suffix == u"ett";
+        || suffix == u"xltx" || suffix == u"xltm" || suffix == u"et" || suffix == u"ett"
+        || suffix == u"ods" || suffix == u"ots";
 }
 
 namespace {

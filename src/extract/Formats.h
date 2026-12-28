@@ -47,8 +47,12 @@ Status extractMsgStruct(Cfb& cfb, unsigned codePage, structproto::Document& out)
 // An OpenDocument text or presentation (odt/ott, odp/otp): headings,
 // paragraphs, lists and table rows, or slides as cards, its pictures from
 // the package. A spreadsheet (ods) is Unsupported here (its table face
-// instead, a later batch); an encrypted package is Encrypted.
+// instead, below); an encrypted package is Encrypted.
 Status extractOdfStruct(Zip& zip, structproto::Document& out);
+// An OpenDocument spreadsheet (ods/ots): its sheets of cells, a cell's
+// formatted text or its typed value raw, repeated empty rows/columns
+// unmaterialised. A text or presentation is Unsupported.
+Status extractOdfTable(Zip& zip, tableproto::Workbook& out);
 // Whether the zip is an OpenDocument package: its mimetype entry names
 // one (read to 128 bytes only), or it holds content.xml with a manifest.
 bool isOdfPackage(Zip& zip);
