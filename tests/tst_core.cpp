@@ -16663,7 +16663,7 @@ private slots:
         // Only the empty documents are read again (which were too large
         // was not recorded before v8); a live document keeps its state.
         QCOMPARE(older.documents()[0].need, ContentIndex::Need::Read);
-        QCOMPARE(older.documents()[1].need, ContentIndex::Need::Read);
+        QCOMPARE(older.documents()[1].need, ContentIndex::Need::None);
         QCOMPARE(older.documents()[2].need, ContentIndex::Need::None);
         QVERIFY(older.lookup(u"报告"_s).large.empty());
         saved[0] = 6;
