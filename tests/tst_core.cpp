@@ -16657,9 +16657,11 @@ private slots:
         ContentIndex older(dir.path());
         QVERIFY(older.restore(saved, 3));
         QVERIFY(older.takeChanged());
+        // Before v10 every extracted document is read again once (the
+        // extraction/encoding fixes), not only the empty ones.
         QCOMPARE(older.documents()[0].need, ContentIndex::Need::Read);
-        QCOMPARE(older.documents()[1].need, ContentIndex::Need::None);
-        QCOMPARE(older.documents()[2].need, ContentIndex::Need::None);
+        QCOMPARE(older.documents()[1].need, ContentIndex::Need::Read);
+        QCOMPARE(older.documents()[2].need, ContentIndex::Need::Read);
         QVERIFY(older.lookup(u"报告"_s).large.empty());
         saved[0] = 6;
         QVERIFY(!ContentIndex(dir.filePath(u"older"_s)).restore(saved, 3)); // older still: not read
