@@ -1,5 +1,7 @@
 #include "Font.h"
 
+#include "miniz.h"
+
 #include <windows.h>
 #include <dwrite.h>
 #include <wrl/client.h>
@@ -124,6 +126,25 @@ private:
 std::uint16_t be16(const unsigned char* p)
 {
     return static_cast<std::uint16_t>((p[0] << 8) | p[1]);
+}
+
+std::uint32_t be32(const unsigned char* p)
+{
+    return (std::uint32_t {p[0]} << 24) | (std::uint32_t {p[1]} << 16) | (std::uint32_t {p[2]} << 8) | p[3];
+}
+
+void put16(std::string& out, std::size_t at, std::uint16_t value)
+{
+    out[at] = static_cast<char>(value >> 8);
+    out[at + 1] = static_cast<char>(value);
+}
+
+void put32(std::string& out, std::size_t at, std::uint32_t value)
+{
+    out[at] = static_cast<char>(value >> 24);
+    out[at + 1] = static_cast<char>(value >> 16);
+    out[at + 2] = static_cast<char>(value >> 8);
+    out[at + 3] = static_cast<char>(value);
 }
 
 void appendUtf8(std::string& out, char32_t c)
@@ -336,7 +357,91 @@ bool drawLine(IDWriteFactory* factory, IDWriteFontFace* face, std::string_view u
 
 } // namespace
 
-Status renderFont(Source& source, fontproto::Specimen& out)
+bool woffToSfnt(std::string_view woff, std::string& sfnt)
+{
+    sfnt.clear();
+    const auto* bytes = reinterpret_cast<const unsigned char*>(woff.data());
+    if (woff.size() < 44 || woff.substr(0, 4) != "wOFF")
+        return false;
+    const std::uint32_t flavor = be32(bytes + 4);
+    if (flavor != 0x00010000 && flavor != 0x4F54544F /* OTTO */ && flavor != 0x74727565 /* true */
+        && flavor != 0x74797031 /* typ1 */)
+        return false;
+    const std::uint32_t length = be32(bytes + 8);
+    const std::uint16_t tables = be16(bytes + 12);
+    const std::uint32_t totalSfnt = be32(bytes + 16);
+    if (tables == 0 || tables > 256 || length < 44 || length > woff.size()
+        || 44ull + std::uint64_t {tables} * 20 > length || totalSfnt > kFontBytes)
+        return false;
+    struct Table {
+        std::uint32_t tag = 0;
+        std::uint32_t offset = 0; // in the WOFF
+        std::uint32_t compressed = 0;
+        std::uint32_t original = 0;
+        std::uint32_t checksum = 0;
+        std::uint32_t at = 0; // in the rebuilt sfnt
+    };
+    std::vector<Table> directory;
+    directory.reserve(tables);
+    std::uint64_t rebuilt = 12ull + std::uint64_t {tables} * 16;
+    for (std::uint16_t i = 0; i < tables; ++i) {
+        const unsigned char* entry = bytes + 44 + std::size_t {i} * 20;
+        Table table {be32(entry), be32(entry + 4), be32(entry + 8), be32(entry + 12), be32(entry + 16), 0};
+        if (table.compressed > table.original || table.offset > length
+            || table.compressed > length - table.offset)
+            return false;
+        for (const Table& seen : directory) {
+            if (seen.tag == table.tag)
+                return false; // a tag twice is not a font directory
+        }
+        rebuilt = (rebuilt + 3) & ~std::uint64_t {3};
+        if (rebuilt > kFontBytes || table.original > kFontBytes - rebuilt)
+            return false;
+        table.at = static_cast<std::uint32_t>(rebuilt);
+        rebuilt += table.original;
+        directory.push_back(table);
+    }
+    if (rebuilt > totalSfnt)
+        return false; // the header's own size for the font it came from
+    sfnt.assign(static_cast<std::size_t>(rebuilt), '\0');
+    put32(sfnt, 0, flavor);
+    put16(sfnt, 4, tables);
+    std::uint16_t selector = 0;
+    while ((1u << (selector + 1)) <= tables)
+        ++selector;
+    const std::uint16_t searchRange = static_cast<std::uint16_t>(16u << selector);
+    put16(sfnt, 6, searchRange);
+    put16(sfnt, 8, selector);
+    put16(sfnt, 10, static_cast<std::uint16_t>(16u * tables - searchRange));
+    for (std::size_t i = 0; i < directory.size(); ++i) {
+        const Table& table = directory[i];
+        const std::size_t entry = 12 + i * 16;
+        put32(sfnt, entry, table.tag);
+        put32(sfnt, entry + 4, table.checksum);
+        put32(sfnt, entry + 8, table.at);
+        put32(sfnt, entry + 12, table.original);
+        char* into = sfnt.data() + table.at;
+        if (table.compressed == table.original) {
+            std::memcpy(into, bytes + table.offset, table.original);
+            continue;
+        }
+        mz_stream stream {};
+        stream.next_in = bytes + table.offset;
+        stream.avail_in = table.compressed;
+        stream.next_out = reinterpret_cast<unsigned char*>(into);
+        stream.avail_out = table.original;
+        if (mz_inflateInit(&stream) != MZ_OK)
+            return false;
+        const int ended = mz_inflate(&stream, MZ_FINISH);
+        const bool whole = ended == MZ_STREAM_END && stream.total_out == table.original;
+        mz_inflateEnd(&stream);
+        if (!whole)
+            return false;
+    }
+    return true;
+}
+
+Status renderFont(Source& source, std::uint32_t faceIndex, fontproto::Specimen& out)
 {
     out = {};
     const std::uint64_t size = source.size();
@@ -347,12 +452,19 @@ Status renderFont(Source& source, fontproto::Specimen& out)
     if (!source.readExact(0, data->bytes.data(), data->bytes.size()))
         return Status::Broken;
     const std::string_view head(data->bytes.data(), 4);
-    if (head == "wOFF" || head == "wOF2")
-        return Status::Unsupported; // no decompression here: the handler's face instead
-    const bool collection = head == "ttcf";
-    if (!collection && head != "OTTO" && head != "true" && head != "typ1"
-        && !(static_cast<unsigned char>(head[0]) == 0 && static_cast<unsigned char>(head[1]) == 1
-            && head[2] == 0 && head[3] == 0))
+    if (head == "wOF2")
+        return Status::Unsupported; // Brotli is not taken for one format: the handler's face instead
+    if (head == "wOFF") {
+        std::string sfnt;
+        if (!woffToSfnt(data->bytes, sfnt))
+            return Status::Broken;
+        data->bytes = std::move(sfnt);
+    }
+    const std::string_view sfntHead(data->bytes.data(), 4); // head's bytes may have been replaced
+    const bool collection = sfntHead == "ttcf";
+    if (!collection && sfntHead != "OTTO" && sfntHead != "true" && sfntHead != "typ1"
+        && !(static_cast<unsigned char>(sfntHead[0]) == 0 && static_cast<unsigned char>(sfntHead[1]) == 1
+            && sfntHead[2] == 0 && sfntHead[3] == 0))
         return Status::Unsupported;
 
     // Isolated, not shared: no font cache outlives the request, so the
@@ -382,17 +494,40 @@ Status renderFont(Source& source, fontproto::Specimen& out)
     UINT32 faces = 0;
     if (FAILED(file->Analyze(&supported, &fileType, &faceType, &faces)) || !supported || faces == 0)
         return Status::Unsupported;
-    ComPtr<IDWriteFontFace> face;
+    if (faceIndex >= faces)
+        return Status::Unsupported; // a face the file does not hold
     IDWriteFontFile* files[] = {file.Get()};
-    if (FAILED(factory->CreateFontFace(faceType, 1, files, 0, DWRITE_FONT_SIMULATIONS_NONE, &face)))
+    ComPtr<IDWriteFontFace> face;
+    if (FAILED(factory->CreateFontFace(faceType, 1, files, faceIndex, DWRITE_FONT_SIMULATIONS_NONE, &face)))
         return Status::Broken;
 
     out.faces = std::min<std::uint32_t>(faces, fontproto::kMaxFaces);
+    out.faceIndex = faceIndex;
+    // The faces' names, so the preview can offer the others of a
+    // collection; a face that will not be made is named by its place.
+    const std::uint32_t named = std::min<std::uint32_t>(faces, fontproto::kMaxFaceNames);
+    out.faceNames.reserve(named);
+    for (std::uint32_t i = 0; i < named; ++i) {
+        if (i == faceIndex) {
+            out.faceNames.push_back({}); // filled from the specimen's own names below
+            continue;
+        }
+        ComPtr<IDWriteFontFace> other;
+        std::string name;
+        if (SUCCEEDED(factory->CreateFontFace(faceType, 1, files, i, DWRITE_FONT_SIMULATIONS_NONE, &other))) {
+            name = faceName(other.Get(), 4, 1);
+            if (name.empty())
+                name = faceName(other.Get(), 16, 1);
+        }
+        out.faceNames.push_back(std::move(name));
+    }
     out.glyphs = face->GetGlyphCount();
     out.family = faceName(face.Get(), 16, 1);
     out.subfamily = faceName(face.Get(), 17, 2);
     out.fullName = faceName(face.Get(), 4, 1);
     out.version = faceName(face.Get(), 5, 5);
+    if (faceIndex < out.faceNames.size())
+        out.faceNames[faceIndex] = !out.fullName.empty() ? out.fullName : out.family;
     {
         const void* table = nullptr;
         UINT32 tableSize = 0;

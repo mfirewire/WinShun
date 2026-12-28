@@ -150,16 +150,18 @@ public:
         bool large = false;
     };
     MailResult mailFile(std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled);
-    // A font's first-face specimen picture and metadata (.ttf/.otf/.ttc),
-    // drawn in WinShunExtract.exe (extract::renderFont): WinShun never loads
-    // the font. WOFF/WOFF2 answer Unsupported. As mailFile otherwise.
+    // A font face's specimen picture and metadata (.ttf/.otf/.ttc/.woff;
+    // faceIndex picks the face of a collection), drawn in
+    // WinShunExtract.exe (extract::renderFont): WinShun never loads the
+    // font. WOFF2 answers Unsupported. As mailFile otherwise.
     struct FontResult {
         extractproto::Status status = extractproto::Status::Failed;
         fontproto::Specimen specimen; // when Ok
         bool retry = false;
         bool large = false;
     };
-    FontResult fontFile(std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled);
+    FontResult fontFile(std::wstring_view path, std::int64_t maxBytes, std::uint32_t faceIndex,
+        const std::function<bool()>& cancelled);
     // A document's structure for its structured preview (an .epub's
     // chapters, a Word document's headings, a presentation's slides, an
     // Outlook mail's body), read in WinShunExtract.exe

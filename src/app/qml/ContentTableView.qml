@@ -421,6 +421,150 @@ Item {
                 color: Theme.divider
                 z: 5
             }
+
+            // csv/tsv: freeze the first row under this bar while the body
+            // scrolls (the default is the header decision's; this flips it
+            // for this preview only, nothing is remembered).
+            Rectangle {
+                id: freezeButton
+                objectName: "tableFreezeHeader"
+                visible: table.tableModel.headerFreezeAvailable
+                anchors.right: parent.right
+                anchors.rightMargin: 6
+                anchors.verticalCenter: parent.verticalCenter
+                width: freezeLabel.implicitWidth + 16
+                height: Math.max(20, parent.height - 8)
+                radius: Theme.controlRadius
+                color: table.tableModel.headerFrozen ? Theme.accentTint
+                    : freezeArea.containsMouse ? Theme.hover : Theme.background
+                border.color: Theme.controlBorder
+                border.width: table.lineEdge
+                z: 6
+                Text {
+                    id: freezeLabel
+                    anchors.centerIn: parent
+                    text: table.tableModel.headerFrozen ? qsTr("已冻结表头") : qsTr("冻结表头")
+                    textFormat: Text.PlainText
+                    color: table.tableModel.headerFrozen ? Theme.accent : Theme.text
+                    font.pointSize: table.captionPointSize
+                    font.weight: table.tableModel.headerFrozen ? Theme.fontStrong : Font.Normal
+                }
+                MouseArea {
+                    id: freezeArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: table.tableModel.toggleHeaderFrozen()
+                }
+                HoverTip {
+                    dpr: table.pixelRatio
+                    target: freezeArea.containsMouse ? freezeButton : null
+                    text: table.tableModel.headerFrozen
+                        ? qsTr("第一行已冻结，滚动时常驻（点击取消）")
+                        : qsTr("冻结第一行，滚动时常驻")
+                }
+            }
+        }
+
+        // The frozen first row (csv/tsv, headerFrozen): shown once the body
+        // has scrolled it away, cells following the horizontal scroll.
+        Item {
+            id: frozenRow
+            objectName: "tableFrozenRow"
+            anchors.top: headerBar.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: table.lineEdge
+            anchors.rightMargin: table.lineEdge
+            height: table.rowHeight
+            visible: table.tableModel.headerFrozen && tableList.contentY > table.rowHeight / 2
+            clip: true
+            z: 4
+
+            Rectangle {
+                anchors.fill: parent
+                color: Theme.background
+            }
+            Rectangle {
+                anchors.fill: parent
+                color: Theme.hover
+            }
+            Item {
+                x: table.gutterWidth - tableList.contentX
+                y: 0
+                width: table.scaledTotalWidth
+                height: parent.height
+                Repeater {
+                    model: table.cols
+                    delegate: Item {
+                        id: frozenCell
+                        required property int index
+                        required property var modelData
+                        x: Math.round(modelData.x * table.scaleFactor)
+                        y: 0
+                        width: Math.max(40, Math.round(modelData.width * table.scaleFactor))
+                        height: frozenRow.height
+                        Text {
+                            anchors.fill: parent
+                            anchors.leftMargin: 8
+                            anchors.rightMargin: 8
+                            verticalAlignment: Text.AlignVCenter
+                            text: table.tableModel.frozenCells[frozenCell.index] ?? ""
+                            textFormat: Text.PlainText
+                            elide: Text.ElideRight
+                            maximumLineCount: 1
+                            color: Theme.text
+                            font.pointSize: table.bodyPointSize
+                            font.weight: Theme.fontStrong
+                        }
+                        Rectangle {
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            anchors.right: parent.right
+                            width: table.lineEdge
+                            color: Theme.divider
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                anchors.left: parent.left
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                width: table.gutterWidth
+                color: Theme.background
+                z: 2
+                Rectangle {
+                    anchors.fill: parent
+                    color: Theme.hover
+                }
+                Text {
+                    anchors.fill: parent
+                    anchors.leftMargin: 4
+                    anchors.rightMargin: 8
+                    verticalAlignment: Text.AlignVCenter
+                    horizontalAlignment: Text.AlignRight
+                    text: table.tableModel.frozenRowNumber
+                    textFormat: Text.PlainText
+                    color: Theme.subtext
+                    font.pointSize: table.captionPointSize
+                    font.features: ({ "tnum": 1 })
+                }
+                Rectangle {
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    anchors.right: parent.right
+                    width: table.lineEdge
+                    color: Theme.divider
+                }
+            }
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: table.lineEdge
+                color: Theme.divider
+                z: 3
+            }
         }
 
         // Virtualized table body.

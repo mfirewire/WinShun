@@ -18993,14 +18993,15 @@ private slots:
         QVERIFY(extractBytes(looped).status != extract::Status::Ok);
         QVERIFY(extractBytes(cfb.left(1024)).status != extract::Status::Ok);
 
-        // A font for its preview specimen: WOFF/WOFF2 and what is not a font
-        // are Unsupported (the facts and the handler instead), never loaded.
+        // A font for its preview specimen: WOFF2 and what is not a font
+        // are Unsupported (the facts and the handler instead), a damaged
+        // WOFF is Broken, never loaded here.
         const auto renderFontBytes = [](const QByteArray& bytes) {
             fontproto::Specimen specimen;
             extract::MemorySource source({bytes.constData(), static_cast<std::size_t>(bytes.size())});
-            return extract::renderFont(source, specimen);
+            return extract::renderFont(source, 0, specimen);
         };
-        QCOMPARE(renderFontBytes(QByteArrayLiteral("wOFF") + QByteArray(64, '\0')), extract::Status::Unsupported);
+        QCOMPARE(renderFontBytes(QByteArrayLiteral("wOFF") + QByteArray(64, '\0')), extract::Status::Broken);
         QCOMPARE(renderFontBytes(QByteArrayLiteral("wOF2") + QByteArray(64, '\0')), extract::Status::Unsupported);
         QCOMPARE(renderFontBytes(QByteArray(64, 'x')), extract::Status::Unsupported);
         QCOMPARE(renderFontBytes(QByteArrayLiteral("ttcf") + QByteArray(4, '\0')), extract::Status::Broken);

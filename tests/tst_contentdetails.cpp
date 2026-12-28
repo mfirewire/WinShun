@@ -7,6 +7,7 @@
 #include "DocExtractor.h"
 #include "Documents.h"
 #include "Extract.h"
+#include "Font.h"
 #include "FileIndex.h"
 #include "ContentTable.h"
 #include "ExcelDate.h"
@@ -2787,6 +2788,165 @@ private slots:
         QCOMPARE(syntax::symbolsFor(u"x.cpp", many).size(), syntax::kMostSymbols);
     }
 
+    void csvHeaderFreezeDecision()
+    {
+        const auto freeze = [](const QString& csv) {
+            const auto wb = contenttable::parseDelimited(csv, false, false);
+            return wb && !wb->sheets.empty() && contenttable::csvHeaderFreezeDefault(wb->sheets[0]);
+        };
+        // A text first row over numbers or dates: a type difference.
+        QVERIFY(freeze(u"name,amount,when\napple,12,2026-12-29\npear,3,2026-12-30\n"_s));
+        // Text over text, distinct short labels.
+        QVERIFY(freeze(u"name,city\napple,Osaka\npear,Kyoto\n"_s));
+        // Fewer than two rows; an empty, numeric or date first-row cell.
+        QVERIFY(!freeze(u"name,city\n"_s));
+        QVERIFY(!freeze(u"name,,city\napple,x,Osaka\n"_s));
+        QVERIFY(!freeze(u"2026,amount\n2027,12\n"_s));
+        QVERIFY(!freeze(u"2026-12-29,amount\n2026-12-30,12\n"_s));
+        // Repeated or long first-row cells over a text second row.
+        QVERIFY(!freeze(u"name,name\napple,pear\n"_s));
+        QVERIFY(!freeze(u"Name,name\napple,pear\n"_s));
+        QVERIFY(!freeze(QString(u"%1,city\napple,Osaka\n"_s).arg(QString(65, u'x'))));
+        QVERIFY(freeze(QString(u"%1,city\napple,Osaka\n"_s).arg(QString(64, u'x'))));
+        // The type difference wins even with repeated labels (the table's
+        // order); a second row with an empty cell is not all text.
+        QVERIFY(freeze(u"name,name\napple,12\n"_s));
+        QVERIFY(!freeze(u"name,city\napple,\n"_s));
+        // The model: a delimited preview carries the default and the
+        // toggle flips it for this preview; a plain assign never freezes.
+        const auto wb = contenttable::parseDelimited(u"name,amount\napple,12\n"_s, false, false);
+        ContentTableModel model;
+        model.previewSheet(wb, 0, true);
+        QVERIFY(model.headerFreezeAvailable());
+        QVERIFY(model.headerFrozen());
+        QCOMPARE(model.frozenRowNumber(), 1);
+        QCOMPARE(model.frozenCells().size(), 2);
+        QCOMPARE(model.frozenCells()[0].toString(), u"name"_s);
+        model.toggleHeaderFrozen();
+        QVERIFY(!model.headerFrozen());
+        model.previewSheet(wb, 0, false);
+        QVERIFY(!model.headerFreezeAvailable());
+        QVERIFY(!model.headerFrozen());
+        model.toggleHeaderFrozen();
+        QVERIFY(!model.headerFrozen());
+    }
+    void fontFaceAndWoff()
+    {
+        // The specimen protocol carries the face drawn and the faces'
+        // names, and refuses a face past the count or names past the cap.
+        fontproto::Specimen specimen;
+        specimen.family = "Test Sans";
+        specimen.faces = 3;
+        specimen.faceIndex = 1;
+        specimen.faceNames = {"Test Sans", "Test Serif", ""};
+        specimen.width = 2;
+        specimen.height = 1;
+        specimen.bgra = std::string(8, '\x7f');
+        const auto back = fontproto::parse(fontproto::serialize(specimen));
+        QVERIFY(back && back->faceIndex == 1 && back->faceNames.size() == 3
+            && back->faceNames[1] == "Test Serif" && back->bgra.size() == 8);
+        fontproto::Specimen lying = specimen;
+        lying.faceIndex = 3;
+        QVERIFY(!fontproto::parse(fontproto::serialize(lying)));
+        lying = specimen;
+        lying.faceNames.assign(fontproto::kMaxFaceNames + 1, "x");
+        const auto capped = fontproto::parse(fontproto::serialize(lying));
+        QVERIFY(capped && capped->faceNames.size() == fontproto::kMaxFaceNames);
+
+        // A WOFF rebuilt into its sfnt: one stored table, one deflated.
+        const auto be16 = [](std::string& out, std::uint16_t v) {
+            out += static_cast<char>(v >> 8);
+            out += static_cast<char>(v);
+        };
+        const auto be32 = [](std::string& out, std::uint32_t v) {
+            out += static_cast<char>(v >> 24);
+            out += static_cast<char>(v >> 16);
+            out += static_cast<char>(v >> 8);
+            out += static_cast<char>(v);
+        };
+        const std::string head(54, '\x01');
+        const std::string name(400, 'n'); // deflates well under its size
+        std::string deflated(mz_compressBound(static_cast<mz_ulong>(name.size())), '\0');
+        mz_ulong deflatedSize = static_cast<mz_ulong>(deflated.size());
+        QCOMPARE(mz_compress(reinterpret_cast<unsigned char*>(deflated.data()), &deflatedSize,
+                     reinterpret_cast<const unsigned char*>(name.data()),
+                     static_cast<mz_ulong>(name.size())),
+            MZ_OK);
+        deflated.resize(deflatedSize);
+        QVERIFY(deflated.size() < name.size());
+        const std::uint32_t totalSfnt = 12 + 2 * 16 + 54 + 2 + 400; // tables padded to 4
+        std::string woff = "wOFF";
+        be32(woff, 0x00010000);
+        be32(woff, 0); // length, filled below
+        be16(woff, 2);
+        be16(woff, 0);
+        be32(woff, totalSfnt);
+        be16(woff, 1);
+        be16(woff, 0);
+        be32(woff, 0);
+        be32(woff, 0);
+        be32(woff, 0);
+        be32(woff, 0);
+        be32(woff, 0);
+        QCOMPARE(woff.size(), 44u);
+        const std::uint32_t headAt = 44 + 2 * 20;
+        const std::uint32_t nameAt = headAt + static_cast<std::uint32_t>(head.size());
+        const auto entry = [&](const char* tag, std::uint32_t at, std::uint32_t comp, std::uint32_t orig) {
+            woff.append(tag, 4);
+            be32(woff, at);
+            be32(woff, comp);
+            be32(woff, orig);
+            be32(woff, 0x12345678);
+        };
+        entry("head", headAt, static_cast<std::uint32_t>(head.size()),
+            static_cast<std::uint32_t>(head.size()));
+        entry("name", nameAt, static_cast<std::uint32_t>(deflated.size()),
+            static_cast<std::uint32_t>(name.size()));
+        woff += head;
+        woff += deflated;
+        woff[8] = static_cast<char>(woff.size() >> 24);
+        woff[9] = static_cast<char>(woff.size() >> 16);
+        woff[10] = static_cast<char>(woff.size() >> 8);
+        woff[11] = static_cast<char>(woff.size());
+        std::string sfnt;
+        QVERIFY(extract::woffToSfnt(woff, sfnt));
+        QCOMPARE(sfnt.size(), static_cast<std::size_t>(totalSfnt));
+        QCOMPARE(sfnt.substr(0, 4), std::string("\x00\x01\x00\x00", 4));
+        QCOMPARE(sfnt.substr(12, 4), std::string("head"));
+        QCOMPARE(sfnt.substr(28, 4), std::string("name"));
+        QCOMPARE(sfnt.substr(12 + 2 * 16, 54), head);
+        QCOMPARE(sfnt.substr(12 + 2 * 16 + 56, 400), name);
+        // Bounds: a bomb's declared size, too many tables, a table past
+        // the file, compressed past original, a lying total, not a WOFF.
+        std::string bomb = woff;
+        bomb[16] = bomb[17] = bomb[18] = bomb[19] = '\x7f';
+        QVERIFY(!extract::woffToSfnt(bomb, sfnt));
+        std::string many = woff;
+        many[12] = 1;
+        many[13] = 1; // 257 tables
+        QVERIFY(!extract::woffToSfnt(many, sfnt));
+        std::string past = woff;
+        past[44 + 4] = past[44 + 5] = past[44 + 6] = past[44 + 7] = '\x7f';
+        QVERIFY(!extract::woffToSfnt(past, sfnt));
+        std::string grown = woff;
+        grown[44 + 20 + 8] = grown[44 + 20 + 9] = grown[44 + 20 + 10] = grown[44 + 20 + 11] = '\x7f';
+        QVERIFY(!extract::woffToSfnt(grown, sfnt));
+        std::string lyingTotal = woff;
+        lyingTotal[18] = lyingTotal[19] = 0; // totalSfntSize far under the tables
+        QVERIFY(!extract::woffToSfnt(lyingTotal, sfnt));
+        QVERIFY(!extract::woffToSfnt("wOF2" + woff.substr(4), sfnt));
+        QVERIFY(!extract::woffToSfnt(woff.substr(0, 43), sfnt));
+        // renderFont: WOFF2 is Unsupported, a damaged WOFF is Broken
+        // (its facts, never loaded here).
+        const auto render = [](const std::string& bytes, std::uint32_t face) {
+            fontproto::Specimen out;
+            extract::MemorySource source(bytes);
+            return extract::renderFont(source, face, out);
+        };
+        QCOMPARE(render("wOF2" + std::string(64, '\0'), 0), extract::Status::Unsupported);
+        QCOMPARE(render("wOFF" + std::string(64, '\0'), 0), extract::Status::Broken);
+        QCOMPARE(render(std::string(64, 'x'), 0), extract::Status::Unsupported);
+    }
 };
 QTEST_GUILESS_MAIN(ContentDetailsTest)
 #include "tst_contentdetails.moc"

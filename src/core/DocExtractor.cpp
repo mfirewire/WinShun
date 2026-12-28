@@ -777,7 +777,7 @@ DocExtractor::MailResult DocExtractor::mailFile(
 }
 
 DocExtractor::FontResult DocExtractor::fontFile(
-    std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled)
+    std::wstring_view path, std::int64_t maxBytes, std::uint32_t faceIndex, const std::function<bool()>& cancelled)
 {
     FontResult result;
     const win32::UniqueHandle file(::CreateFileW(win32::longPath(path).c_str(), GENERIC_READ,
@@ -800,7 +800,8 @@ DocExtractor::FontResult DocExtractor::fontFile(
     extractproto::Status status = extractproto::Status::Failed;
     // The process is ended after it: DirectWrite keeps the font's tables and
     // caches, and previews come one at a time (as renderFile).
-    if (!ask(file.get(), static_cast<std::uint64_t>(size.QuadPart), extractproto::kFontMagic, 0, fontproto::kMaxPayload,
+    if (!ask(file.get(), static_cast<std::uint64_t>(size.QuadPart), extractproto::kFontMagic, faceIndex,
+            fontproto::kMaxPayload,
             true, cancelled, status, payload, result.retry))
         return result;
     result.status = status;

@@ -66,6 +66,38 @@ Item {
         }
     }
 
+    // A font collection's faces: one chip each, the specimen's checked;
+    // another face is drawn in the reader's process again.
+    ListView {
+        id: fontFaces
+        objectName: "previewFontFaces"
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.margins: 8
+        height: visible ? 28 : 0
+        visible: body.preview.kind === FilePreview.Picture && body.preview.fontFaces.length > 1
+        orientation: ListView.Horizontal
+        clip: true
+        spacing: 4
+        z: 2
+        model: body.preview.fontFaces
+        RowWheel { view: fontFaces }
+        delegate: ContentChip {
+            required property int index
+            required property string modelData
+            objectName: "previewFontFace" + index
+            text: modelData.length > 0 ? modelData : qsTr("字体 %1").arg(index + 1)
+            maximumWidth: Math.min(280, fontFaces.width)
+            checked: body.preview.fontFaceIndex === index
+            checkable: false
+            focusPolicy: Qt.NoFocus
+            onClicked: if (!checked) body.preview.showFontFace(index)
+            Accessible.role: Accessible.RadioButton
+            Accessible.checked: checked
+        }
+    }
+
     // A picture: fitted in, never larger than its own size (one pixel of
     // it on one of the screen's); the wheel zooms about the pointer, a
     // double click toggles fitted and its own size.
@@ -95,6 +127,7 @@ Item {
 
         visible: shown
         anchors.fill: parent
+        anchors.topMargin: fontFaces.visible ? fontFaces.height + 8 : 0
         contentWidth: Math.max(width, natural.width * scale + 2 * body.padding)
         contentHeight: Math.max(height, natural.height * scale + 2 * body.padding)
         boundsBehavior: Flickable.StopAtBounds

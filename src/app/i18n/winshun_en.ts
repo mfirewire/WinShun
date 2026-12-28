@@ -1744,6 +1744,22 @@
         <translation>Row numbers (right-click any row to set as header)</translation>
     </message>
     <message>
+        <source>冻结表头</source>
+        <translation>Freeze header</translation>
+    </message>
+    <message>
+        <source>已冻结表头</source>
+        <translation>Header frozen</translation>
+    </message>
+    <message>
+        <source>第一行已冻结，滚动时常驻（点击取消）</source>
+        <translation>First row frozen while scrolling (click to unfreeze)</translation>
+    </message>
+    <message>
+        <source>冻结第一行，滚动时常驻</source>
+        <translation>Freeze the first row while scrolling</translation>
+    </message>
+    <message>
         <source>表格全文预览</source>
         <translation>Full table preview</translation>
     </message>
@@ -4077,6 +4093,10 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
 </context>
 <context>
     <name>PreviewBody</name>
+    <message>
+        <source>字体 %1</source>
+        <translation>Font %1</translation>
+    </message>
     <message>
         <source>文档目录</source>
         <translation>Document outline</translation>
@@ -13581,12 +13601,12 @@ Content index: %5</translation>
         <translation>Could not read this mail's body; open it in Outlook</translation>
     </message>
     <message>
-        <source>WOFF/WOFF2 字体暂不支持内置样张</source>
-        <translation>WOFF/WOFF2 fonts have no built-in specimen yet</translation>
+        <source>WOFF2 字体暂不支持内置样张</source>
+        <translation>WOFF2 fonts have no built-in specimen yet</translation>
     </message>
     <message>
-        <source>共 %1 个字体，只显示第一个</source>
-        <translation>%1 fonts in all; showing the first</translation>
+        <source>共 %1 个字体，显示第 %2 个</source>
+        <translation>%1 fonts in all, showing number %2</translation>
     </message>
     <message>
         <source>内置预览 · 字体样张</source>

@@ -167,6 +167,10 @@ class FilePreview : public QObject {
     Q_PROPERTY(QAbstractItemModel* previewRows READ previewRows CONSTANT FINAL)
     Q_PROPERTY(ws::ContentTableModel* tableModel READ tableModel NOTIFY contentChanged FINAL)
     Q_PROPERTY(QStringList sheetNames READ sheetNames NOTIFY contentChanged FINAL)
+    // A font collection's faces (showFontFace draws another's specimen);
+    // empty for anything else, one name for a single-face font.
+    Q_PROPERTY(QStringList fontFaces READ fontFaces NOTIFY contentChanged FINAL)
+    Q_PROPERTY(int fontFaceIndex READ fontFaceIndex NOTIFY contentChanged FINAL)
     // Sidebar page thumbnails for multi-page PDFs (togglePdfThumbnails), kept
     // across previews; auto-hidden when the preview area is too narrow.
     Q_PROPERTY(bool pdfThumbnails READ pdfThumbnails NOTIFY pdfThumbnailsChanged FINAL)
@@ -358,6 +362,9 @@ public:
     // engine is the QML item's (AudioPreview), so it says so from there.
     Q_INVOKABLE void audioFailed();
     Q_INVOKABLE void showSheet(int sheet);
+    QStringList fontFaces() const { return m_fontFaces; }
+    int fontFaceIndex() const { return m_fontFaceIndex; }
+    Q_INVOKABLE void showFontFace(int face);
     Q_INVOKABLE void copyTableRow(int row, bool withHeader) const;
     Q_INVOKABLE void copyTableColumn(int column) const;
     QStringList facts() const { return m_facts; }
@@ -484,6 +491,9 @@ private:
     bool m_rowsFile = false; // a tree/timeline file: rows and text, both built in (toggleRows)
     bool m_rowsMode = false; // ... and its rows are the face shown
     bool m_subtitle = false; // ... a subtitle's timeline, not a tree
+    QStringList m_fontFaces; // a font's faces by name (the specimen's file)
+    int m_fontFaceIndex = 0; // ... the face its specimen draws
+    QString m_fontFaceFor; // showFontFace: the file the face was picked for
     PreviewRows m_previewRows;
     std::shared_ptr<const tableproto::Workbook> m_workbook;
     std::unique_ptr<ContentTableModel> m_table;

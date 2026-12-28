@@ -282,6 +282,49 @@ std::uint32_t detectHeaderRow(const tableproto::Sheet& sheet)
     return 0;
 }
 
+bool csvHeaderFreezeDefault(const tableproto::Sheet& sheet)
+{
+    if (sheet.rows.size() < 2 || sheet.maxCol == 0)
+        return false;
+    // A row's cells by column; a missing (sparse) cell is empty.
+    const auto cellAt = [](const tableproto::Row& row, std::uint16_t col) -> const std::string* {
+        for (const auto& cell : row.cells) {
+            if (cell.col == col)
+                return &cell.text;
+            if (cell.col > col)
+                break;
+        }
+        return nullptr;
+    };
+    const tableproto::Row& first = sheet.rows[0];
+    const tableproto::Row& second = sheet.rows[1];
+    QSet<QString> seen;
+    bool distinctShort = true;
+    for (std::uint16_t col = 0; col < sheet.maxCol; ++col) {
+        const std::string* text = cellAt(first, col);
+        if (!text || text->empty() || isNumericOrDateLike(*text))
+            return false; // an empty, numeric or date first-row cell: no freeze
+        const QString label = QString::fromUtf8(*text);
+        if (label.size() > 64 || seen.contains(label.toCaseFolded()))
+            distinctShort = false;
+        seen.insert(label.toCaseFolded());
+    }
+    bool secondHasNumeric = false;
+    bool secondAllText = true;
+    for (std::uint16_t col = 0; col < sheet.maxCol; ++col) {
+        const std::string* text = cellAt(second, col);
+        if (!text || text->empty()) {
+            secondAllText = false;
+        } else if (isNumericOrDateLike(*text)) {
+            secondHasNumeric = true;
+            secondAllText = false;
+        }
+    }
+    if (secondHasNumeric)
+        return true; // a type difference under a text first row
+    return secondAllText && distinctShort;
+}
+
 } // namespace ws::contenttable
 
 namespace ws {
@@ -342,6 +385,8 @@ void ContentTableModel::clear()
     m_currentSourceLine = -1;
     m_selectedRow = -1;
     m_selectedCol = -1;
+    m_headerFreezeAvailable = false;
+    m_headerFrozen = false;
     endResetModel();
     emit layoutChangedSignal();
     emit selectionChanged();
@@ -463,9 +508,51 @@ int ContentTableModel::measureCellWidth(const QString& text) const
     return static_cast<int>(std::ceil(units)) + 26;
 }
 
-void ContentTableModel::previewSheet(std::shared_ptr<const tableproto::Workbook> workbook, int sheet)
+void ContentTableModel::previewSheet(std::shared_ptr<const tableproto::Workbook> workbook, int sheet, bool delimited)
 {
+    const bool freeze = delimited && workbook && sheet >= 0 && sheet < std::ssize(workbook->sheets)
+        && contenttable::csvHeaderFreezeDefault(workbook->sheets[sheet]);
     assign(std::move(workbook), {}, {}, {}, {}, {}, {}, sheet, true, {}, false, {}, {});
+    m_headerFreezeAvailable = delimited && m_workbook && !m_workbook->sheets.empty()
+        && m_workbook->sheets.front().rows.size() >= 2;
+    m_headerFrozen = m_headerFreezeAvailable && freeze;
+    emit layoutChangedSignal();
+}
+
+void ContentTableModel::toggleHeaderFrozen()
+{
+    if (!m_headerFreezeAvailable)
+        return;
+    m_headerFrozen = !m_headerFrozen;
+    emit layoutChangedSignal();
+}
+
+int ContentTableModel::frozenRowNumber() const
+{
+    if (!m_workbook || m_activeSheet < 0 || m_activeSheet >= std::ssize(m_workbook->sheets)
+        || m_workbook->sheets[m_activeSheet].rows.empty())
+        return 0;
+    return static_cast<int>(m_workbook->sheets[m_activeSheet].rows.front().number);
+}
+
+QVariantList ContentTableModel::frozenCells() const
+{
+    QVariantList out;
+    if (!m_workbook || m_activeSheet < 0 || m_activeSheet >= std::ssize(m_workbook->sheets)
+        || m_workbook->sheets[m_activeSheet].rows.empty())
+        return out;
+    const tableproto::Row& first = m_workbook->sheets[m_activeSheet].rows.front();
+    for (const ColumnInfo& column : m_columns) {
+        QString text;
+        for (const auto& cell : first.cells) {
+            if (cell.col == column.rawCol) {
+                text = QString::fromUtf8(cell.text);
+                break;
+            }
+        }
+        out.append(text);
+    }
+    return out;
 }
 
 void ContentTableModel::assign(std::shared_ptr<const tableproto::Workbook> workbook,
@@ -501,6 +588,8 @@ void ContentTableModel::assign(std::shared_ptr<const tableproto::Workbook> workb
     m_rowGutterWidth = 44;
     m_selectedRow = -1;
     m_selectedCol = -1;
+    m_headerFreezeAvailable = false;
+    m_headerFrozen = false;
 
     if (!m_workbook || m_workbook->sheets.empty()) {
         endResetModel();

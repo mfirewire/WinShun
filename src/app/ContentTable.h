@@ -33,6 +33,16 @@ std::shared_ptr<const tableproto::Workbook> parseDelimited(
 // row number, or 0 when no reliable header row is found.
 std::uint32_t detectHeaderRow(const tableproto::Sheet& sheet);
 
+// Whether a csv/tsv preview freezes its first row by default (the plan's
+// decision table): fewer than two rows, or a first row with an empty,
+// purely numeric or purely date cell, never; a text first row over a
+// second row holding a numeric/date cell (a type difference) freezes; a
+// text first row over a text second row freezes only when its cells are
+// distinct and at most 64 characters; anything else (repeated or long
+// first-row cells) does not. The button flips the state for this preview
+// only; the decision only sets the default.
+bool csvHeaderFreezeDefault(const tableproto::Sheet& sheet);
+
 } // namespace ws::contenttable
 
 namespace ws {
@@ -50,6 +60,13 @@ class ContentTableModel final : public QAbstractListModel {
     Q_PROPERTY(QString activeSheetName READ activeSheetName NOTIFY layoutChangedSignal FINAL)
     Q_PROPERTY(int headerRowNumber READ headerRowNumber NOTIFY layoutChangedSignal FINAL)
     Q_PROPERTY(bool headerPinned READ headerPinned NOTIFY layoutChangedSignal FINAL)
+    // csv/tsv preview only: the first row may be frozen under the column
+    // header while the body scrolls (toggleHeaderFrozen flips it for this
+    // preview; the default is csvHeaderFreezeDefault's).
+    Q_PROPERTY(bool headerFreezeAvailable READ headerFreezeAvailable NOTIFY layoutChangedSignal FINAL)
+    Q_PROPERTY(bool headerFrozen READ headerFrozen NOTIFY layoutChangedSignal FINAL)
+    Q_PROPERTY(QVariantList frozenCells READ frozenCells NOTIFY layoutChangedSignal FINAL)
+    Q_PROPERTY(int frozenRowNumber READ frozenRowNumber NOTIFY layoutChangedSignal FINAL)
     Q_PROPERTY(int selectedRow READ selectedRow NOTIFY selectionChanged FINAL)
     Q_PROPERTY(int selectedCol READ selectedCol NOTIFY selectionChanged FINAL)
 
@@ -80,11 +97,15 @@ public:
     QString activeSheetName() const;
     int headerRowNumber() const;
     bool headerPinned() const;
+    bool headerFreezeAvailable() const { return m_headerFreezeAvailable; }
+    bool headerFrozen() const { return m_headerFrozen; }
+    QVariantList frozenCells() const;
+    int frozenRowNumber() const;
     int selectedRow() const { return m_selectedRow; }
     int selectedCol() const { return m_selectedCol; }
 
     void clear();
-    void previewSheet(std::shared_ptr<const tableproto::Workbook> workbook, int sheet);
+    void previewSheet(std::shared_ptr<const tableproto::Workbook> workbook, int sheet, bool delimited = false);
     void assign(std::shared_ptr<const tableproto::Workbook> workbook,
         std::shared_ptr<const contentdetails::Matches> matches,
         const std::vector<int>& docLines,
@@ -121,6 +142,7 @@ public:
     Q_INVOKABLE void autoFitColumn(int displayCol);
     Q_INVOKABLE void setVisibleSheet(int sheetIndex);
     Q_INVOKABLE void setSelection(int modelRow, int displayCol);
+    Q_INVOKABLE void toggleHeaderFrozen();
 
 signals:
     void layoutChangedSignal();
@@ -177,6 +199,8 @@ private:
     int m_currentSourceLine = -1;
     int m_selectedRow = -1;
     int m_selectedCol = -1;
+    bool m_headerFreezeAvailable = false;
+    bool m_headerFrozen = false;
 };
 
 } // namespace ws

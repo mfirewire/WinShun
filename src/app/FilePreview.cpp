@@ -507,8 +507,8 @@ bool isAudio(const QString& suffix)
 }
 
 // Fonts shown as a specimen drawn in the document reader's process (never
-// loaded here), the handler's face a click away. WOFF/WOFF2 are not
-// decompressed there: their facts, and the button.
+// loaded here), the handler's face a click away. A WOFF is rebuilt into
+// its sfnt there; WOFF2 is not decompressed: its facts, and the button.
 bool isFont(const QString& suffix)
 {
     return suffix == u"ttf" || suffix == u"otf" || suffix == u"ttc" || suffix == u"woff" || suffix == u"woff2";
@@ -663,6 +663,8 @@ struct FilePreview::Loaded {
     bool rowsFile = false; // a tree/timeline file: rows and text, both built in
     bool rowsMode = false; // ... and its rows are the face shown
     bool subtitle = false; // ... a subtitle's timeline, not a tree
+    QStringList fontFaces; // a font's faces by name
+    int fontFaceIndex = 0; // ... the face its specimen draws
     QList<PreviewRows::Row> previewRows; // Rows: the tree/timeline rows
     int previewOpenDepth = 2; // ... containers above this level open
     std::shared_ptr<const tableproto::Workbook> workbook;
@@ -1432,6 +1434,9 @@ void FilePreview::clearTable()
     m_rowsFile = false;
     m_rowsMode = false;
     m_subtitle = false;
+    m_fontFaces.clear();
+    m_fontFaceIndex = 0;
+    m_fontFaceFor.clear();
     m_previewRows.clear();
     m_workbook.reset();
     if (m_table)
@@ -1537,7 +1542,20 @@ QStringList FilePreview::sheetNames() const
 void FilePreview::showSheet(int sheet)
 {
     if (m_workbook && sheet >= 0 && sheet < std::ssize(m_workbook->sheets))
-        m_table->previewSheet(m_workbook, sheet);
+        m_table->previewSheet(m_workbook, sheet, m_delimited);
+}
+
+void FilePreview::showFontFace(int face)
+{
+    if (!m_open || m_external || m_reading || face < 0 || face >= m_fontFaces.size()
+        || face == m_fontFaceIndex)
+        return;
+    // Another face of the same collection, drawn in the reader's process
+    // again; the pick is for this file only, not remembered past it.
+    m_fontFaceFor = m_item.path;
+    m_fontFaceIndex = face;
+    load(m_item);
+    m_keepPlace = true;
 }
 
 void FilePreview::copyTableRow(int row, bool withHeader) const
@@ -1694,6 +1712,11 @@ void FilePreview::load(const Item& item, LoadMode mode)
         m_noHandlerFor.clear();
     if (m_audioFailedFor.compare(item.path, Qt::CaseInsensitive) != 0)
         m_audioFailedFor.clear();
+    if (m_fontFaceFor.compare(item.path, Qt::CaseInsensitive) != 0) {
+        m_fontFaceFor.clear();
+        m_fontFaceIndex = 0;
+    }
+    const int wantedFontFace = m_fontFaceIndex;
     if (!m_shown.same(item)) { // another file: its pages, from the start
         m_pagesTextFor.clear();
         m_pagesAt = 0;
@@ -1780,7 +1803,7 @@ void FilePreview::load(const Item& item, LoadMode mode)
         return count;
     };
     Lane* const lane = laneForNext();
-    lane->worker.post([self, lane, item, textTypes, imageScheme, noHandler, audioFailed, failed, generation, stale, split, language, pdf, mode] {
+    lane->worker.post([self, lane, item, textTypes, imageScheme, noHandler, audioFailed, wantedFontFace, failed, generation, stale, split, language, pdf, mode] {
         if (stale())
             return;
         // What the thread is at, until this file is done with (however it ends).
@@ -2159,10 +2182,11 @@ void FilePreview::load(const Item& item, LoadMode mode)
             } else if (font && mode != LoadMode::Handler) {
                 // Its specimen, drawn in the document reader's process: the
                 // font itself is never loaded here. One that cannot be drawn
-                // (WOFF/WOFF2, too large, damaged) goes to its facts, with
-                // the reason and the button to its handler.
+                // (WOFF2, too large, damaged) goes to its facts, with the
+                // reason and the button to its handler.
                 step("drawing its specimen (the document reader)");
-                DocExtractor::FontResult read = previewReader().fontFile(native, kFontBytes, stale);
+                DocExtractor::FontResult read = previewReader().fontFile(
+                    native, kFontBytes, static_cast<std::uint32_t>(wantedFontFace), stale);
                 if (stale())
                     return;
                 if (read.status == extractproto::Status::Ok) {
@@ -2174,17 +2198,22 @@ void FilePreview::load(const Item& item, LoadMode mode)
                     loaded->kind = Picture;
                     loaded->imageSize = image.size();
                     loaded->image = std::move(image);
+                    loaded->fontFaceIndex = static_cast<int>(read.specimen.faceIndex);
+                    for (const std::string& name : read.specimen.faceNames)
+                        loaded->fontFaces.append(QString::fromUtf8(name));
                     if (read.specimen.faces > 1)
-                        summary.insert(1, QCoreApplication::translate("ws::FilePreview", "共 %1 个字体，只显示第一个")
-                                              .arg(read.specimen.faces));
+                        summary.insert(1,
+                            QCoreApplication::translate("ws::FilePreview", "共 %1 个字体，显示第 %2 个")
+                                .arg(read.specimen.faces)
+                                .arg(read.specimen.faceIndex + 1));
                     summary.insert(1, QCoreApplication::translate("ws::FilePreview", "内置预览 · 字体样张"));
                     done = true;
                 } else {
                     builtInWhy = read.large
                         ? QCoreApplication::translate("ws::FilePreview", "超过 32 MB，没有绘制字体样张")
                         : read.status == extractproto::Status::Unsupported
-                        ? (suffix == u"woff" || suffix == u"woff2"
-                                  ? QCoreApplication::translate("ws::FilePreview", "WOFF/WOFF2 字体暂不支持内置样张")
+                        ? (suffix == u"woff2"
+                                  ? QCoreApplication::translate("ws::FilePreview", "WOFF2 字体暂不支持内置样张")
                                   : QCoreApplication::translate("ws::FilePreview", "这个字体格式暂不支持内置样张"))
                         : read.retry
                         ? QCoreApplication::translate("ws::FilePreview", "读取字体的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
@@ -2611,6 +2640,8 @@ void FilePreview::apply(quint64 generation, std::shared_ptr<Loaded> loaded)
     m_rowsFile = loaded->rowsFile;
     m_rowsMode = loaded->rowsMode;
     m_subtitle = loaded->subtitle;
+    m_fontFaces = loaded->fontFaces;
+    m_fontFaceIndex = loaded->fontFaceIndex;
     if (loaded->kind == Rows)
         m_previewRows.reset(std::move(loaded->previewRows), loaded->previewOpenDepth);
     else

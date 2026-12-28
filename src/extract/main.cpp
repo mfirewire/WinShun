@@ -215,7 +215,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
         if (request.magic == ws::extractproto::kFontMagic) { // a font's specimen
             ws::fontproto::Specimen specimen;
             ws::extract::HandleSource source(file, request.fileSize);
-            const ws::extractproto::Status status = ws::extract::renderFont(source, specimen);
+            const ws::extractproto::Status status = ws::extract::renderFont(
+                source, static_cast<std::uint32_t>(request.maxText), specimen);
             ::CloseHandle(file);
             const std::string payload
                 = status == ws::extractproto::Status::Ok ? ws::fontproto::serialize(specimen) : std::string();

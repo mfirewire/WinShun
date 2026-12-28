@@ -29,9 +29,9 @@
 // columns (TableProtocol.h, for the content pane's table preview): `maxText` is
 // the text-byte cap. A request with kMailMagic asks for a mail's headers, body
 // and attachment list (MailProtocol.h, the preview of an .eml); one with
-// kFontMagic for a font's first-face specimen picture and metadata
-// (FontProtocol.h, the preview of a .ttf/.otf/.ttc; WOFF/WOFF2 answer
-// Unsupported). A request with kStructMagic asks for a document's structure
+// kFontMagic for a font face's specimen picture and metadata
+// (FontProtocol.h, the preview of a .ttf/.otf/.ttc/.woff; `maxText` is the
+// face to draw, WOFF2 answers Unsupported). A request with kStructMagic asks for a document's structure
 // (StructProtocol.h, the structured preview of an .epub, a Word document
 // or presentation in either Office form, RTF, or an Outlook mail; a kind
 // with no structured reader answers Unsupported and its text is shown
