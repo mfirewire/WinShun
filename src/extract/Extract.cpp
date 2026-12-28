@@ -106,14 +106,34 @@ Status extractStruct(Source& source, unsigned codePage, structproto::Document& o
     char buffer[2048];
     const std::size_t got = source.read(0, buffer, sizeof buffer);
     const std::string_view head(buffer, got);
-    if (!head.starts_with("PK\x03\x04"))
-        return Status::Unsupported; // an EPUB and a Word document have structured readers so far
-    Zip zip(source, 1ull << 30);
-    if (!zip.ok())
-        return Status::Broken;
-    if (zip.find("META-INF/container.xml")) // an EPUB; Office's packages have none
-        return extractEpubStruct(zip, page, out);
-    return extractOoxmlStruct(zip, out);
+    if (head.starts_with("PK\x03\x04")) {
+        Zip zip(source, 1ull << 30);
+        if (!zip.ok())
+            return Status::Broken;
+        if (zip.find("META-INF/container.xml")) // an EPUB; Office's packages have none
+            return extractEpubStruct(zip, page, out);
+        return extractOoxmlStruct(zip, out); // a Word document or a presentation
+    }
+    if (Cfb::isCfb(head)) {
+        Cfb cfb(source);
+        if (!cfb.ok())
+            return Status::Broken;
+        if (cfb.has(u"EncryptedPackage"))
+            return Status::Encrypted; // Office Open XML with a password
+        if (cfb.has(u"WordDocument"))
+            return extractDocStruct(cfb, out);
+        if (cfb.has(u"PowerPoint Document"))
+            return extractPptStruct(cfb, out);
+        if (cfb.has(u"Workbook") || cfb.has(u"Book"))
+            return Status::Unsupported; // a workbook: its table face instead
+        return extractMsgStruct(cfb, page, out); // an Outlook mail, or Unsupported
+    }
+    if (looksLikeRtf(head)) {
+        std::string bytes(static_cast<std::size_t>(std::min<std::uint64_t>(source.size(), kMaxTextFile)), '\0');
+        bytes.resize(source.read(0, bytes.data(), bytes.size()));
+        return extractRtfStruct(bytes, page, out);
+    }
+    return Status::Unsupported;
 }
 
 Status extractTable(Source& source, const Options& options, tableproto::Workbook& out)

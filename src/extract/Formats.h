@@ -26,12 +26,27 @@ Status extractEpub(Zip& zip, Writer& out, unsigned codePage);
 // An e-book's structure for its preview: title, authors, then each spine
 // page's chapter block and its headings, paragraphs, list items and quotes.
 Status extractEpubStruct(Zip& zip, unsigned codePage, structproto::Document& out);
-// A Word document's structure for its preview: headings, paragraphs, list
-// items, table rows and page breaks, then its notes, comments, headers
-// and footers labelled. A workbook or a presentation is Unsupported.
+// A Word document's or a presentation's structure for its preview: a
+// Word document's headings, paragraphs, list items, table rows and page
+// breaks, then its notes, comments, headers and footers labelled; a
+// presentation's slides as cards (title, body, the speaker's notes). A
+// workbook is Unsupported.
 Status extractOoxmlStruct(Zip& zip, structproto::Document& out);
+// A Word 97–2003 document's structure: paragraphs and table rows, page
+// breaks, headings from its style table where they can be read, the
+// stories after the body as notes. Word 6.0/95 is Unsupported.
+Status extractDocStruct(Cfb& cfb, structproto::Document& out);
+// A PowerPoint 97–2003 presentation's slides as cards, from the slide
+// list's placeholder text and the notes list's.
+Status extractPptStruct(Cfb& cfb, structproto::Document& out);
+// An Outlook mail's (.msg) headers, body and attachment list as blocks,
+// as an .eml is shown. Unsupported when the compound file is not a mail.
+Status extractMsgStruct(Cfb& cfb, unsigned codePage, structproto::Document& out);
 // Rich Text Format (often saved with a ".doc" extension by WordPad/WPS/OA systems).
 Status extractRtf(std::string_view bytes, Writer& out, unsigned codePage);
+// RTF's structure: headings from its stylesheet, paragraphs, list items,
+// table rows and page breaks, footnotes and headers/footers as notes.
+Status extractRtfStruct(std::string_view bytes, unsigned codePage, structproto::Document& out);
 bool looksLikeRtf(std::string_view head);
 // MHTML / MIME HTML (Single File Web Page saved as ".doc" or ".xls").
 Status extractMhtml(std::string_view bytes, Writer& out, unsigned codePage);

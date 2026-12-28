@@ -731,6 +731,221 @@ Status readPresentation(Zip& zip, const std::string& main, Writer& out)
     return Status::Ok;
 }
 
+
+// ---- Presentation structure ----------------------------------------------------
+//
+// A presentation's slides as cards: a Slide block naming the slide, its
+// title as a heading, its body as list items at their levels, other
+// shapes' paragraphs as paragraphs, tables row by row, and the speaker's
+// notes after the slide, labelled. Placeholder kinds come from p:ph;
+// date, footer and slide-number placeholders are the master's furniture,
+// not the slide's words, and are left out. Shape geometry is not read:
+// within a slide, titles come first, then the rest in document order.
+
+class SlideStruct {
+public:
+    explicit SlideStruct(structproto::Builder& out)
+        : m_out(out)
+    {
+    }
+
+    // One slide (or its notes): title blocks and the rest apart, so the
+    // title heads the card wherever its shape sits in the XML.
+    void read(XmlReader& xml, bool notes)
+    {
+        m_notes = notes;
+        std::vector<std::string> stack;
+        std::vector<std::string> shapes; // placeholder kind of each open shape, "" for none
+        int inText = 0;
+        int skip = 0;
+        int tables = 0;
+        bool inPara = false;
+        int paraLevel = 0;
+        std::string para;
+        std::vector<std::string> cells;
+        std::string cell;
+        bool inRow = false;
+        bool inCell = false;
+        const auto placeholder = [&]() -> std::string {
+            for (auto it = shapes.rbegin(); it != shapes.rend(); ++it) {
+                if (!it->empty())
+                    return *it;
+            }
+            return {};
+        };
+        const auto appendPara = [&](std::string_view text) {
+            if (para.size() >= kMaxParaBytes) {
+                m_out.document().truncated = true;
+                return;
+            }
+            para.append(text.substr(0, kMaxParaBytes - para.size()));
+        };
+        for (Token t = xml.next(); t != Token::Done && !m_out.full(); t = xml.next()) {
+            if (t == Token::Start) {
+                const std::string_view name = xml.name();
+                const std::string parent = stack.empty() ? std::string() : stack.back();
+                stack.emplace_back(name);
+                if (skip > 0 || name == "Fallback") {
+                    ++skip;
+                } else if (name == "sp" || name == "pic" || name == "graphicFrame" || name == "cxnSp") {
+                    shapes.emplace_back();
+                } else if (name == "ph" && !shapes.empty()) {
+                    // No type is a body placeholder (the default).
+                    const std::string type = xml.attribute("type");
+                    shapes.back() = type.empty() ? "body" : type;
+                } else if (name == "tbl") {
+                    ++tables;
+                } else if (name == "tr" && tables > 0) {
+                    inRow = true;
+                    cells.clear();
+                } else if (name == "tc" && tables > 0) {
+                    inCell = true;
+                    cell.clear();
+                } else if (name == "p" && parent == "txBody") {
+                    inPara = true;
+                    paraLevel = 0;
+                    para.clear();
+                } else if (name == "pPr" && inPara) {
+                    const int lvl = parseSigned(xml.attribute("lvl"));
+                    paraLevel = lvl >= 0 ? lvl : 0;
+                } else if (name == "t" && inPara) {
+                    ++inText;
+                } else if (name == "br" && inPara) {
+                    appendPara(" ");
+                }
+            } else if (t == Token::End) {
+                const std::string_view name = xml.name();
+                if (!stack.empty())
+                    stack.pop_back();
+                if (skip > 0) {
+                    --skip;
+                    if (name == "sp" || name == "pic" || name == "graphicFrame" || name == "cxnSp") {
+                        if (!shapes.empty())
+                            shapes.pop_back();
+                    }
+                } else if (name == "t") {
+                    inText = std::max(0, inText - 1);
+                } else if (name == "p" && inPara) {
+                    inPara = false;
+                    const std::string text = trimmed(para);
+                    para.clear();
+                    if (inCell) {
+                        if (!text.empty()) {
+                            if (!cell.empty())
+                                cell += ' ';
+                            cell += text;
+                        }
+                    } else if (!text.empty()) {
+                        const std::string kind = placeholder();
+                        if (kind == "dt" || kind == "ftr" || kind == "sldNum" || kind == "sldImg") {
+                            // The master's furniture, not the slide's words.
+                        } else if (m_notes) {
+                            m_rest.push_back({structproto::Kind::Note, 0, -1, text});
+                        } else if (kind == "title" || kind == "ctrTitle") {
+                            m_titles.push_back({structproto::Kind::Heading, 1, -1, text});
+                        } else if (kind == "subTitle") {
+                            m_titles.push_back({structproto::Kind::Heading, 2, -1, text});
+                        } else if (kind == "body") {
+                            m_rest.push_back({structproto::Kind::ListItem,
+                                static_cast<std::uint8_t>(std::clamp(paraLevel + 1, 1,
+                                    static_cast<int>(structproto::kMaxLevel))),
+                                -1, text});
+                        } else {
+                            m_rest.push_back({structproto::Kind::Para, 0, -1, text});
+                        }
+                    }
+                } else if (name == "tc" && tables > 0) {
+                    cells.push_back(trimmed(cell));
+                    cell.clear();
+                    inCell = false;
+                } else if (name == "tr" && tables > 0 && inRow) {
+                    inRow = false;
+                    const bool any = std::any_of(cells.begin(), cells.end(),
+                        [](const std::string& c) { return !c.empty(); });
+                    if (any) {
+                        std::string row;
+                        for (std::size_t k = 0; k < cells.size(); ++k) {
+                            if (k > 0)
+                                row += '\t';
+                            row += cells[k];
+                        }
+                        m_rest.push_back({structproto::Kind::TableRow, 0, -1, row});
+                    }
+                    cells.clear();
+                } else if (name == "tbl") {
+                    tables = std::max(0, tables - 1);
+                } else if (name == "sp" || name == "pic" || name == "graphicFrame" || name == "cxnSp") {
+                    if (!shapes.empty())
+                        shapes.pop_back();
+                }
+            } else if (inText > 0 && skip == 0 && inPara) {
+                appendPara(xml.text());
+            }
+        }
+    }
+
+    void emit()
+    {
+        for (const structproto::Block& block : m_titles)
+            m_out.add(block.kind, block.level, block.text);
+        bool firstNote = m_notes;
+        for (const structproto::Block& block : m_rest) {
+            // "Notes: ", with the fullwidth colon, on the first of them.
+            m_out.add(block.kind, block.level,
+                firstNote ? "\xE5\xA4\x87\xE6\xB3\xA8\xEF\xBC\x9A" + block.text : block.text);
+            firstNote = false;
+        }
+        m_titles.clear();
+        m_rest.clear();
+    }
+
+private:
+    structproto::Builder& m_out;
+    bool m_notes = false;
+    std::vector<structproto::Block> m_titles;
+    std::vector<structproto::Block> m_rest;
+};
+
+Status readPresentationStruct(Zip& zip, const std::string& main, structproto::Document& out)
+{
+    const std::vector<Relationship> rels = readRelationships(zip, main);
+    std::vector<std::string> slides; // in show order
+    if (!readPart(zip, main, [&](XmlReader& xml) {
+            for (Token t = xml.next(); t != Token::Done; t = xml.next()) {
+                if (t == Token::Start && xml.name() == "sldId") {
+                    if (const Relationship* r = byId(rels, xml.prefixedAttribute("id")))
+                        slides.push_back(r->target);
+                }
+            }
+        }))
+        return Status::Broken;
+    structproto::Builder made;
+    if (slides.size() > 100'000) {
+        slides.resize(100'000);
+        made.document().truncated = true;
+    }
+    std::uint32_t number = 0;
+    for (const std::string& slide : slides) {
+        if (made.full())
+            break;
+        ++number;
+        // "Slide N", in Chinese.
+        made.add(structproto::Kind::Slide, 0, "\xE5\xB9\xBB\xE7\x81\xAF\xE7\x89\x87 " + std::to_string(number));
+        SlideStruct card(made);
+        readPart(zip, slide, [&](XmlReader& xml) { card.read(xml, false); });
+        card.emit();
+        for (const Relationship& r : readRelationships(zip, slide)) { // the speaker's notes
+            if (isKind(r.type, "notesSlide")) {
+                SlideStruct notes(made);
+                readPart(zip, r.target, [&](XmlReader& xml) { notes.read(xml, true); });
+                notes.emit();
+            }
+        }
+    }
+    out = made.take();
+    return out.blocks.empty() ? Status::NoText : Status::Ok;
+}
+
 // ---- Excel ---------------------------------------------------------------------
 
 // The shared strings: the text of most cells, by number. Phonetic runs
@@ -1249,8 +1464,11 @@ Status extractOoxmlStruct(Zip& zip, structproto::Document& out)
     const auto index = zip.find(main);
     if (!index)
         return Status::Broken;
-    if (rootElementOf(zip, *index) != "document")
-        return Status::Unsupported; // a workbook or a presentation: no structured reader yet
+    const std::string root = rootElementOf(zip, *index);
+    if (root == "presentation")
+        return readPresentationStruct(zip, main, out);
+    if (root != "document")
+        return Status::Unsupported; // a workbook: its table face instead
 
     const std::vector<Relationship> rels = readRelationships(zip, main);
     std::string stylesPart;

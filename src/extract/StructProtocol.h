@@ -1,8 +1,9 @@
 #pragma once
 
 // What WinShunExtract.exe answers to a request for a document's structure
-// (Protocol.h, kStructMagic: the structured preview of an .epub and of a
-// Word document, later of slides/RTF/msg): a list of blocks, each a kind, a level, its text
+// (Protocol.h, kStructMagic: the structured preview of an .epub, a Word
+// document or presentation in either Office form, RTF, and an Outlook
+// mail): a list of blocks, each a kind, a level, its text
 // (UTF-8) and, for a picture block, which picture it is (the pixels join
 // the payload in the image batch; until then imageIndex is -1 or names a
 // picture the preview shows as a placeholder). The reader is sandboxed, so

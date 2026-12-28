@@ -13541,12 +13541,12 @@ Content index: %5</translation>
         <translation>Built-in table</translation>
     </message>
     <message>
-        <source>Outlook 邮件暂不支持内置正文预览，可点「原样预览」查看</source>
-        <translation>Outlook mail has no built-in body preview yet; choose Original preview to see it</translation>
+        <source>没能读出这封邮件的正文，可点「原样预览」查看</source>
+        <translation>Could not read this mail's body; choose Original preview to see it</translation>
     </message>
     <message>
-        <source>Outlook 邮件暂不支持内置正文预览，请用 Outlook 打开查看</source>
-        <translation>Outlook mail has no built-in body preview yet; open it in Outlook</translation>
+        <source>没能读出这封邮件的正文，请用 Outlook 打开查看</source>
+        <translation>Could not read this mail's body; open it in Outlook</translation>
     </message>
     <message>
         <source>WOFF/WOFF2 字体暂不支持内置样张</source>
@@ -13571,6 +13571,14 @@ Content index: %5</translation>
     <message>
         <source>内置预览 · 文档结构</source>
         <translation>Built-in preview · document structure</translation>
+    </message>
+    <message>
+        <source>内置预览 · 幻灯片结构</source>
+        <translation>Built-in preview · slide structure</translation>
+    </message>
+    <message>
+        <source>没能读出这封邮件的正文，文件可能已损坏</source>
+        <translation>Could not read this mail's body; the file may be damaged</translation>
     </message>
     <message>
         <source>章节</source>

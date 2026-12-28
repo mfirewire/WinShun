@@ -2045,13 +2045,16 @@ void FilePreview::load(const Item& item, LoadMode mode)
                 }
             } else if (!cloudOnly && mode != LoadMode::Handler
                 && (suffix == u"epub" || suffix == u"docx" || suffix == u"docm" || suffix == u"dotx"
-                    || suffix == u"dotm" || suffix == u"wps" || suffix == u"wpt")) {
-                // Its structure (an e-book's chapters and headings, a Word
-                // document's headings, lists, tables and saved page
-                // breaks), read in the document reader's process and shown
-                // on the Markdown face. One that cannot be read so (too
-                // large, encrypted, damaged, a WPS file in the older
-                // binary form) falls through to its text below, as before.
+                    || suffix == u"dotm" || suffix == u"wps" || suffix == u"wpt" || suffix == u"doc"
+                    || suffix == u"dot" || suffix == u"rtf" || suffix == u"msg" || isPresentationSuffix(suffix))) {
+                // Its structure (an e-book's chapters, a Word document's
+                // headings, lists, tables and saved page breaks, a
+                // presentation's slides as cards, an Outlook mail's body;
+                // the older binary Office forms and RTF too), read in the
+                // document reader's process and shown on the Markdown
+                // face. One that cannot be read so (too large, encrypted,
+                // damaged) falls through to its text below, as before; a
+                // mail that cannot be read falls to its facts, with why.
                 step("reading its structure (the document reader)");
                 DocExtractor::StructResult read = previewReader().structFile(native, kDocumentBytes, stale);
                 if (stale())
@@ -2067,9 +2070,19 @@ void FilePreview::load(const Item& item, LoadMode mode)
                         split(shown.plain, *loaded);
                         summary.insert(1, suffix == u"epub"
                                 ? QCoreApplication::translate("ws::FilePreview", "内置预览 · 电子书结构")
+                            : suffix == u"msg" ? QCoreApplication::translate("ws::FilePreview", "内置预览 · 邮件")
+                            : isPresentationSuffix(suffix)
+                                ? QCoreApplication::translate("ws::FilePreview", "内置预览 · 幻灯片结构")
                                 : QCoreApplication::translate("ws::FilePreview", "内置预览 · 文档结构"));
                         done = true;
                     }
+                }
+                if (!done && suffix == u"msg") {
+                    builtInWhy = read.large
+                        ? QCoreApplication::translate("ws::FilePreview", "超过 64 MB，没有读取这封邮件")
+                        : read.retry
+                        ? QCoreApplication::translate("ws::FilePreview", "读取邮件的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
+                        : QCoreApplication::translate("ws::FilePreview", "没能读出这封邮件的正文，文件可能已损坏");
                 }
             } else if (!cloudOnly && !isPdf
                 // A spreadsheet export can be HTML. Let the document reader try
@@ -2250,8 +2263,8 @@ void FilePreview::load(const Item& item, LoadMode mode)
                 loaded->kind = Facts;
                 if (outlook && builtInWhy.isEmpty())
                     builtInWhy = loaded->hasHandler
-                        ? QCoreApplication::translate("ws::FilePreview", "Outlook 邮件暂不支持内置正文预览，可点「原样预览」查看")
-                        : QCoreApplication::translate("ws::FilePreview", "Outlook 邮件暂不支持内置正文预览，请用 Outlook 打开查看");
+                        ? QCoreApplication::translate("ws::FilePreview", "没能读出这封邮件的正文，可点「原样预览」查看")
+                        : QCoreApplication::translate("ws::FilePreview", "没能读出这封邮件的正文，请用 Outlook 打开查看");
                 fact(QCoreApplication::translate("ws::FilePreview", "类型"), type);
                 fact(QCoreApplication::translate("ws::FilePreview", "里面的文件"), archiveWhy);
                 fact(QCoreApplication::translate("ws::FilePreview", "预览"),

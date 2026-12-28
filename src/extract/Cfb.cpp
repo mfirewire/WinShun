@@ -208,14 +208,122 @@ bool Cfb::has(std::u16string_view name) const
     return findRootChild(name) != nullptr;
 }
 
+bool Cfb::children(std::uint32_t child, std::vector<std::uint32_t>& out) const
+{
+    out.clear();
+    std::unordered_set<std::uint32_t> seen;
+    std::vector<std::uint32_t> stack {child};
+    while (!stack.empty()) {
+        const std::uint32_t i = stack.back();
+        stack.pop_back();
+        if (i == kNoStream)
+            continue;
+        if (i >= m_entries.size() || !seen.insert(i).second)
+            return false; // past the directory, or the tree loops
+        out.push_back(i);
+        stack.push_back(m_entries[i].left);
+        stack.push_back(m_entries[i].right);
+    }
+    return true;
+}
+
+bool Cfb::entries(std::vector<EntryInfo>& out, std::size_t limit) const
+{
+    out.clear();
+    if (!m_ok)
+        return false;
+    // Depth-first from the root's children, a storage's children after it.
+    // An entry reached twice (two storages claiming it) is malformed: the
+    // walk stops there rather than listing a subtree twice.
+    bool whole = true;
+    std::unordered_set<std::uint32_t> seen;
+    struct Frame {
+        std::uint32_t entry;
+        std::u16string path;
+    };
+    std::vector<Frame> stack;
+    for (auto it = m_rootChildren.rbegin(); it != m_rootChildren.rend(); ++it)
+        stack.push_back({*it, m_entries[*it].name});
+    while (!stack.empty()) {
+        Frame frame = std::move(stack.back());
+        stack.pop_back();
+        if (!seen.insert(frame.entry).second) {
+            whole = false;
+            continue;
+        }
+        if (out.size() >= limit) {
+            whole = false;
+            break;
+        }
+        const Entry& e = m_entries[frame.entry];
+        out.push_back({frame.path, e.type, e.type == 2 ? e.size : 0});
+        if (e.type != 1)
+            continue;
+        std::vector<std::uint32_t> below;
+        if (!children(e.child, below)) {
+            whole = false;
+            continue;
+        }
+        // No deeper than a .msg nests (attachment, embedded message, its
+        // attachments), and never more waiting than the cap can list.
+        if (std::count(frame.path.begin(), frame.path.end(), u'/') >= 16) {
+            whole = false;
+            continue;
+        }
+        if (below.size() > limit) {
+            whole = false;
+            below.resize(limit);
+        }
+        for (auto it = below.rbegin(); it != below.rend(); ++it) {
+            std::u16string path = frame.path;
+            path += u'/';
+            path += m_entries[*it].name;
+            stack.push_back({*it, std::move(path)});
+        }
+    }
+    return whole;
+}
+
+bool Cfb::readPath(std::u16string_view path, std::string& out, std::size_t limit)
+{
+    out.clear();
+    if (!m_ok || path.empty())
+        return false;
+    std::vector<std::uint32_t> level = m_rootChildren;
+    std::size_t at = 0;
+    while (true) {
+        const std::size_t slash = path.find(u'/', at);
+        const std::u16string_view name = path.substr(at, slash == std::u16string_view::npos ? slash : slash - at);
+        const Entry* found = nullptr;
+        for (const std::uint32_t i : level) {
+            if (sameName(m_entries[i].name, name)) {
+                found = &m_entries[i];
+                break;
+            }
+        }
+        if (!found)
+            return false;
+        if (slash == std::u16string_view::npos)
+            return found->type == 2 && readEntry(*found, out, limit);
+        if (found->type != 1 || !children(found->child, level))
+            return false;
+        at = slash + 1;
+    }
+}
+
 bool Cfb::read(std::u16string_view name, std::string& out, std::size_t limit)
 {
     out.clear();
     if (!m_ok)
         return false;
     const Entry* e = findRootChild(name);
-    if (!e)
-        return false;
+    return e != nullptr && readEntry(*e, out, limit);
+}
+
+bool Cfb::readEntry(const Entry& entry, std::string& out, std::size_t limit)
+{
+    out.clear();
+    const Entry* e = &entry;
     const std::uint64_t size = std::min<std::uint64_t>(e->size, limit);
     if (size == 0)
         return true;

@@ -515,24 +515,24 @@ jobs:
       # in the gate, but the v9/v10 upgrade, emoji-match and
       # document-diagnostics cases run here against the real
       # WinShunExtract.exe. Totals are exactly
-      # 13 passed / 0 failed / 0 skipped: QtTest's own initTestCase and
+      # 15 passed / 0 failed / 0 skipped: QtTest's own initTestCase and
       # cleanupTestCase (neither defined in the file, both counted) plus
-      # the eleven functions, which have no data rows.
+      # the thirteen functions, which have no data rows.
       - name: Legacy document subset (tst_contentdetails)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $env:PATH = "$env:QTDIR\bin;$env:PATH"
-          & build/release/tst_contentdetails.exe -o contentdetails-subset.txt,txt contentIndexLegacyDocUpgrade contentIndexV9Upgrade nonEmptyMatchesAfterEmoji contentIndexerDocumentDiagnostics tableProtocolRoundTripAndValidation excelDateRecognitionAndFormatting extractTableOoxmlAndMarkup csvTsvParsingAndTableModel structProtocolRoundTripAndValidation epubStructBlocks docxStructBlocks
+          & build/release/tst_contentdetails.exe -o contentdetails-subset.txt,txt contentIndexLegacyDocUpgrade contentIndexV9Upgrade nonEmptyMatchesAfterEmoji contentIndexerDocumentDiagnostics tableProtocolRoundTripAndValidation excelDateRecognitionAndFormatting extractTableOoxmlAndMarkup csvTsvParsingAndTableModel structProtocolRoundTripAndValidation epubStructBlocks docxStructBlocks rtfPptStructBlocks msgStructBlocks
           $code = $LASTEXITCODE
           $body = Get-Content contentdetails-subset.txt -Raw
           Write-Host $body
           if ($code -ne 0) { throw "tst_contentdetails subset exited $code" }
           if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_contentdetails subset output' }
-          if ([int]$Matches[1] -ne 13 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
-            throw "tst_contentdetails subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 13/0/0"
+          if ([int]$Matches[1] -ne 15 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_contentdetails subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 15/0/0"
           }
-          Write-Host 'legacy document subset ok: 13 passed, 0 failed, 0 skipped'
+          Write-Host 'legacy document subset ok: 15 passed, 0 failed, 0 skipped'
 
       # Held-file subset (F1+F2, 4bea6ee6 part): tst_favorites is not in
       # the gate, but its held-favorites case (with the F2 History part)

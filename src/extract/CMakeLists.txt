@@ -43,6 +43,7 @@ add_library(wsextract STATIC
     Formats.h
     Mail.cpp Mail.h MailProtocol.h
     Markup.cpp
+    Msg.cpp
     Mhtml.cpp
     Ooxml.cpp
     Pdf.cpp PdfFile.h

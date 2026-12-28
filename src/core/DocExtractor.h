@@ -160,8 +160,8 @@ public:
     };
     FontResult fontFile(std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled);
     // A document's structure for its structured preview (an .epub's
-    // chapters and headings, a Word document's headings and pages), read
-    // in WinShunExtract.exe
+    // chapters, a Word document's headings, a presentation's slides, an
+    // Outlook mail's body), read in WinShunExtract.exe
     // (extract::extractStruct), never in WinShun. Unsupported: no
     // structured reader for its kind yet, and its text is shown instead.
     // As mailFile otherwise.

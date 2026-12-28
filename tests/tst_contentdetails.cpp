@@ -25,7 +25,10 @@
 #include <QXmlStreamReader>
 #include <miniz.h>
 
+#include <algorithm>
 #include <cstring>
+#include <string>
+#include <vector>
 #include <initializer_list>
 #include <numeric>
 #include <utility>
@@ -34,6 +37,265 @@
 using namespace Qt::StringLiterals;
 using namespace ws;
 namespace cd = ws::contentdetails;
+
+namespace {
+
+// A minimal compound-file writer for synthetic samples: version 3,
+// 512-byte sectors, mini stream for streams under 4,096 bytes, degenerate
+// sibling chains (the reader walks left/right as a stack, so no red-black
+// balancing is needed to be read back).
+
+struct CfbNode {
+    std::u16string name;
+    std::uint8_t type = 2; // 1 storage, 2 stream
+    std::string data; // a stream's bytes
+    std::vector<CfbNode> children; // a storage's
+};
+
+std::string buildCfb(const std::vector<CfbNode>& rootChildren)
+{
+    struct Flat {
+        const CfbNode* node = nullptr; // nullptr: the root
+        std::vector<std::size_t> children;
+        std::uint32_t start = 0xFFFFFFFE;
+        std::uint64_t size = 0;
+    };
+    std::vector<Flat> flat(1);
+    const auto add = [&](auto&& self, const CfbNode& node) -> std::size_t {
+        const std::size_t at = flat.size();
+        flat.push_back({&node, {}, 0xFFFFFFFE, node.type == 2 ? node.data.size() : 0});
+        for (const CfbNode& child : node.children) {
+            const std::size_t below = self(self, child);
+            flat[at].children.push_back(below);
+        }
+        return at;
+    };
+    for (const CfbNode& child : rootChildren) {
+        const std::size_t below = add(add, child);
+        flat[0].children.push_back(below);
+    }
+
+    constexpr std::size_t kSector = 512;
+    constexpr std::size_t kMini = 64;
+    constexpr std::uint32_t kEnd = 0xFFFFFFFE;
+    constexpr std::uint32_t kFree = 0xFFFFFFFF;
+
+    // Mini stream: the small streams back to back, a mini FAT chain each.
+    std::string miniStream;
+    std::vector<std::uint32_t> miniFat;
+    for (Flat& entry : flat) {
+        if (!entry.node || entry.node->type != 2 || entry.size == 0 || entry.size >= 4096)
+            continue;
+        const std::size_t sectors = (entry.size + kMini - 1) / kMini;
+        entry.start = static_cast<std::uint32_t>(miniFat.size());
+        for (std::size_t i = 0; i < sectors; ++i)
+            miniFat.push_back(i + 1 < sectors ? static_cast<std::uint32_t>(miniFat.size() + 1) : kEnd);
+        miniStream += entry.node->data;
+        miniStream.resize(miniFat.size() * kMini, '\0');
+    }
+    flat[0].size = miniStream.size();
+
+    // Sector assignment: regular streams, the mini stream, the mini FAT,
+    // the directory, then the FAT itself (sized by iteration).
+    std::vector<std::pair<std::size_t, std::string>> placed; // entry (or npos), bytes
+    const auto place = [&](const std::string& bytes) {
+        const std::size_t sectors = (bytes.size() + kSector - 1) / kSector;
+        placed.push_back({placed.size(), bytes});
+        return sectors;
+    };
+    std::size_t dataSectors = 0;
+    std::vector<std::pair<std::uint32_t, std::size_t>> chains; // first sector, sector count
+    const auto assign = [&](const std::string& bytes) -> std::uint32_t {
+        if (bytes.empty())
+            return kEnd;
+        const std::uint32_t first = static_cast<std::uint32_t>(dataSectors);
+        const std::size_t sectors = place(bytes);
+        chains.push_back({first, sectors});
+        dataSectors += sectors;
+        return first;
+    };
+    for (Flat& entry : flat) {
+        if (entry.node && entry.node->type == 2 && entry.size >= 4096)
+            entry.start = assign(entry.node->data);
+    }
+    if (!miniStream.empty())
+        flat[0].start = assign(miniStream);
+    std::string miniFatBytes(miniFat.size() * 4, '\0');
+    if (!miniFat.empty())
+        std::memcpy(miniFatBytes.data(), miniFat.data(), miniFatBytes.size());
+    const std::uint32_t firstMiniFat = assign(miniFatBytes);
+    const std::size_t miniFatSectors = (miniFatBytes.size() + kSector - 1) / kSector;
+
+    const std::size_t directorySectors = (flat.size() * 128 + kSector - 1) / kSector;
+    std::size_t fatSectors = 1;
+    while ((dataSectors + directorySectors + fatSectors + 127) / 128 > fatSectors)
+        ++fatSectors;
+    const std::uint32_t firstDirectory = static_cast<std::uint32_t>(dataSectors);
+    const std::uint32_t firstFat = firstDirectory + static_cast<std::uint32_t>(directorySectors);
+    const std::size_t totalSectors = dataSectors + directorySectors + fatSectors;
+
+    std::vector<std::uint32_t> fat(fatSectors * 128, kFree);
+    for (const auto& [first, count] : chains) {
+        for (std::size_t i = 0; i < count; ++i)
+            fat[first + i] = i + 1 < count ? first + static_cast<std::uint32_t>(i + 1) : kEnd;
+    }
+    for (std::size_t i = 0; i < directorySectors; ++i)
+        fat[firstDirectory + i] = i + 1 < directorySectors ? firstDirectory + static_cast<std::uint32_t>(i + 1) : kEnd;
+    for (std::size_t i = 0; i < fatSectors; ++i)
+        fat[firstFat + i] = 0xFFFFFFFD; // a FAT sector
+
+    std::string out(kSector + totalSectors * kSector, '\0');
+    const auto put16 = [&](std::size_t at, std::uint16_t v) { std::memcpy(&out[at], &v, 2); };
+    const auto put32 = [&](std::size_t at, std::uint32_t v) { std::memcpy(&out[at], &v, 4); };
+    const auto sectorAt = [&](std::uint32_t sector) { return kSector + std::size_t {sector} * kSector; };
+
+    // Header.
+    const unsigned char signature[8] = {0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1};
+    std::memcpy(&out[0], signature, 8);
+    put16(0x18, 0x003E); // minor
+    put16(0x1A, 3); // major: 512-byte sectors
+    put16(0x1C, 0xFFFE); // byte order
+    put16(0x1E, 9); // sector shift
+    put16(0x20, 6); // mini sector shift
+    put32(0x28, 0); // directory sectors (version 3: none counted)
+    put32(0x2C, static_cast<std::uint32_t>(fatSectors));
+    put32(0x30, firstDirectory);
+    put32(0x38, 4096); // mini cutoff
+    put32(0x3C, firstMiniFat);
+    put32(0x40, static_cast<std::uint32_t>(miniFatSectors));
+    put32(0x44, kEnd); // first DIFAT
+    put32(0x48, 0); // DIFAT sectors
+    for (std::size_t i = 0; i < 109; ++i)
+        put32(0x4C + 4 * i, i < fatSectors ? firstFat + static_cast<std::uint32_t>(i) : kFree);
+
+    // Stream and mini-stream bytes at their chains.
+    std::size_t chainAt = 0;
+    for (const auto& [first, count] : chains) {
+        (void)count;
+        const std::string& bytes = placed[chainAt++].second;
+        std::memcpy(&out[sectorAt(first)], bytes.data(), bytes.size());
+    }
+    // The FAT.
+    std::memcpy(&out[sectorAt(firstFat)], fat.data(), fat.size() * 4);
+    // The directory.
+    for (std::size_t i = 0; i < flat.size(); ++i) {
+        const std::size_t at = sectorAt(firstDirectory) + i * 128;
+        const Flat& entry = flat[i];
+        const std::u16string name = entry.node ? entry.node->name : std::u16string(u"Root Entry");
+        for (std::size_t k = 0; k < name.size() && k < 31; ++k)
+            put16(at + 2 * k, static_cast<std::uint16_t>(name[k]));
+        put16(at + 0x40, static_cast<std::uint16_t>((std::min<std::size_t>(name.size(), 31) + 1) * 2));
+        out[at + 0x42] = static_cast<char>(entry.node ? entry.node->type : 5);
+        out[at + 0x43] = 1; // black
+        // Siblings form a rightward chain; the parent points at the first.
+        std::uint32_t right = kFree;
+        // (filled below, once parents are known)
+        put32(at + 0x44, kFree); // left
+        put32(at + 0x48, right);
+        put32(at + 0x4C, entry.children.empty() ? kFree : static_cast<std::uint32_t>(entry.children.front()));
+        put32(at + 0x74, entry.start);
+        put32(at + 0x78, static_cast<std::uint32_t>(entry.size));
+        put32(at + 0x7C, static_cast<std::uint32_t>(entry.size >> 32));
+    }
+    for (const Flat& entry : flat) {
+        for (std::size_t k = 0; k + 1 < entry.children.size(); ++k) {
+            const std::size_t at = sectorAt(firstDirectory) + entry.children[k] * 128;
+            put32(at + 0x48, static_cast<std::uint32_t>(entry.children[k + 1]));
+        }
+    }
+    return out;
+}
+
+std::string utf16Bytes(const std::u16string& s)
+{
+    std::string out;
+    for (const char16_t c : s) {
+        out.push_back(static_cast<char>(c & 0xFF));
+        out.push_back(static_cast<char>(c >> 8));
+    }
+    return out;
+}
+
+CfbNode cfbStream(const std::u16string& name, std::string data)
+{
+    return {name, 2, std::move(data), {}};
+}
+
+CfbNode cfbStorage(const std::u16string& name, std::vector<CfbNode> children)
+{
+    return {name, 1, {}, std::move(children)};
+}
+
+// A .msg string property's stream: UTF-16 with its terminating null.
+std::string msgString(const std::u16string& value)
+{
+    return utf16Bytes(value + u'\0');
+}
+
+// The compressed RTF of a .msg body ([MS-OXRTFCP] LZFu), greedily: the
+// inverse of the reader, for samples.
+std::string compressRtf(const std::string& raw)
+{
+    static const char seed[] = "{\\rtf1\\ansi\\mac\\deff0\\deftab720{\\fonttbl;}{\\f0\\fnil \\froman \\fswiss "
+        "\\fmodern \\fscript \\fdecor MS Sans SerifSymbolArialTimes New RomanCourier{\\colortbl\\red0\\green0\\blue0\r\n"
+        "\\par \\pard\\plain\\f0\\fs24\\b\\i\\u\\tab\\tx";
+    std::string dict(4096, '\0');
+    std::memcpy(dict.data(), seed, sizeof seed - 1);
+    std::size_t writeAt = sizeof seed - 1;
+    std::string body;
+    std::size_t at = 0;
+    const auto putByte = [&](char c) {
+        dict[writeAt] = c;
+        writeAt = (writeAt + 1) % 4096;
+    };
+    while (at < raw.size()) {
+        const std::size_t controlAt = body.size();
+        body.push_back('\0');
+        unsigned char control = 0;
+        for (int bit = 0; bit < 8 && at < raw.size(); ++bit) {
+            std::size_t bestAt = 0, bestLen = 0;
+            const std::size_t written = std::min<std::size_t>(4096, (sizeof seed - 1) + at);
+            for (std::size_t back = 1; back <= written; ++back) {
+                const std::size_t start = (writeAt + 4096 - back) % 4096;
+                if (start == writeAt)
+                    continue;
+                std::size_t len = 0;
+                while (len < 17 && at + len < raw.size() && dict[(start + len) % 4096] == raw[at + len])
+                    ++len;
+                if (len > bestLen) {
+                    bestLen = len;
+                    bestAt = start;
+                    if (len == 17)
+                        break;
+                }
+            }
+            if (bestLen >= 2) {
+                control |= static_cast<unsigned char>(1 << bit);
+                body.push_back(static_cast<char>(bestAt >> 4));
+                body.push_back(static_cast<char>(((bestAt & 0xF) << 4) | (bestLen - 2)));
+                for (std::size_t k = 0; k < bestLen; ++k)
+                    putByte(raw[at + k]);
+                at += bestLen;
+            } else {
+                body.push_back(raw[at]);
+                putByte(raw[at]);
+                ++at;
+            }
+        }
+        body[controlAt] = static_cast<char>(control);
+    }
+    body.push_back(char(1)); // the end marker: a reference to the write position
+    body.push_back(static_cast<char>(writeAt >> 4));
+    body.push_back(static_cast<char>((writeAt & 0xF) << 4));
+    std::string out(16, '\0');
+    const auto put32 = [&](std::size_t off, std::uint32_t v) { std::memcpy(&out[off], &v, 4); };
+    put32(0, static_cast<std::uint32_t>(body.size() + 12));
+    put32(4, static_cast<std::uint32_t>(raw.size()));
+    put32(8, 0x414C454D);
+    return out + body;
+}
+
+} // namespace
 
 class ContentDetailsTest : public QObject {
     Q_OBJECT
@@ -818,6 +1080,415 @@ private slots:
         extract::MemorySource bookMem(book);
         structproto::Document bookDoc;
         QCOMPARE(extract::extractStruct(bookMem, 936, bookDoc), extract::Status::Unsupported);
+    }
+    void rtfPptStructBlocks()
+    {
+        using Kind = structproto::Kind;
+        const auto check = [](const structproto::Document& doc, std::size_t i, Kind kind, int level,
+                                 const char* text) {
+            return i < doc.blocks.size() && doc.blocks[i].kind == kind && doc.blocks[i].level == level
+                && doc.blocks[i].text == text;
+        };
+
+        // RTF: a custom heading style based on heading 1, a direct outline
+        // level (9 is body text over a heading style), list levels, a
+        // table row, a page break, a footnote after its paragraph, a
+        // header set after the body, and a picture destination not read.
+        const std::string rtf = "{\\rtf1\\ansi\\ansicpg936\\deff0"
+            "{\\fonttbl{\\f0\\fnil\\fcharset134 SimSun;}}"
+            "{\\stylesheet{\\s1\\sbasedon0\\snext0 heading 1;}"
+            "{\\s2\\sbasedon1\\snext0 \\u25105\\u30340\\u26631\\u39064;}"
+            "{\\*\\cs10 \\additive Default Paragraph Font;}"
+            "{\\s3\\sbasedon0\\outlinelevel1 \\u23567\\u33410;}}"
+            "{\\header \\pard\\plain \\u39029\\u30473\\u25991\\u23383\\par}"
+            "\\pard\\plain \\s2 \\u31532\\u19968\\u31456\\u26631\\u39064\\par"
+            "\\pard\\plain \\u27491\\u25991\\u19968\\u27573\\u12290{\\footnote \\pard\\plain \\u33050\\u27880\\u20869\\u23481\\par}\\par"
+            "\\pard\\plain\\outlinelevel0 \\u30452\\u25509\\u22823\\u32434\\par"
+            "\\pard\\plain\\outlinelevel9\\s1 \\u34987\\u21387\\u25104\\u27491\\u25991\\par"
+            "\\pard\\plain\\ls1\\ilvl0 \\u26465\\u30446\\u19968\\par"
+            "\\pard\\plain\\ls1\\ilvl1 \\u23884\\u22871\\u26465\\u30446\\par"
+            "\\pard\\plain\\intbl \\u30002\\cell \\u20057\\cell\\row"
+            "\\pard\\plain \\u31532\\u19968\\u39029\\u26411\\page"
+            "\\pard\\plain \\u31532\\u20108\\u39029\\u27491\\u25991\\par"
+            "{\\pict\\pngblip 010203SECRET}"
+            "}";
+        {
+            extract::MemorySource mem(rtf);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Ok);
+            QVERIFY(check(doc, 0, Kind::PageBreak, 0, "第 1 页（分页按文件保存时的标记）"));
+            QVERIFY(check(doc, 1, Kind::Heading, 1, "第一章标题"));
+            QVERIFY(check(doc, 2, Kind::Para, 0, "正文一段。"));
+            QVERIFY(check(doc, 3, Kind::Note, 0, "脚注：脚注内容"));
+            QVERIFY(check(doc, 4, Kind::Heading, 1, "直接大纲"));
+            QVERIFY(check(doc, 5, Kind::Para, 0, "被压成正文"));
+            QVERIFY(check(doc, 6, Kind::ListItem, 1, "条目一"));
+            QVERIFY(check(doc, 7, Kind::ListItem, 2, "嵌套条目"));
+            QVERIFY(check(doc, 8, Kind::TableRow, 0, "甲\t乙"));
+            QVERIFY(check(doc, 9, Kind::Para, 0, "第一页末"));
+            QVERIFY(check(doc, 10, Kind::PageBreak, 0, "第 2 页"));
+            QVERIFY(check(doc, 11, Kind::Para, 0, "第二页正文"));
+            QVERIFY(check(doc, 12, Kind::Note, 0, "页眉："));
+            QVERIFY(check(doc, 13, Kind::Note, 0, "页眉文字"));
+            QCOMPARE(doc.blocks.size(), 14u);
+            QVERIFY(structproto::parse(structproto::serialize(doc)).has_value());
+        }
+
+        // A presentation (pptx): slides in show order (not part order),
+        // title before body wherever its shape sits, body levels, a text
+        // box, a table, a footer placeholder left out, notes labelled.
+        {
+            mz_zip_archive zip {};
+            QVERIFY(mz_zip_writer_init_heap(&zip, 0, 0));
+            const auto put = [&](const char* name, const std::string& bytes) {
+                return mz_zip_writer_add_mem(&zip, name, bytes.data(), bytes.size(), MZ_BEST_SPEED);
+            };
+            const std::string relsHead = "<?xml version=\"1.0\"?>"
+                "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">";
+            QVERIFY(put("_rels/.rels", relsHead
+                + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"ppt/presentation.xml\"/></Relationships>"));
+            QVERIFY(put("ppt/_rels/presentation.xml.rels", relsHead
+                + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide1.xml\"/>"
+                  "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide2.xml\"/></Relationships>"));
+            QVERIFY(put("ppt/presentation.xml",
+                "<?xml version=\"1.0\"?><p:presentation xmlns:p=\"urn:p\" xmlns:r=\"urn:r\">"
+                "<p:sldIdLst><p:sldId id=\"256\" r:id=\"rId2\"/><p:sldId id=\"257\" r:id=\"rId1\"/></p:sldIdLst></p:presentation>"));
+            const auto slide = [](const std::string& inner) {
+                return "<?xml version=\"1.0\"?><p:sld xmlns:p=\"urn:p\" xmlns:a=\"urn:a\"><p:cSld><p:spTree>" + inner
+                    + "</p:spTree></p:cSld></p:sld>";
+            };
+            const auto shape = [](const char* ph, const std::string& paras) {
+                return std::string("<p:sp><p:nvSpPr><p:nvPr><p:ph type=\"") + ph + "\"/></p:nvPr></p:nvSpPr>"
+                    + "<p:txBody>" + paras + "</p:txBody></p:sp>";
+            };
+            const auto para = [](int lvl, const std::string& text) {
+                return "<a:p><a:pPr lvl=\"" + std::to_string(lvl) + "\"/><a:r><a:t>" + text + "</a:t></a:r></a:p>";
+            };
+            QVERIFY(put("ppt/slides/slide2.xml",
+                slide(shape("ctrTitle", para(0, "封面标题")) + shape("subTitle", para(0, "副标题")))));
+            QVERIFY(put("ppt/slides/slide1.xml",
+                slide(shape("body", para(0, "要点一") + para(1, "子要点") + para(0, "要点二"))
+                    + shape("title", para(0, "第二张标题")) + shape("ftr", para(0, "FOOTERSECRET"))
+                    + "<p:sp><p:txBody>" + para(0, "文本框文字") + "</p:txBody></p:sp>"
+                    + "<p:graphicFrame><a:graphic><a:graphicData><a:tbl>"
+                      "<a:tr><a:tc><a:txBody>" + para(0, "甲") + "</a:txBody></a:tc>"
+                      "<a:tc><a:txBody>" + para(0, "乙") + "</a:txBody></a:tc></a:tr>"
+                      "</a:tbl></a:graphicData></a:graphic></p:graphicFrame>")));
+            QVERIFY(put("ppt/slides/_rels/slide1.xml.rels", relsHead
+                + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide\" Target=\"../notesSlides/notesSlide1.xml\"/></Relationships>"));
+            QVERIFY(put("ppt/notesSlides/notesSlide1.xml",
+                slide(shape("sldImg", "") + shape("body", para(0, "讲者备注一") + para(0, "备注二")))));
+            void* raw = nullptr;
+            size_t len = 0;
+            QVERIFY(mz_zip_writer_finalize_heap_archive(&zip, &raw, &len));
+            const std::string pptx(static_cast<const char*>(raw), len);
+            mz_free(raw);
+            mz_zip_writer_end(&zip);
+
+            extract::MemorySource mem(pptx);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Ok);
+            QVERIFY(check(doc, 0, Kind::Slide, 0, "幻灯片 1"));
+            QVERIFY(check(doc, 1, Kind::Heading, 1, "封面标题"));
+            QVERIFY(check(doc, 2, Kind::Heading, 2, "副标题"));
+            QVERIFY(check(doc, 3, Kind::Slide, 0, "幻灯片 2"));
+            QVERIFY(check(doc, 4, Kind::Heading, 1, "第二张标题"));
+            QVERIFY(check(doc, 5, Kind::ListItem, 1, "要点一"));
+            QVERIFY(check(doc, 6, Kind::ListItem, 2, "子要点"));
+            QVERIFY(check(doc, 7, Kind::ListItem, 1, "要点二"));
+            QVERIFY(check(doc, 8, Kind::Para, 0, "文本框文字"));
+            QVERIFY(check(doc, 9, Kind::TableRow, 0, "甲\t乙"));
+            QVERIFY(check(doc, 10, Kind::Note, 0, "备注：讲者备注一"));
+            QVERIFY(check(doc, 11, Kind::Note, 0, "备注二"));
+            QCOMPARE(doc.blocks.size(), 12u);
+        }
+
+        // PowerPoint 97-2003: the slide list's placeholder kinds, the
+        // notes list aligned by slide, the masters' list not read.
+        {
+            const auto record = [](std::uint16_t verInst, std::uint16_t type, const std::string& body) {
+                std::string out(8, '\0');
+                std::memcpy(&out[0], &verInst, 2);
+                std::memcpy(&out[2], &type, 2);
+                const std::uint32_t length = static_cast<std::uint32_t>(body.size());
+                std::memcpy(&out[4], &length, 4);
+                return out + body;
+            };
+            const auto persist = [&]() { return record(0, 0x03F3, std::string(20, '\0')); };
+            const auto header = [&](std::uint32_t type) {
+                std::string body(4, '\0');
+                std::memcpy(&body[0], &type, 4);
+                return record(0, 0x0F9F, body);
+            };
+            const auto chars = [&](const std::u16string& text) { return record(0, 0x0FA0, utf16Bytes(text)); };
+            const std::string slideList = record(0x000F, 0x0FF0,
+                persist() + header(0) + chars(u"第一张标题") + header(1) + chars(u"要点一\r要点二")
+                + persist() + header(6) + record(0, 0x0FA8, "Cover") + header(4) + chars(u"其他文字"));
+            const std::string notesList = record(0x002F, 0x0FF0,
+                persist() + header(2) + chars(u"备注甲") + persist() + header(2) + chars(u"备注乙"));
+            const std::string masterList = record(0x001F, 0x0FF0, persist() + header(0) + chars(u"MASTERSECRET"));
+            const std::string cfb = buildCfb(
+                {cfbStream(u"PowerPoint Document", record(0x000F, 0x03E8, slideList + masterList + notesList))});
+            extract::MemorySource mem(cfb);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Ok);
+            QVERIFY(check(doc, 0, Kind::Slide, 0, "幻灯片 1"));
+            QVERIFY(check(doc, 1, Kind::Heading, 1, "第一张标题"));
+            QVERIFY(check(doc, 2, Kind::ListItem, 1, "要点一"));
+            QVERIFY(check(doc, 3, Kind::ListItem, 1, "要点二"));
+            QVERIFY(check(doc, 4, Kind::Note, 0, "备注：备注甲"));
+            QVERIFY(check(doc, 5, Kind::Slide, 0, "幻灯片 2"));
+            QVERIFY(check(doc, 6, Kind::Heading, 1, "Cover"));
+            QVERIFY(check(doc, 7, Kind::Para, 0, "其他文字"));
+            QVERIFY(check(doc, 8, Kind::Note, 0, "备注：备注乙"));
+            QCOMPARE(doc.blocks.size(), 9u);
+        }
+
+        // Word 97-2003: headings from the style table (a custom style
+        // based on heading 1, a heading by name), a table row, a page
+        // break, and the footnote story as a note.
+        {
+            const std::u16string text = u"第一章标题\r正文一段。\r小节标题\r甲\x07乙\x07\x07\r\x0c第二页正文\r脚注文字\r";
+            std::string word(0x1200, '\0');
+            const auto w16 = [&](std::size_t at, std::uint16_t v) { std::memcpy(&word[at], &v, 2); };
+            const auto w32 = [&](std::size_t at, std::uint32_t v) { std::memcpy(&word[at], &v, 4); };
+            w16(0, 0xA5EC); // ident
+            w16(2, 0x00D9); // nFib
+            w16(0x06, 0x0804); // lid
+            w16(0x0A, 0x0200); // fWhichTblStm: 1Table
+            w16(0x20, 14); // csw
+            const std::size_t lwAt = 0x22 + 28;
+            w16(lwAt, 22); // cslw
+            w32(lwAt + 2 + 3 * 4, static_cast<std::uint32_t>(text.find(u"脚注"))); // ccpText
+            const std::size_t fcLcbAt = lwAt + 2 + 88;
+            w16(fcLcbAt, 93);
+            const std::size_t blob = fcLcbAt + 2;
+            const std::string textBytes = utf16Bytes(text);
+            std::memcpy(&word[0x800], textBytes.data(), textBytes.size());
+            // One PAPX FKP page at 0x1000: six paragraph runs and styles.
+            const std::uint32_t cps[] = {0, 6, 11, 16, 21, 22, static_cast<std::uint32_t>(text.size())};
+            const int istds[] = {2, 0, 3, 0, 0, 0};
+            const std::size_t crun = 6;
+            char* fkp = &word[0x1000];
+            for (std::size_t j = 0; j <= crun; ++j)
+                std::memcpy(fkp + 4 * j, &cps[j], 4);
+            std::size_t papxAt = (crun + 1) * 4 + crun * 13;
+            if (papxAt % 2)
+                ++papxAt;
+            for (std::size_t j = 0; j < crun; ++j) {
+                fkp[(crun + 1) * 4 + j * 13] = static_cast<char>(papxAt / 2);
+                fkp[papxAt] = 2; // cb: the grpprl is 3 bytes
+                const std::uint16_t istd = static_cast<std::uint16_t>(istds[j]);
+                std::memcpy(fkp + papxAt + 1, &istd, 2);
+                papxAt += 4;
+            }
+            fkp[511] = static_cast<char>(crun);
+            // The table stream: STSH, PlcBtePapx, Clx.
+            std::string table;
+            const auto t16 = [&](std::string& s, std::uint16_t v) {
+                s.append(reinterpret_cast<const char*>(&v), 2);
+            };
+            const auto t32 = [&](std::string& s, std::uint32_t v) {
+                s.append(reinterpret_cast<const char*>(&v), 4);
+            };
+            const std::size_t stshAt = table.size();
+            t16(table, 4); // cstd
+            t16(table, 10); // cbSTDBaseInFile
+            table.append(14, '\0'); // the rest of Stshif
+            const auto style = [&](int sti, int basedOn, const std::u16string& name) {
+                std::string std;
+                t16(std, static_cast<std::uint16_t>(sti));
+                t16(std, static_cast<std::uint16_t>(basedOn));
+                std.append(6, '\0');
+                t16(std, static_cast<std::uint16_t>(name.size()));
+                std += utf16Bytes(name + u'\0');
+                t16(table, static_cast<std::uint16_t>(std.size()));
+                table += std;
+            };
+            style(0, 0x0FFF, u"Normal");
+            style(1, 0, u"heading 1");
+            style(0x0FFE, 1, u"My Head");
+            style(0x0FFE, 0, u"标题 2");
+            const std::size_t stshLen = table.size() - stshAt;
+            const std::size_t papxPlcAt = table.size();
+            t32(table, 0);
+            t32(table, static_cast<std::uint32_t>(text.size()));
+            t32(table, 0x1000 / 512); // the FKP page
+            const std::size_t papxPlcLen = table.size() - papxPlcAt;
+            const std::size_t clxAt = table.size();
+            table.push_back(char(0x02));
+            t32(table, 16); // PlcPcd bytes
+            t32(table, 0);
+            t32(table, static_cast<std::uint32_t>(text.size()));
+            t16(table, 0);
+            t32(table, 0x800); // the piece's fc (UTF-16)
+            t16(table, 0);
+            const std::size_t clxLen = table.size() - clxAt;
+            const auto fcLcb = [&](std::size_t index, std::size_t fc, std::size_t lcb) {
+                w32(blob + index * 8, static_cast<std::uint32_t>(fc));
+                w32(blob + index * 8 + 4, static_cast<std::uint32_t>(lcb));
+            };
+            fcLcb(1, stshAt, stshLen);
+            fcLcb(13, papxPlcAt, papxPlcLen);
+            fcLcb(33, clxAt, clxLen);
+            const std::string cfb = buildCfb({cfbStream(u"WordDocument", word), cfbStream(u"1Table", table)});
+            extract::MemorySource mem(cfb);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Ok);
+            QVERIFY(check(doc, 0, Kind::PageBreak, 0, "第 1 页（分页按文件保存时的标记）"));
+            QVERIFY(check(doc, 1, Kind::Heading, 1, "第一章标题"));
+            QVERIFY(check(doc, 2, Kind::Para, 0, "正文一段。"));
+            QVERIFY(check(doc, 3, Kind::Heading, 2, "小节标题"));
+            QVERIFY(check(doc, 4, Kind::TableRow, 0, "甲\t乙"));
+            QVERIFY(check(doc, 5, Kind::PageBreak, 0, "第 2 页"));
+            QVERIFY(check(doc, 6, Kind::Para, 0, "第二页正文"));
+            QVERIFY(check(doc, 7, Kind::Note, 0, "脚注文字"));
+            QCOMPARE(doc.blocks.size(), 8u);
+        }
+    }
+    void msgStructBlocks()
+    {
+        using Kind = structproto::Kind;
+        const auto check = [](const structproto::Document& doc, std::size_t i, Kind kind, int level,
+                                 const char* text) {
+            return i < doc.blocks.size() && doc.blocks[i].kind == kind && doc.blocks[i].level == level
+                && doc.blocks[i].text == text;
+        };
+
+        // A mail with a plain body: headers, body paragraphs, and the
+        // attachment listed (name, size, type), never opened. The small
+        // streams sit in the mini stream, the attachment's in a
+        // sub-storage.
+        {
+            std::string props(32, '\0');
+            const auto prop = [&](std::uint16_t id, std::uint16_t type, std::uint64_t value) {
+                const std::uint32_t tag = (std::uint32_t {id} << 16) | type;
+                props.append(reinterpret_cast<const char*>(&tag), 4);
+                const std::uint32_t flags = 6;
+                props.append(reinterpret_cast<const char*>(&flags), 4);
+                props.append(reinterpret_cast<const char*>(&value), 8);
+            };
+            prop(0x3FFD, 0x0003, 936); // the message code page
+            prop(0x0039, 0x0040, (1798439760ull + 11644473600ull) * 10000000ull); // 2026-12-28 06:36 UTC
+            const std::string cfb = buildCfb({
+                cfbStream(u"__properties_version1.0", props),
+                cfbStream(u"__substg1.0_0037001F", msgString(u"会议纪要")),
+                cfbStream(u"__substg1.0_0C1A001F", msgString(u"张三")),
+                cfbStream(u"__substg1.0_0C1F001F", msgString(u"zhang@example.com")),
+                cfbStream(u"__substg1.0_0E04001F", msgString(u"李四; 王五")),
+                cfbStream(u"__substg1.0_0E03001F", msgString(u"赵六")),
+                cfbStream(u"__substg1.0_1000001F", msgString(u"第一段正文。\r\n\r\n第二段\r\n续行。")),
+                cfbStorage(u"__attach_version1.0_#00000000",
+                    {cfbStream(u"__substg1.0_3707001F", msgString(u"报告.pdf")),
+                        cfbStream(u"__substg1.0_370E001F", msgString(u"application/pdf")),
+                        cfbStream(u"__substg1.0_37010102", std::string(2048, 'x'))}),
+                cfbStorage(u"__recip_version1.0_#00000000",
+                    {cfbStream(u"__substg1.0_3001001F", msgString(u"李四"))}),
+            });
+            extract::MemorySource mem(cfb);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Ok);
+            QVERIFY(check(doc, 0, Kind::Heading, 1, "会议纪要"));
+            QVERIFY(check(doc, 1, Kind::Para, 0, "发件人：张三 <zhang@example.com>"));
+            QVERIFY(check(doc, 2, Kind::Para, 0, "收件人：李四; 王五"));
+            QVERIFY(check(doc, 3, Kind::Para, 0, "抄送：赵六"));
+            QVERIFY(check(doc, 4, Kind::Para, 0, "日期：2026-12-28 06:36 UTC"));
+            QVERIFY(check(doc, 5, Kind::Para, 0, "第一段正文。"));
+            QVERIFY(check(doc, 6, Kind::Para, 0, "第二段\n续行。"));
+            QVERIFY(check(doc, 7, Kind::Note, 0, "附件（1 个，只列出不打开）"));
+            QVERIFY(check(doc, 8, Kind::Note, 0, "报告.pdf（2.0 KB · application/pdf）"));
+            QCOMPARE(doc.blocks.size(), 9u);
+            QVERIFY(structproto::parse(structproto::serialize(doc)).has_value());
+        }
+
+        // An HTML body: its text as blocks, scripts not read.
+        {
+            const std::string cfb = buildCfb({
+                cfbStream(u"__properties_version1.0", std::string(32, '\0')),
+                cfbStream(u"__substg1.0_0037001F", msgString(u"HTML 邮件")),
+                cfbStream(u"__substg1.0_10130102",
+                    "<html><body><h1>标题</h1><p>HTML 正文。</p><script>SECRET</script></body></html>"),
+            });
+            extract::MemorySource mem(cfb);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Ok);
+            QCOMPARE(doc.blocks.size(), 3u);
+            QVERIFY(check(doc, 1, Kind::Heading, 1, "标题"));
+            QVERIFY(check(doc, 2, Kind::Para, 0, "HTML 正文。"));
+        }
+
+        // A compressed-RTF body: decompressed (dictionary references and
+        // all) and read for its structure.
+        {
+            const std::string rawRtf = "{\\rtf1\\ansi\\ansicpg936\\deff0{\\stylesheet{\\s1\\sbasedon0 heading 1;}}"
+                "\\pard\\plain\\s1 \\u37038\\u20214\\u26631\\u39064\\par"
+                "\\pard\\plain RTF \\u27491\\u25991\\u12290\\par}";
+            const std::string cfb = buildCfb({
+                cfbStream(u"__properties_version1.0", std::string(32, '\0')),
+                cfbStream(u"__substg1.0_0037001F", msgString(u"RTF 邮件")),
+                cfbStream(u"__substg1.0_10090102", compressRtf(rawRtf)),
+            });
+            extract::MemorySource mem(cfb);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Ok);
+            QCOMPARE(doc.blocks.size(), 3u);
+            QVERIFY(check(doc, 1, Kind::Heading, 1, "邮件标题"));
+            QVERIFY(check(doc, 2, Kind::Para, 0, "RTF 正文。"));
+        }
+
+        // The decompression caps: a raw size past 16 MiB, and a dictionary
+        // reference into never-written bytes, each fail that body; with
+        // no other body the mail has no text to show.
+        for (const int variant : {0, 1}) {
+            std::string bad(16, '\0');
+            const auto put32 = [&](std::size_t off, std::uint32_t v) { std::memcpy(&bad[off], &v, 4); };
+            put32(8, 0x414C454D);
+            if (variant == 0) {
+                put32(4, 17u << 20);
+            } else {
+                put32(4, 100);
+                bad.push_back(char(1)); // one reference
+                bad.push_back(char(0xF0)); // offset 0xF00, far past the seed
+                bad.push_back(char(0x00));
+            }
+            const std::string cfb = buildCfb({
+                cfbStream(u"__properties_version1.0", std::string(32, '\0')),
+                cfbStream(u"__substg1.0_10090102", bad),
+            });
+            extract::MemorySource mem(cfb);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::NoText);
+        }
+
+        // The entry cap: 4,100 filler streams past the 4,096 walked; the
+        // subject (first) still reads and the cut is said.
+        {
+            std::vector<CfbNode> children;
+            children.push_back(cfbStream(u"__properties_version1.0", std::string(32, '\0')));
+            children.push_back(cfbStream(u"__substg1.0_0037001F", msgString(u"很多条目")));
+            for (int i = 0; i < 4100; ++i) {
+                std::u16string name = u"filler";
+                name += char16_t(u'0' + (i / 1000) % 10);
+                name += char16_t(u'0' + (i / 100) % 10);
+                name += char16_t(u'0' + (i / 10) % 10);
+                name += char16_t(u'0' + i % 10);
+                children.push_back(cfbStream(name, "x"));
+            }
+            const std::string cfb = buildCfb(children);
+            extract::MemorySource mem(cfb);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Ok);
+            QVERIFY(doc.truncated);
+            QVERIFY(check(doc, 0, Kind::Heading, 1, "很多条目"));
+        }
+
+        // A compound file that is not a mail has no structured reader.
+        {
+            const std::string cfb = buildCfb({cfbStream(u"SomethingElse", "hello")});
+            extract::MemorySource mem(cfb);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Unsupported);
+        }
     }
     void excelDateRecognitionAndFormatting()
     {
