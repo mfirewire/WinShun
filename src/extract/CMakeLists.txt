@@ -54,6 +54,7 @@ add_library(wsextract STATIC
     RowsProtocol.h
     StructImages.cpp StructImages.h StructProtocol.h
     Psd.cpp
+    Sqlite.cpp Sqlite.h
     Render.h
     Rtf.cpp
     Source.h

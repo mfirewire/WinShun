@@ -13585,6 +13585,34 @@ Content index: %5</translation>
         <translation>The format is unsupported or the file is damaged. Open it in Excel or WPS and save a copy as .xlsx.</translation>
     </message>
     <message>
+        <source>文件超过 64 MB，无法预览</source>
+        <translation>Over 64 MB; cannot preview</translation>
+    </message>
+    <message>
+        <source>后台读取程序未能启动，请稍后重试</source>
+        <translation>The background reader could not start; try again shortly</translation>
+    </message>
+    <message>
+        <source>WAL 模式数据库，未 checkpoint 数据不在主文件内，预览已跳过</source>
+        <translation>A WAL-mode database: data not yet checkpointed is not in the main file, so preview is skipped</translation>
+    </message>
+    <message>
+        <source>空数据库：没有可预览的表（视图不显示行）</source>
+        <translation>An empty database: no table to preview (views show no rows)</translation>
+    </message>
+    <message>
+        <source>不是未加密的 SQLite 数据库（可能已加密或不是数据库文件）</source>
+        <translation>Not an unencrypted SQLite database (it may be encrypted, or not a database file)</translation>
+    </message>
+    <message>
+        <source>读取出错，请稍后重试</source>
+        <translation>Reading failed; try again shortly</translation>
+    </message>
+    <message>
+        <source>数据库损坏或格式不支持，无法预览</source>
+        <translation>The database is damaged or in an unsupported format; cannot preview</translation>
+    </message>
+    <message>
         <source>仅显示部分单元格</source>
         <translation>Only some cells are shown</translation>
     </message>

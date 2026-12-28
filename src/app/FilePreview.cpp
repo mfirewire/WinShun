@@ -718,6 +718,28 @@ static QString tableReadError(const DocExtractor::TableResult& result)
     return FilePreview::tr("表格格式不支持或文件已损坏，请用 Excel 或 WPS 打开后另存为 .xlsx");
 }
 
+// Why a SQLite database's tables could not be shown, among its facts (and
+// as the table face's message when the user asks for it anyway).
+static QString sqliteTableError(const DocExtractor::TableResult& result)
+{
+    using extractproto::Status;
+    qWarning("WinShun: sqlite preview could not read tables (status %d, large %d, retry %d)",
+        int(result.status), int(result.large), int(result.retry));
+    if (result.large)
+        return FilePreview::tr("文件超过 64 MB，无法预览");
+    if (result.retry)
+        return FilePreview::tr("后台读取程序未能启动，请稍后重试");
+    if (result.status == Status::Wal)
+        return FilePreview::tr("WAL 模式数据库，未 checkpoint 数据不在主文件内，预览已跳过");
+    if (result.status == Status::NoText || result.status == Status::Ok)
+        return FilePreview::tr("空数据库：没有可预览的表（视图不显示行）");
+    if (result.status == Status::Unsupported || result.status == Status::Encrypted)
+        return FilePreview::tr("不是未加密的 SQLite 数据库（可能已加密或不是数据库文件）");
+    if (result.status == Status::Failed)
+        return FilePreview::tr("读取出错，请稍后重试");
+    return FilePreview::tr("数据库损坏或格式不支持，无法预览");
+}
+
 // Opens a PDF for its pages and draws the one it opens at: `at`, or the first
 // with a word searched for. Returns why it cannot be shown; empty: it can.
 QString FilePreview::openPages(Loaded& loaded, const std::wstring& path, const QStringList& words, int at, qreal width, qreal dpr,
@@ -1865,7 +1887,14 @@ void FilePreview::load(const Item& item, LoadMode mode)
             constexpr DWORD kNotHere = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
             const bool cloudOnly = (data.dwFileAttributes & kNotHere) != 0;
             loaded->delimited = !cloudOnly && (suffix == u"csv" || suffix == u"tsv");
-            loaded->spreadsheet = !cloudOnly && (contenttable::isSpreadsheetSuffix(suffix) || loaded->delimited);
+            // A SQLite database takes the table face (its tables as sheets);
+            // the suffix alone decides here, the reader checks the bytes.
+            // It stays out of the content index: isSpreadsheetSuffix is not
+            // widened for it.
+            const bool sqlite = !cloudOnly
+                && (suffix == u"db" || suffix == u"sqlite" || suffix == u"sqlite3" || suffix == u"db3");
+            loaded->spreadsheet = !cloudOnly
+                && (contenttable::isSpreadsheetSuffix(suffix) || loaded->delimited || sqlite);
             loaded->document = !cloudOnly && isTextDocumentExtension(suffix.toStdString());
             const bool font = !cloudOnly && isFont(suffix);
             const bool audio = !cloudOnly && isAudio(suffix);
@@ -1926,9 +1955,11 @@ void FilePreview::load(const Item& item, LoadMode mode)
                 if (stale())
                     return false;
                 if (result.status != extractproto::Status::Ok || result.workbook.sheets.empty()) {
+                    if (sqlite)
+                        builtInWhy = sqliteTableError(result); // its facts say why; no handler by default
                     if (mode == LoadMode::Table) {
                         loaded->tableMode = true; // the user can switch back from the error
-                        loaded->message = tableReadError(result);
+                        loaded->message = sqlite ? builtInWhy : tableReadError(result);
                     }
                     return false;
                 }

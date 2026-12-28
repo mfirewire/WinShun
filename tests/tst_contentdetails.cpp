@@ -22,6 +22,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QScopeGuard>
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QXmlStreamReader>
@@ -2947,6 +2949,182 @@ private slots:
         QCOMPARE(render("wOFF" + std::string(64, '\0'), 0), extract::Status::Broken);
         QCOMPARE(render(std::string(64, 'x'), 0), extract::Status::Unsupported);
     }
+    void sqliteTableBlocks()
+    {
+        // SQLite stays out of the content index: its suffixes are the
+        // preview's own, not the spreadsheet set the index reads.
+        QVERIFY(!contenttable::isSpreadsheetSuffix(u"db"));
+        QVERIFY(!contenttable::isSpreadsheetSuffix(u"sqlite"));
+        QVERIFY(!contenttable::isSpreadsheetSuffix(u"sqlite3"));
+        QVERIFY(!contenttable::isSpreadsheetSuffix(u"db3"));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        int made = 0;
+        const auto makeDb = [&](const QStringList& statements) {
+            const QString path = dir.filePath(u"db%1.db"_s.arg(++made));
+            const QString name = u"sqlite-preview-%1"_s.arg(made);
+            {
+                QSqlDatabase db = QSqlDatabase::addDatabase(u"QSQLITE"_s, name);
+                db.setDatabaseName(path);
+                if (!db.open())
+                    return std::string();
+                QSqlQuery query(db);
+                bool ok = true;
+                for (const QString& statement : statements)
+                    ok = query.exec(statement) && ok;
+                db.close();
+                if (!ok) {
+                    QSqlDatabase::removeDatabase(name);
+                    return std::string();
+                }
+            }
+            QSqlDatabase::removeDatabase(name);
+            QFile file(path);
+            if (!file.open(QIODevice::ReadOnly))
+                return std::string();
+            const QByteArray bytes = file.readAll();
+            return std::string(bytes.constData(), static_cast<std::size_t>(bytes.size()));
+        };
+        const auto tableOf = [](const std::string& bytes, tableproto::Workbook& wb) {
+            extract::MemorySource source(bytes);
+            return extract::extractTable(source, {}, wb);
+        };
+        const auto cell = [](const tableproto::Sheet& sheet, std::size_t row, std::uint16_t col) {
+            if (row >= sheet.rows.size())
+                return std::string("<no row>");
+            for (const tableproto::Cell& c : sheet.rows[row].cells)
+                if (c.col == col)
+                    return c.text;
+            return std::string();
+        };
+        const auto sheetNamed = [](const tableproto::Workbook& wb, const std::string& name) {
+            for (const tableproto::Sheet& sheet : wb.sheets)
+                if (sheet.name == name)
+                    return &sheet;
+            return static_cast<const tableproto::Sheet*>(nullptr);
+        };
+
+        // Tables as sheets: the INTEGER PRIMARY KEY alias filled from the
+        // rowid (no extra rowid column), other tables with one, the
+        // internal table labelled, the view listed by name, blob/NULL/Inf
+        // as shown.
+        tableproto::Workbook wb;
+        const std::string basic = makeDb({
+            u"CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT, score REAL, data BLOB)"_s,
+            u"INSERT INTO users VALUES(1, 'alice', 1.5, x'0102'), (2, NULL, 9e999, NULL), (-3, 'bob', 2.0, zeroblob(10))"_s,
+            u"CREATE TABLE logs(msg TEXT, n INT PRIMARY KEY)"_s,
+            u"INSERT INTO logs VALUES('a', 10), ('b', 20)"_s,
+            u"CREATE TABLE auto(id INTEGER PRIMARY KEY AUTOINCREMENT, v TEXT)"_s,
+            u"INSERT INTO auto(v) VALUES('x')"_s,
+            u"CREATE VIEW v_users AS SELECT id FROM users"_s,
+        });
+        QVERIFY(!basic.empty());
+        QCOMPARE(tableOf(basic, wb), extract::Status::Ok);
+        QVERIFY(tableproto::parse(tableproto::serialize(wb)).has_value());
+        const tableproto::Sheet* users = sheetNamed(wb, "users");
+        QVERIFY(users);
+        QCOMPARE(users->maxCol, std::uint16_t(4));
+        QCOMPARE(cell(*users, 0, 0), std::string("id"));
+        QCOMPARE(cell(*users, 1, 0), std::string("-3")); // rowid order
+        QCOMPARE(cell(*users, 2, 1), std::string("alice"));
+        QCOMPARE(cell(*users, 2, 3), std::string("[blob 2 \xE5\xAD\x97\xE8\x8A\x82]"));
+        QCOMPARE(cell(*users, 3, 2), std::string("inf"));
+        QCOMPARE(cell(*users, 3, 1), std::string()); // NULL is empty
+        const tableproto::Sheet* logs = sheetNamed(wb, "logs");
+        QVERIFY(logs);
+        QCOMPARE(cell(*logs, 0, 0), std::string("rowid")); // INT PRIMARY KEY is no alias
+        QCOMPARE(cell(*logs, 1, 0), std::string("1"));
+        QCOMPARE(cell(*logs, 1, 2), std::string("10"));
+        QVERIFY(sheetNamed(wb, "sqlite_sequence\xEF\xBC\x88\xE5\x86\x85\xE9\x83\xA8\xE8\xA1\xA8\xEF\xBC\x89"));
+        const tableproto::Sheet* views = sheetNamed(wb,
+            "\xE8\xA7\x86\xE5\x9B\xBE\xEF\xBC\x88\xE4\xBB\x85\xE5\x88\x97\xE5\x90\x8D\xEF\xBC\x89");
+        QVERIFY(views);
+        QCOMPARE(cell(*views, 1, 0), std::string("v_users"));
+
+        // DESC and a table-level key are no alias either; a column added
+        // later pads old rows with its literal default.
+        const std::string shapes = makeDb({
+            u"CREATE TABLE descpk(id INTEGER PRIMARY KEY DESC, v TEXT)"_s,
+            u"INSERT INTO descpk VALUES(7, 'seven')"_s,
+            u"CREATE TABLE tblpk(id INTEGER, v TEXT, PRIMARY KEY(id))"_s,
+            u"INSERT INTO tblpk VALUES(8, 'eight')"_s,
+            u"CREATE TABLE grown(id INTEGER PRIMARY KEY, a TEXT)"_s,
+            u"INSERT INTO grown VALUES(1, 'old')"_s,
+            u"ALTER TABLE grown ADD COLUMN b TEXT DEFAULT 'dflt'"_s,
+            u"INSERT INTO grown VALUES(2, 'new', 'set')"_s,
+        });
+        QCOMPARE(tableOf(shapes, wb), extract::Status::Ok);
+        const tableproto::Sheet* descpk = sheetNamed(wb, "descpk");
+        QVERIFY(descpk);
+        QCOMPARE(cell(*descpk, 0, 0), std::string("rowid"));
+        QCOMPARE(cell(*descpk, 1, 1), std::string("7"));
+        const tableproto::Sheet* grown = sheetNamed(wb, "grown");
+        QVERIFY(grown);
+        QCOMPARE(cell(*grown, 1, 2), std::string("dflt"));
+        QCOMPARE(cell(*grown, 2, 2), std::string("set"));
+
+        // Overflow pages, a UTF-16 database, and the 1,000-row cap said.
+        const std::string overflow = makeDb({
+            u"PRAGMA page_size=512"_s,
+            u"CREATE TABLE big(id INTEGER PRIMARY KEY, body TEXT)"_s,
+            u"INSERT INTO big VALUES(1, printf('%.*c', 5000, 'x')), (2, 'short')"_s,
+        });
+        QCOMPARE(tableOf(overflow, wb), extract::Status::Ok);
+        QCOMPARE(wb.sheets.size(), 1u);
+        QVERIFY(cell(wb.sheets[0], 1, 1).size() > 512); // cut at 512 chars, ellipsis added
+        QCOMPARE(cell(wb.sheets[0], 2, 1), std::string("short"));
+        const std::string utf16 = makeDb({
+            u"PRAGMA encoding='UTF-16le'"_s,
+            u"CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT)"_s,
+            u"INSERT INTO t VALUES(1, '\xE4\xB8\xAD\xE6\x96\x87')"_s,
+        });
+        QCOMPARE(tableOf(utf16, wb), extract::Status::Ok);
+        QCOMPARE(cell(wb.sheets[0], 1, 1), std::string("\xE4\xB8\xAD\xE6\x96\x87"));
+        QStringList many = {u"CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT)"_s, u"BEGIN"_s};
+        for (int i = 0; i < 1500; ++i)
+            many.append(u"INSERT INTO t VALUES(%1, 'v%1')"_s.arg(i));
+        many.append(u"COMMIT"_s);
+        QCOMPARE(tableOf(makeDb(many), wb), extract::Status::Ok);
+        QCOMPARE(wb.sheets[0].rows.size(), 1002u); // header, 1,000 rows, the note
+        QVERIFY(cell(wb.sheets[0], 1001, 0).find("1,000") != std::string::npos);
+
+        // WITHOUT ROWID and a virtual table say so instead of rows; the
+        // FTS5 shadow tables are listed, labelled (when this SQLite has
+        // FTS5 at all).
+        const std::string misc = makeDb({
+            u"CREATE TABLE wr(k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID"_s,
+            u"INSERT INTO wr VALUES('a', '1')"_s,
+        });
+        QCOMPARE(tableOf(misc, wb), extract::Status::Ok);
+        QVERIFY(cell(wb.sheets[0], 1, 0).find("WITHOUT ROWID") != std::string::npos);
+        const std::string fts = makeDb({
+            u"CREATE VIRTUAL TABLE ft USING fts5(body)"_s,
+            u"INSERT INTO ft VALUES('hello world')"_s,
+        });
+        if (!fts.empty() && tableOf(fts, wb) == extract::Status::Ok) {
+            const tableproto::Sheet* ft = sheetNamed(wb, "ft");
+            QVERIFY(ft);
+            QVERIFY(cell(*ft, 1, 0).find("\xE8\x99\x9A\xE6\x8B\x9F\xE8\xA1\xA8") != std::string::npos);
+            QVERIFY(sheetNamed(wb, "ft_content\xEF\xBC\x88\xE5\xBD\xB1\xE5\xAD\x90\xE8\xA1\xA8\xEF\xBC\x89"));
+        }
+
+        // The facts forms: WAL, no table, not a database, damaged.
+        const std::string wal = makeDb({
+            u"PRAGMA journal_mode=WAL"_s,
+            u"CREATE TABLE t(id INTEGER PRIMARY KEY)"_s,
+            u"INSERT INTO t VALUES(1)"_s,
+        });
+        QCOMPARE(tableOf(wal, wb), extract::Status::Wal);
+        const std::string viewOnly = makeDb({u"CREATE VIEW only_v AS SELECT 1 AS x"_s});
+        QCOMPARE(tableOf(viewOnly, wb), extract::Status::NoText);
+        QCOMPARE(tableOf(std::string("not a database at all, just words"), wb),
+            extract::Status::Unsupported);
+        std::string damaged = basic;
+        damaged.resize(damaged.size() - 100); // no longer whole pages
+        QCOMPARE(tableOf(damaged, wb), extract::Status::Broken);
+    }
 };
+
 QTEST_GUILESS_MAIN(ContentDetailsTest)
 #include "tst_contentdetails.moc"

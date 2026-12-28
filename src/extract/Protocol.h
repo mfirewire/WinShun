@@ -68,6 +68,7 @@ enum class Status : std::uint8_t {
     Unsupported, // not a format it reads (Word 95, a private WPS format)
     Broken, // not what its type says, or damaged
     Failed, // (the app's verdict) the extractor crashed, ran out of time or memory
+    Wal, // a SQLite database in WAL mode: its main file alone may be stale
 };
 
 struct Ready {

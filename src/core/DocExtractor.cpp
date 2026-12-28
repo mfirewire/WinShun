@@ -172,7 +172,8 @@ struct DocExtractor::Process {
         if (io == Io::Done)
             io = transfer(false, pipe.get(), event.get(), &header, sizeof header, deadline, cancelled);
         if (io == Io::Done && (header.magic != extractproto::kResponseMagic || header.payloadBytes > maxPayload
-                                  || header.status > extractproto::Status::Broken))
+                                  || header.status == extractproto::Status::Failed
+                                  || header.status > extractproto::Status::Wal))
             io = Io::Failed;
         if (io == Io::Done && header.payloadBytes > 0) {
             payload.resize(static_cast<std::size_t>(header.payloadBytes));

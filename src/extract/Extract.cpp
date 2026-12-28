@@ -3,6 +3,7 @@
 #include "Cfb.h"
 #include "ExcelDate.h"
 #include "Formats.h"
+#include "Sqlite.h"
 #include "TextRows.h"
 #include "Zip.h"
 
@@ -40,6 +41,8 @@ const char* statusName(Status status) noexcept
         return "broken";
     case Status::Failed:
         return "failed";
+    case Status::Wal:
+        return "wal";
     }
     return "?";
 }
@@ -199,6 +202,8 @@ Status extractTable(Source& source, const Options& options, tableproto::Workbook
             return extractOdfTable(zip, out);
         return extractOoxmlTable(zip, options, out);
     }
+    if (head.starts_with("SQLite format 3")) // by its bytes, not its name
+        return extractSqliteTable(source, out);
     if (Cfb::isCfb(head)) {
         Cfb cfb(source);
         if (!cfb.ok())
