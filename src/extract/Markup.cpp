@@ -425,12 +425,20 @@ std::string decodeEntitiesUtf8(std::u16string_view raw);
 } // namespace
 
 void extractMarkupStruct(std::string_view bytes, unsigned codePage, structproto::Builder& out,
-    const StructImageFn& image)
+    const StructImageFn& image, bool titleAsHeading)
 {
     const std::u16string text = decodeText(bytes, codePage, true);
     const std::u16string_view s(text);
+    // A web page's blocks are gathered apart first, so its title can be
+    // set before them (or left off, when its first heading says the
+    // same); its pictures still land in `out`, whose collector made them.
+    structproto::Builder body;
+    structproto::Builder& made = titleAsHeading ? body : out;
     std::vector<std::string> stack; // the block elements open now, outermost first
     std::u16string buffer; // the block being read, its spaces already single
+    std::u16string title; // the first <title>, when it is to be the heading
+    bool titleSeen = false;
+    bool inTitle = false;
     std::string skipping; // inside this element (head/script/style): nothing is read
     int skipDepth = 0;
 
@@ -441,33 +449,40 @@ void extractMarkupStruct(std::string_view bytes, unsigned codePage, structproto:
             || name == "dl" || name == "dt" || name == "dd" || name == "li" || name == "blockquote" || name == "tr"
             || (name.size() == 2 && name[0] == 'h' && name[1] >= '1' && name[1] <= '6');
     };
-    const auto append = [&](char32_t c) {
-        if (buffer.size() > 200'000) { // past a block's cap many times over: the rest is cut, and said
-            out.document().truncated = true;
+    const auto appendInto = [&](std::u16string& into, char32_t c) {
+        if (into.size() > 200'000) { // past a block's cap many times over: the rest is cut, and said
+            made.document().truncated = true;
             return;
         }
         if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == 0xA0) {
-            if (!buffer.empty() && buffer.back() != u' ' && buffer.back() != u'\t')
-                buffer.push_back(u' ');
+            if (!into.empty() && into.back() != u' ' && into.back() != u'\t')
+                into.push_back(u' ');
             return;
         }
         if (c < 0x20 || c == 0x7F || (c >= 0xD800 && c <= 0xDFFF))
             return;
         if (c > 0xFFFF) {
             const char32_t rest = c - 0x10000;
-            buffer.push_back(static_cast<char16_t>(0xD800 + (rest >> 10)));
-            buffer.push_back(static_cast<char16_t>(0xDC00 + (rest & 0x3FF)));
+            into.push_back(static_cast<char16_t>(0xD800 + (rest >> 10)));
+            into.push_back(static_cast<char16_t>(0xDC00 + (rest & 0x3FF)));
         } else {
-            buffer.push_back(static_cast<char16_t>(c));
+            into.push_back(static_cast<char16_t>(c));
         }
     };
+    const auto append = [&](char32_t c) { appendInto(buffer, c); };
+    const auto appendText = [&](char32_t c) { // the title's words, or the block's
+        if (inTitle)
+            appendInto(title, c);
+        else if (skipping.empty())
+            append(c);
+    };
     const auto flush = [&] {
-        std::u16string_view made(buffer);
-        while (!made.empty() && (made.front() == u' ' || made.front() == u'\t'))
-            made.remove_prefix(1);
-        while (!made.empty() && (made.back() == u' ' || made.back() == u'\t'))
-            made.remove_suffix(1);
-        if (!made.empty()) {
+        std::u16string_view madeText(buffer);
+        while (!madeText.empty() && (madeText.front() == u' ' || madeText.front() == u'\t'))
+            madeText.remove_prefix(1);
+        while (!madeText.empty() && (madeText.back() == u' ' || madeText.back() == u'\t'))
+            madeText.remove_suffix(1);
+        if (!madeText.empty()) {
             // The innermost heading/list/quote/row decides; a paragraph
             // inside a quote or a list item is that quote's or item's.
             structproto::Kind kind = structproto::Kind::Para;
@@ -500,32 +515,29 @@ void extractMarkupStruct(std::string_view bytes, unsigned codePage, structproto:
                     break;
                 }
             }
-            out.add(kind, level, utf16ToUtf8(made));
+            made.add(kind, level, utf16ToUtf8(madeText));
         }
         buffer.clear();
     };
 
     std::size_t i = 0;
-    while (i < s.size() && !out.full()) {
+    while (i < s.size() && !made.full()) {
         const char16_t c = s[i];
         if (c == '&') {
             const std::size_t semi = s.find(u';', i);
             if (semi != std::u16string_view::npos && semi - i <= 10) {
                 if (const char32_t e = entity(s.substr(i + 1, semi - i - 1))) {
-                    if (skipping.empty())
-                        append(e);
+                    appendText(e);
                     i = semi + 1;
                     continue;
                 }
             }
-            if (skipping.empty())
-                append('&');
+            appendText('&');
             ++i;
             continue;
         }
         if (c != '<') {
-            if (skipping.empty())
-                append(c);
+            appendText(c);
             ++i;
             continue;
         }
@@ -537,10 +549,8 @@ void extractMarkupStruct(std::string_view bytes, unsigned codePage, structproto:
         if (s.substr(i).starts_with(u"<![CDATA[")) {
             const std::size_t end = s.find(u"]]>", i + 9);
             const std::size_t textEnd = end == std::u16string_view::npos ? s.size() : end;
-            if (skipping.empty()) {
-                for (std::size_t k = i + 9; k < textEnd; ++k)
-                    append(s[k]);
-            }
+            for (std::size_t k = i + 9; k < textEnd; ++k)
+                appendText(s[k]);
             i = end == std::u16string_view::npos ? s.size() : end + 3;
             continue;
         }
@@ -566,17 +576,45 @@ void extractMarkupStruct(std::string_view bytes, unsigned codePage, structproto:
         const std::u16string_view tag = s.substr(i + 1, end - (i + 1));
         i = end < s.size() ? end + 1 : s.size();
 
+        if (titleAsHeading && name == "title" && (skipping.empty() || skipping == "head")) {
+            // The page's title, read out of its head (or where it lies):
+            // entities and spaces as a block's, set before the body below.
+            if (!closing && !selfClosing && !titleSeen) {
+                titleSeen = true;
+                inTitle = true;
+            } else if (closing) {
+                inTitle = false;
+            }
+            if (skipping.empty())
+                continue; // in the body: not a paragraph of its own
+        }
         if (!skipping.empty()) {
             if (name == skipping && !selfClosing)
                 skipDepth += closing ? -1 : 1;
-            if (skipDepth <= 0)
+            if (skipDepth <= 0) {
                 skipping.clear();
+                inTitle = false; // an unclosed title ends with its head
+            }
             continue;
         }
         if ((name == "head" || name == "script" || name == "style") && !closing && !selfClosing) {
             flush();
             skipping = name;
             skipDepth = 1;
+            continue;
+        }
+        if (titleAsHeading && !closing
+            && (name == "iframe" || name == "object" || name == "embed" || name == "video" || name == "audio")) {
+            // Embedded content is not loaded or played: a placeholder in
+            // place, its fallback words not read either.
+            flush();
+            // [内嵌内容未加载]
+            made.add(structproto::Kind::Para, 0,
+                "[\xE5\x86\x85\xE5\xB5\x8C\xE5\x86\x85\xE5\xAE\xB9\xE6\x9C\xAA\xE5\x8A\xA0\xE8\xBD\xBD]");
+            if (!selfClosing && name != "embed") {
+                skipping = name;
+                skipDepth = 1;
+            }
             continue;
         }
         if (name == "br") {
@@ -590,13 +628,13 @@ void extractMarkupStruct(std::string_view bytes, unsigned codePage, structproto:
             const std::string src = decodeEntitiesUtf8(tagAttribute(tag, name == "img" ? "src" : "href"));
             const std::string alt = decodeEntitiesUtf8(tagAttribute(tag, "alt"));
             const StructImageRef ref = image(src, alt);
-            out.add(structproto::Kind::Image, 0, alt, ref.index, ref.reason);
+            made.add(structproto::Kind::Image, 0, alt, ref.index, ref.reason);
             continue;
         }
         if (name == "hr") {
             if (!closing) {
                 flush();
-                out.add(structproto::Kind::Para, 0, "\xE2\x80\x94\xE2\x80\x94\xE2\x80\x94"); // a scene break
+                made.add(structproto::Kind::Para, 0, "\xE2\x80\x94\xE2\x80\x94\xE2\x80\x94"); // a scene break
             }
             continue;
         }
@@ -622,6 +660,68 @@ void extractMarkupStruct(std::string_view bytes, unsigned codePage, structproto:
         }
     }
     flush();
+    if (!titleAsHeading)
+        return;
+    std::u16string_view heading(title);
+    while (!heading.empty() && heading.front() == u' ')
+        heading.remove_prefix(1);
+    while (!heading.empty() && heading.back() == u' ')
+        heading.remove_suffix(1);
+    const std::string headingText = utf16ToUtf8(heading);
+    bool said = false; // the body's first heading already says it
+    for (const structproto::Block& block : body.document().blocks) {
+        if (block.kind == structproto::Kind::Heading) {
+            said = block.text == headingText;
+            break;
+        }
+    }
+    if (!headingText.empty() && !said)
+        out.add(structproto::Kind::Heading, 1, headingText);
+    for (const structproto::Block& block : body.document().blocks) {
+        if (!out.add(block.kind, block.level, block.text, block.imageIndex, block.imageReason))
+            break;
+    }
+    if (body.document().truncated)
+        out.document().truncated = true;
+}
+
+StructImageRef webImage(StructImages& images, std::string_view src)
+{
+    using structproto::ImageReason;
+    while (!src.empty() && (src.front() == ' ' || src.front() == '\t'))
+        src.remove_prefix(1);
+    while (!src.empty() && (src.back() == ' ' || src.back() == '\t'))
+        src.remove_suffix(1);
+    if (src.empty())
+        return StructImages::placeholder(ImageReason::None); // no src: a plain placeholder
+    if (!startsWithFolded(src, "data:"))
+        return StructImages::placeholder(ImageReason::External); // local or remote: never read or fetched
+    const std::size_t comma = src.find(',');
+    if (comma == std::string_view::npos)
+        return StructImages::placeholder(ImageReason::Failed);
+    std::string header(src.substr(5, comma - 5));
+    for (char& c : header)
+        c = lower(c);
+    if (!header.ends_with(";base64") && header.find(";base64;") == std::string::npos)
+        return StructImages::placeholder(ImageReason::Unsupported); // a percent-encoded picture (svg and kin)
+    const std::string_view payload = src.substr(comma + 1);
+    // The decoded picture is inside the encoded cap, and the base64
+    // intermediate with it: a longer payload is not decoded at all.
+    if (payload.size() > (kMaxEncodedImageBytes / 3) * 4 + 8)
+        return StructImages::placeholder(ImageReason::Omitted);
+    const std::string media = header.substr(0, header.find(';'));
+    return images.add(decodeBase64(payload), media);
+}
+
+Status extractHtmlStruct(std::string_view bytes, unsigned codePage, structproto::Document& out)
+{
+    out = {};
+    structproto::Builder made;
+    StructImages images(made);
+    extractMarkupStruct(bytes, codePage, made,
+        [&images](std::string_view src, std::string_view) { return webImage(images, src); }, true);
+    out = made.take();
+    return out.blocks.empty() ? Status::NoText : Status::Ok;
 }
 
 namespace {

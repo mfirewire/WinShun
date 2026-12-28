@@ -145,6 +145,12 @@ class FilePreview : public QObject {
     // is registered for). handlerMode: the handler's face is the one shown.
     Q_PROPERTY(bool switchable READ switchable NOTIFY contentChanged FINAL)
     Q_PROPERTY(bool handlerMode READ handlerMode NOTIFY contentChanged FINAL)
+    // A web page (html/htm): its structure by default, its source one
+    // click away (toggleSource) -- both built in, never a handler's.
+    // sourceMode: the source face is the one shown (or the structure
+    // could not be read and the source is, the way back still there).
+    Q_PROPERTY(bool html READ html NOTIFY contentChanged FINAL)
+    Q_PROPERTY(bool sourceMode READ sourceMode NOTIFY contentChanged FINAL)
     Q_PROPERTY(ws::ContentTableModel* tableModel READ tableModel NOTIFY contentChanged FINAL)
     Q_PROPERTY(QStringList sheetNames READ sheetNames NOTIFY contentChanged FINAL)
     // Sidebar page thumbnails for multi-page PDFs (togglePdfThumbnails), kept
@@ -320,6 +326,9 @@ public:
     bool switchable() const { return m_switchable; }
     bool handlerMode() const { return m_handlerMode; }
     Q_INVOKABLE void toggleHandler();
+    bool html() const { return m_html; }
+    bool sourceMode() const { return m_sourceMode; }
+    Q_INVOKABLE void toggleSource();
     // The sound file shown would not play (no decoder for it here, or it is
     // damaged): what is known of it instead, the handler a click away. The
     // engine is the QML item's (AudioPreview), so it says so from there.
@@ -385,8 +394,10 @@ private:
 
     QString textRange(int firstRow, int firstPos, int lastRow, int lastPos) const;
     // Follow: a handler waits until the row stayed. Table/LeaveTable: a
-    // spreadsheet's faces. Handler: a switchable file's handler face, asked for.
-    enum class LoadMode { Default, Follow, Table, LeaveTable, Handler };
+    // spreadsheet's faces. Handler: a switchable file's handler face, asked
+    // for. Source: a web page's source, asked for (its structure is the
+    // default face).
+    enum class LoadMode { Default, Follow, Table, LeaveTable, Handler, Source };
     void load(const Item& item, LoadMode mode = LoadMode::Default);
     void clearTable();
     void showReading(); // nothing of the file yet: its name, and that it is being read
@@ -442,6 +453,8 @@ private:
     bool m_tableMode = false; // also true when reading the cells failed, to allow switching back
     bool m_switchable = false; // the built-in face by default, the handler's on 原样预览 (toggleHandler)
     bool m_handlerMode = false; // ... and its handler's face is the one shown
+    bool m_html = false; // a web page: structure and source, both built in (toggleSource)
+    bool m_sourceMode = false; // ... and its source is the face shown
     std::shared_ptr<const tableproto::Workbook> m_workbook;
     std::unique_ptr<ContentTableModel> m_table;
     bool m_keepPlace = false; // ... in the window as it is: the button stays under the pointer

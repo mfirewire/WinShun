@@ -112,6 +112,8 @@ Status extractStruct(Source& source, unsigned codePage, structproto::Document& o
             return Status::Broken;
         if (zip.find("META-INF/container.xml")) // an EPUB; Office's packages have none
             return extractEpubStruct(zip, page, out);
+        if (isOdfPackage(zip)) // an OpenDocument text or presentation
+            return extractOdfStruct(zip, out);
         return extractOoxmlStruct(zip, out); // a Word document or a presentation
     }
     if (Cfb::isCfb(head)) {
@@ -132,6 +134,17 @@ Status extractStruct(Source& source, unsigned codePage, structproto::Document& o
         std::string bytes(static_cast<std::size_t>(std::min<std::uint64_t>(source.size(), kMaxTextFile)), '\0');
         bytes.resize(source.read(0, bytes.data(), bytes.size()));
         return extractRtfStruct(bytes, page, out);
+    }
+    // A web page, saved or single-file: what it is comes from its bytes,
+    // not its name (an .html that is MHTML, an .mhtml that is plain
+    // HTML, each read as what it is). MHTML is asked first, and not
+    // through isText: a binary part near its start puts a NUL in the
+    // head of a page that is still a page.
+    if (looksLikeMhtml(head) || (isText(head) && looksLikeMarkup(head))) {
+        std::string bytes(static_cast<std::size_t>(std::min<std::uint64_t>(source.size(), kMaxTextFile)), '\0');
+        bytes.resize(source.read(0, bytes.data(), bytes.size()));
+        return looksLikeMhtml(head) ? extractMhtmlStruct(bytes, page, out)
+                                     : extractHtmlStruct(bytes, page, out);
     }
     return Status::Unsupported;
 }

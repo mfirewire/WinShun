@@ -44,6 +44,14 @@ Status extractPptStruct(Cfb& cfb, structproto::Document& out);
 // An Outlook mail's (.msg) headers, body and attachment list as blocks,
 // as an .eml is shown. Unsupported when the compound file is not a mail.
 Status extractMsgStruct(Cfb& cfb, unsigned codePage, structproto::Document& out);
+// An OpenDocument text or presentation (odt/ott, odp/otp): headings,
+// paragraphs, lists and table rows, or slides as cards, its pictures from
+// the package. A spreadsheet (ods) is Unsupported here (its table face
+// instead, a later batch); an encrypted package is Encrypted.
+Status extractOdfStruct(Zip& zip, structproto::Document& out);
+// Whether the zip is an OpenDocument package: its mimetype entry names
+// one (read to 128 bytes only), or it holds content.xml with a manifest.
+bool isOdfPackage(Zip& zip);
 // Rich Text Format (often saved with a ".doc" extension by WordPad/WPS/OA systems).
 Status extractRtf(std::string_view bytes, Writer& out, unsigned codePage);
 // RTF's structure: headings from its stylesheet, paragraphs, list items,
@@ -57,6 +65,15 @@ bool looksLikeRtf(std::string_view head);
 // MHTML / MIME HTML (Single File Web Page saved as ".doc" or ".xls").
 Status extractMhtml(std::string_view bytes, Writer& out, unsigned codePage);
 bool looksLikeMhtml(std::string_view head);
+// A saved web page's structure: the first text/html part's blocks, its
+// pictures from the parts they name (Content-Location, then the last
+// segment of it, or cid: to a Content-ID); a part nothing names is not
+// shown, and one past the caps is a placeholder. No html part is
+// Unsupported (its text face instead).
+Status extractMhtmlStruct(std::string_view bytes, unsigned codePage, structproto::Document& out);
+// Base64 as MIME and data URIs write it (Mhtml.cpp): characters outside
+// the alphabet are passed over, padding ends it.
+std::string decodeBase64(std::string_view in);
 // A text file under a document's name: HTML or XML (an "xls" or "doc" exported
 // by a web system), or plain text (a "csv" saved as xls).
 Status extractMarkup(std::string_view bytes, Writer& out, unsigned codePage);
@@ -64,10 +81,22 @@ Status extractMarkup(std::string_view bytes, Writer& out, unsigned codePage);
 // items and blockquotes as blocks. Styles and scripts are not read. An
 // <img> (or an SVG <image>) is a picture block in place when `image`
 // resolves its src (the EPUB reader's manifest lookup); without it, as
-// in a mail's HTML body, pictures are not blocks of their own.
+// in a mail's HTML body, pictures are not blocks of their own. With
+// `titleAsHeading` (a web page, not a chapter) the first <title> is the
+// document's first heading, unless the body's first heading says the
+// same, and an embedded frame/object/media element is a placeholder
+// block in place, its fallback not read.
 using StructImageFn = std::function<StructImageRef(std::string_view src, std::string_view alt)>;
 void extractMarkupStruct(std::string_view bytes, unsigned codePage, structproto::Builder& out,
-    const StructImageFn& image = {});
+    const StructImageFn& image = {}, bool titleAsHeading = false);
+// A web page's structure: extractMarkupStruct with its title as heading,
+// a data: picture decoded in place (inside the encoded cap), and any
+// other picture an external placeholder -- a local or remote src is
+// never read or fetched.
+Status extractHtmlStruct(std::string_view bytes, unsigned codePage, structproto::Document& out);
+// The picture a web page's <img> names when nothing else resolves it:
+// data: decoded, anything else external (Markup.cpp, for MHTML too).
+StructImageRef webImage(StructImages& images, std::string_view src);
 Status extractMarkupTable(std::string_view bytes, unsigned codePage, const Options& options, tableproto::Workbook& out);
 Status extractPlain(std::string_view bytes, Writer& out, unsigned codePage);
 bool looksLikeMarkup(std::string_view head); // <html, <?xml, <table...

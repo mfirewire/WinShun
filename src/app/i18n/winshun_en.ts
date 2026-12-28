@@ -10266,6 +10266,14 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Text preview</translation>
     </message>
     <message>
+        <source>结构预览</source>
+        <translation>Structure preview</translation>
+    </message>
+    <message>
+        <source>源码预览</source>
+        <translation>Source preview</translation>
+    </message>
+    <message>
         <source>解除锁定并原样预览</source>
         <translation>Unblock and preview original</translation>
     </message>
@@ -13575,6 +13583,38 @@ Content index: %5</translation>
     <message>
         <source>内置预览 · 幻灯片结构</source>
         <translation>Built-in preview · slide structure</translation>
+    </message>
+    <message>
+        <source>内置预览 · 网页结构</source>
+        <translation>Built-in preview · web page structure</translation>
+    </message>
+    <message>
+        <source>超过 64 MB，没有读取这个网页文件</source>
+        <translation>Over 64 MB; this web page file was not read</translation>
+    </message>
+    <message>
+        <source>读取网页的后台程序没能启动，稍后再试；一直这样，请重启 Win顺</source>
+        <translation>The background program that reads web pages could not start; try again later, and restart WinShun if it keeps happening</translation>
+    </message>
+    <message>
+        <source>没能读出这个网页文件，可能已损坏</source>
+        <translation>Could not read this web page file; it may be damaged</translation>
+    </message>
+    <message>
+        <source>超过 64 MB，没有读取这个文档</source>
+        <translation>Over 64 MB; this document was not read</translation>
+    </message>
+    <message>
+        <source>读取文档的后台程序没能启动，稍后再试；一直这样，请重启 Win顺</source>
+        <translation>The background program that reads documents could not start; try again later, and restart WinShun if it keeps happening</translation>
+    </message>
+    <message>
+        <source>内容过大或不是支持的文档格式，无法预览</source>
+        <translation>Too large, or not a supported document format; cannot preview</translation>
+    </message>
+    <message>
+        <source>没能读出这个文档，可能已损坏</source>
+        <translation>Could not read this document; it may be damaged</translation>
     </message>
     <message>
         <source>没能读出这封邮件的正文，文件可能已损坏</source>

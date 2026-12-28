@@ -3,7 +3,8 @@ import WinShun
 
 // The 内置↔原样 switch in the header: a spreadsheet's table, or a switchable
 // file's built-in face (a document's text, a font's specimen, a sound file
-// playing, a mail's body, a kind's facts), against the handler's face.
+// playing, a mail's body, a kind's facts), against the handler's face; and
+// a web page's 结构↔源码 switch, both faces built in.
 FlatButton {
     id: button
     required property FilePreview preview
@@ -11,14 +12,18 @@ FlatButton {
     property real tipFloor: 0
 
     objectName: "previewSpreadsheet"
-    visible: (preview.spreadsheet && (preview.delimited || preview.hasHandler || preview.fromInternet || !preview.tableMode))
+    visible: preview.html
+        || (preview.spreadsheet && (preview.delimited || preview.hasHandler || preview.fromInternet || !preview.tableMode))
         || (preview.switchable && (preview.hasHandler || preview.fromInternet || preview.handlerMode
             || preview.plain === FilePreview.HandlerFailed))
-    enabled: preview.plain !== FilePreview.StaysLocked
+    enabled: preview.html || preview.plain !== FilePreview.StaysLocked
     flat: true
-    glyph: preview.switchable ? (preview.handlerMode ? "ph:file-text" : "ph:file-doc")
+    glyph: preview.html ? (preview.sourceMode ? "ph:file-text" : "ph:code")
+        : preview.switchable ? (preview.handlerMode ? "ph:file-text" : "ph:file-doc")
         : preview.tableMode ? "ph:file-xls" : "ph:table"
-    readonly property string label: preview.switchable
+    readonly property string label: preview.html
+        ? preview.sourceMode ? qsTr("结构预览") : qsTr("源码预览")
+        : preview.switchable
         ? preview.handlerMode ? qsTr("内置预览")
             : preview.fromInternet ? qsTr("解除锁定并原样预览")
             : preview.plain === FilePreview.HandlerFailed ? qsTr("重试原样预览") : qsTr("原样预览")
@@ -27,7 +32,9 @@ FlatButton {
     Accessible.name: label
     onClicked: {
         tip.dismiss()
-        if (preview.switchable)
+        if (preview.html)
+            preview.toggleSource()
+        else if (preview.switchable)
             preview.toggleHandler()
         else
             preview.toggleTable()

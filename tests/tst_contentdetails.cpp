@@ -295,6 +295,59 @@ std::string compressRtf(const std::string& raw)
     return out + body;
 }
 
+
+// A 2x2 24-bit BMP, the picture the web-page and OpenDocument samples carry.
+std::string bmpPicture()
+{
+    std::string out(54, '\0');
+    out[0] = 'B';
+    out[1] = 'M';
+    const auto put32 = [&](std::size_t at, std::uint32_t v) { std::memcpy(&out[at], &v, 4); };
+    const auto put16 = [&](std::size_t at, std::uint16_t v) { std::memcpy(&out[at], &v, 2); };
+    put32(2, 54 + 16);
+    put32(10, 54);
+    put32(14, 40);
+    put32(18, 2);
+    put32(22, 2);
+    put16(26, 1);
+    put16(28, 24);
+    out += std::string("\x00\x00\xFF\x00\xFF\x00\x00\x00", 8);
+    out += std::string("\xFF\x00\x00\xFF\xFF\xFF\x00\x00", 8);
+    return out;
+}
+
+std::string base64Of(std::string_view bytes)
+{
+    static constexpr char kDigits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    for (std::size_t i = 0; i < bytes.size(); i += 3) {
+        const std::size_t n = std::min<std::size_t>(3, bytes.size() - i);
+        std::uint32_t v = 0;
+        for (std::size_t k = 0; k < 3; ++k)
+            v = (v << 8) | (k < n ? static_cast<unsigned char>(bytes[i + k]) : 0);
+        out.push_back(kDigits[(v >> 18) & 63]);
+        out.push_back(kDigits[(v >> 12) & 63]);
+        out.push_back(n > 1 ? kDigits[(v >> 6) & 63] : '=');
+        out.push_back(n > 2 ? kDigits[v & 63] : '=');
+    }
+    return out;
+}
+
+std::string zipOf(const std::initializer_list<std::pair<const char*, std::string>>& parts)
+{
+    mz_zip_archive zip {};
+    mz_zip_writer_init_heap(&zip, 0, 0);
+    for (const auto& [name, bytes] : parts)
+        mz_zip_writer_add_mem(&zip, name, bytes.data(), bytes.size(), MZ_BEST_SPEED);
+    void* raw = nullptr;
+    size_t len = 0;
+    mz_zip_writer_finalize_heap_archive(&zip, &raw, &len);
+    const std::string out(static_cast<const char*>(raw), len);
+    mz_free(raw);
+    mz_zip_writer_end(&zip);
+    return out;
+}
+
 } // namespace
 
 class ContentDetailsTest : public QObject {
@@ -1789,6 +1842,410 @@ private slots:
             QCOMPARE(pictures.size(), 2u);
             QCOMPARE(pictures[0]->imageReason, Reason::Legacy);
             QCOMPARE(pictures[1]->imageReason, Reason::Legacy);
+        }
+    }
+    void htmlStructBlocks()
+    {
+        using Kind = structproto::Kind;
+        using Reason = structproto::ImageReason;
+        const auto blocksOf = [](const std::string& page, structproto::Document& doc) {
+            extract::MemorySource mem(page);
+            return extract::extractStruct(mem, 936, doc);
+        };
+        // A page: its title the first heading, headings/paragraphs/lists/
+        // a table row, a data: picture in place, local and remote
+        // pictures external placeholders (never read or fetched), an
+        // embedded frame a placeholder, script/style/form values unread.
+        {
+            const std::string page = u"<!DOCTYPE html><html><head><title>页面标题 &amp; 实体</title>"
+                "<style>STYLESECRET</style></head><body>"
+                "<h1>正文大标题</h1><p>第一段 <a href=\"https://example.com/x\">链接文字</a>。</p>"
+                "<h2>小节</h2><ul><li>条目一<ul><li>嵌套条目</li></ul></li></ul>"
+                "<table><tr><td>甲</td><td>乙</td></tr></table>"_s.toUtf8().toStdString()
+                + "<p><img src=\"data:image/bmp;base64," + base64Of(bmpPicture()) + "\" alt=\""
+                + u"内嵌图"_s.toUtf8().toStdString() + "\"></p>"
+                + u"<img src=\"pic/local.png\" alt=\"本地图\">"
+                "<img src=\"https://example.com/r.png\" alt=\"远程图\">"
+                "<img alt=\"无源图\">"
+                "<iframe src=\"https://example.com/frame\">框架回退</iframe>"
+                "<script>SCRIPTSECRET</script>"
+                "<form><label>名字</label><input value=\"SECRETVALUE\"></form>"
+                "</body></html>"_s.toUtf8().toStdString();
+            structproto::Document doc;
+            QCOMPARE(blocksOf(page, doc), extract::Status::Ok);
+            const auto kindAt = [&](std::size_t i) { return doc.blocks.at(i).kind; };
+            const auto textAt = [&](std::size_t i) { return doc.blocks.at(i).text; };
+            QCOMPARE(doc.blocks.size(), 13u);
+            QCOMPARE(kindAt(0), Kind::Heading);
+            QCOMPARE(int(doc.blocks.at(0).level), 1);
+            QCOMPARE(textAt(0), std::string("页面标题 & 实体"));
+            QCOMPARE(kindAt(1), Kind::Heading);
+            QCOMPARE(textAt(1), std::string("正文大标题"));
+            QCOMPARE(kindAt(2), Kind::Para);
+            QCOMPARE(textAt(2), std::string("第一段 链接文字。"));
+            QCOMPARE(kindAt(3), Kind::Heading);
+            QCOMPARE(int(doc.blocks.at(3).level), 2);
+            QCOMPARE(kindAt(4), Kind::ListItem);
+            QCOMPARE(int(doc.blocks.at(4).level), 1);
+            QCOMPARE(kindAt(5), Kind::ListItem);
+            QCOMPARE(int(doc.blocks.at(5).level), 2);
+            QCOMPARE(kindAt(6), Kind::TableRow);
+            QCOMPARE(textAt(6), std::string("甲\t乙"));
+            QCOMPARE(kindAt(7), Kind::Image);
+            QCOMPARE(textAt(7), std::string("内嵌图"));
+            QCOMPARE(doc.blocks.at(7).imageIndex, 0);
+            QCOMPARE(doc.images.size(), 1u);
+            QCOMPARE(kindAt(8), Kind::Image);
+            QCOMPARE(doc.blocks.at(8).imageReason, Reason::External);
+            QCOMPARE(textAt(8), std::string("本地图"));
+            QCOMPARE(doc.blocks.at(9).imageReason, Reason::External);
+            QCOMPARE(kindAt(10), Kind::Image);
+            QCOMPARE(doc.blocks.at(10).imageReason, Reason::None);
+            QCOMPARE(kindAt(11), Kind::Para);
+            QCOMPARE(textAt(11), std::string("[内嵌内容未加载]"));
+            QCOMPARE(kindAt(12), Kind::Para);
+            QCOMPARE(textAt(12), std::string("名字"));
+            for (const auto& block : doc.blocks)
+                QVERIFY(block.text.find("SECRET") == std::string::npos);
+            QVERIFY(structproto::parse(structproto::serialize(doc)).has_value());
+        }
+        // The title is not said twice when the first heading says it.
+        {
+            structproto::Document doc;
+            QCOMPARE(blocksOf(u"<html><head><title>同名标题</title></head><body>"
+                              "<h1>同名标题</h1><p>正文</p></body></html>"_s.toUtf8().toStdString(), doc),
+                extract::Status::Ok);
+            QCOMPARE(doc.blocks.size(), 2u);
+            QCOMPARE(doc.blocks.at(0).kind, Kind::Heading);
+            QCOMPARE(doc.blocks.at(0).text, std::string("同名标题"));
+            QCOMPARE(doc.blocks.at(1).text, std::string("正文"));
+        }
+        // A GBK page by its meta charset: the title is not mojibake.
+        {
+            const std::string page = "<html><head><meta charset=\"gbk\"><title>"
+                + std::string("\xD6\xD0\xCE\xC4\xB1\xEA\xCC\xE2", 8) // 中文标题 in GBK
+                + "</title></head><body><p>" + std::string("\xD5\xFD\xCE\xC4", 4) // 正文
+                + "</p></body></html>";
+            structproto::Document doc;
+            QCOMPARE(blocksOf(page, doc), extract::Status::Ok);
+            QCOMPARE(doc.blocks.size(), 2u);
+            QCOMPARE(doc.blocks.at(0).text, std::string("中文标题"));
+            QCOMPARE(doc.blocks.at(1).text, std::string("正文"));
+        }
+        // A data: picture past the encoded cap is an Omitted placeholder,
+        // not decoded; the words after it still show.
+        {
+            const std::string page = "<html><body><img src=\"data:image/png;base64,"
+                + std::string(45'000'000, 'A') + "\" alt=\"big\"><p>after</p></body></html>";
+            structproto::Document doc;
+            QCOMPARE(blocksOf(page, doc), extract::Status::Ok);
+            QCOMPARE(doc.blocks.size(), 2u);
+            QCOMPARE(doc.blocks.at(0).kind, Kind::Image);
+            QCOMPARE(doc.blocks.at(0).imageReason, Reason::Omitted);
+            QCOMPARE(doc.blocks.at(1).text, std::string("after"));
+        }
+        // An EPUB chapter's head title stays out of its blocks (the
+        // title-as-heading face is a web page's, not a chapter's).
+        {
+            const std::string epub = zipOf({
+                {"mimetype", "application/epub+zip"},
+                {"META-INF/container.xml",
+                    "<?xml version=\"1.0\"?><container><rootfiles>"
+                    "<rootfile full-path=\"content.opf\"/></rootfiles></container>"},
+                {"content.opf",
+                    u"<?xml version=\"1.0\"?><package><metadata><title>书名</title></metadata>"
+                    "<manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/></manifest>"
+                    "<spine><itemref idref=\"c1\"/></spine></package>"_s.toUtf8().toStdString()},
+                {"ch1.xhtml",
+                    u"<html><head><title>章节头标题</title></head><body>"
+                    "<h1>章一</h1><p>正文</p></body></html>"_s.toUtf8().toStdString()},
+            });
+            structproto::Document doc;
+            QCOMPARE(blocksOf(epub, doc), extract::Status::Ok);
+            for (const auto& block : doc.blocks)
+                QVERIFY(block.text.find("章节头标题") == std::string::npos);
+        }
+    }
+    void mhtmlStructBlocks()
+    {
+        using Kind = structproto::Kind;
+        using Reason = structproto::ImageReason;
+        const std::string bmp64 = base64Of(bmpPicture());
+        const auto part = [](const std::string& headers, const std::string& body) {
+            return "------=_NextPart_000\r\n" + headers + "\r\n\r\n" + body + "\r\n";
+        };
+        const std::string head = "MIME-Version: 1.0\r\n"
+            "Content-Type: multipart/related; boundary=\"----=_NextPart_000\"\r\n\r\n";
+        // The page and the parts its pictures name: the whole
+        // Content-Location first, then its last segment (the first part
+        // of that name), cid: to a Content-ID; a missing one external, an
+        // unreferenced part and the stylesheet not shown.
+        {
+            const std::string page = u"<html><head><title>保存的页面</title></head><body><h1>标题一</h1>"
+                "<img src=\"https://example.com/img/exact.bmp\" alt=\"全等图\">"
+                "<img src=\"other/dup.bmp\" alt=\"尾段图\">"
+                "<img src=\"cid:pic1\" alt=\"cid图\">"
+                "<img src=\"https://example.com/img/missing.bmp\" alt=\"缺失图\">"
+                "<p>正文段</p></body></html>"_s.toUtf8().toStdString();
+            const std::string mhtml = head
+                + part("Content-Type: text/html; charset=\"utf-8\"\r\nContent-Transfer-Encoding: 8bit\r\n"
+                       "Content-Location: https://example.com/page.html",
+                    page)
+                + part("Content-Type: image/bmp\r\nContent-Transfer-Encoding: base64\r\n"
+                       "Content-Location: https://example.com/img/exact.bmp",
+                    bmp64)
+                + part("Content-Type: image/bmp\r\nContent-Transfer-Encoding: base64\r\n"
+                       "Content-Location: https://a.example.com/x/dup.bmp",
+                    bmp64)
+                + part("Content-Type: image/bmp\r\nContent-Transfer-Encoding: base64\r\n"
+                       "Content-Location: https://b.example.com/y/dup.bmp",
+                    base64Of("not a picture at all"))
+                + part("Content-Type: image/bmp\r\nContent-Transfer-Encoding: base64\r\n"
+                       "Content-ID: <pic1>",
+                    bmp64)
+                + part("Content-Type: image/bmp\r\nContent-Transfer-Encoding: base64\r\n"
+                       "Content-Location: https://example.com/img/unused.bmp",
+                    bmp64)
+                + part("Content-Type: text/css\r\nContent-Location: https://example.com/style.css",
+                    "p { content: 'CSSSECRET'; }")
+                + "------=_NextPart_000--\r\n";
+            extract::MemorySource mem(mhtml);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Ok);
+            QCOMPARE(doc.blocks.size(), 7u);
+            QCOMPARE(doc.blocks.at(0).kind, Kind::Heading);
+            QCOMPARE(doc.blocks.at(0).text, std::string("保存的页面"));
+            QCOMPARE(doc.blocks.at(1).text, std::string("标题一"));
+            QCOMPARE(doc.blocks.at(2).kind, Kind::Image);
+            QCOMPARE(doc.blocks.at(2).imageIndex, 0);
+            QCOMPARE(doc.blocks.at(3).kind, Kind::Image);
+            QVERIFY(doc.blocks.at(3).imageIndex >= 0); // the first dup.bmp, a real picture
+            QCOMPARE(doc.blocks.at(4).kind, Kind::Image);
+            QVERIFY(doc.blocks.at(4).imageIndex >= 0);
+            QCOMPARE(doc.blocks.at(5).kind, Kind::Image);
+            QCOMPARE(doc.blocks.at(5).imageReason, Reason::External);
+            QCOMPARE(doc.blocks.at(6).kind, Kind::Para);
+            QCOMPARE(doc.blocks.at(6).text, std::string("正文段"));
+            QCOMPARE(doc.images.size(), 3u); // the unreferenced part is not shown
+            for (const auto& block : doc.blocks)
+                QVERIFY(block.text.find("SECRET") == std::string::npos);
+            QVERIFY(structproto::parse(structproto::serialize(doc)).has_value());
+        }
+        // A second page part is counted and said, not shown; a picture
+        // part past the cap is an Omitted placeholder, and said.
+        {
+            const std::string mhtml = head
+                + part("Content-Type: text/html; charset=\"utf-8\"\r\nContent-Transfer-Encoding: 8bit",
+                    u"<html><body><p>第一页</p><img src=\"big.bmp\" alt=\"大图\"></body></html>"_s.toUtf8().toStdString())
+                + part("Content-Type: image/bmp\r\nContent-Transfer-Encoding: 8bit\r\n"
+                       "Content-Location: https://example.com/big.bmp",
+                    std::string(33u << 20, '\0'))
+                + part("Content-Type: text/html; charset=\"utf-8\"\r\nContent-Transfer-Encoding: 8bit",
+                    u"<html><body><p>第二页SECRET</p></body></html>"_s.toUtf8().toStdString())
+                + "------=_NextPart_000--\r\n";
+            extract::MemorySource mem(mhtml);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Ok);
+            QCOMPARE(doc.blocks.size(), 3u);
+            QCOMPARE(doc.blocks.at(0).text, std::string("第一页"));
+            QCOMPARE(doc.blocks.at(1).kind, Kind::Image);
+            QCOMPARE(doc.blocks.at(1).imageReason, Reason::Omitted);
+            QCOMPARE(doc.blocks.at(2).kind, Kind::Note);
+            QCOMPARE(doc.blocks.at(2).text, std::string("（另有网页部分未显示）"));
+            QVERIFY(doc.truncated);
+            for (const auto& block : doc.blocks)
+                QVERIFY(block.text.find("SECRET") == std::string::npos);
+        }
+        // No page part: no structured reader, the caller shows its facts.
+        {
+            const std::string mhtml = head
+                + part("Content-Type: text/plain; charset=\"utf-8\"", "just words")
+                + "------=_NextPart_000--\r\n";
+            extract::MemorySource mem(mhtml);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Unsupported);
+        }
+    }
+    void odfStructBlocks()
+    {
+        using Kind = structproto::Kind;
+        using Reason = structproto::ImageReason;
+        const std::string manifest = "<?xml version=\"1.0\"?><manifest:manifest "
+            "xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\">"
+            "<manifest:file-entry manifest:full-path=\"/\" "
+            "manifest:media-type=\"application/vnd.oasis.opendocument.text\"/></manifest:manifest>";
+        const auto contentOf = [](const std::string& body) {
+            return std::string("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                "<office:document-content "
+                "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" "
+                "xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" "
+                "xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" "
+                "xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\" "
+                "xmlns:presentation=\"urn:oasis:names:tc:opendocument:xmlns:presentation:1.0\" "
+                "xmlns:xlink=\"http://www.w3.org/1999/xlink\">")
+                + body + "</office:document-content>";
+        };
+        // A text document: headings by outline level, a footnote and an
+        // annotation after their paragraph, nested lists, a table row
+        // with a covered cell keeping its place, a package picture in
+        // place, an external one a placeholder, tracked deletions and
+        // styles unread.
+        {
+            const std::string content = contentOf(
+                u"<office:automatic-styles><text:p>STYLESECRET</text:p></office:automatic-styles>"
+                "<office:body><office:text>"
+                "<text:tracked-changes><text:changed-region><text:deletion>"
+                "<text:p>DELETEDSECRET</text:p></text:deletion></text:changed-region></text:tracked-changes>"
+                "<text:h text:outline-level=\"1\">第一章</text:h>"
+                "<text:p>正文<text:span>一段</text:span>，带"
+                "<text:a xlink:href=\"https://example.com\">链接</text:a>与脚注"
+                "<text:note><text:note-citation>1</text:note-citation>"
+                "<text:note-body><text:p>脚注文字</text:p></text:note-body></text:note>。</text:p>"
+                "<text:list><text:list-item><text:p>条目一</text:p>"
+                "<text:list><text:list-item><text:p>嵌套条目</text:p></text:list-item></text:list>"
+                "</text:list-item><text:list-item><text:p>条目二</text:p></text:list-item></text:list>"
+                "<table:table><table:table-row>"
+                "<table:table-cell><text:p>甲</text:p></table:table-cell>"
+                "<table:covered-table-cell/>"
+                "<table:table-cell><text:p>丙</text:p></table:table-cell>"
+                "</table:table-row></table:table>"
+                "<text:p>批注段<office:annotation><text:p>批注文字</text:p></office:annotation></text:p>"
+                "<draw:frame draw:name=\"示意图\"><draw:image xlink:href=\"Pictures/pic.bmp\"/></draw:frame>"
+                "<draw:frame><draw:image xlink:href=\"https://example.com/x.bmp\"/></draw:frame>"
+                "<text:h text:outline-level=\"9\">深标题</text:h>"
+                "</office:text></office:body>"_s.toUtf8().toStdString());
+            const std::string odt = zipOf({
+                {"mimetype", "application/vnd.oasis.opendocument.text"},
+                {"META-INF/manifest.xml", manifest},
+                {"content.xml", content},
+                {"Pictures/pic.bmp", bmpPicture()},
+            });
+            extract::MemorySource mem(odt);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Ok);
+            const auto kindAt = [&](std::size_t i) { return doc.blocks.at(i).kind; };
+            const auto textAt = [&](std::size_t i) { return doc.blocks.at(i).text; };
+            QCOMPARE(doc.blocks.size(), 12u);
+            QCOMPARE(kindAt(0), Kind::Heading);
+            QCOMPARE(int(doc.blocks.at(0).level), 1);
+            QCOMPARE(textAt(0), std::string("第一章"));
+            QCOMPARE(kindAt(1), Kind::Para);
+            QCOMPARE(textAt(1), std::string("正文一段，带链接与脚注。"));
+            QCOMPARE(kindAt(2), Kind::Note);
+            QCOMPARE(textAt(2), std::string("脚注：脚注文字"));
+            QCOMPARE(kindAt(3), Kind::ListItem);
+            QCOMPARE(int(doc.blocks.at(3).level), 1);
+            QCOMPARE(kindAt(4), Kind::ListItem);
+            QCOMPARE(int(doc.blocks.at(4).level), 2);
+            QCOMPARE(kindAt(5), Kind::ListItem);
+            QCOMPARE(int(doc.blocks.at(5).level), 1);
+            QCOMPARE(kindAt(6), Kind::TableRow);
+            QCOMPARE(textAt(6), std::string("甲\t\t丙"));
+            QCOMPARE(kindAt(7), Kind::Para);
+            QCOMPARE(textAt(7), std::string("批注段"));
+            QCOMPARE(kindAt(8), Kind::Note);
+            QCOMPARE(textAt(8), std::string("批注：批注文字"));
+            QCOMPARE(kindAt(9), Kind::Image);
+            QCOMPARE(textAt(9), std::string("示意图"));
+            QCOMPARE(doc.blocks.at(9).imageIndex, 0);
+            QCOMPARE(doc.images.size(), 1u);
+            QCOMPARE(kindAt(10), Kind::Image);
+            QCOMPARE(doc.blocks.at(10).imageReason, Reason::External);
+            QCOMPARE(kindAt(11), Kind::Heading);
+            QCOMPARE(int(doc.blocks.at(11).level), 6); // past 6, clamped
+            for (const auto& block : doc.blocks)
+                QVERIFY(block.text.find("SECRET") == std::string::npos);
+            QVERIFY(structproto::parse(structproto::serialize(doc)).has_value());
+        }
+        // A presentation: slides as cards named by draw:name (or
+        // numbered), their words in order, the notes labelled.
+        {
+            const std::string content = contentOf(
+                u"<office:body><office:presentation>"
+                "<draw:page draw:name=\"封面\">"
+                "<draw:frame><draw:text-box><text:p>演示标题</text:p><text:p>副标题行</text:p>"
+                "</draw:text-box></draw:frame>"
+                "<presentation:notes><draw:frame><draw:text-box>"
+                "<text:p>备注一</text:p><text:p>备注二</text:p>"
+                "</draw:text-box></draw:frame></presentation:notes>"
+                "</draw:page>"
+                "<draw:page><draw:frame><draw:text-box>"
+                "<text:h text:outline-level=\"2\">第二页标题</text:h>"
+                "</draw:text-box></draw:frame></draw:page>"
+                "</office:presentation></office:body>"_s.toUtf8().toStdString());
+            const std::string odp = zipOf({
+                {"mimetype", "application/vnd.oasis.opendocument.presentation"},
+                {"META-INF/manifest.xml", manifest},
+                {"content.xml", content},
+            });
+            extract::MemorySource mem(odp);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Ok);
+            QCOMPARE(doc.blocks.size(), 7u);
+            QCOMPARE(doc.blocks.at(0).kind, Kind::Slide);
+            QCOMPARE(doc.blocks.at(0).text, std::string("封面"));
+            QCOMPARE(doc.blocks.at(1).kind, Kind::Para);
+            QCOMPARE(doc.blocks.at(1).text, std::string("演示标题"));
+            QCOMPARE(doc.blocks.at(2).text, std::string("副标题行"));
+            QCOMPARE(doc.blocks.at(3).kind, Kind::Note);
+            QCOMPARE(doc.blocks.at(3).text, std::string("备注：备注一"));
+            QCOMPARE(doc.blocks.at(4).kind, Kind::Note);
+            QCOMPARE(doc.blocks.at(4).text, std::string("备注二"));
+            QCOMPARE(doc.blocks.at(5).kind, Kind::Slide);
+            QCOMPARE(doc.blocks.at(5).text, std::string("幻灯片 2"));
+            QCOMPARE(doc.blocks.at(6).kind, Kind::Heading);
+            QCOMPARE(int(doc.blocks.at(6).level), 2);
+        }
+        // Past 2,000 slides: cut there, and said.
+        {
+            std::string pages;
+            for (int i = 0; i < 2001; ++i)
+                pages += "<draw:page/>";
+            const std::string odp = zipOf({
+                {"mimetype", "application/vnd.oasis.opendocument.presentation"},
+                {"META-INF/manifest.xml", manifest},
+                {"content.xml", contentOf("<office:body><office:presentation>" + pages
+                    + "</office:presentation></office:body>")},
+            });
+            extract::MemorySource mem(odp);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Ok);
+            QCOMPARE(doc.blocks.size(), 2001u);
+            QCOMPARE(doc.blocks.back().kind, Kind::Note);
+            QCOMPARE(doc.blocks.back().text, std::string("幻灯片超过上限，仅显示前 2,000 页"));
+            QVERIFY(doc.truncated);
+        }
+        // Encrypted by its manifest, a spreadsheet body, and a
+        // content.xml past the cap: each its own answer, none read.
+        {
+            const std::string encrypted = zipOf({
+                {"mimetype", "application/vnd.oasis.opendocument.text"},
+                {"META-INF/manifest.xml",
+                    "<?xml version=\"1.0\"?><manifest:manifest "
+                    "xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\">"
+                    "<manifest:file-entry manifest:full-path=\"content.xml\">"
+                    "<manifest:encryption-data/></manifest:file-entry></manifest:manifest>"},
+                {"content.xml", contentOf("<office:body><office:text><text:p>x</text:p></office:text></office:body>")},
+            });
+            extract::MemorySource mem(encrypted);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Encrypted);
+
+            const std::string sheet = zipOf({
+                {"mimetype", "application/vnd.oasis.opendocument.spreadsheet"},
+                {"META-INF/manifest.xml", manifest},
+                {"content.xml", contentOf("<office:body><office:spreadsheet/></office:body>")},
+            });
+            extract::MemorySource sheetMem(sheet);
+            QCOMPARE(extract::extractStruct(sheetMem, 936, doc), extract::Status::Unsupported);
+
+            const std::string huge = zipOf({
+                {"mimetype", "application/vnd.oasis.opendocument.text"},
+                {"META-INF/manifest.xml", manifest},
+                {"content.xml", std::string(64u << 20, ' ') + "x"},
+            });
+            extract::MemorySource hugeMem(huge);
+            QCOMPARE(extract::extractStruct(hugeMem, 936, doc), extract::Status::Unsupported);
         }
     }
     void excelDateRecognitionAndFormatting()
