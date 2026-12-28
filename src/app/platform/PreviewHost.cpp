@@ -298,17 +298,6 @@ std::optional<bool> localTargetExists(const QString& target)
     return ::GetFileAttributesW(target.toStdWString().c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
-// Excel's previewer (its window is of a class EXCEL9, with an EXCEL7 grid in
-// it) takes the mouse wheel only once its window believes it has the focus: in
-// the popup, which is never active, the sheet did not move under the wheel
-// though a click or a key moved it (GitHub #674). IPreviewHandler::SetFocus does
-// nothing there; a posted WM_SETFOCUS to the handler's window does it, with no
-// change of the real focus (the launcher keeps the keys), and it stays so
-// through resizing. Measured with real wheel input: without it 0 pixels moved,
-// with it the sheet scrolls. Word's and PowerPoint's need none.
-void wakeWheel(HWND popup)
-{
-
 // The file name of the program that serves the handler (lower case): its
 // LocalServer32 ("WINWORD.EXE" -Embedding), else the surrogate its AppID
 // names (prevhost.exe), else COM's own surrogate.
