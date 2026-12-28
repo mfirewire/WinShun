@@ -13649,6 +13649,10 @@ Content index: %5</translation>
         <translation>Built-in preview · e-book structure</translation>
     </message>
     <message>
+        <source>内置预览 · 帮助文档结构</source>
+        <translation>Built-in preview · help document structure</translation>
+    </message>
+    <message>
         <source>内置预览 · 文档结构</source>
         <translation>Built-in preview · document structure</translation>
     </message>
@@ -13735,6 +13739,26 @@ Content index: %5</translation>
     <message>
         <source>没能读出这本电子书，文件可能已损坏</source>
         <translation>Could not read this e-book; the file may be damaged</translation>
+    </message>
+    <message>
+        <source>超过 64 MB，没有读取这个帮助文件</source>
+        <translation>Over 64 MB; this help file was not read</translation>
+    </message>
+    <message>
+        <source>读取帮助文件的后台程序没能启动，稍后再试；一直这样，请重启 Win顺</source>
+        <translation>The background program that reads help files could not start; try again later, and restart WinShun if it keeps happening</translation>
+    </message>
+    <message>
+        <source>这个帮助文件的格式暂不支持预览</source>
+        <translation>This help file's format cannot be previewed yet</translation>
+    </message>
+    <message>
+        <source>这个帮助文件里没有可显示的文字</source>
+        <translation>No text to show in this help file</translation>
+    </message>
+    <message>
+        <source>没能读出这个帮助文件，文件可能已损坏</source>
+        <translation>Could not read this help file; it may be damaged</translation>
     </message>
     <message>
         <source>没能在这本电子书里找到可预览的 PDF，请打开查看</source>

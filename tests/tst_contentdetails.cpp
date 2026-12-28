@@ -4584,6 +4584,416 @@ private slots:
             QCOMPARE(structOf(compressedHelp(over.finish(), 1), doc), extract::Status::Broken);
         }
     }
+    void chmStructBlocks()
+    {
+        // The C1b face: compressed pages' bodies, a compressed
+        // #SYSTEM, and pictures resolved inside the container.
+        // Samples built from the plan's offset tables as in
+        // chmContainerLzxBlocks, the stream a hand-built literal
+        // block (every byte an eight-bit code).
+        const auto put16 = [](std::string& at, std::size_t offset, std::uint16_t v) {
+            at[offset] = static_cast<char>(v);
+            at[offset + 1] = static_cast<char>(v >> 8);
+        };
+        const auto put32 = [](std::string& at, std::size_t offset, std::uint32_t v) {
+            for (int i = 0; i < 4; ++i)
+                at[offset + i] = static_cast<char>(v >> (8 * i));
+        };
+        const auto put64 = [](std::string& at, std::size_t offset, std::uint64_t v) {
+            for (int i = 0; i < 8; ++i)
+                at[offset + i] = static_cast<char>(v >> (8 * i));
+        };
+        const auto encint = [](std::uint64_t v) {
+            std::string out;
+            char groups[9];
+            int count = 0;
+            do {
+                groups[count++] = static_cast<char>(v & 0x7F);
+                v >>= 7;
+            } while (v != 0);
+            for (int i = count - 1; i >= 0; --i)
+                out.push_back(static_cast<char>(groups[i] | (i == 0 ? 0 : 0x80)));
+            return out;
+        };
+        struct Part {
+            std::string name;
+            std::uint64_t section = 0;
+            std::string bytes; // plain section
+            std::uint64_t offset = 0; // compressed section
+            std::uint64_t length = 0;
+        };
+        const auto assemble = [&](const std::vector<Part>& parts) {
+            std::string content;
+            std::vector<std::string> entries;
+            for (const Part& part : parts) {
+                std::uint64_t offset = part.offset;
+                std::uint64_t length = part.length;
+                if (part.section == 0) {
+                    offset = content.size();
+                    length = part.bytes.size();
+                    content += part.bytes;
+                }
+                std::string entry = encint(part.name.size());
+                entry += part.name;
+                entry += encint(part.section);
+                entry += encint(offset);
+                entry += encint(length);
+                entries.push_back(entry);
+            }
+            const std::size_t chunkSize = 4096;
+            std::vector<std::string> packed {std::string()};
+            for (const std::string& entry : entries) {
+                if (packed.back().size() + entry.size() > chunkSize - 20)
+                    packed.push_back(std::string());
+                packed.back() += entry;
+            }
+            std::string directory(84, '\0');
+            directory.replace(0, 4, "ITSP");
+            put32(directory, 4, 1);
+            put32(directory, 8, 84);
+            put32(directory, 16, static_cast<std::uint32_t>(chunkSize));
+            put32(directory, 20, 2);
+            put32(directory, 24, 1);
+            put32(directory, 32, 0);
+            put32(directory, 36, static_cast<std::uint32_t>(packed.size() - 1));
+            put32(directory, 40, 0xFFFFFFFF);
+            put32(directory, 44, static_cast<std::uint32_t>(packed.size()));
+            for (std::size_t chunk = 0; chunk < packed.size(); ++chunk) {
+                std::string made(chunkSize, '\0');
+                made.replace(0, 4, "PMGL");
+                made.replace(20, packed[chunk].size(), packed[chunk]);
+                put32(made, 4, static_cast<std::uint32_t>(chunkSize - 20 - packed[chunk].size()));
+                put32(made, 12, chunk == 0 ? 0xFFFFFFFF : static_cast<std::uint32_t>(chunk - 1));
+                put32(made, 16,
+                    chunk + 1 == packed.size() ? 0xFFFFFFFF : static_cast<std::uint32_t>(chunk + 1));
+                directory += made;
+            }
+            std::string out(120, '\0');
+            out.replace(0, 4, "ITSF");
+            put32(out, 4, 3);
+            put32(out, 8, 96);
+            put32(out, 20, 0x409);
+            put64(out, 56, 96);
+            put64(out, 64, 24);
+            put64(out, 72, 120);
+            put64(out, 80, directory.size());
+            put64(out, 88, 120 + directory.size());
+            out += directory;
+            out += content;
+            return out;
+        };
+        const auto nameList = [&](const std::vector<std::string>& names) {
+            std::string out(4, '\0');
+            put16(out, 2, static_cast<std::uint16_t>(names.size()));
+            for (const std::string& name : names) {
+                std::string made(2, '\0');
+                put16(made, 0, static_cast<std::uint16_t>(name.size()));
+                for (const char c : name) {
+                    made.push_back(c);
+                    made.push_back('\0');
+                }
+                made += std::string(2, '\0');
+                out += made;
+            }
+            put16(out, 0, static_cast<std::uint16_t>(out.size() / 2));
+            return out;
+        };
+        const auto systemFile = [&](const std::string& title, const std::string& defaultPage) {
+            std::string out(4, '\0');
+            put16(out, 0, 3);
+            const auto add = [&](std::uint16_t code, const std::string& value) {
+                std::string made(4, '\0');
+                put16(made, 0, code);
+                put16(made, 2, static_cast<std::uint16_t>(value.size() + 1));
+                made += value;
+                made.push_back('\0');
+                out += made;
+            };
+            if (!defaultPage.empty())
+                add(2, defaultPage);
+            if (!title.empty())
+                add(3, title);
+            return out;
+        };
+        // A literal-only LZX stream of `plain` (one verbatim block,
+        // no Intel translation), as chmContainerLzxBlocks builds.
+        const auto literalStream = [](const std::string& plain) {
+            std::string bytes;
+            std::uint32_t word = 0;
+            int filled = 0;
+            const auto write = [&](std::uint32_t value, int count) {
+                for (int i = count - 1; i >= 0; --i) {
+                    word = (word << 1) | ((value >> i) & 1);
+                    if (++filled == 16) {
+                        bytes.push_back(static_cast<char>(word));
+                        bytes.push_back(static_cast<char>(word >> 8));
+                        word = 0;
+                        filled = 0;
+                    }
+                }
+            };
+            const auto lengths = [&](const std::vector<std::uint8_t>& held,
+                                     const std::vector<std::uint8_t>& pretree) {
+                for (int i = 0; i < 20; ++i)
+                    write(pretree[static_cast<std::size_t>(i)], 4);
+                // Canonical pretree codes.
+                std::array<int, 17> per {};
+                for (const std::uint8_t length : pretree) {
+                    if (length != 0)
+                        ++per[length];
+                }
+                std::array<std::uint32_t, 17> next {};
+                std::uint32_t code = 0;
+                for (int length = 1; length <= 16; ++length) {
+                    code = (code + static_cast<std::uint32_t>(per[length - 1])) << 1;
+                    next[length] = code;
+                }
+                std::vector<std::pair<std::uint32_t, int>> codes(20, {0, 0});
+                for (std::size_t i = 0; i < pretree.size(); ++i) {
+                    if (pretree[i] != 0)
+                        codes[i] = {next[pretree[i]]++, pretree[i]};
+                }
+                const auto symbol = [&](int at) {
+                    write(codes[static_cast<std::size_t>(at)].first,
+                        codes[static_cast<std::size_t>(at)].second);
+                };
+                std::size_t at = 0;
+                while (at < held.size()) {
+                    if (held[at] == 0) {
+                        std::size_t run = 0;
+                        while (at + run < held.size() && held[at + run] == 0)
+                            ++run;
+                        while (run >= 20) {
+                            const std::size_t take = std::min<std::size_t>(51, run);
+                            if (run - take != 0 && run - take < 4) {
+                                symbol(18);
+                                write(static_cast<std::uint32_t>(run - 24), 5);
+                                symbol(17);
+                                write(0, 4);
+                                at += run;
+                                run = 0;
+                                break;
+                            }
+                            symbol(18);
+                            write(static_cast<std::uint32_t>(take - 20), 5);
+                            at += take;
+                            run -= take;
+                        }
+                        if (run >= 4) {
+                            symbol(17);
+                            write(static_cast<std::uint32_t>(run - 4), 4);
+                            at += run;
+                        } else {
+                            for (std::size_t i = 0; i < run; ++i)
+                                symbol(0);
+                            at += run;
+                        }
+                        continue;
+                    }
+                    const int delta = (17 - held[at]) % 17;
+                    std::size_t run = 0;
+                    while (at + run < held.size() && held[at + run] == held[at])
+                        ++run;
+                    while (run >= 4) {
+                        const std::size_t take = run == 6 ? 4 : std::min<std::size_t>(5, run);
+                        symbol(19);
+                        write(static_cast<std::uint32_t>(take - 4), 1);
+                        symbol(delta);
+                        at += take;
+                        run -= take;
+                    }
+                    for (std::size_t i = 0; i < run; ++i)
+                        symbol(delta);
+                    at += run;
+                }
+            };
+            const auto pretreeFor = [](std::initializer_list<std::pair<int, int>> held) {
+                std::vector<std::uint8_t> made(20, 0);
+                for (const auto& [symbol, length] : held)
+                    made[static_cast<std::size_t>(symbol)] = static_cast<std::uint8_t>(length);
+                return made;
+            };
+            write(0, 1); // no Intel translation
+            write(1, 3); // verbatim
+            write(static_cast<std::uint32_t>(plain.size()) >> 8, 16);
+            write(static_cast<std::uint32_t>(plain.size()) & 0xFF, 8);
+            lengths(std::vector<std::uint8_t>(256, 8), pretreeFor({{9, 1}, {18, 2}, {19, 2}}));
+            lengths(std::vector<std::uint8_t>(256, 0), pretreeFor({{17, 1}, {18, 1}}));
+            lengths(std::vector<std::uint8_t>(249, 0), pretreeFor({{17, 1}, {18, 1}}));
+            for (const char c : plain)
+                write(static_cast<unsigned char>(c), 8);
+            if (filled != 0)
+                write(0, 16 - filled);
+            return bytes;
+        };
+        const auto controlData = [&] {
+            std::string out(28, '\0');
+            put32(out, 0, 6);
+            out.replace(4, 4, "LZXC");
+            put32(out, 8, 2);
+            put32(out, 12, 2);
+            put32(out, 16, 2);
+            put32(out, 20, 1);
+            return out;
+        };
+        const auto structOf = [](const std::string& bytes, structproto::Document& doc) {
+            extract::MemorySource mem(bytes);
+            return extract::extractStruct(mem, 1252, doc);
+        };
+        const auto anyText = [](const structproto::Document& doc, const std::string& needle) {
+            for (const structproto::Block& block : doc.blocks) {
+                if (block.text.find(needle) != std::string::npos)
+                    return true;
+            }
+            return false;
+        };
+        // A 2x2 24-bit BMP, as structImageCaps carries.
+        const std::string bmp = [] {
+            std::string out(54, '\0');
+            out[0] = 'B';
+            out[1] = 'M';
+            const auto put = [&](std::size_t at, std::uint32_t v) { std::memcpy(&out[at], &v, 4); };
+            put(2, 70);
+            put(10, 54);
+            put(14, 40);
+            put(18, 2);
+            put(22, 2);
+            out[26] = 1;
+            out[28] = 24;
+            out += std::string("\x00\x00\xFF\x00\xFF\x00\x00\x00", 8);
+            out += std::string("\xFF\x00\x00\xFF\xFF\xFF\x00\x00", 8);
+            return out;
+        }();
+
+        // A compressed help whole: #SYSTEM, the default page and its
+        // picture all in the stream, a plain page after it. The
+        // picture resolves relative, through .., from the root with
+        // a query, and %XX-decoded -- one decode, one index; out of
+        // the root and a scheme are external, a missing, internal
+        // or out-of-span picture failed, a data: picture in place.
+        {
+            const std::string system = systemFile("Compressed Help", "docs/page.html");
+            const std::string page = "<html><head><title>Deep</title></head><body>"
+                "<h1>Deep page</h1><p>Compressed body.</p>"
+                "<img src=\"pic.bmp\" alt=\"one\">"
+                "<img src=\"../docs/pic.bmp\" alt=\"two\">"
+                "<img src=\"/DOCS/PIC.BMP?x=1#frag\" alt=\"three\">"
+                "<img src=\"%70ic.bmp\" alt=\"four\">"
+                "<img src=\"../../etc.bmp\" alt=\"escape\">"
+                "<img src=\"https://example.invalid/x.bmp\" alt=\"remote\">"
+                "<img src=\"missing.bmp\" alt=\"missing\">"
+                "<img src=\"/#SYSTEM\" alt=\"internal\">"
+                "<img src=\"gone.bmp\" alt=\"gone\">"
+                "<img src=\"data:image/bmp;base64,"
+                "Qk1GAAAAAAAAADYAAAAoAAAAAgAAAAIAAAABABgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/AP8AAAD/AAD///8AAA==\""
+                " alt=\"data\">"
+                "</body></html>";
+            const std::string plain = system + page + bmp;
+            const std::string stream = literalStream(plain);
+            std::string spanBytes(8, '\0');
+            put64(spanBytes, 0, plain.size());
+            const std::string bytes = assemble({
+                {"::DataSpace/NameList", 0, nameList({"Uncompressed", "MSCompressed"})},
+                {"::DataSpace/Storage/MSCompressed/Content", 0, stream},
+                {"::DataSpace/Storage/MSCompressed/ControlData", 0, controlData()},
+                {"::DataSpace/Storage/MSCompressed/SpanInfo", 0, spanBytes},
+                {"/plain.html", 0,
+                    "<html><body><p>Plain page.</p><img src=\"plain.bmp\" alt=\"plain\"></body></html>"},
+                {"/plain.bmp", 0, bmp},
+                {"/#SYSTEM", 1, "", 0, system.size()},
+                {"/docs/page.html", 1, "", system.size(), page.size()},
+                {"/docs/pic.bmp", 1, "", system.size() + page.size(), bmp.size()},
+                {"/docs/gone.bmp", 1, "", plain.size() + 10, 10}, // past SpanInfo
+            });
+            structproto::Document doc;
+            QCOMPARE(structOf(bytes, doc), extract::Status::Ok);
+            QVERIFY(!doc.blocks.empty());
+            QCOMPARE(doc.blocks.front().text, std::string("Compressed Help"));
+            std::vector<std::string> chapters;
+            std::vector<const structproto::Block*> pictures;
+            for (const structproto::Block& block : doc.blocks) {
+                if (block.kind == structproto::Kind::Chapter)
+                    chapters.push_back(block.text);
+                if (block.kind == structproto::Kind::Image)
+                    pictures.push_back(&block);
+            }
+            // The compressed default page first, the plain page after.
+            QVERIFY(chapters == (std::vector<std::string> {"docs/page.html", "plain.html"}));
+            QVERIFY(anyText(doc, "Compressed body."));
+            QVERIFY(anyText(doc, "Plain page."));
+            QCOMPARE(pictures.size(), 11u);
+            using Reason = structproto::ImageReason;
+            QVERIFY(pictures[0]->imageIndex >= 0); // pic.bmp, decoded
+            QCOMPARE(pictures[1]->imageIndex, pictures[0]->imageIndex); // ../docs: same
+            QCOMPARE(pictures[2]->imageIndex, pictures[0]->imageIndex); // root+query, folded
+            QCOMPARE(pictures[3]->imageIndex, pictures[0]->imageIndex); // %70 = p
+            QCOMPARE(pictures[4]->imageReason, Reason::External); // out of the root
+            QCOMPARE(pictures[5]->imageReason, Reason::External); // https
+            QCOMPARE(pictures[6]->imageReason, Reason::Failed); // missing
+            QCOMPARE(pictures[7]->imageReason, Reason::Failed); // internal
+            QCOMPARE(pictures[8]->imageReason, Reason::Failed); // past SpanInfo
+            QVERIFY(pictures[9]->imageIndex >= 0); // data:, in place
+            QVERIFY(pictures[10]->imageIndex >= 0); // the plain page's plain picture
+            // Three decodes: the stream picture, the data: one, the plain one.
+            QCOMPARE(doc.images.size(), 3u);
+        }
+
+        // A compressed page past SpanInfo is a note beside a readable
+        // page; every page unreadable is Broken whole. A page in a
+        // section number past the table -- or past an int -- is
+        // unreadable, never narrowed onto the plain section.
+        {
+            const std::string plain = "<html><body><p>Only page.</p></body></html>";
+            const std::string stream = literalStream(plain);
+            std::string spanBytes(8, '\0');
+            put64(spanBytes, 0, plain.size());
+            const std::vector<Part> head = {
+                {"::DataSpace/NameList", 0, nameList({"Uncompressed", "MSCompressed"})},
+                {"::DataSpace/Storage/MSCompressed/Content", 0, stream},
+                {"::DataSpace/Storage/MSCompressed/ControlData", 0, controlData()},
+                {"::DataSpace/Storage/MSCompressed/SpanInfo", 0, spanBytes},
+            };
+            structproto::Document doc;
+            std::vector<Part> parts = head;
+            parts.push_back({"/lost.html", 1, "", plain.size() + 4, 10});
+            parts.push_back({"/only.html", 1, "", 0, plain.size()});
+            QCOMPARE(structOf(assemble(parts), doc), extract::Status::Ok);
+            QVERIFY(anyText(doc, "Only page."));
+            QVERIFY(anyText(doc, "\xE6\xB2\xA1\xE8\x83\xBD\xE8\xAF\xBB\xE5\x87\xBA")); // 没能读出
+            parts = head;
+            parts.push_back({"/lost.html", 1, "", plain.size() + 4, 10});
+            QCOMPARE(structOf(assemble(parts), doc), extract::Status::Broken);
+            QCOMPARE(structOf(assemble({
+                         {"::DataSpace/NameList", 0, nameList({"Uncompressed"})},
+                         {"/a.html", 0x100000000ull, "", 0, 10},
+                     }),
+                         doc),
+                extract::Status::Broken);
+        }
+
+        // Pages with nothing in them are NoText, title or none; a
+        // #SYSTEM in no section it may lie in does not shadow the
+        // plain one behind it.
+        {
+            structproto::Document doc;
+            QCOMPARE(structOf(assemble({
+                         {"::DataSpace/NameList", 0, nameList({"Uncompressed"})},
+                         {"/#SYSTEM", 0, systemFile("Empty Help", "")},
+                         {"/a.html", 0, "<html><body></body></html>"},
+                     }),
+                         doc),
+                extract::Status::NoText);
+            QCOMPARE(structOf(assemble({
+                         {"::DataSpace/NameList", 0, nameList({"Uncompressed"})},
+                         {"/#SYSTEM", 7, "", 0, 10},
+                         {"/#SYSTEM", 0, systemFile("Shadowed Help", "")},
+                         {"/a.html", 0, "<html><body><p>Page.</p></body></html>"},
+                     }),
+                         doc),
+                extract::Status::Ok);
+            QVERIFY(anyText(doc, "Shadowed Help"));
+        }
+    }
 };
 
 QTEST_GUILESS_MAIN(ContentDetailsTest)

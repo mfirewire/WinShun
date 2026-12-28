@@ -5,11 +5,10 @@
 // structure is the help's HTML pages in reading order (the default
 // page #SYSTEM names first, then directory order), each page's blocks
 // as a web page's are, under a chapter block naming the page; the
-// title #SYSTEM carries heads it. Pictures are placeholders in this
-// batch (the container and the decoder first, the compressed pages'
-// bodies and the pictures next); a page in the compressed section is
-// a chapter and a note saying so, its bytes still decompressed and
-// checked whole. Nothing is fetched, no script or style is read, the
+// title #SYSTEM carries heads it. A page's pictures resolve inside
+// the container (relative to the page, never out of its root) and
+// decode in place; an external picture is a placeholder, never
+// fetched. No script or style is read, the
 // table of contents, index and full-text entries are not read here.
 // The LZX decoder is hand-written and read-only, as the sqlite and
 // Mobipocket readers are: no library enters the sandbox for it.
@@ -25,6 +24,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -655,12 +655,20 @@ struct Container {
     int sectionCount = 0;
 };
 
+// Whether an entry lies in `section` (-1: no such section). The
+// directory's section number is an encint and may be huge; compared
+// whole, never narrowed to the int the section table counts in.
+bool inSection(const Entry& entry, int section)
+{
+    return section >= 0 && entry.section == static_cast<std::uint64_t>(section);
+}
+
 // An entry's bytes in the plain section, checked inside the file.
 // False: the entry is not there to read (wrong section, out of
 // bounds) -- the caller says what that means for its kind.
 bool plainBytes(const Container& container, const Entry& entry, std::string_view& bytes)
 {
-    if (static_cast<int>(entry.section) != container.plainSection)
+    if (!inSection(entry, container.plainSection))
         return false;
     const std::uint64_t at = container.contentOffset + entry.offset;
     if (at < container.contentOffset || entry.length > container.file.size()
@@ -676,10 +684,114 @@ bool plainBytes(const Container& container, const Entry& entry, std::string_view
 const Entry* findEntry(const Container& container, std::string_view key, int section)
 {
     for (const Entry& entry : container.entries) {
-        if (entry.key == key && static_cast<int>(entry.section) == section)
+        if (entry.key == key && inSection(entry, section))
             return &entry;
     }
     return nullptr;
+}
+
+// An entry's bytes in whichever section it lies: plain entries in
+// the file, compressed entries a stretch of the decompressed stream
+// (offset+length checked inside SpanInfo, as plain entries are
+// checked inside the file). False: not there to read -- an unknown
+// section, or out of bounds; what that means is the caller's.
+bool entryBytes(const Container& container, const Entry& entry,
+    const std::string& decompressed, std::uint64_t span, std::string_view& bytes)
+{
+    if (inSection(entry, container.plainSection))
+        return plainBytes(container, entry, bytes);
+    if (container.compressedSection < 0
+        || !inSection(entry, container.compressedSection)
+        || entry.offset > span || entry.length > span - entry.offset
+        || entry.offset > decompressed.size()
+        || entry.length > decompressed.size() - entry.offset)
+        return false;
+    bytes = std::string_view(decompressed).substr(
+        static_cast<std::size_t>(entry.offset), static_cast<std::size_t>(entry.length));
+    return true;
+}
+
+// An internal entry (/#SYSTEM, /$FIftiMain, ::DataSpace/...): never
+// a page, never a picture.
+bool internalName(std::string_view name)
+{
+    return name.starts_with("/#") || name.starts_with("/$")
+        || name.starts_with("::");
+}
+
+int hexDigit(char c)
+{
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F')
+        return c - 'A' + 10;
+    return -1;
+}
+
+// A picture's src as a container path: resolved against the page's
+// directory (a leading '/' against the root), '.' and '..' folded,
+// query and fragment dropped, %XX decoded (an invalid % stands as
+// it is). False when '..' would climb out of the root: an external
+// picture, not a lookup outside the help.
+bool resolvePicturePath(std::string_view pageName, std::string_view src, std::string& out)
+{
+    const std::size_t cut = src.find_first_of("#?");
+    if (cut != std::string_view::npos)
+        src = src.substr(0, cut);
+    std::string decoded;
+    decoded.reserve(src.size());
+    for (std::size_t i = 0; i < src.size(); ++i) {
+        if (src[i] == '%' && i + 2 < src.size() && hexDigit(src[i + 1]) >= 0
+            && hexDigit(src[i + 2]) >= 0) {
+            decoded.push_back(static_cast<char>(hexDigit(src[i + 1]) * 16 + hexDigit(src[i + 2])));
+            i += 2;
+        } else {
+            decoded.push_back(src[i]);
+        }
+    }
+    if (decoded.find('\0') != std::string::npos)
+        return false;
+    std::vector<std::string_view> parts;
+    const auto fold = [&](std::string_view path) {
+        std::size_t start = 0;
+        while (start <= path.size()) {
+            std::size_t end = path.find_first_of("/\\", start);
+            if (end == std::string_view::npos)
+                end = path.size();
+            const std::string_view part = path.substr(start, end - start);
+            if (part == "..") {
+                if (parts.empty())
+                    return false;
+                parts.pop_back();
+            } else if (!part.empty() && part != ".") {
+                parts.push_back(part);
+            }
+            start = end + 1;
+        }
+        return true;
+    };
+    if (decoded.starts_with('/') || decoded.starts_with('\\')) {
+        if (!fold(decoded))
+            return false;
+    } else {
+        std::string_view dir = pageName;
+        if (!dir.empty() && dir.front() == '/')
+            dir.remove_prefix(1);
+        const std::size_t slash = dir.find_last_of('/');
+        if (slash != std::string_view::npos && !fold(dir.substr(0, slash)))
+            return false;
+        if (!fold(decoded))
+            return false;
+    }
+    out.clear();
+    for (const std::string_view part : parts) {
+        if (!out.empty())
+            out.push_back('/');
+        out.append(part);
+    }
+    return true;
 }
 
 } // namespace
@@ -825,13 +937,13 @@ Status extractChmStruct(Source& source, unsigned codePage, structproto::Document
 
     const bool hasCompressedEntries = container.compressedSection >= 0
         && std::any_of(container.entries.begin(), container.entries.end(), [&](const Entry& entry) {
-               return static_cast<int>(entry.section) == container.compressedSection;
+               return inSection(entry, container.compressedSection);
            });
 
-    // The compressed stream, decompressed whole and checked, even
-    // though this batch does not read its pages yet: the decoder is
-    // what this batch proves, and a stream that will not decompress
-    // makes the whole help broken, not half of it shown.
+    // The compressed stream, decompressed whole and checked: its
+    // pages, its #SYSTEM and its pictures are stretches of it, and
+    // a stream that will not decompress makes the whole help
+    // broken, not half of it shown.
     std::string decompressed;
     std::uint64_t span = 0;
     if (hasCompressedEntries) {
@@ -910,14 +1022,25 @@ Status extractChmStruct(Source& source, unsigned codePage, structproto::Document
             return Status::Broken;
     }
 
-    // #SYSTEM, in its plain form this batch: the title and the
-    // default page. Missing, compressed or unreadable is no title
-    // and no default, never a failure.
+    // #SYSTEM, in either section: the title and the default page.
+    // Missing or unreadable is no title and no default, never a
+    // failure. The first entry of the name in a section it may lie
+    // in is the one read; one in no such section does not shadow it.
     std::string title;
     std::string defaultPage;
-    if (const Entry* system = findEntry(container, "#system", container.plainSection)) {
+    const Entry* system = nullptr;
+    for (const Entry& entry : container.entries) {
+        if (entry.key == "#system"
+            && (inSection(entry, container.plainSection)
+                || inSection(entry, container.compressedSection))) {
+            system = &entry;
+            break;
+        }
+    }
+    if (system != nullptr) {
         std::string_view bytes;
-        if (system->length <= kMaxSystemBytes && plainBytes(container, *system, bytes)
+        if (system->length <= kMaxSystemBytes
+            && entryBytes(container, *system, decompressed, span, bytes)
             && bytes.size() >= 4) {
             std::size_t pos = 4;
             while (bytes.size() - pos >= 4) {
@@ -945,8 +1068,7 @@ Status extractChmStruct(Source& source, unsigned codePage, structproto::Document
     std::vector<const Entry*> pages;
     std::unordered_set<std::string> seen;
     for (const Entry& entry : container.entries) {
-        if (entry.name.starts_with("/#") || entry.name.starts_with("/$")
-            || entry.name.starts_with("::"))
+        if (internalName(entry.name))
             continue;
         const std::string& key = entry.key;
         if (!key.ends_with(".htm") && !key.ends_with(".html"))
@@ -966,14 +1088,18 @@ Status extractChmStruct(Source& source, unsigned codePage, structproto::Document
     }
 
     structproto::Builder made;
+    StructImages images(made);
+    // Entries by key, a repeated name's first only, for a picture's
+    // src to resolve to.
+    std::unordered_map<std::string, const Entry*> byKey;
+    for (const Entry& entry : container.entries)
+        byKey.emplace(entry.key, &entry);
     if (!title.empty())
         made.add(Kind::Heading, 1, title);
-    const StructImageFn picture = [](std::string_view, std::string_view) {
-        return StructImages::placeholder(ImageReason::None); // pictures: the next batch
-    };
     std::uint64_t pageTotal = 0;
     std::size_t shown = 0;
     std::size_t unreadable = 0;
+    bool anyContent = false; // a page's blocks, or a note saying why none
     for (const Entry* page : pages) {
         if (shown >= kMaxPages) {
             made.document().truncated = true;
@@ -984,25 +1110,10 @@ Status extractChmStruct(Source& source, unsigned codePage, structproto::Document
         if (!chapter.empty() && chapter.front() == '/')
             chapter.erase(chapter.begin());
         made.add(Kind::Chapter, 0, chapter);
-        if (static_cast<int>(page->section) == container.compressedSection
-            && container.compressedSection >= 0) {
-            if (page->offset > span || page->length > span - page->offset) {
-                ++unreadable;
-                made.add(Kind::Note, 0,
-                    "\xEF\xBC\x88\xE8\xBF\x99\xE4\xB8\x80\xE9\xA1\xB5\xE6\xB2\xA1\xE8\x83\xBD"
-                    "\xE8\xAF\xBB\xE5\x87\xBA\xEF\xBC\x89"); // （这一页没能读出）
-                continue;
-            }
-            // Its body is the next batch; the stream holding it has
-            // been decompressed and checked above.
-            made.add(Kind::Note, 0,
-                "\xEF\xBC\x88\xE5\x8E\x8B\xE7\xBC\xA9\xE9\xA1\xB5\xE6\xAD\xA3\xE6\x96\x87"
-                "\xE5\xBE\x85\xE6\x8E\xA5\xE9\x80\x9A\xEF\xBC\x89"); // （压缩页正文待接通）
-            continue;
-        }
         std::string_view bytes;
-        if (!plainBytes(container, *page, bytes)) {
+        if (!entryBytes(container, *page, decompressed, span, bytes)) {
             ++unreadable;
+            anyContent = true;
             made.add(Kind::Note, 0,
                 "\xEF\xBC\x88\xE8\xBF\x99\xE4\xB8\x80\xE9\xA1\xB5\xE6\xB2\xA1\xE8\x83\xBD"
                 "\xE8\xAF\xBB\xE5\x87\xBA\xEF\xBC\x89"); // （这一页没能读出）
@@ -1010,6 +1121,7 @@ Status extractChmStruct(Source& source, unsigned codePage, structproto::Document
         }
         if (bytes.size() > kMaxPageBytes || pageTotal + bytes.size() > kMaxPageTotal) {
             made.document().truncated = true;
+            anyContent = true;
             made.add(Kind::Note, 0,
                 "\xEF\xBC\x88\xE8\xBF\x99\xE4\xB8\x80\xE9\xA1\xB5\xE8\xB6\x85\xE8\xBF\x87"
                 "\xE4\xB8\x8A\xE9\x99\x90\xEF\xBC\x8C\xE6\x9C\xAA\xE6\x98\xBE\xE7\xA4\xBA"
@@ -1017,12 +1129,67 @@ Status extractChmStruct(Source& source, unsigned codePage, structproto::Document
             continue;
         }
         pageTotal += bytes.size();
+        // A picture in the page: its src resolved inside the
+        // container and matched to an entry (never fetched, never
+        // read from outside the help, an internal entry never a
+        // picture); a data: picture in place; anything else a
+        // placeholder in place.
+        const StructImageFn picture = [&](std::string_view src, std::string_view) -> StructImageRef {
+            while (!src.empty() && (src.front() == ' ' || src.front() == '\t'))
+                src.remove_prefix(1);
+            while (!src.empty() && (src.back() == ' ' || src.back() == '\t'))
+                src.remove_suffix(1);
+            if (src.empty())
+                return StructImages::placeholder(ImageReason::None);
+            std::string foldedSrc(src.substr(0, std::min<std::size_t>(src.size(), 5)));
+            for (char& c : foldedSrc)
+                c = lower(c);
+            if (foldedSrc == "data:")
+                return webImage(images, src);
+            if (src.starts_with("//") || src.starts_with("\\\\"))
+                return StructImages::placeholder(ImageReason::External);
+            const std::size_t colon = src.find(':');
+            const std::size_t slash = src.find_first_of("/\\?#");
+            if (colon != std::string_view::npos && colon > 0
+                && (slash == std::string_view::npos || colon < slash)
+                && ((src[0] >= 'a' && src[0] <= 'z') || (src[0] >= 'A' && src[0] <= 'Z'))) {
+                bool scheme = true;
+                for (std::size_t i = 1; i < colon; ++i) {
+                    const char c = src[i];
+                    scheme = scheme && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                        || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.');
+                }
+                if (scheme)
+                    return StructImages::placeholder(ImageReason::External);
+            }
+            std::string resolved;
+            if (!resolvePicturePath(page->name, src, resolved))
+                return StructImages::placeholder(ImageReason::External); // out of the root
+            const std::string key = keyOf(resolved);
+            if (key.starts_with("#") || key.starts_with("$") || key.starts_with("::"))
+                return StructImages::placeholder(ImageReason::Failed); // internal, never a picture
+            const auto found = byKey.find(key);
+            if (found == byKey.end())
+                return StructImages::placeholder(ImageReason::Failed); // not in the help
+            const Entry& entry = *found->second;
+            if (internalName(entry.name))
+                return StructImages::placeholder(ImageReason::Failed);
+            if (const auto hit = images.cached(key))
+                return *hit;
+            std::string_view encoded;
+            if (!entryBytes(container, entry, decompressed, span, encoded))
+                return StructImages::placeholder(ImageReason::Failed);
+            return images.addKeyed(key, encoded, entry.name);
+        };
+        const std::size_t before = made.blocks();
         extractMarkupStruct(bytes, effectivePage, made, picture, true);
+        anyContent = anyContent || made.blocks() > before;
     }
     if (unreadable == pages.size())
         return Status::Broken; // pages there are, and none of them readable
+    if (!anyContent)
+        return Status::NoText; // pages there are, and nothing in them to show
     out = made.take();
     return out.blocks.empty() ? Status::NoText : Status::Ok;
 }
-
 } // namespace ws::extract
