@@ -63,18 +63,6 @@ Item {
                 textView: true
                 dpr: body.dpr
             }
-            Connections {
-                target: body.preview
-                function onScrollRequested(action) {
-                    const view = grid.view
-                    if (action === FilePreview.LineLeft || action === FilePreview.LineRight) {
-                        const dx = (action === FilePreview.LineLeft ? -1 : 1) * Math.max(40, Math.round(view.width * 0.15))
-                        view.contentX = Math.max(0, Math.min(view.contentWidth - view.width, view.contentX + dx))
-                    } else {
-                        body.scrollList(view, action, grid.rowHeight * 3)
-                    }
-                }
-            }
         }
     }
 

@@ -247,20 +247,6 @@ public:
     // of one long line joined again. Gone with the content.
     Q_INVOKABLE void setSelection(int fromRow, int fromPos, int toRow, int toPos);
     Q_INVOKABLE QString selectedText() const;
-    Q_INVOKABLE QString allText() const;
-    Q_INVOKABLE void copySelection() const; // to the clipboard; nothing picked: nothing
-    Q_INVOKABLE bool selectAll(); // selects all loaded text/Markdown (GitHub #755)
-    bool canScroll() const
-    {
-        return m_open && (m_kind == Handler || m_kind == Text || m_kind == Archive || m_kind == Picture || m_kind == Pages || m_kind == Table);
-    }
-    bool canZoom() const { return m_open && (m_kind == Picture || m_kind == Pages); }
-    Q_INVOKABLE bool scroll(ScrollAction action); // scroll/page preview content without taking focus (#795)
-    Q_INVOKABLE bool zoom(ZoomAction action); // zoom previewed picture or pages (#795)
-    Q_INVOKABLE void markTextInteracted() { m_textInteracted = true; }
-    Q_INVOKABLE void setPointerInText(bool inside) { m_pointerInText = inside; }
-    Q_INVOKABLE bool textInteracted() const { return m_textInteracted || m_pointerInText || hasSelection(); }
-    void clearTextInteracted() { m_textInteracted = false; }
     bool hasSelection() const { return !m_picked.isEmpty() || m_selFromRow != m_selToRow || m_selFromPos != m_selToPos; }
     bool markdown() const { return m_kind == Text && !m_markdownDoc.blocks.empty() && m_firstMarkRow < 0; }
     bool markdownRendered() const { return markdown() && !s_markdownSource; }
