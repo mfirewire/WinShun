@@ -2061,10 +2061,12 @@ int ScrollStitcher::activeFixedLeft() const
     // tall fixed header keeps the whole header; upstream 5ecd493c).
     // Vertical keeps the verified clamps: A over 4/5 clamps to 4/5
     // instead of vanishing, B caps at 45%.
-    if (m_options.horizontal)
-        return m_fixedLeftTravel >= 24 ? m_fixedLeftPx : 0;
     const int W = m_nearAnalysis->width;
-    const int leftA = m_fixedLeftTravel >= 24 ? std::min(m_fixedLeftPx, W * 4 / 5) : 0;
+    // B (parallax) still caps at 45% on both axes; only A's percentage
+    // cap is lifted horizontally, so a slow-scrolling band keeps its
+    // B mask sideways too.
+    const int leftA = m_fixedLeftTravel >= 24
+        ? (m_options.horizontal ? m_fixedLeftPx : std::min(m_fixedLeftPx, W * 4 / 5)) : 0;
     const int leftB = m_parallaxL.state == ParallaxState::Active
         ? std::min(m_parallaxL.px, W * 45 / 100) : 0;
     return std::max(leftA, leftB);
@@ -2074,14 +2076,13 @@ int ScrollStitcher::activeFixedRight() const
 {
     if (!m_nearAnalysis || height() <= m_size.height())
         return 0;
-    if (m_options.horizontal)
-        return m_fixedRightPx + (!m_fixedRightIgnoredMoved ? (m_size.width() - m_nearAnalysis->width) : 0);
     const int W = m_nearAnalysis->width;
     const int w = m_size.width();
     // Compare A and B by mask left edge x0 in compared coordinates, then
     // encode for copyResultRow (which re-derives the interval from the
     // ignored-strip state): B's px must not skip the ignored width.
-    const int x0A = m_fixedRightTravel >= 24 ? W - std::min(m_fixedRightPx, W * 4 / 5) : W;
+    const int x0A = m_fixedRightTravel >= 24
+        ? W - (m_options.horizontal ? m_fixedRightPx : std::min(m_fixedRightPx, W * 4 / 5)) : W;
     const int x0B = m_parallaxR.state == ParallaxState::Active
         ? W - std::min(m_parallaxR.px, W * 45 / 100) : W;
     const int x0 = std::min(x0A, x0B);
