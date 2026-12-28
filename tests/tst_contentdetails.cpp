@@ -3114,7 +3114,7 @@ private slots:
                 "<img src=\"kindle:embed:0002?mime=image/bmp\"/>"
                 "<img recindex=\"3\"/><img recindex=\"4\"/></p>"_s.toUtf8().toStdString();
             const std::string html2 = u"<mbp:pagebreak/><h2>第二节</h2>"
-                "<ul><li>条目一</li></ul><p>caf\xE9</p></body></html>"_s.toUtf8().toStdString();
+                u"<ul><li>条目一</li></ul><p>caf\xE9</p></body></html>"_s.toUtf8().toStdString();
             const std::string webp = std::string("RIFF\x10\0\0\0WEBPVP8 ", 16) + std::string(16, '\0');
             const std::string bytes = assemble(book,
                 {palmDoc(html1) + trailing, palmDoc(html2) + trailing, "GUIDE", "NCX",
