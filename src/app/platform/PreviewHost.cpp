@@ -193,15 +193,121 @@ private:
     std::atomic<ULONG> m_refs {1};
 };
 
-QString registryText(const std::wstring& key, const wchar_t* value)
+
+QString registryTextInView(HKEY root, const std::wstring& key, const wchar_t* value, REGSAM view, bool* present = nullptr)
 {
+    if (present)
+        *present = false;
+    HKEY handle = nullptr;
+    if (::RegOpenKeyExW(root, key.c_str(), 0, KEY_QUERY_VALUE | view, &handle) != ERROR_SUCCESS)
+        return {};
     wchar_t text[MAX_PATH * 2] {};
     DWORD size = sizeof text;
-    if (::RegGetValueW(HKEY_CLASSES_ROOT, key.c_str(), value, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, nullptr, text, &size)
-        != ERROR_SUCCESS)
+    const LSTATUS status = ::RegGetValueW(handle, nullptr, value, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, nullptr, text, &size);
+    ::RegCloseKey(handle);
+    if (status != ERROR_SUCCESS)
         return {};
+    if (present)
+        *present = true;
     return QString::fromWCharArray(text);
 }
+
+QString registryText(const std::wstring& key, const wchar_t* value, bool* present = nullptr)
+{
+    bool found = false;
+    QString text = registryTextInView(HKEY_CLASSES_ROOT, key, value, KEY_WOW64_64KEY, &found);
+    if (!found)
+        text = registryTextInView(HKEY_CLASSES_ROOT, key, value, KEY_WOW64_32KEY, &found);
+    if (present)
+        *present = found;
+    return text;
+}
+
+QString registryTextInClassRoot(HKEY hive, const std::wstring& subKey, const wchar_t* value, bool* present = nullptr)
+{
+    const std::wstring full = L"Software\\Classes\\" + subKey;
+    bool found = false;
+    QString text = registryTextInView(hive, full, value, KEY_WOW64_64KEY, &found);
+    if (!found)
+        text = registryTextInView(hive, full, value, KEY_WOW64_32KEY, &found);
+    if (present)
+        *present = found;
+    return text;
+}
+
+QStringList enumValueNames(HKEY hive, const std::wstring& fullKey, REGSAM view)
+{
+    QStringList names;
+    HKEY handle = nullptr;
+    if (::RegOpenKeyExW(hive, fullKey.c_str(), 0, KEY_QUERY_VALUE | view, &handle) != ERROR_SUCCESS)
+        return names;
+    wchar_t name[256] {};
+    for (DWORD index = 0; index < 64; ++index) {
+        DWORD length = 256;
+        if (::RegEnumValueW(handle, index, name, &length, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS)
+            break;
+        if (length > 0)
+            names << QString::fromWCharArray(name, static_cast<qsizetype>(length));
+    }
+    ::RegCloseKey(handle);
+    return names;
+}
+
+bool registryKeyExists(HKEY root, const std::wstring& key, REGSAM view)
+{
+    HKEY handle = nullptr;
+    if (::RegOpenKeyExW(root, key.c_str(), 0, KEY_QUERY_VALUE | view, &handle) != ERROR_SUCCESS)
+        return false;
+    ::RegCloseKey(handle);
+    return true;
+}
+
+QString extractTargetPath(QString raw, bool mayHaveArgs)
+{
+    raw = raw.trimmed();
+    if (raw.isEmpty())
+        return {};
+    if (raw.startsWith(u'"')) {
+        const qsizetype close = raw.indexOf(u'"', 1);
+        return close > 1 ? raw.mid(1, close - 1).trimmed() : raw.mid(1).trimmed();
+    }
+    if (mayHaveArgs) {
+        const qsizetype exe = raw.indexOf(u".exe"_s, 0, Qt::CaseInsensitive);
+        if (exe >= 0)
+            return raw.left(exe + 4).trimmed();
+        const qsizetype dll = raw.indexOf(u".dll"_s, 0, Qt::CaseInsensitive);
+        if (dll >= 0)
+            return raw.left(dll + 4).trimmed();
+    }
+    return raw;
+}
+
+QString baseNameOf(const QString& target)
+{
+    if (target.isEmpty())
+        return {};
+    const qsizetype sep = std::max(target.lastIndexOf(u'\\'), target.lastIndexOf(u'/'));
+    return target.mid(sep + 1).trimmed().toLower();
+}
+
+// Local drive paths only (never probe UNC / network paths).
+std::optional<bool> localTargetExists(const QString& target)
+{
+    if (target.size() < 3 || !target[0].isLetter() || target[1] != u':' || (target[2] != u'\\' && target[2] != u'/'))
+        return std::nullopt;
+    return ::GetFileAttributesW(target.toStdWString().c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+// Excel's previewer (its window is of a class EXCEL9, with an EXCEL7 grid in
+// it) takes the mouse wheel only once its window believes it has the focus: in
+// the popup, which is never active, the sheet did not move under the wheel
+// though a click or a key moved it (GitHub #674). IPreviewHandler::SetFocus does
+// nothing there; a posted WM_SETFOCUS to the handler's window does it, with no
+// change of the real focus (the launcher keeps the keys), and it stays so
+// through resizing. Measured with real wheel input: without it 0 pixels moved,
+// with it the sheet scrolls. Word's and PowerPoint's need none.
+void wakeWheel(HWND popup)
+{
 
 // The file name of the program that serves the handler (lower case): its
 // LocalServer32 ("WINWORD.EXE" -Embedding), else the surrogate its AppID
