@@ -28,6 +28,7 @@ struct Relationship {
     std::string id;
     std::string type;
     std::string target; // part path, resolved
+    bool external = false; // TargetMode=External: outside the package
 };
 
 XmlReader::Fill fillFrom(Zip::Entry& entry)
@@ -55,7 +56,9 @@ bool isKind(std::string_view type, std::string_view kind)
 }
 
 // The relationships of a part ("" for the package's own), targets resolved.
-std::vector<Relationship> readRelationships(Zip& zip, std::string_view part)
+// External ones are left out unless asked for (a linked picture is a
+// placeholder, never fetched; nothing else may follow one).
+std::vector<Relationship> readRelationships(Zip& zip, std::string_view part, bool keepExternal = false)
 {
     std::vector<Relationship> out;
     const auto index = zip.find(relationshipsPathOf(part));
@@ -66,9 +69,13 @@ std::vector<Relationship> readRelationships(Zip& zip, std::string_view part)
         return out;
     XmlReader xml(fillFrom(*entry));
     for (Token t = xml.next(); t != Token::Done && out.size() < kMaxRelationships; t = xml.next()) {
-        if (t != Token::Start || xml.name() != "Relationship" || xml.attribute("TargetMode") == "External")
+        if (t != Token::Start || xml.name() != "Relationship")
             continue;
-        out.push_back({xml.attribute("Id"), xml.attribute("Type"), resolvePartPath(part, xml.attribute("Target"))});
+        const bool external = xml.attribute("TargetMode") == "External";
+        if (external && !keepExternal)
+            continue;
+        out.push_back({xml.attribute("Id"), xml.attribute("Type"),
+            external ? xml.attribute("Target") : resolvePartPath(part, xml.attribute("Target")), external});
     }
     return out;
 }
@@ -80,6 +87,53 @@ const Relationship* byId(const std::vector<Relationship>& rels, std::string_view
             return &r;
     }
     return nullptr;
+}
+
+// A picture a part references (a:blip r:embed, v:imagedata r:id), through
+// its relationships to the media part, decoded in the sandbox. A linked
+// (external) picture is never fetched; a macro or embedded-object part is
+// never read as a picture; a missing part is a placeholder, not a failure
+// of the document.
+StructImageRef resolveOoxmlImage(Zip& zip, const std::vector<Relationship>& rels, std::string_view id,
+    StructImages& images)
+{
+    using structproto::ImageReason;
+    const Relationship* rel = id.empty() ? nullptr : byId(rels, id);
+    if (!rel)
+        return StructImages::placeholder(ImageReason::Failed);
+    if (rel->external)
+        return StructImages::placeholder(ImageReason::External);
+    std::string target = rel->target;
+    for (char& c : target) {
+        if (c >= 'A' && c <= 'Z')
+            c = static_cast<char>(c - 'A' + 'a');
+    }
+    if (isKind(rel->type, "vbaProject") || isKind(rel->type, "oleObject") || isKind(rel->type, "package")
+        || target.find("vbaproject") != std::string::npos || target.find("/embeddings/") != std::string::npos
+        || target.starts_with("embeddings/"))
+        return StructImages::placeholder(ImageReason::Unsupported); // a macro/embedded part: not read
+    if (!isKind(rel->type, "image") && !structImageHintDecoded(rel->target)
+        && !structImageHintPlaceholder(rel->target))
+        return StructImages::placeholder(ImageReason::Unsupported); // not a picture part
+    if (const auto hit = images.cached(rel->target))
+        return *hit;
+    const auto entry = zip.find(rel->target);
+    std::string bytes;
+    if (!entry || !zip.readAll(*entry, bytes, kMaxEncodedImageBytes + 1))
+        return StructImages::placeholder(ImageReason::Failed);
+    return images.addKeyed(rel->target, bytes, rel->target);
+}
+
+// The alt words of a picture's properties element (wp:docPr, pic:cNvPr):
+// descr, else title, else name.
+std::string pictureAlt(XmlReader& xml)
+{
+    std::string alt = xml.attribute("descr");
+    if (alt.empty())
+        alt = xml.attribute("title");
+    if (alt.empty())
+        alt = xml.attribute("name");
+    return alt;
 }
 
 // The local name of a part's first element: what kind of part it is.
@@ -438,10 +492,14 @@ std::string trimmed(std::string_view text)
 // first of a footnote/endnote/comment carrying its number or author.
 class WordStruct {
 public:
-    WordStruct(structproto::Builder& out, const WordStyles& styles, bool notes)
+    WordStruct(structproto::Builder& out, const WordStyles& styles, bool notes, Zip& zip,
+        const std::vector<Relationship>& rels, StructImages& images)
         : m_out(out)
         , m_styles(styles)
         , m_notes(notes)
+        , m_zip(zip)
+        , m_rels(rels)
+        , m_images(images)
     {
     }
 
@@ -482,8 +540,14 @@ public:
     }
 
 private:
+    struct PendingImage {
+        StructImageRef ref;
+        std::string alt;
+    };
     struct Para {
         std::string text;
+        std::vector<PendingImage> images; // in place after the paragraph's block
+        std::string alt; // of the picture being read (wp:docPr/pic:cNvPr)
         std::string styleId;
         int outline = -1;
         int ilvl = -1;
@@ -496,6 +560,7 @@ private:
     struct Table {
         std::vector<std::string> cells;
         std::string cell;
+        std::vector<PendingImage> images; // a row's pictures, after its block
         bool inRow = false;
         bool inCell = false;
     };
@@ -551,6 +616,36 @@ private:
         m_textSinceBreak = true;
     }
 
+    void emitImage(const PendingImage& image)
+    {
+        if (m_pendingBreak) {
+            m_pendingBreak = false;
+            if (m_out.blocks() == 0) {
+                m_startPage = m_page;
+            } else {
+                m_out.add(structproto::Kind::PageBreak, 0,
+                    "\xE7\xAC\xAC " + std::to_string(m_page) + " \xE9\xA1\xB5");
+            }
+        }
+        std::string shown = image.alt;
+        if (m_notes && !m_prefix.empty()) {
+            shown = m_prefix + shown;
+            m_prefix.clear();
+        }
+        m_out.add(structproto::Kind::Image, 0, shown, image.ref.index, image.ref.reason);
+        m_textSinceBreak = true;
+    }
+
+    // A picture met in the XML: queued in its paragraph (shown after the
+    // paragraph's words, in place), else shown where it stands.
+    void picture(StructImageRef ref, std::string alt)
+    {
+        if (!m_paras.empty())
+            m_paras.back().images.push_back({ref, std::move(alt)});
+        else
+            emitImage({ref, std::move(alt)});
+    }
+
     void start(XmlReader& xml)
     {
         const std::string_view name = xml.name();
@@ -601,6 +696,29 @@ private:
         } else if (!m_paras.empty() && parent == "sectPr" && grandparent == "pPr" && name == "type") {
             const std::string val = xml.attribute("val");
             m_paras.back().sectionBreak = val.empty() || val == "nextPage" || val == "oddPage" || val == "evenPage";
+        } else if (name == "docPr" || name == "cNvPr") {
+            if (!m_paras.empty())
+                m_paras.back().alt = pictureAlt(xml);
+        } else if (name == "blip") {
+            const std::string embed = xml.prefixedAttribute("embed");
+            const std::string link = xml.prefixedAttribute("link");
+            const std::string alt = m_paras.empty() ? std::string() : m_paras.back().alt;
+            if (!embed.empty())
+                picture(resolveOoxmlImage(m_zip, m_rels, embed, m_images), alt);
+            else if (!link.empty())
+                picture(StructImages::placeholder(structproto::ImageReason::External), alt);
+            else
+                picture(StructImages::placeholder(structproto::ImageReason::Failed), alt);
+            if (!m_paras.empty())
+                m_paras.back().alt.clear();
+        } else if (name == "imagedata") { // a VML picture (headers, watermarks)
+            const std::string id = xml.prefixedAttribute("id");
+            std::string alt = xml.attribute("title");
+            if (alt.empty() && !m_paras.empty())
+                alt = m_paras.back().alt;
+            picture(id.empty() ? StructImages::placeholder(structproto::ImageReason::Failed)
+                               : resolveOoxmlImage(m_zip, m_rels, id, m_images),
+                alt);
         } else if ((name == "tab" || name == "ptab") && parent == "r" && !m_paras.empty()) {
             append(m_paras.back().text, "\t"); // a tab in the text; <w:tab> elsewhere is a tab stop
         } else if (name == "br") {
@@ -633,10 +751,14 @@ private:
             m_paras.pop_back();
             const std::string text = trimmed(para.text);
             if (para.inCell) {
-                if (!m_tables.empty() && m_tables.back().inCell && !text.empty()) {
-                    if (!m_tables.back().cell.empty())
-                        append(m_tables.back().cell, " ");
-                    append(m_tables.back().cell, text);
+                if (!m_tables.empty() && m_tables.back().inCell) {
+                    if (!text.empty()) {
+                        if (!m_tables.back().cell.empty())
+                            append(m_tables.back().cell, " ");
+                        append(m_tables.back().cell, text);
+                    }
+                    for (PendingImage& image : para.images)
+                        m_tables.back().images.push_back(std::move(image));
                 }
                 return;
             }
@@ -654,6 +776,8 @@ private:
                     emit(structproto::Kind::Para, 0, text);
                 }
             }
+            for (const PendingImage& image : para.images)
+                emitImage(image);
             if (para.breakAfter || para.sectionBreak)
                 pageBreak();
         } else if (name == "tc" && !m_tables.empty()) {
@@ -675,6 +799,9 @@ private:
                 }
                 emit(structproto::Kind::TableRow, 0, row);
             }
+            for (const PendingImage& image : m_tables.back().images)
+                emitImage(image);
+            m_tables.back().images.clear();
         } else if (name == "tbl" && !m_tables.empty()) {
             m_tables.pop_back();
         }
@@ -683,6 +810,9 @@ private:
     structproto::Builder& m_out;
     const WordStyles& m_styles;
     bool m_notes;
+    Zip& m_zip;
+    const std::vector<Relationship>& m_rels;
+    StructImages& m_images;
     std::vector<std::string> m_stack;
     std::vector<Para> m_paras;
     std::vector<Table> m_tables;
@@ -744,8 +874,11 @@ Status readPresentation(Zip& zip, const std::string& main, Writer& out)
 
 class SlideStruct {
 public:
-    explicit SlideStruct(structproto::Builder& out)
+    SlideStruct(structproto::Builder& out, Zip& zip, const std::vector<Relationship>& rels, StructImages& images)
         : m_out(out)
+        , m_zip(zip)
+        , m_rels(rels)
+        , m_images(images)
     {
     }
 
@@ -766,6 +899,7 @@ public:
         std::string cell;
         bool inRow = false;
         bool inCell = false;
+        std::string alt; // of the picture being read (pic:cNvPr/wp:docPr)
         const auto placeholder = [&]() -> std::string {
             for (auto it = shapes.rbegin(); it != shapes.rend(); ++it) {
                 if (!it->empty())
@@ -812,6 +946,33 @@ public:
                     ++inText;
                 } else if (name == "br" && inPara) {
                     appendPara(" ");
+                } else if (name == "docPr" || name == "cNvPr") {
+                    alt = pictureAlt(xml);
+                } else if (name == "blip") {
+                    const std::string embed = xml.prefixedAttribute("embed");
+                    const std::string link = xml.prefixedAttribute("link");
+                    const StructImageRef ref = !embed.empty()
+                        ? resolveOoxmlImage(m_zip, m_rels, embed, m_images)
+                        : StructImages::placeholder(link.empty() ? structproto::ImageReason::Failed
+                                                                 : structproto::ImageReason::External);
+                    structproto::Block block;
+                    block.kind = structproto::Kind::Image;
+                    block.imageIndex = ref.index;
+                    block.imageReason = ref.reason;
+                    block.text = alt;
+                    alt.clear();
+                    m_rest.push_back(std::move(block));
+                } else if (name == "imagedata") {
+                    const std::string id = xml.prefixedAttribute("id");
+                    const StructImageRef ref = id.empty()
+                        ? StructImages::placeholder(structproto::ImageReason::Failed)
+                        : resolveOoxmlImage(m_zip, m_rels, id, m_images);
+                    structproto::Block block;
+                    block.kind = structproto::Kind::Image;
+                    block.imageIndex = ref.index;
+                    block.imageReason = ref.reason;
+                    block.text = xml.attribute("title");
+                    m_rest.push_back(std::move(block));
                 }
             } else if (t == Token::End) {
                 const std::string_view name = xml.name();
@@ -887,13 +1048,16 @@ public:
     void emit()
     {
         for (const structproto::Block& block : m_titles)
-            m_out.add(block.kind, block.level, block.text);
+            m_out.add(block.kind, block.level, block.text, block.imageIndex, block.imageReason);
         bool firstNote = m_notes;
         for (const structproto::Block& block : m_rest) {
-            // "Notes: ", with the fullwidth colon, on the first of them.
+            // "Notes: ", with the fullwidth colon, on the first of them
+            // (a picture first keeps its alt words unlabelled).
+            const bool label = firstNote && block.kind != structproto::Kind::Image;
             m_out.add(block.kind, block.level,
-                firstNote ? "\xE5\xA4\x87\xE6\xB3\xA8\xEF\xBC\x9A" + block.text : block.text);
-            firstNote = false;
+                label ? "\xE5\xA4\x87\xE6\xB3\xA8\xEF\xBC\x9A" + block.text : block.text, block.imageIndex,
+                block.imageReason);
+            firstNote = firstNote && !label && block.kind == structproto::Kind::Image;
         }
         m_titles.clear();
         m_rest.clear();
@@ -901,6 +1065,9 @@ public:
 
 private:
     structproto::Builder& m_out;
+    Zip& m_zip;
+    const std::vector<Relationship>& m_rels;
+    StructImages& m_images;
     bool m_notes = false;
     std::vector<structproto::Block> m_titles;
     std::vector<structproto::Block> m_rest;
@@ -920,6 +1087,7 @@ Status readPresentationStruct(Zip& zip, const std::string& main, structproto::Do
         }))
         return Status::Broken;
     structproto::Builder made;
+    StructImages images(made);
     if (slides.size() > 100'000) {
         slides.resize(100'000);
         made.document().truncated = true;
@@ -931,12 +1099,14 @@ Status readPresentationStruct(Zip& zip, const std::string& main, structproto::Do
         ++number;
         // "Slide N", in Chinese.
         made.add(structproto::Kind::Slide, 0, "\xE5\xB9\xBB\xE7\x81\xAF\xE7\x89\x87 " + std::to_string(number));
-        SlideStruct card(made);
+        const std::vector<Relationship> slideRels = readRelationships(zip, slide, true);
+        SlideStruct card(made, zip, slideRels, images);
         readPart(zip, slide, [&](XmlReader& xml) { card.read(xml, false); });
         card.emit();
-        for (const Relationship& r : readRelationships(zip, slide)) { // the speaker's notes
-            if (isKind(r.type, "notesSlide")) {
-                SlideStruct notes(made);
+        for (const Relationship& r : slideRels) { // the speaker's notes
+            if (!r.external && isKind(r.type, "notesSlide")) {
+                const std::vector<Relationship> notesRels = readRelationships(zip, r.target, true);
+                SlideStruct notes(made, zip, notesRels, images);
                 readPart(zip, r.target, [&](XmlReader& xml) { notes.read(xml, true); });
                 notes.emit();
             }
@@ -1470,10 +1640,10 @@ Status extractOoxmlStruct(Zip& zip, structproto::Document& out)
     if (root != "document")
         return Status::Unsupported; // a workbook: its table face instead
 
-    const std::vector<Relationship> rels = readRelationships(zip, main);
+    const std::vector<Relationship> rels = readRelationships(zip, main, true);
     std::string stylesPart;
     for (const Relationship& r : rels) {
-        if (isKind(r.type, "styles")) {
+        if (!r.external && isKind(r.type, "styles")) {
             stylesPart = r.target;
             break;
         }
@@ -1487,7 +1657,8 @@ Status extractOoxmlStruct(Zip& zip, structproto::Document& out)
     const WordStyles styles = stylesPart.empty() ? WordStyles() : readWordStyles(zip, stylesPart);
 
     structproto::Builder made;
-    WordStruct body(made, styles, false);
+    StructImages images(made);
+    WordStruct body(made, styles, false, zip, rels, images);
     if (!readPart(zip, main, [&](XmlReader& xml) { body.read(xml); }))
         return Status::Broken;
     body.finishBody();
@@ -1506,16 +1677,17 @@ Status extractOoxmlStruct(Zip& zip, structproto::Document& out)
     };
     for (const auto& part : parts) {
         for (const Relationship& r : rels) {
-            if (!isKind(r.type, part.kind) || made.full())
+            if (r.external || !isKind(r.type, part.kind) || made.full())
                 continue;
             structproto::Builder notes;
-            WordStruct reader(notes, styles, true);
+            const std::vector<Relationship> partRels = readRelationships(zip, r.target, true);
+            WordStruct reader(notes, styles, true, zip, partRels, images);
             readPart(zip, r.target, [&](XmlReader& xml) { reader.read(xml); });
             if (notes.blocks() == 0)
                 continue;
             made.add(structproto::Kind::Note, 0, part.label);
             for (const structproto::Block& block : notes.document().blocks) {
-                if (!made.add(block.kind, block.level, block.text, block.imageIndex))
+                if (!made.add(block.kind, block.level, block.text, block.imageIndex, block.imageReason))
                     break;
             }
             if (notes.document().truncated)

@@ -131,6 +131,7 @@ Status extractPpt(Cfb& cfb, Writer& out)
 namespace {
 
 constexpr std::uint16_t kTextHeader = 0x0F9F; // TextHeaderAtom: the placeholder kind of the text after it
+constexpr std::uint16_t kBlipCollection = 0xF001; // OfficeArtBlipCollection: its children are the pictures
 constexpr std::size_t kMaxCollectedBytes = 16u << 20; // placeholder text held before the block caps
 constexpr std::size_t kMaxSlides = 100'000;
 
@@ -150,7 +151,15 @@ public:
             pos += 8 + body.size();
             if ((verInstance & 0x0F) != 0x0F)
                 continue; // an atom outside a slide list: not placeholder text
-            if (type == kSlideList) {
+            if (type == kBlipCollection) {
+                std::size_t at = 0;
+                while (at + 8 <= body.size() && m_pictures < 64) {
+                    std::uint32_t length = 0;
+                    std::memcpy(&length, body.data() + at + 4, 4);
+                    ++m_pictures;
+                    at += 8 + std::min<std::size_t>(length, body.size() - at - 8);
+                }
+            } else if (type == kSlideList) {
                 const std::uint16_t instance = verInstance >> 4;
                 if (instance == 0)
                     readList(body, m_slides, false);
@@ -190,9 +199,14 @@ public:
             for (const auto& notes : m_notes)
                 emitNotes(notes);
         }
+        for (int i = 0; i < m_pictures; ++i)
+            made.add(structproto::Kind::Image, 0, "", -1, structproto::ImageReason::Legacy);
         out = made.take();
-        const bool anyText = std::any_of(out.blocks.begin(), out.blocks.end(),
-            [](const structproto::Block& b) { return b.kind != structproto::Kind::Slide; });
+        // Placeholder pictures alone do not keep the structure face: with
+        // no placeholder text the text face shows the shapes' words.
+        const bool anyText = std::any_of(out.blocks.begin(), out.blocks.end(), [](const structproto::Block& b) {
+            return b.kind != structproto::Kind::Slide && b.kind != structproto::Kind::Image;
+        });
         return anyText ? Status::Ok : Status::NoText;
     }
 
@@ -286,6 +300,7 @@ private:
     std::vector<std::vector<structproto::Block>> m_notes;
     std::size_t m_bytes = 0;
     bool m_truncated = false;
+    int m_pictures = 0; // blips in the drawing group, placeholders after the slides
 };
 
 } // namespace

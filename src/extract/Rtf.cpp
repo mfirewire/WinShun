@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -475,7 +477,8 @@ std::u16string_view trimmed16(std::u16string_view text)
 
 } // namespace
 
-Status extractRtfStruct(std::string_view bytes, unsigned defaultCodePage, structproto::Document& out)
+Status extractRtfStruct(std::string_view bytes, unsigned defaultCodePage, structproto::Document& out,
+    StructImages* images)
 {
     out = {};
     std::size_t i = 0;
@@ -486,7 +489,7 @@ Status extractRtfStruct(std::string_view bytes, unsigned defaultCodePage, struct
     if (!looksLikeRtf(bytes.substr(i)))
         return Status::Unsupported;
 
-    enum class Dest { Normal, Skip, FontTbl, Stylesheet, Footnote, Header, Footer };
+    enum class Dest { Normal, Skip, FontTbl, Stylesheet, Footnote, Header, Footer, Pict };
     struct Frame {
         Dest dest = Dest::Normal;
         unsigned uc = 1;
@@ -508,6 +511,9 @@ Status extractRtfStruct(std::string_view bytes, unsigned defaultCodePage, struct
     std::unordered_map<int, unsigned> fontCodePages;
     std::unordered_map<int, RtfStyle> styles;
     structproto::Builder made;
+    std::optional<StructImages> ownImages;
+    if (!images)
+        images = &ownImages.emplace(made);
 
     std::vector<Frame> stack;
     stack.reserve(32);
@@ -522,6 +528,22 @@ Status extractRtfStruct(std::string_view bytes, unsigned defaultCodePage, struct
     std::vector<std::string> pendingNotes; // footnotes, after the paragraph they interrupt
     std::vector<std::string> headerParas;
     std::vector<std::string> footerParas;
+    std::vector<StructImageRef> pendingImages; // the paragraph's pictures, after its block
+    std::vector<StructImageRef> rowImages; // a table row's, after its block
+    std::vector<StructImageRef> pendingNoteImages; // a footnote's, after its notes
+    std::vector<StructImageRef> headerImages;
+    std::vector<StructImageRef> footerImages;
+    // The \pict group being read: hex (or \bin bytes), its kind word.
+    struct Pict {
+        std::string hex;
+        std::string bin;
+        std::string hint;
+        Dest context = Dest::Normal; // where it stood
+        std::size_t stackSize = 0; // the stack depth of its group
+        bool tooLarge = false;
+    };
+    Pict pict;
+    bool ignorablePending = false; // a \* whose destination word is next
     bool noteFirst = false;
 
     // The paragraph a footnote/header/footer interrupted, to resume after.
@@ -571,7 +593,7 @@ Status extractRtfStruct(std::string_view bytes, unsigned defaultCodePage, struct
             }
             return;
         }
-        if (cur.dest == Dest::Skip || cur.dest == Dest::FontTbl)
+        if (cur.dest == Dest::Skip || cur.dest == Dest::FontTbl || cur.dest == Dest::Pict)
             return;
         if (para.size() >= kMaxRtfParaChars) {
             made.document().truncated = true;
@@ -600,10 +622,96 @@ Status extractRtfStruct(std::string_view bytes, unsigned defaultCodePage, struct
         made.add(kind, level, text);
         textSinceBreak = true;
     };
+    const auto emitImage = [&](StructImageRef ref) {
+        if (pendingBreak) {
+            pendingBreak = false;
+            if (made.blocks() == 0) {
+                startPage = page;
+            } else {
+                made.add(structproto::Kind::PageBreak, 0,
+                    "\xE7\xAC\xAC " + std::to_string(page) + " \xE9\xA1\xB5");
+            }
+        }
+        made.add(structproto::Kind::Image, 0, "", ref.index, ref.reason);
+        textSinceBreak = true;
+    };
+    const auto flushImages = [&](std::vector<StructImageRef>& queue) {
+        for (const StructImageRef ref : queue)
+            emitImage(ref);
+        queue.clear();
+    };
     const auto flushNotes = [&]() {
         for (const std::string& note : pendingNotes)
             emit(structproto::Kind::Note, 0, note);
         pendingNotes.clear();
+        flushImages(pendingNoteImages);
+    };
+    // A \pict group closed: its hex (or binary) decoded in the sandbox,
+    // queued where it stood. Past the encoded cap: an Omitted placeholder,
+    // the rest of the group already skipped over.
+    const auto finishPict = [&]() {
+        StructImageRef ref;
+        if (pict.tooLarge) {
+            ref = StructImages::placeholder(structproto::ImageReason::Omitted);
+        } else {
+            std::string encoded = pict.bin;
+            if (!pict.hex.empty()) {
+                if (pict.hex.size() % 2 != 0) {
+                    ref = StructImages::placeholder(structproto::ImageReason::Failed);
+                } else {
+                    encoded.reserve(encoded.size() + pict.hex.size() / 2);
+                    for (std::size_t k = 0; k + 1 < pict.hex.size(); k += 2)
+                        encoded.push_back(static_cast<char>((hexVal(pict.hex[k]) << 4) | hexVal(pict.hex[k + 1])));
+                }
+            }
+            if (ref.reason == structproto::ImageReason::None && ref.index < 0) {
+                if (encoded.empty()) {
+                    ref = StructImages::placeholder(structproto::ImageReason::Failed);
+                } else if (pict.hint == "bmp" && !encoded.starts_with("BM") && encoded.size() >= 16) {
+                    // A DIB (\dibitmap/\wbitmap): give it the file header
+                    // WIC's BMP decoder wants, palette and all.
+                    std::uint32_t dibSize = 0;
+                    std::memcpy(&dibSize, encoded.data(), 4);
+                    std::uint16_t bitCount = 0;
+                    std::uint32_t compression = 0;
+                    std::uint32_t coloursUsed = 0;
+                    if (dibSize >= 40 && encoded.size() >= dibSize) {
+                        std::memcpy(&bitCount, encoded.data() + 14, 2);
+                        std::memcpy(&compression, encoded.data() + 16, 4);
+                        std::memcpy(&coloursUsed, encoded.data() + 32, 4);
+                    } else if (dibSize == 12) {
+                        std::memcpy(&bitCount, encoded.data() + 10, 2);
+                    }
+                    std::uint32_t colours = coloursUsed;
+                    if (colours == 0 && bitCount > 0 && bitCount <= 8)
+                        colours = 1u << bitCount;
+                    const std::uint64_t palette = std::uint64_t {colours} * (dibSize == 12 ? 3 : 4);
+                    const std::uint64_t masks = compression == 3 && dibSize == 40 ? 12 : 0;
+                    const std::uint64_t offset = 14ull + dibSize + palette + masks;
+                    if ((dibSize == 12 || dibSize >= 40) && offset <= encoded.size()) {
+                        std::string bmp(14, '\0');
+                        bmp[0] = 'B';
+                        bmp[1] = 'M';
+                        const std::uint32_t fileSize = static_cast<std::uint32_t>(14 + encoded.size());
+                        const std::uint32_t dataAt = static_cast<std::uint32_t>(offset);
+                        std::memcpy(&bmp[2], &fileSize, 4);
+                        std::memcpy(&bmp[10], &dataAt, 4);
+                        bmp += encoded;
+                        encoded = std::move(bmp);
+                    }
+                    ref = images->add(encoded, pict.hint);
+                } else {
+                    ref = images->add(encoded, pict.hint);
+                }
+            }
+        }
+        switch (pict.context) {
+        case Dest::Footnote: pendingNoteImages.push_back(ref); break;
+        case Dest::Header: headerImages.push_back(ref); break;
+        case Dest::Footer: footerImages.push_back(ref); break;
+        default: pendingImages.push_back(ref); break;
+        }
+        pict = {};
     };
     const auto finishPara = [&]() {
         flushPending();
@@ -627,6 +735,9 @@ Status extractRtfStruct(std::string_view bytes, unsigned defaultCodePage, struct
         }
         if (done.inTable) {
             inRow = true;
+            for (const StructImageRef ref : pendingImages)
+                rowImages.push_back(ref);
+            pendingImages.clear();
             if (!text.empty()) {
                 if (!cell.empty())
                     cell.push_back(u' ');
@@ -635,6 +746,7 @@ Status extractRtfStruct(std::string_view bytes, unsigned defaultCodePage, struct
             return;
         }
         if (text.empty()) {
+            flushImages(pendingImages); // a paragraph that is only a picture
             flushNotes();
             return;
         }
@@ -647,6 +759,7 @@ Status extractRtfStruct(std::string_view bytes, unsigned defaultCodePage, struct
                 text);
         else
             emit(structproto::Kind::Para, 0, text);
+        flushImages(pendingImages);
         flushNotes();
     };
     const auto finishCell = [&]() {
@@ -677,6 +790,7 @@ Status extractRtfStruct(std::string_view bytes, unsigned defaultCodePage, struct
             }
             emit(structproto::Kind::TableRow, 0, row);
         }
+        flushImages(rowImages);
         flushNotes();
         cells.clear();
         inRow = false;
@@ -716,6 +830,9 @@ Status extractRtfStruct(std::string_view bytes, unsigned defaultCodePage, struct
             flushPending();
             skipAnsiChars = 0;
             groupJustOpened = false;
+            ignorablePending = false;
+            if (cur.dest == Dest::Pict && stack.size() == pict.stackSize)
+                finishPict();
             if (inStyleDef && stack.size() == styleDefDepth) {
                 if (styleId >= 0 && !styleIsChar && styles.size() < kMaxRtfStyles)
                     styles.emplace(styleId, std::move(styleDef)); // the first of an id wins
@@ -751,6 +868,20 @@ Status extractRtfStruct(std::string_view bytes, unsigned defaultCodePage, struct
         }
         if (ch != '\\') {
             groupJustOpened = false;
+            if (ignorablePending) { // a \* not followed by its destination word
+                ignorablePending = false;
+                cur.dest = Dest::Skip;
+            }
+            if (cur.dest == Dest::Pict) {
+                if (hexVal(ch) >= 0) {
+                    if (pict.hex.size() >= 2 * kMaxEncodedImageBytes)
+                        pict.tooLarge = true;
+                    else
+                        pict.hex.push_back(ch);
+                }
+                ++i;
+                continue;
+            }
             if (cur.dest == Dest::FontTbl && ch == ';') {
                 cur.fontId = -1;
                 ++i;
@@ -784,6 +915,11 @@ Status extractRtfStruct(std::string_view bytes, unsigned defaultCodePage, struct
                         i += 2;
                         if (skipAnsiChars > 0) {
                             --skipAnsiChars;
+                        } else if (cur.dest == Dest::Pict) {
+                            if (pict.bin.size() >= kMaxEncodedImageBytes)
+                                pict.tooLarge = true;
+                            else
+                                pict.bin.push_back(static_cast<char>((hi << 4) | lo));
                         } else if (cur.dest != Dest::Skip) {
                             pending.push_back(static_cast<char>((hi << 4) | lo));
                         }
@@ -794,13 +930,18 @@ Status extractRtfStruct(std::string_view bytes, unsigned defaultCodePage, struct
             flushPending();
             skipAnsiChars = 0;
             if (next == '*') {
-                if (groupJustOpened && cur.dest == Dest::Normal)
-                    cur.dest = Dest::Skip; // an ignorable destination
+                // An ignorable destination: skipped, unless the word
+                // after it is one read here (\shppict, whose \pict is
+                // the picture; \nonshppict, its fallback, stays skipped).
+                if (groupJustOpened && (cur.dest == Dest::Normal || cur.dest == Dest::Footnote
+                        || cur.dest == Dest::Header || cur.dest == Dest::Footer || cur.dest == Dest::Pict))
+                    ignorablePending = true;
                 groupJustOpened = false;
                 continue;
             }
             groupJustOpened = false;
-            if (cur.dest == Dest::Skip || cur.dest == Dest::FontTbl || cur.dest == Dest::Stylesheet)
+            if (cur.dest == Dest::Skip || cur.dest == Dest::FontTbl || cur.dest == Dest::Stylesheet
+                || cur.dest == Dest::Pict)
                 continue;
             switch (next) {
             case '\\':
@@ -859,6 +1000,12 @@ Status extractRtfStruct(std::string_view bytes, unsigned defaultCodePage, struct
             if (hasParam && param > 0) {
                 const std::size_t skipBytes = static_cast<std::size_t>(
                     std::min<std::uint64_t>(static_cast<std::uint64_t>(param), bytes.size() - i));
+                if (cur.dest == Dest::Pict) { // a picture's bytes, raw
+                    if (pict.bin.size() + skipBytes > kMaxEncodedImageBytes)
+                        pict.tooLarge = true;
+                    else
+                        pict.bin.append(bytes.substr(i, skipBytes));
+                }
                 i += skipBytes;
             }
             continue;
@@ -866,6 +1013,45 @@ Status extractRtfStruct(std::string_view bytes, unsigned defaultCodePage, struct
 
         const bool wasGroupStart = groupJustOpened;
         groupJustOpened = false;
+
+        if (ignorablePending) {
+            ignorablePending = false;
+            if (word != "shppict") {
+                cur.dest = Dest::Skip; // an ignorable destination not read here
+                continue;
+            }
+            continue; // the shape picture: its \pict group follows
+        }
+        if (wasGroupStart && word == "pict"
+            && (cur.dest == Dest::Normal || cur.dest == Dest::Footnote || cur.dest == Dest::Header
+                || cur.dest == Dest::Footer)) {
+            flushPending();
+            pict = {};
+            pict.context = cur.dest;
+            pict.stackSize = stack.size();
+            cur.dest = Dest::Pict;
+            continue;
+        }
+        if (cur.dest == Dest::Pict) {
+            if (word == "pngblip")
+                pict.hint = "png";
+            else if (word == "jpegblip")
+                pict.hint = "jpg";
+            else if (word == "emfblip")
+                pict.hint = "emf";
+            else if (word == "wmetafile")
+                pict.hint = "wmf";
+            else if (word == "macpict")
+                pict.hint = "pict";
+            else if (word == "pmmetafile")
+                pict.hint = "wmf";
+            else if (word == "dibitmap" || word == "wbitmap")
+                pict.hint = "bmp";
+            else if (wasGroupStart && word == "blipuid")
+                cur.dest = Dest::Skip; // the picture's id, not its bytes
+            continue;
+        }
+
 
         if (wasGroupStart && cur.dest == Dest::Normal) {
             const auto capture = [&](Dest dest, const char* label) {
@@ -1029,7 +1215,9 @@ Status extractRtfStruct(std::string_view bytes, unsigned defaultCodePage, struct
             para.push_back(u' ');
     }
 
-    if (cur.dest == Dest::Normal) {
+    if (cur.dest == Dest::Pict)
+        finishPict(); // a group the file left unclosed
+    if (cur.dest == Dest::Normal || cur.dest == Dest::Pict) {
         if (inRow || !cells.empty())
             finishRow();
         else
@@ -1037,15 +1225,18 @@ Status extractRtfStruct(std::string_view bytes, unsigned defaultCodePage, struct
     }
     flushNotes(); // a footnote the file left unclosed
     // Headers and footers after the body, labelled, as a Word document's are.
-    const auto appendNotes = [&](const std::vector<std::string>& paras, const char* label) {
-        if (paras.empty() || made.full())
+    const auto appendNotes = [&](const std::vector<std::string>& paras,
+                                 const std::vector<StructImageRef>& pictures, const char* label) {
+        if ((paras.empty() && pictures.empty()) || made.full())
             return;
         made.add(structproto::Kind::Note, 0, label);
         for (const std::string& text : paras)
             made.add(structproto::Kind::Note, 0, text);
+        for (const StructImageRef ref : pictures)
+            made.add(structproto::Kind::Image, 0, "", ref.index, ref.reason);
     };
-    appendNotes(headerParas, "\xE9\xA1\xB5\xE7\x9C\x89\xEF\xBC\x9A"); // header:
-    appendNotes(footerParas, "\xE9\xA1\xB5\xE8\x84\x9A\xEF\xBC\x9A"); // footer:
+    appendNotes(headerParas, headerImages, "\xE9\xA1\xB5\xE7\x9C\x89\xEF\xBC\x9A"); // header:
+    appendNotes(footerParas, footerImages, "\xE9\xA1\xB5\xE8\x84\x9A\xEF\xBC\x9A"); // footer:
 
     auto& blocks = made.document().blocks;
     while (!blocks.empty() && blocks.back().kind == structproto::Kind::PageBreak)

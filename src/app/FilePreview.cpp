@@ -240,6 +240,7 @@ DocumentLines documentLines(const doctext::DocText& doc, qsizetype maxChars)
 struct StructPreview {
     markdownpreview::Document document;
     QString plain;
+    QVector<QImage> images; // by the document's image index; null: not shown
 };
 
 QString escapeStructText(const QString& text)
@@ -286,10 +287,11 @@ QStringList chunkStructText(QString text, qsizetype most)
     return chunks;
 }
 
-StructPreview structPreview(const structproto::Document& source)
+StructPreview structPreview(structproto::Document&& source, const QString& imageScheme, quint64 generation)
 {
     using structproto::Kind;
     StructPreview made;
+    made.images.resize(static_cast<qsizetype>(source.images.size()));
     qsizetype chars = 0;
     bool overflow = source.truncated;
     const auto add = [&](markdownpreview::Block block) {
@@ -390,9 +392,64 @@ StructPreview structPreview(const structproto::Document& source)
             break;
         }
         case Kind::Image: {
+            const bool shown = block.imageIndex >= 0
+                && block.imageIndex < static_cast<std::int32_t>(source.images.size());
+            if (shown) {
+                // The picture in place, on the Markdown face's image
+                // block: its pixels (decoded in the sandbox) under this
+                // preview's image scheme, released with the preview.
+                structproto::Image& picture = source.images[static_cast<std::size_t>(block.imageIndex)];
+                if (made.images[block.imageIndex].isNull()) {
+                    auto* pixels = new std::string(std::move(picture.bgra));
+                    made.images[block.imageIndex] = QImage(
+                        reinterpret_cast<const uchar*>(pixels->data()), static_cast<int>(picture.width),
+                        static_cast<int>(picture.height), static_cast<qsizetype>(picture.width) * 4,
+                        QImage::Format_ARGB32_Premultiplied,
+                        [](void* bytes) { delete static_cast<std::string*>(bytes); }, pixels);
+                }
+                markdownpreview::Block image;
+                image.kind = markdownpreview::BlockKind::Image;
+                image.text = text;
+                image.plain = text.isEmpty() ? QCoreApplication::translate("ws::FilePreview", "[图片]") : text;
+                image.image = made.images[block.imageIndex];
+                image.imageSize = image.image.size();
+                image.imageUrl = QUrl(u"image://%1/%2-s%3"_s.arg(imageScheme).arg(generation).arg(block.imageIndex));
+                image.topGap = 0;
+                image.bottomGap = 8;
+                add(std::move(image));
+                break;
+            }
+            // A placeholder, saying why there is no picture.
+            using structproto::ImageReason;
+            const char* plainLabel = "[图片]";
+            const char* altLabel = "[图片：%1]";
+            switch (block.imageReason) {
+            case ImageReason::Omitted:
+                plainLabel = "[图片已省略：超上限]";
+                altLabel = "[图片已省略：超上限：%1]";
+                break;
+            case ImageReason::Unsupported:
+                plainLabel = "[图片：格式不支持，未显示]";
+                altLabel = "[图片：格式不支持，未显示：%1]";
+                break;
+            case ImageReason::Failed:
+                plainLabel = "[图片：读取失败，未显示]";
+                altLabel = "[图片：读取失败，未显示：%1]";
+                break;
+            case ImageReason::External:
+                plainLabel = "[图片：外部图片，未加载]";
+                altLabel = "[图片：外部图片，未加载：%1]";
+                break;
+            case ImageReason::Legacy:
+                plainLabel = "[图片：旧版文档图片，未显示]";
+                altLabel = "[图片：旧版文档图片，未显示：%1]";
+                break;
+            case ImageReason::None:
+                break;
+            }
             const QString label = text.isEmpty()
-                ? QCoreApplication::translate("ws::FilePreview", "[图片]")
-                : QCoreApplication::translate("ws::FilePreview", "[图片：%1]").arg(text);
+                ? QCoreApplication::translate("ws::FilePreview", plainLabel)
+                : QCoreApplication::translate("ws::FilePreview", altLabel).arg(text);
             rich(escapeStructText(label), label, 0, 8);
             break;
         }
@@ -592,6 +649,7 @@ struct FilePreview::Loaded {
     int lineCount = 0;
     int rows = 0; // Text: lines as shown, long ones wrapped (about)
     markdownpreview::Document markdownDoc; // virtualized Markdown blocks prepared off the GUI thread
+    QVector<QImage> structImages; // a structured document's pictures, by image index
     QUrl markdownBase;
     bool structDocument = false; // markdownDoc is a document's structure (an EPUB's or a Word document's)
     QString message;
@@ -707,7 +765,11 @@ public:
     QImage requestImage(const QString& id, QSize* size, const QSize&) override
     {
         QMutexLocker lock(&m_mutex);
-        const QImage image = id == m_id ? m_image : id == m_beforeId ? m_before : QImage();
+        QImage image = id == m_id ? m_image : id == m_beforeId ? m_before : QImage();
+        if (image.isNull())
+            image = structImage(m_structPrefix, m_struct, id);
+        if (image.isNull())
+            image = structImage(m_beforeStructPrefix, m_beforeStruct, id);
         if (size)
             *size = image.size();
         return image;
@@ -718,19 +780,51 @@ public:
         m_beforeId = std::exchange(m_id, id);
         m_before = std::exchange(m_image, std::move(image));
     }
+    // A structured document's pictures ("<generation>-s<index>"): kept
+    // while its preview is shown, the set before it while QML is told of
+    // the new one, both released on close (clearStruct/dropBefore).
+    void setStruct(const QString& prefix, QVector<QImage> images)
+    {
+        QMutexLocker lock(&m_mutex);
+        m_beforeStructPrefix = std::exchange(m_structPrefix, prefix);
+        m_beforeStruct = std::exchange(m_struct, std::move(images));
+    }
+    void clearStruct()
+    {
+        QMutexLocker lock(&m_mutex);
+        m_structPrefix.clear();
+        m_struct.clear();
+        m_beforeStructPrefix.clear();
+        m_beforeStruct.clear();
+    }
     void dropBefore()
     {
         QMutexLocker lock(&m_mutex);
         m_beforeId.clear();
         m_before = {};
+        m_beforeStructPrefix.clear();
+        m_beforeStruct.clear();
     }
 
 private:
+    static QImage structImage(const QString& prefix, const QVector<QImage>& images, const QString& id)
+    {
+        if (prefix.isEmpty() || !id.startsWith(prefix))
+            return {};
+        bool ok = false;
+        const int index = id.sliced(prefix.size()).toInt(&ok);
+        return ok && index >= 0 && index < images.size() ? images[index] : QImage();
+    }
+
     QMutex m_mutex;
     QString m_id;
     QImage m_image;
     QString m_beforeId;
     QImage m_before;
+    QString m_structPrefix; // "<generation>-s"
+    QVector<QImage> m_struct;
+    QString m_beforeStructPrefix;
+    QVector<QImage> m_beforeStruct;
 };
 
 FilePreview::FilePreview(QObject* parent)
@@ -1205,6 +1299,7 @@ void FilePreview::follow(const std::optional<Item>& item)
         m_kind = Message;
         m_markdownDoc = {};
         m_structDocument = false;
+        m_images->clearStruct();
         clearTable();
         setSelection(0, 0, 0, 0);
         closePages();
@@ -1273,6 +1368,7 @@ void FilePreview::close()
     m_structDocument = false;
     setSelection(0, 0, 0, 0);
     m_images->set({}, {});
+    m_images->clearStruct(); // a structured document's pixels go with its preview
     m_imageUrl.clear();
     setWaiting(false);
     emit contentChanged();
@@ -1516,6 +1612,7 @@ void FilePreview::load(const Item& item, LoadMode mode)
         showReading();
 
     const QStringList textTypes = m_textExtensions;
+    const QString imageScheme = m_imageScheme; // a structured document's pictures are served under it
     // Its handler failed: what is known instead, for as long as it is the
     // file shown. Left for another, or closed, it is asked again: what was in
     // the way (the file held by another program, say) may be over.
@@ -1595,7 +1692,7 @@ void FilePreview::load(const Item& item, LoadMode mode)
         return count;
     };
     Lane* const lane = laneForNext();
-    lane->worker.post([self, lane, item, textTypes, noHandler, audioFailed, failed, generation, stale, split, language, pdf, mode] {
+    lane->worker.post([self, lane, item, textTypes, imageScheme, noHandler, audioFailed, failed, generation, stale, split, language, pdf, mode] {
         if (stale())
             return;
         // What the thread is at, until this file is done with (however it ends).
@@ -2060,11 +2157,12 @@ void FilePreview::load(const Item& item, LoadMode mode)
                 if (stale())
                     return;
                 if (read.status == extractproto::Status::Ok && !read.document.blocks.empty()) {
-                    StructPreview shown = structPreview(read.document);
+                    StructPreview shown = structPreview(std::move(read.document), imageScheme, generation);
                     if (!shown.document.blocks.empty() && !shown.plain.trimmed().isEmpty()) {
                         loaded->kind = Text;
                         loaded->structDocument = true;
                         loaded->markdownDoc = std::move(shown.document);
+                        loaded->structImages = std::move(shown.images);
                         loaded->markdownBase = QUrl(); // nothing of the document's is loaded from disk
                         step("its lines and their colours");
                         split(shown.plain, *loaded);
@@ -2348,6 +2446,7 @@ void FilePreview::apply(quint64 generation, std::shared_ptr<Loaded> loaded)
     m_imageUrl = loaded->image.isNull() ? QString() : u"image://%1/%2"_s.arg(m_imageScheme, id);
     const QSize firstPage = loaded->image.size();
     m_images->set(id, std::move(loaded->image));
+    m_images->setStruct(id + u"-s"_s, std::move(loaded->structImages));
     closePages();
     m_pagesAsText = loaded->pagesAsText;
     m_startRow = loaded->startRow;
@@ -2385,6 +2484,7 @@ void FilePreview::showReading()
     closePages();
     m_markdownDoc = {};
     m_structDocument = false;
+    m_images->clearStruct();
     m_plain = Formatted;
     m_plainNote.clear();
     m_message.clear();

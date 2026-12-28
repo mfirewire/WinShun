@@ -418,7 +418,14 @@ bool looksLikeMarkup(std::string_view head)
 }
 
 
-void extractMarkupStruct(std::string_view bytes, unsigned codePage, structproto::Builder& out)
+namespace {
+// Defined below, with the table reader.
+std::u16string tagAttribute(std::u16string_view tag, std::string_view wantLocal);
+std::string decodeEntitiesUtf8(std::u16string_view raw);
+} // namespace
+
+void extractMarkupStruct(std::string_view bytes, unsigned codePage, structproto::Builder& out,
+    const StructImageFn& image)
 {
     const std::u16string text = decodeText(bytes, codePage, true);
     const std::u16string_view s(text);
@@ -556,6 +563,7 @@ void extractMarkupStruct(std::string_view bytes, unsigned codePage, structproto:
         if (const std::size_t colon = name.find(':'); colon != std::string::npos)
             name.erase(0, colon + 1);
         const bool selfClosing = end > i + 1 && end <= s.size() && s[end - 1] == '/';
+        const std::u16string_view tag = s.substr(i + 1, end - (i + 1));
         i = end < s.size() ? end + 1 : s.size();
 
         if (!skipping.empty()) {
@@ -574,6 +582,15 @@ void extractMarkupStruct(std::string_view bytes, unsigned codePage, structproto:
         if (name == "br") {
             if (!closing)
                 append(' ');
+            continue;
+        }
+        if ((name == "img" || name == "image") && !closing && image) {
+            // A picture in place: the text before it is its own block.
+            flush();
+            const std::string src = decodeEntitiesUtf8(tagAttribute(tag, name == "img" ? "src" : "href"));
+            const std::string alt = decodeEntitiesUtf8(tagAttribute(tag, "alt"));
+            const StructImageRef ref = image(src, alt);
+            out.add(structproto::Kind::Image, 0, alt, ref.index, ref.reason);
             continue;
         }
         if (name == "hr") {

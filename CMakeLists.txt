@@ -290,11 +290,11 @@ if(WINSHUN_ASAN AND MSVC)
         src/core/ContentIndex.cpp src/core/ContentPattern.cpp src/core/ContentScanner.cpp src/core/FileIndex.cpp src/core/Ntfs.cpp
         src/core/Pinyin.cpp src/core/PinyinTable.cpp src/core/TextUtil.cpp src/core/Win32Util.cpp src/core/Wtf8.cpp
         src/extract/Cfb.cpp src/extract/Doc.cpp src/extract/Epub.cpp src/extract/Extract.cpp src/extract/Markup.cpp src/extract/Msg.cpp
-        src/extract/Mhtml.cpp src/extract/Ooxml.cpp src/extract/Ppt.cpp src/extract/Rtf.cpp src/extract/Writer.cpp
+        src/extract/Mhtml.cpp src/extract/Ooxml.cpp src/extract/Ppt.cpp src/extract/Rtf.cpp src/extract/StructImages.cpp src/extract/Writer.cpp
         src/extract/Xls.cpp src/extract/Xml.cpp src/extract/Zip.cpp)
     target_include_directories(wsfuzz PRIVATE src/core src/extract)
     target_compile_options(wsfuzz PRIVATE /fsanitize=fuzzer)
-    target_link_libraries(wsfuzz PRIVATE Qt6::Core winshun_options miniz bcrypt) # bcrypt: grams::fingerprint
+    target_link_libraries(wsfuzz PRIVATE Qt6::Core winshun_options miniz bcrypt windowscodecs ole32) # bcrypt: grams::fingerprint
 endif()
 
 if(WINSHUN_BUILD_TESTS)

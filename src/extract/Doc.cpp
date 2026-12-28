@@ -588,12 +588,15 @@ public:
             append(u'-');
             break;
         case 0x1F: // optional hyphen
-        case 0x01: // picture
+            break;
+        case 0x01: // a picture: not decoded from the binary form, a placeholder in place
+        case 0x08: // a drawn object, likewise
+            ++m_pictures;
+            break;
         case 0x02: // footnote mark
         case 0x03: // footnote separator
         case 0x04: // footnote continuation
         case 0x05: // comment mark
-        case 0x08: // drawn object
             break;
         default:
             append(c);
@@ -698,8 +701,10 @@ private:
         while (last > first && (whole[last - 1] == u' ' || whole[last - 1] == u'\t'))
             --last;
         const std::u16string_view text = std::u16string_view(whole).substr(first, last - first);
-        if (text.empty())
+        if (text.empty()) {
+            flushPictures(); // a paragraph that is only a picture
             return;
+        }
         if (text.find(char16_t {0x07}) != std::u16string_view::npos) {
             // A table row: cells apart by their marks, the row's own
             // trailing marks making empty cells that are dropped.
@@ -730,6 +735,7 @@ private:
                 row += cells[k];
             }
             emit(m_notes ? structproto::Kind::Note : structproto::Kind::TableRow, 0, row);
+            flushPictures();
             return;
         }
         const std::string shown = utf16ToUtf8(text);
@@ -740,6 +746,25 @@ private:
         } else {
             emit(structproto::Kind::Para, 0, shown);
         }
+        flushPictures();
+    }
+
+    void flushPictures()
+    {
+        for (int i = 0; i < m_pictures; ++i) {
+            if (m_pendingBreak) {
+                m_pendingBreak = false;
+                if (m_out.blocks() == 0) {
+                    m_startPage = m_page;
+                } else {
+                    m_out.add(structproto::Kind::PageBreak, 0,
+                        "\xE7\xAC\xAC " + std::to_string(m_page) + " \xE9\xA1\xB5");
+                }
+            }
+            m_out.add(structproto::Kind::Image, 0, "", -1, structproto::ImageReason::Legacy);
+            m_textSinceBreak = true;
+        }
+        m_pictures = 0;
     }
 
     static constexpr std::size_t kMaxFieldDepth = 64;
@@ -758,6 +783,7 @@ private:
     int m_breaks = 0;
     bool m_pendingBreak = false;
     bool m_textSinceBreak = false;
+    int m_pictures = 0; // picture/drawing marks in the paragraph being read
 };
 
 } // namespace

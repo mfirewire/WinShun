@@ -259,6 +259,7 @@ Status extractMsgStruct(Cfb& cfb, unsigned codePage, structproto::Document& out)
         return Status::Unsupported; // some other compound file
 
     structproto::Builder made;
+    StructImages images(made);
     if (!whole)
         made.document().truncated = true; // the tree past the entry cap is not read
 
@@ -420,9 +421,9 @@ Status extractMsgStruct(Cfb& cfb, unsigned codePage, structproto::Document& out)
             structproto::Document structured;
             if (cfb.readPath(rtf->path, bytes, kMaxCompressedRtf)) {
                 if (const auto raw = decompressRtf(bytes);
-                    raw && extractRtfStruct(*raw, messageCodePage, structured) == Status::Ok) {
+                    raw && extractRtfStruct(*raw, messageCodePage, structured, &images) == Status::Ok) {
                     for (const structproto::Block& block : structured.blocks) {
-                        if (!made.add(block.kind, block.level, block.text, block.imageIndex))
+                        if (!made.add(block.kind, block.level, block.text, block.imageIndex, block.imageReason))
                             break;
                     }
                     made.document().truncated = made.document().truncated || structured.truncated;
@@ -435,7 +436,8 @@ Status extractMsgStruct(Cfb& cfb, unsigned codePage, structproto::Document& out)
     }
 
     if (!attachments.empty()) {
-        // "Attachments (N, listed only, never opened)", as an .eml says.
+        // "Attachments (N, listed only, never opened)", as an .eml says;
+        // a picture among them is shown under its line all the same.
         made.add(structproto::Kind::Note, 0,
             "\xE9\x99\x84\xE4\xBB\xB6\xEF\xBC\x88" + std::to_string(attachments.size())
                 + " \xE4\xB8\xAA\xEF\xBC\x8C\xE5\x8F\xAA\xE5\x88\x97\xE5\x87\xBA\xE4\xB8\x8D\xE6\x89\x93\xE5\xBC\x80\xEF\xBC\x89");
@@ -459,6 +461,22 @@ Status extractMsgStruct(Cfb& cfb, unsigned codePage, structproto::Document& out)
                 line += "\xEF\xBC\x89";
             }
             made.add(structproto::Kind::Note, 0, line);
+            // A picture attachment (its data stream, 3701, under a
+            // picture name) shown in place; a known picture kind not
+            // decoded here is a placeholder. Anything else is only listed.
+            if (data && data->type == 0x0102
+                && (structImageHintDecoded(name) || structImageHintPlaceholder(name))) {
+                StructImageRef ref;
+                if (data->size > kMaxEncodedImageBytes) {
+                    ref = StructImages::placeholder(structproto::ImageReason::Omitted);
+                } else {
+                    std::string bytes;
+                    ref = cfb.readPath(data->path, bytes, kMaxEncodedImageBytes + 1)
+                        ? images.add(bytes, name)
+                        : StructImages::placeholder(structproto::ImageReason::Failed);
+                }
+                made.add(structproto::Kind::Image, 0, name, ref.index, ref.reason);
+            }
         }
     }
 

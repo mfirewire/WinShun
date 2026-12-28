@@ -3,9 +3,11 @@
 // The readers behind extract(), one per family of formats.
 
 #include "Extract.h"
+#include "StructImages.h"
 #include "StructProtocol.h"
 #include "Writer.h"
 
+#include <functional>
 #include <string>
 #include <string_view>
 
@@ -45,8 +47,12 @@ Status extractMsgStruct(Cfb& cfb, unsigned codePage, structproto::Document& out)
 // Rich Text Format (often saved with a ".doc" extension by WordPad/WPS/OA systems).
 Status extractRtf(std::string_view bytes, Writer& out, unsigned codePage);
 // RTF's structure: headings from its stylesheet, paragraphs, list items,
-// table rows and page breaks, footnotes and headers/footers as notes.
-Status extractRtfStruct(std::string_view bytes, unsigned codePage, structproto::Document& out);
+// table rows and page breaks, footnotes and headers/footers as notes,
+// pictures from \pict. `images`, when given, is the caller's collector
+// (a .msg body's RTF: its pictures land in the mail's document, whose
+// blocks the RTF blocks are copied into); else the RTF's own.
+Status extractRtfStruct(std::string_view bytes, unsigned codePage, structproto::Document& out,
+    StructImages* images = nullptr);
 bool looksLikeRtf(std::string_view head);
 // MHTML / MIME HTML (Single File Web Page saved as ".doc" or ".xls").
 Status extractMhtml(std::string_view bytes, Writer& out, unsigned codePage);
@@ -55,8 +61,13 @@ bool looksLikeMhtml(std::string_view head);
 // by a web system), or plain text (a "csv" saved as xls).
 Status extractMarkup(std::string_view bytes, Writer& out, unsigned codePage);
 // A page's structure (an EPUB chapter's XHTML): h1-h6, paragraphs, list
-// items and blockquotes as blocks. Styles and scripts are not read.
-void extractMarkupStruct(std::string_view bytes, unsigned codePage, structproto::Builder& out);
+// items and blockquotes as blocks. Styles and scripts are not read. An
+// <img> (or an SVG <image>) is a picture block in place when `image`
+// resolves its src (the EPUB reader's manifest lookup); without it, as
+// in a mail's HTML body, pictures are not blocks of their own.
+using StructImageFn = std::function<StructImageRef(std::string_view src, std::string_view alt)>;
+void extractMarkupStruct(std::string_view bytes, unsigned codePage, structproto::Builder& out,
+    const StructImageFn& image = {});
 Status extractMarkupTable(std::string_view bytes, unsigned codePage, const Options& options, tableproto::Workbook& out);
 Status extractPlain(std::string_view bytes, Writer& out, unsigned codePage);
 bool looksLikeMarkup(std::string_view head); // <html, <?xml, <table...

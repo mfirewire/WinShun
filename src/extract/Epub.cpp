@@ -1,8 +1,9 @@
 // EPUB: a zip of XHTML pages. META-INF/container.xml names the package (an
 // OPF file), whose manifest lists the files and whose spine puts the pages in
 // reading order. Read here: the title, the authors and the text of the pages,
-// in that order. Pictures, styles, the table of contents (the pages' own
-// headings say as much) and fonts are not read.
+// in that order; for the structured preview, their pictures too (an <img>
+// resolved through the manifest, decoded in the sandbox). Styles, the table
+// of contents (the pages' own headings say as much) and fonts are not read.
 
 #include "Formats.h"
 #include "Xml.h"
@@ -312,6 +313,11 @@ Status extractEpubStruct(Zip& zip, unsigned codePage, structproto::Document& out
         return Status::Encrypted;
 
     structproto::Builder made;
+    StructImages images(made);
+    // Manifest entries by folded path, for an <img> src to resolve to.
+    std::unordered_map<std::string, const Item*> byPath;
+    for (const Item& item : package.manifest)
+        byPath.emplace(folded(item.path), &item);
     if (!package.title.empty())
         made.add(structproto::Kind::Heading, 1, package.title);
     for (const std::string& author : package.authors)
@@ -328,7 +334,52 @@ Status extractEpubStruct(Zip& zip, unsigned codePage, structproto::Document& out
             || !zip.readAll(*index, bytes, kMaxPageBytes) || looksScrambled(bytes))
             continue;
         structproto::Builder chapter;
-        extractMarkupStruct(bytes, codePage, chapter);
+        // A picture in the page: its src resolved against the page and
+        // matched to a manifest entry (never fetched, never read from
+        // outside the zip); anything else is a placeholder in place.
+        const StructImageFn picture = [&](std::string_view src, std::string_view) -> StructImageRef {
+            using structproto::ImageReason;
+            while (!src.empty() && (src.front() == ' ' || src.front() == '\t'))
+                src.remove_prefix(1);
+            while (!src.empty() && (src.back() == ' ' || src.back() == '\t'))
+                src.remove_suffix(1);
+            if (src.empty())
+                return StructImages::placeholder(ImageReason::Failed);
+            if (src.starts_with("//"))
+                return StructImages::placeholder(ImageReason::External);
+            // A scheme (http:, https:, file:, data:, cid:): outside the
+            // book, or embedded in the page -- neither is fetched/read.
+            const std::size_t colon = src.find(':');
+            const std::size_t slash = src.find('/');
+            if (colon != std::string_view::npos && (slash == std::string_view::npos || colon < slash)
+                && colon > 0 && ((src[0] >= 'a' && src[0] <= 'z') || (src[0] >= 'A' && src[0] <= 'Z'))) {
+                std::string scheme;
+                for (const char c : src.substr(0, colon))
+                    scheme.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c);
+                return StructImages::placeholder(scheme == "http" || scheme == "https" || scheme == "file"
+                        ? ImageReason::External
+                        : ImageReason::Unsupported);
+            }
+            const std::string resolved = resolvePartPath(page->path, pathOfHref(src));
+            const auto found = byPath.find(folded(resolved));
+            if (found == byPath.end())
+                return StructImages::placeholder(ImageReason::Failed); // not in the manifest
+            const Item& item = *found->second;
+            if (const auto hit = images.cached(folded(item.path)))
+                return *hit;
+            if (refusedPath(item.href) || scrambled.contains(folded(item.path)))
+                return StructImages::placeholder(ImageReason::Failed);
+            const auto entry = zip.find(item.path);
+            std::string encoded;
+            if (!entry || refusedPath(zip.name(*entry))
+                || !zip.readAll(*entry, encoded, kMaxEncodedImageBytes + 1))
+                return StructImages::placeholder(ImageReason::Failed);
+            return images.addKeyed(folded(item.path), encoded,
+                structImageHintDecoded(item.type) || structImageHintPlaceholder(item.type)
+                    ? std::string_view(item.type)
+                    : std::string_view(item.path));
+        };
+        extractMarkupStruct(bytes, codePage, chapter, picture);
         if (chapter.blocks() == 0)
             continue;
         ++chapters;
@@ -346,7 +397,7 @@ Status extractEpubStruct(Zip& zip, unsigned codePage, structproto::Document& out
         made.add(structproto::Kind::Chapter, 0, label);
         for (std::size_t i = first; i < chapter.blocks() && !made.full(); ++i) {
             const structproto::Block& block = chapter.document().blocks[i];
-            made.add(block.kind, block.level, block.text, block.imageIndex);
+            made.add(block.kind, block.level, block.text, block.imageIndex, block.imageReason);
         }
         if (chapter.document().truncated)
             made.document().truncated = true;

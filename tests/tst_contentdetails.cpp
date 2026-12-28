@@ -1093,7 +1093,8 @@ private slots:
         // RTF: a custom heading style based on heading 1, a direct outline
         // level (9 is body text over a heading style), list levels, a
         // table row, a page break, a footnote after its paragraph, a
-        // header set after the body, and a picture destination not read.
+        // header set after the body, and a picture that is no picture
+        // (its bytes are not a PNG) left as a placeholder in place.
         const std::string rtf = "{\\rtf1\\ansi\\ansicpg936\\deff0"
             "{\\fonttbl{\\f0\\fnil\\fcharset134 SimSun;}}"
             "{\\stylesheet{\\s1\\sbasedon0\\snext0 heading 1;}"
@@ -1128,9 +1129,11 @@ private slots:
             QVERIFY(check(doc, 9, Kind::Para, 0, "第一页末"));
             QVERIFY(check(doc, 10, Kind::PageBreak, 0, "第 2 页"));
             QVERIFY(check(doc, 11, Kind::Para, 0, "第二页正文"));
-            QVERIFY(check(doc, 12, Kind::Note, 0, "页眉："));
-            QVERIFY(check(doc, 13, Kind::Note, 0, "页眉文字"));
-            QCOMPARE(doc.blocks.size(), 14u);
+            QVERIFY(check(doc, 12, Kind::Image, 0, ""));
+            QCOMPARE(doc.blocks[12].imageReason, structproto::ImageReason::Failed);
+            QVERIFY(check(doc, 13, Kind::Note, 0, "页眉："));
+            QVERIFY(check(doc, 14, Kind::Note, 0, "页眉文字"));
+            QCOMPARE(doc.blocks.size(), 15u);
             QVERIFY(structproto::parse(structproto::serialize(doc)).has_value());
         }
 
@@ -1488,6 +1491,304 @@ private slots:
             extract::MemorySource mem(cfb);
             structproto::Document doc;
             QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Unsupported);
+        }
+    }
+    void structImageCaps()
+    {
+        using Kind = structproto::Kind;
+        using Reason = structproto::ImageReason;
+        // A 2x2 24-bit BMP, the one picture every sample below carries.
+        const auto bmp = []() {
+            std::string out(54, '\0');
+            out[0] = 'B';
+            out[1] = 'M';
+            const auto put32 = [&](std::size_t at, std::uint32_t v) { std::memcpy(&out[at], &v, 4); };
+            const auto put16 = [&](std::size_t at, std::uint16_t v) { std::memcpy(&out[at], &v, 2); };
+            put32(2, 54 + 16);
+            put32(10, 54);
+            put32(14, 40);
+            put32(18, 2);
+            put32(22, 2);
+            put16(26, 1);
+            put16(28, 24);
+            out += std::string("\x00\x00\xFF\x00\xFF\x00\x00\x00", 8); // bottom row: red, green
+            out += std::string("\xFF\x00\x00\xFF\xFF\xFF\x00\x00", 8); // top row: blue, white
+            return out;
+        }();
+        const std::string webp = std::string("RIFF\x10\x00\x00\x00WEBPVP8 ", 16) + std::string(16, '\0');
+        const auto makeZip = [](const std::initializer_list<std::pair<const char*, std::string>>& parts) {
+            mz_zip_archive zip {};
+            mz_zip_writer_init_heap(&zip, 0, 0);
+            for (const auto& [name, bytes] : parts)
+                mz_zip_writer_add_mem(&zip, name, bytes.data(), bytes.size(), MZ_BEST_SPEED);
+            void* raw = nullptr;
+            size_t len = 0;
+            mz_zip_writer_finalize_heap_archive(&zip, &raw, &len);
+            const std::string out(static_cast<const char*>(raw), len);
+            mz_free(raw);
+            mz_zip_writer_end(&zip);
+            return out;
+        };
+        const std::string relsHead = "<?xml version=\"1.0\"?>"
+            "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">";
+        const std::string imageType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+        const auto imagesOf = [](const structproto::Document& doc) {
+            std::vector<const structproto::Block*> out;
+            for (const auto& block : doc.blocks)
+                if (block.kind == Kind::Image)
+                    out.push_back(&block);
+            return out;
+        };
+
+        // The protocol: pictures cross with their pixels, malformed
+        // counts/reasons/indexes are refused, and when the text (16 MiB)
+        // and the pixels (44 MB) both reach their caps the pictures are
+        // cut first and the text is whole.
+        {
+            structproto::Builder made;
+            QVERIFY(made.add(Kind::Para, 0, "before"));
+            const int first = made.addImage({2, 2, std::string(16, '\x7F')});
+            QCOMPARE(first, 0);
+            QVERIFY(made.add(Kind::Image, 0, "alt", first));
+            QVERIFY(made.add(Kind::Image, 0, "", -1, Reason::Omitted));
+            structproto::Document doc = made.take();
+            const std::string wire = structproto::serialize(doc);
+            const auto back = structproto::parse(wire);
+            QVERIFY(back.has_value());
+            QCOMPARE(back->images.size(), 1u);
+            QCOMPARE(back->images[0].width, 2u);
+            QCOMPARE(back->images[0].bgra.size(), 16u);
+            QCOMPARE(back->blocks[2].imageReason, Reason::Omitted);
+            std::string bad = wire;
+            bad[12] = 65; // the image count, past the cap
+            QVERIFY(!structproto::parse(bad).has_value());
+            bad = wire;
+            bad[16 + 2] = 9; // the first block's image reason
+            QVERIFY(!structproto::parse(bad).has_value());
+            bad = wire + "x"; // trailing bytes
+            QVERIFY(!structproto::parse(bad).has_value());
+        }
+        {
+            structproto::Builder made;
+            for (int i = 0; i < 256; ++i)
+                QVERIFY(made.add(Kind::Para, 0, std::string(64 * 1024, 'a')));
+            for (int i = 0; i < 3; ++i) {
+                const int index = made.addImage({1900, 1900, std::string(1900u * 1900u * 4u, '\x01')});
+                QVERIFY(index >= 0);
+                QVERIFY(made.add(Kind::Image, 0, "", index));
+            }
+            structproto::Document doc = made.take();
+            const std::string wire = structproto::serialize(doc);
+            QVERIFY(wire.size() <= structproto::kMaxPayload);
+            const auto back = structproto::parse(wire);
+            QVERIFY(back.has_value());
+            QVERIFY(back->truncated);
+            QCOMPARE(back->blocks.size(), 259u); // every text block kept
+            QCOMPARE(back->images.size(), 2u); // the third picture cut
+            QCOMPARE(back->blocks[258].imageReason, Reason::Omitted);
+            // The count cap: a 65th picture is refused, marked truncated.
+            structproto::Builder many;
+            for (int i = 0; i < 64; ++i)
+                QVERIFY(many.addImage({1, 1, std::string(4, '\0')}) >= 0);
+            QCOMPARE(many.addImage({1, 1, std::string(4, '\0')}), -1);
+            QVERIFY(many.document().truncated);
+        }
+
+        // docx: a blip shown in place with its alt, a WebP and a broken
+        // PNG as placeholders, an external picture never fetched, a macro
+        // part never read.
+        {
+            const std::string docx = makeZip({
+                {"_rels/.rels", relsHead
+                    + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>"},
+                {"word/_rels/document.xml.rels", relsHead
+                    + "<Relationship Id=\"rId1\" Type=\"" + imageType + "\" Target=\"media/image1.bmp\"/>"
+                      "<Relationship Id=\"rId2\" Type=\"" + imageType + "\" Target=\"media/image2.webp\"/>"
+                      "<Relationship Id=\"rId3\" Type=\"" + imageType + "\" Target=\"media/image3.png\"/>"
+                      "<Relationship Id=\"rId4\" Type=\"" + imageType + "\" Target=\"https://example.invalid/x.png\" TargetMode=\"External\"/>"
+                      "<Relationship Id=\"rId5\" Type=\"http://schemas.microsoft.com/office/2006/relationships/vbaProject\" Target=\"vbaProject.bin\"/>"
+                      "</Relationships>"},
+                {"word/media/image1.bmp", bmp},
+                {"word/media/image2.webp", webp},
+                {"word/media/image3.png", std::string("\x89PNG\r\n\x1A\n", 8) + "broken"},
+                {"word/vbaProject.bin", "MACROSECRET"},
+                {"word/document.xml",
+                    "<?xml version=\"1.0\"?><w:document xmlns:w=\"urn:w\" xmlns:a=\"urn:a\" xmlns:r=\"urn:r\" xmlns:wp=\"urn:wp\"><w:body>"
+                    "<w:p><w:r><w:t>before</w:t></w:r></w:p>"
+                    "<w:p><w:r><w:drawing><wp:inline><wp:docPr id=\"1\" name=\"p1\" descr=\"a picture\"/>"
+                    "<a:graphic><a:graphicData><a:blip r:embed=\"rId1\"/></a:graphicData></a:graphic>"
+                    "</wp:inline></w:drawing></w:r></w:p>"
+                    "<w:p><w:r><w:drawing><a:blip r:embed=\"rId2\"/></w:drawing></w:r></w:p>"
+                    "<w:p><w:r><w:drawing><a:blip r:embed=\"rId3\"/></w:drawing></w:r></w:p>"
+                    "<w:p><w:r><w:drawing><a:blip r:embed=\"rId4\"/></w:drawing></w:r></w:p>"
+                    "<w:p><w:r><w:drawing><a:blip r:embed=\"rId5\"/></w:drawing></w:r></w:p>"
+                    "<w:p><w:r><w:t>after</w:t></w:r></w:p>"
+                    "</w:body></w:document>"},
+            });
+            extract::MemorySource mem(docx);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Ok);
+            const auto pictures = imagesOf(doc);
+            QCOMPARE(pictures.size(), 5u);
+            QVERIFY(pictures[0]->imageIndex >= 0);
+            QCOMPARE(pictures[0]->text, std::string("a picture"));
+            QCOMPARE(doc.images.size(), 1u);
+            QCOMPARE(doc.images[0].width, 2u);
+            QCOMPARE(doc.images[0].height, 2u);
+            QCOMPARE(pictures[1]->imageReason, Reason::Unsupported); // WebP
+            QCOMPARE(pictures[2]->imageReason, Reason::Failed); // broken PNG
+            QCOMPARE(pictures[3]->imageReason, Reason::External);
+            QCOMPARE(pictures[4]->imageReason, Reason::Unsupported); // the macro part
+            QCOMPARE(doc.blocks.front().text, std::string("before"));
+            QCOMPARE(doc.blocks.back().text, std::string("after"));
+            for (const auto& block : doc.blocks)
+                QVERIFY(block.text.find("MACROSECRET") == std::string::npos);
+            QVERIFY(structproto::parse(structproto::serialize(doc)).has_value());
+        }
+
+        // pptx: a slide's picture under its title.
+        {
+            const std::string pptx = makeZip({
+                {"_rels/.rels", relsHead
+                    + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"ppt/presentation.xml\"/></Relationships>"},
+                {"ppt/_rels/presentation.xml.rels", relsHead
+                    + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide1.xml\"/></Relationships>"},
+                {"ppt/presentation.xml",
+                    "<?xml version=\"1.0\"?><p:presentation xmlns:p=\"urn:p\" xmlns:r=\"urn:r\">"
+                    "<p:sldIdLst><p:sldId id=\"256\" r:id=\"rId1\"/></p:sldIdLst></p:presentation>"},
+                {"ppt/slides/slide1.xml",
+                    "<?xml version=\"1.0\"?><p:sld xmlns:p=\"urn:p\" xmlns:a=\"urn:a\" xmlns:r=\"urn:r\"><p:cSld><p:spTree>"
+                    "<p:sp><p:nvSpPr><p:nvPr><p:ph type=\"title\"/></p:nvPr></p:nvSpPr>"
+                    "<p:txBody><a:p><a:r><a:t>Title</a:t></a:r></a:p></p:txBody></p:sp>"
+                    "<p:pic><p:nvPicPr><p:cNvPr id=\"2\" name=\"p\" descr=\"slide picture\"/></p:nvPicPr>"
+                    "<p:blipFill><a:blip r:embed=\"rId1\"/></p:blipFill></p:pic>"
+                    "</p:spTree></p:cSld></p:sld>"},
+                {"ppt/slides/_rels/slide1.xml.rels", relsHead
+                    + "<Relationship Id=\"rId1\" Type=\"" + imageType + "\" Target=\"../media/image1.bmp\"/></Relationships>"},
+                {"ppt/media/image1.bmp", bmp},
+            });
+            extract::MemorySource mem(pptx);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Ok);
+            const auto pictures = imagesOf(doc);
+            QCOMPARE(pictures.size(), 1u);
+            QVERIFY(pictures[0]->imageIndex >= 0);
+            QCOMPARE(pictures[0]->text, std::string("slide picture"));
+            QCOMPARE(doc.images.size(), 1u);
+        }
+
+        // epub: an img resolved through the manifest, an SVG placeholder,
+        // an external image not fetched.
+        {
+            const std::string epub = makeZip({
+                {"mimetype", "application/epub+zip"},
+                {"META-INF/container.xml",
+                    "<?xml version=\"1.0\"?><container><rootfiles>"
+                    "<rootfile full-path=\"OEBPS/content.opf\"/></rootfiles></container>"},
+                {"OEBPS/content.opf",
+                    "<?xml version=\"1.0\"?><package><metadata><title>Book</title></metadata><manifest>"
+                    "<item id=\"c1\" href=\"Text/ch1.xhtml\" media-type=\"application/xhtml+xml\"/>"
+                    "<item id=\"i1\" href=\"Images/pic.bmp\" media-type=\"image/bmp\"/>"
+                    "<item id=\"i2\" href=\"Images/draw.svg\" media-type=\"image/svg+xml\"/>"
+                    "</manifest><spine><itemref idref=\"c1\"/></spine></package>"},
+                {"OEBPS/Text/ch1.xhtml",
+                    "<html><body><h1>Chapter</h1><p>words</p>"
+                    "<p><img src=\"../Images/pic.bmp\" alt=\"book picture\"/></p>"
+                    "<p><img src=\"../Images/draw.svg\" alt=\"a drawing\"/></p>"
+                    "<p><img src=\"https://example.invalid/x.png\" alt=\"remote\"/></p>"
+                    "</body></html>"},
+                {"OEBPS/Images/pic.bmp", bmp},
+                {"OEBPS/Images/draw.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"},
+            });
+            extract::MemorySource mem(epub);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Ok);
+            const auto pictures = imagesOf(doc);
+            QCOMPARE(pictures.size(), 3u);
+            QVERIFY(pictures[0]->imageIndex >= 0);
+            QCOMPARE(pictures[0]->text, std::string("book picture"));
+            QCOMPARE(pictures[1]->imageReason, Reason::Unsupported); // SVG
+            QCOMPARE(pictures[2]->imageReason, Reason::External);
+            QCOMPARE(doc.images.size(), 1u);
+        }
+
+        // RTF: a \pict's hex decoded, an EMF placeholder, and the
+        // \shppict/\nonshppict pair counted once.
+        {
+            std::string hex;
+            for (const unsigned char byte : bmp) {
+                hex += "0123456789abcdef"[byte >> 4];
+                hex += "0123456789abcdef"[byte & 15];
+            }
+            const std::string rtf = "{\\rtf1\\ansi\\ansicpg936\\deff0"
+                "\\pard\\plain before\\par"
+                "{\\pict\\dibitmap " + hex + "}\\par"
+                "{\\pict\\emfblip 01000000}\\par"
+                "{\\*\\shppict{\\pict\\dibitmap " + hex + "}}"
+                "{\\nonshppict{\\pict\\dibitmap " + hex + "}}\\par"
+                "\\pard\\plain after\\par}";
+            extract::MemorySource mem(rtf);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Ok);
+            const auto pictures = imagesOf(doc);
+            QCOMPARE(pictures.size(), 3u);
+            QVERIFY(pictures[0]->imageIndex >= 0);
+            QCOMPARE(pictures[1]->imageReason, Reason::Unsupported); // EMF
+            QVERIFY(pictures[2]->imageIndex >= 0);
+            QCOMPARE(doc.images.size(), 2u);
+        }
+
+        // msg: a picture attachment shown under its line, a WebP one a
+        // placeholder.
+        {
+            const std::string cfb = buildCfb({
+                cfbStream(u"__properties_version1.0", std::string(32, '\0')),
+                cfbStream(u"__substg1.0_0037001F", msgString(u"Pictures")),
+                cfbStream(u"__substg1.0_1000001F", msgString(u"body text")),
+                cfbStorage(u"__attach_version1.0_#00000000",
+                    {cfbStream(u"__substg1.0_3707001F", msgString(u"pic.bmp")),
+                        cfbStream(u"__substg1.0_37010102", bmp)}),
+                cfbStorage(u"__attach_version1.0_#00000001",
+                    {cfbStream(u"__substg1.0_3707001F", msgString(u"pic.webp")),
+                        cfbStream(u"__substg1.0_37010102", webp)}),
+            });
+            extract::MemorySource mem(cfb);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Ok);
+            const auto pictures = imagesOf(doc);
+            QCOMPARE(pictures.size(), 2u);
+            QVERIFY(pictures[0]->imageIndex >= 0);
+            QCOMPARE(pictures[0]->text, std::string("pic.bmp"));
+            QCOMPARE(pictures[1]->imageReason, Reason::Unsupported);
+            QCOMPARE(doc.images.size(), 1u);
+        }
+
+        // Old PowerPoint: its blips counted, placeholders after the
+        // slides (the binary form's pictures are not decoded).
+        {
+            const auto record = [](std::uint16_t verInst, std::uint16_t type, const std::string& body) {
+                std::string out(8, '\0');
+                std::memcpy(&out[0], &verInst, 2);
+                std::memcpy(&out[2], &type, 2);
+                const std::uint32_t length = static_cast<std::uint32_t>(body.size());
+                std::memcpy(&out[4], &length, 4);
+                return out + body;
+            };
+            const std::string slideList = record(0x000F, 0x0FF0,
+                record(0, 0x03F3, std::string(20, '\0'))
+                + record(0, 0x0F9F, std::string(4, '\0'))
+                + record(0, 0x0FA0, utf16Bytes(u"Title")));
+            const std::string blips = record(0x002F, 0xF001,
+                record(0, 0xF007, std::string(10, '\0')) + record(0, 0xF007, std::string(10, '\0')));
+            const std::string cfb = buildCfb({cfbStream(u"PowerPoint Document",
+                record(0x000F, 0x03E8, slideList + record(0x000F, 0xF000, blips)))});
+            extract::MemorySource mem(cfb);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Ok);
+            const auto pictures = imagesOf(doc);
+            QCOMPARE(pictures.size(), 2u);
+            QCOMPARE(pictures[0]->imageReason, Reason::Legacy);
+            QCOMPARE(pictures[1]->imageReason, Reason::Legacy);
         }
     }
     void excelDateRecognitionAndFormatting()

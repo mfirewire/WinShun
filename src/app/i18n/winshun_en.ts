@@ -13601,6 +13601,46 @@ Content index: %5</translation>
         <translation>[Picture: %1]</translation>
     </message>
     <message>
+        <source>[图片已省略：超上限]</source>
+        <translation>[Picture omitted: over the limit]</translation>
+    </message>
+    <message>
+        <source>[图片已省略：超上限：%1]</source>
+        <translation>[Picture omitted: over the limit: %1]</translation>
+    </message>
+    <message>
+        <source>[图片：格式不支持，未显示]</source>
+        <translation>[Picture: unsupported format, not shown]</translation>
+    </message>
+    <message>
+        <source>[图片：格式不支持，未显示：%1]</source>
+        <translation>[Picture: unsupported format, not shown: %1]</translation>
+    </message>
+    <message>
+        <source>[图片：读取失败，未显示]</source>
+        <translation>[Picture: could not be read, not shown]</translation>
+    </message>
+    <message>
+        <source>[图片：读取失败，未显示：%1]</source>
+        <translation>[Picture: could not be read, not shown: %1]</translation>
+    </message>
+    <message>
+        <source>[图片：外部图片，未加载]</source>
+        <translation>[Picture: external picture, not loaded]</translation>
+    </message>
+    <message>
+        <source>[图片：外部图片，未加载：%1]</source>
+        <translation>[Picture: external picture, not loaded: %1]</translation>
+    </message>
+    <message>
+        <source>[图片：旧版文档图片，未显示]</source>
+        <translation>[Picture: legacy document picture, not shown]</translation>
+    </message>
+    <message>
+        <source>[图片：旧版文档图片，未显示：%1]</source>
+        <translation>[Picture: legacy document picture, not shown: %1]</translation>
+    </message>
+    <message>
         <source>（已截断，切换原样预览看全文）</source>
         <translation>(Truncated; switch to the original preview for the full text)</translation>
     </message>

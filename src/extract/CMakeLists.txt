@@ -50,7 +50,7 @@ add_library(wsextract STATIC
     PdfPages.cpp PdfPages.h
     Ppt.cpp
     Protocol.h
-    StructProtocol.h
+    StructImages.cpp StructImages.h StructProtocol.h
     Psd.cpp
     Render.h
     Rtf.cpp
@@ -63,7 +63,7 @@ add_library(wsextract STATIC
 )
 target_link_libraries(wsextract
     PUBLIC wsextract_api winshun_options
-    PRIVATE miniz pdfium dwrite)
+    PRIVATE miniz pdfium dwrite windowscodecs ole32)
 # pdfium.dll is loaded with the first PDF (Pdf.cpp), so a program starts without it.
 target_link_libraries(wsextract INTERFACE delayimp)
 target_link_options(wsextract INTERFACE /DELAYLOAD:pdfium.dll)
