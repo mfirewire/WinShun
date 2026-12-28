@@ -10253,6 +10253,26 @@ Double-click grip: expand/collapse search panel</translation>
         <source>以表格查看，可选中和复制单元格</source>
         <translation>View as a table to select and copy cells</translation>
     </message>
+    <message>
+        <source>内置预览</source>
+        <translation>Built-in preview</translation>
+    </message>
+    <message>
+        <source>原样预览</source>
+        <translation>Original preview</translation>
+    </message>
+    <message>
+        <source>文本预览</source>
+        <translation>Text preview</translation>
+    </message>
+    <message>
+        <source>解除锁定并原样预览</source>
+        <translation>Unblock and preview original</translation>
+    </message>
+    <message>
+        <source>重试原样预览</source>
+        <translation>Retry original preview</translation>
+    </message>
 </context>
 <context>
     <name>SyntaxSheet</name>
@@ -13159,6 +13179,10 @@ Content index: %5</translation>
     <message>
         <source>只显示文字</source>
         <translation>Text only</translation>
+    </message>
+    <message>
+        <source>内置预览 · 只显示文字</source>
+        <translation>Built-in preview · text only</translation>
     </message>
     <message>
         <source>前 %1 行</source>

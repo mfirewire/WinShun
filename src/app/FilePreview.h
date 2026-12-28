@@ -133,6 +133,11 @@ class FilePreview : public QObject {
     Q_PROPERTY(bool hasHandler READ hasHandler NOTIFY contentChanged FINAL)
     Q_PROPERTY(bool fromInternet READ fromInternet NOTIFY contentChanged FINAL)
     Q_PROPERTY(bool tableMode READ tableMode NOTIFY contentChanged FINAL)
+    // A Word/slides/RTF/EPUB document: its extracted text by default, the
+    // handler's laid-out face on 原样预览 (toggleDocument); handlerMode: that
+    // face is the one shown.
+    Q_PROPERTY(bool document READ document NOTIFY contentChanged FINAL)
+    Q_PROPERTY(bool handlerMode READ handlerMode NOTIFY contentChanged FINAL)
     Q_PROPERTY(ws::ContentTableModel* tableModel READ tableModel NOTIFY contentChanged FINAL)
     Q_PROPERTY(QStringList sheetNames READ sheetNames NOTIFY contentChanged FINAL)
     // Sidebar page thumbnails for multi-page PDFs (togglePdfThumbnails), kept
@@ -304,6 +309,9 @@ public:
     ContentTableModel* tableModel() const { return m_table.get(); }
     QStringList sheetNames() const;
     Q_INVOKABLE void toggleTable();
+    bool document() const { return m_document; }
+    bool handlerMode() const { return m_handlerMode; }
+    Q_INVOKABLE void toggleDocument();
     Q_INVOKABLE void showSheet(int sheet);
     Q_INVOKABLE void copyTableRow(int row, bool withHeader) const;
     Q_INVOKABLE void copyTableColumn(int column) const;
@@ -364,7 +372,9 @@ private:
     class Images;
 
     QString textRange(int firstRow, int firstPos, int lastRow, int lastPos) const;
-    enum class LoadMode { Default, Follow, Table, LeaveTable }; // Follow: a handler waits until the row stayed
+    // Follow: a handler waits until the row stayed. Table/LeaveTable: a
+    // spreadsheet's faces. Handler: a document's laid-out face, asked for.
+    enum class LoadMode { Default, Follow, Table, LeaveTable, Handler };
     void load(const Item& item, LoadMode mode = LoadMode::Default);
     void clearTable();
     void showReading(); // nothing of the file yet: its name, and that it is being read
@@ -418,6 +428,8 @@ private:
     bool m_hasHandler = false; // a handler is registered (the switch has somewhere to go)
     bool m_fromInternet = false; // mark of the web: unlock before any handler
     bool m_tableMode = false; // also true when reading the cells failed, to allow switching back
+    bool m_document = false; // Word/slides/RTF/EPUB: text by default (toggleDocument)
+    bool m_handlerMode = false; // ... and its handler's face is the one shown
     std::shared_ptr<const tableproto::Workbook> m_workbook;
     std::unique_ptr<ContentTableModel> m_table;
     bool m_keepPlace = false; // ... in the window as it is: the button stays under the pointer

@@ -24,6 +24,20 @@ inline bool isDocumentExtension(std::string_view lowercase) noexcept
     return std::ranges::binary_search(kDocumentExtensions, lowercase);
 }
 
+// The documents previewed as their extracted text by default (Word/WPS,
+// slides, RTF, EPUB): the handler's laid-out face is one click away
+// (原样预览), never the default. Spreadsheets (their table) and PDF (its
+// pages) are built in otherwise and are not these. Sorted, for binary search.
+inline constexpr std::array<std::string_view, 21> kTextDocumentExtensions {"doc", "docm", "docx", "dot", "dotm",
+    "dotx", "dps", "dpt", "epub", "pot", "potm", "potx", "pps", "ppsm", "ppsx", "ppt", "pptm", "pptx", "rtf", "wps",
+    "wpt"};
+static_assert(std::ranges::is_sorted(kTextDocumentExtensions));
+
+inline bool isTextDocumentExtension(std::string_view lowercase) noexcept
+{
+    return std::ranges::binary_search(kTextDocumentExtensions, lowercase);
+}
+
 inline const QStringList& documentExtensions()
 {
     static const QStringList list = [] {

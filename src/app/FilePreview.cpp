@@ -356,6 +356,8 @@ struct FilePreview::Loaded {
     bool hasHandler = false;
     bool fromInternet = false;
     bool tableMode = false;
+    bool document = false; // Word/slides/RTF/EPUB: text by default
+    bool handlerMode = false; // ... its handler's face asked for and shown
     std::shared_ptr<const tableproto::Workbook> workbook;
     QImage image; // Picture; Facts: the thumbnail or icon
     QSize imageSize; // Picture: as decoded
@@ -1065,6 +1067,8 @@ void FilePreview::clearTable()
     m_hasHandler = false;
     m_fromInternet = false;
     m_tableMode = false;
+    m_document = false;
+    m_handlerMode = false;
     m_workbook.reset();
     if (m_table)
         m_table.release()->deleteLater(); // the Loader drops its view on contentChanged
@@ -1092,6 +1096,34 @@ void FilePreview::toggleTable()
             PreviewHost::tryAgain(m_item.path);
         }
         load(m_item, m_tableMode ? LoadMode::LeaveTable : LoadMode::Table);
+    }
+    m_keepPlace = true;
+}
+
+void FilePreview::toggleDocument()
+{
+    if (!m_open || m_external || m_reading || !m_document)
+        return;
+    if (m_handlerMode) {
+        load(m_item); // back to its text; the host is hidden by load()
+    } else if (m_fromInternet) {
+        // 解除锁定并原样预览: as toggleTable, the mark goes only on this
+        // explicit click, then the handler draws it.
+        const std::wstring mark = QString(m_item.path).replace(u'/', u'\\').toStdWString() + L":Zone.Identifier";
+        if (!::DeleteFileW(mark.c_str())) {
+            m_plain = StaysLocked;
+            m_plainNote.clear();
+            emit contentChanged();
+            return;
+        }
+        m_fromInternet = false;
+        load(m_item, LoadMode::Handler);
+    } else {
+        if (m_plain == HandlerFailed) { // 重试原样预览
+            m_noHandlerFor.clear();
+            PreviewHost::tryAgain(m_item.path);
+        }
+        load(m_item, LoadMode::Handler);
     }
     m_keepPlace = true;
 }
@@ -1386,7 +1418,8 @@ void FilePreview::load(const Item& item, LoadMode mode)
             const bool cloudOnly = (data.dwFileAttributes & kNotHere) != 0;
             loaded->delimited = !cloudOnly && (suffix == u"csv" || suffix == u"tsv");
             loaded->spreadsheet = !cloudOnly && (contenttable::isSpreadsheetSuffix(suffix) || loaded->delimited);
-            if (loaded->spreadsheet && !loaded->delimited) {
+            loaded->document = !cloudOnly && isTextDocumentExtension(suffix.toStdString());
+            if ((loaded->spreadsheet && !loaded->delimited) || loaded->document) {
                 loaded->hasHandler = PreviewHost::handlerFor(item.path).has_value();
                 loaded->fromInternet = fromTheInternet(native);
             }
@@ -1637,6 +1670,7 @@ void FilePreview::load(const Item& item, LoadMode mode)
                 // A spreadsheet export can be HTML. Let the document reader try
                 // its cells and then its text, before treating markup as plain text.
                 && !(loaded->spreadsheet && !loaded->delimited && mode != LoadMode::LeaveTable)
+                && !loaded->document
                 && (isText(suffix, textTypes) || suffix.isEmpty() || noHandler || !PreviewHost::handlerFor(item.path))) {
                 // A text kind; or no extension, or nothing else would show
                 // it: text if it reads as text.
@@ -1678,9 +1712,11 @@ void FilePreview::load(const Item& item, LoadMode mode)
             const bool fromInternet = !done && !isDir && !cloudOnly && (loaded->fromInternet || fromTheInternet(native));
             const bool pdfAsText = isPdf && pdf.asText;
             if (!done && !isDir && !cloudOnly && !isPdf && !noHandler && !fromInternet
-                && !(loaded->spreadsheet && mode != LoadMode::LeaveTable)) {
+                && !(loaded->spreadsheet && mode != LoadMode::LeaveTable)
+                && !(loaded->document && mode != LoadMode::Handler)) {
                 if (const std::optional<QUuid> handler = PreviewHost::handlerFor(item.path)) {
                     loaded->kind = Handler;
+                    loaded->handlerMode = loaded->document;
                     loaded->handler = *handler;
                     // Under the handler's window until that has drawn (Word
                     // and Edge take their time): the thumbnail Windows has
@@ -1741,10 +1777,10 @@ void FilePreview::load(const Item& item, LoadMode mode)
                     }
                     if (failed && !failed->recorded)
                         recordPreviewFailure(why, info, integrity::processElevated(), tableFallback);
-                } else if (const bool has = PreviewHost::handlerFor(item.path).has_value(); has && fromInternet) {
+                } else if (const bool has = PreviewHost::handlerFor(item.path).has_value(); has && fromInternet
+                    && !loaded->document) {
                     loaded->plain = FromInternet;
-                } else if (!has && isDocumentPath(native) && !item.path.endsWith(u".epub", Qt::CaseInsensitive)
-                    && !item.path.endsWith(u".rtf", Qt::CaseInsensitive)) {
+                } else if (!has && isDocumentPath(native) && !loaded->document) {
                     loaded->plain = NoHandler; // (an e-book or RTF has no Office handler to wish for: its text is shown)
                     loaded->plainNote = PreviewHost::noHandlerMessage(PreviewHost::inspect(item.path, {}, false));
                 }
@@ -1760,12 +1796,15 @@ void FilePreview::load(const Item& item, LoadMode mode)
                     if (!lines.text.trimmed().isEmpty() && !stale()) {
                         step("its lines and their colours");
                         loaded->kind = Text;
+                        loaded->handlerMode = false; // text shown, not its handler's face: retry stays reachable
                         split(lines.text, *loaded);
                         for (int& number : loaded->numbers) {
                             if (number > 0)
                                 number = lines.numbers.value(number - 1);
                         }
-                        summary.insert(1, QCoreApplication::translate("ws::FilePreview", "只显示文字"));
+                        summary.insert(1, loaded->document
+                                ? QCoreApplication::translate("ws::FilePreview", "内置预览 · 只显示文字")
+                                : QCoreApplication::translate("ws::FilePreview", "只显示文字"));
                         // Where its pages were being looked at; one with no text has no heading.
                         for (int page = pdfAsText ? pdf.at + 1 : 0; page > 1 && loaded->startRow < 0; --page)
                             loaded->startRow = static_cast<int>(loaded->lines.indexOf(pageHeading(page)));
@@ -1844,6 +1883,8 @@ void FilePreview::apply(quint64 generation, std::shared_ptr<Loaded> loaded)
     m_hasHandler = loaded->hasHandler;
     m_fromInternet = loaded->fromInternet;
     m_tableMode = loaded->tableMode;
+    m_document = loaded->document;
+    m_handlerMode = loaded->handlerMode;
     m_plain = loaded->plain;
     m_plainNote = loaded->plainNote;
     m_summary = loaded->summary;
@@ -2252,7 +2293,8 @@ void FilePreview::showFormatted()
         return;
     }
     m_handlerNotBefore = {};
-    load(m_item);
+    // A document's retry is for its handler face; its text is the default.
+    load(m_item, m_document ? LoadMode::Handler : LoadMode::Default);
 }
 
 } // namespace ws

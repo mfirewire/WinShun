@@ -1,6 +1,7 @@
 // PreviewHost, which shows a Word file, a PDF… through its preview handler,
 // with a handler of the test's own: this program started again with --serve,
 // the way WINWORD.EXE or prevhost.exe serves a real one.
+#include "Documents.h"
 #include "platform/PreviewHost.h"
 
 #include <QCoreApplication>
@@ -203,6 +204,20 @@ class TestPreviewHost : public QObject {
     Q_OBJECT
 
 private slots:
+    // B4: Word/slides/RTF/EPUB preview as extracted text by default; the
+    // handler face is asked for. Spreadsheets and PDF are built in
+    // otherwise and must not fall into the text-document face.
+    void textDocumentsPreviewBuiltInByDefault()
+    {
+        for (const char* ext : {"doc", "docx", "wps", "ppt", "pptx", "dps", "rtf", "epub"})
+            QVERIFY2(ws::isTextDocumentExtension(ext), ext);
+        for (const char* ext : {"xls", "xlsx", "et", "pdf", "txt", "csv", "ttf", "mp3", "eml", "msg", ""})
+            QVERIFY2(!ws::isTextDocumentExtension(ext), ext);
+        // Every text document is a document the reader can extract.
+        for (const std::string_view ext : ws::kTextDocumentExtensions)
+            QVERIFY2(ws::isDocumentExtension(ext), ext.data());
+    }
+
     void initTestCase()
     {
         QVERIFY(m_file.open());
