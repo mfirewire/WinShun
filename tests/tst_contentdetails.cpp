@@ -3077,7 +3077,7 @@ private slots:
         const std::string utf16 = makeDb({
             u"PRAGMA encoding='UTF-16le'"_s,
             u"CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT)"_s,
-            u"INSERT INTO t VALUES(1, '\xE4\xB8\xAD\xE6\x96\x87')"_s,
+            u"INSERT INTO t VALUES(1, '中文')"_s,
         });
         QCOMPARE(tableOf(utf16, wb), extract::Status::Ok);
         QCOMPARE(cell(wb.sheets[0], 1, 1), std::string("\xE4\xB8\xAD\xE6\x96\x87"));
