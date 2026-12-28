@@ -76,10 +76,12 @@ struct Azw4Pdf {
 };
 Status locateAzw4Pdf(Source& source, Azw4Pdf& out);
 // A compiled HTML help file's (.chm) structure: its title, then its
-// HTML pages in reading order (the default page first) as chapter
-// blocks and their blocks, plain and compressed-section pages alike
-// (the LZX stream decompressed whole), their pictures resolved
-// inside the container and decoded in place.
+// HTML pages in reading order -- the table of contents' (.hhc)
+// order and nesting when it reads, unlisted pages after; else the
+// default page first, then directory order -- plain and
+// compressed-section pages alike (the LZX stream decompressed
+// whole), their pictures resolved inside the container and decoded
+// in place.
 // `codePage` is the system's, for names and strings the help's own
 // language does not name a page for.
 Status extractChmStruct(Source& source, unsigned codePage, structproto::Document& out);

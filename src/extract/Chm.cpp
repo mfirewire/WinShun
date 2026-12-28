@@ -2,14 +2,18 @@
 // (ITSP/PMGL chunks) names entries in two sections -- Uncompressed,
 // whose entries lie in the file as they are, and MSCompressed, whose
 // entries are stretches of one LZX stream decompressed whole. The
-// structure is the help's HTML pages in reading order (the default
-// page #SYSTEM names first, then directory order), each page's blocks
-// as a web page's are, under a chapter block naming the page; the
+// structure is the help's HTML pages in reading order: the table of
+// contents (.hhc sitemap) order and nesting when the help carries
+// one that reads -- a listed page under a heading block naming it at
+// its contents level, a page the contents does not list after them
+// under a chapter block naming its path -- else the default page
+// #SYSTEM names first, then directory order, every page under such
+// a chapter block. Each page's blocks are as a web page's are; the
 // title #SYSTEM carries heads it. A page's pictures resolve inside
 // the container (relative to the page, never out of its root) and
 // decode in place; an external picture is a placeholder, never
-// fetched. No script or style is read, the
-// table of contents, index and full-text entries are not read here.
+// fetched. No script or style is read, and the index and full-text
+// entries are not read here.
 // The LZX decoder is hand-written and read-only, as the sqlite and
 // Mobipocket readers are: no library enters the sandbox for it.
 
@@ -44,6 +48,9 @@ constexpr std::size_t kMaxPages = 5000;
 constexpr std::uint64_t kMaxPageBytes = 4ull << 20;
 constexpr std::uint64_t kMaxPageTotal = 32ull << 20; // page bytes fed to the markup reader
 constexpr std::uint64_t kMaxSystemBytes = 1ull << 20;
+constexpr std::uint64_t kMaxTocBytes = 16ull << 20; // the .hhc sitemap
+constexpr std::size_t kMaxTocEntries = 20'000;
+constexpr int kMaxTocDepth = 32;
 constexpr std::size_t kFrameBytes = 32768; // one LZX output frame
 
 std::uint16_t le16(std::string_view at)
@@ -794,6 +801,230 @@ bool resolvePicturePath(std::string_view pageName, std::string_view src, std::st
     return true;
 }
 
+// One table-of-contents entry as the .hhc names it: a heading text,
+// the page it points at (empty for a folder heading), and its
+// nesting level (1 at the top list).
+struct TocEntry {
+    std::string name;
+    std::string local;
+    int level = 1;
+};
+
+void appendUtf8(std::string& out, std::uint32_t code)
+{
+    if (code < 0x80) {
+        out.push_back(static_cast<char>(code));
+    } else if (code < 0x800) {
+        out.push_back(static_cast<char>(0xC0 | (code >> 6)));
+        out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+    } else if (code < 0x10000) {
+        out.push_back(static_cast<char>(0xE0 | (code >> 12)));
+        out.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+    } else {
+        out.push_back(static_cast<char>(0xF0 | (code >> 18)));
+        out.push_back(static_cast<char>(0x80 | ((code >> 12) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+    }
+}
+
+// An attribute value with its entities read: the five named ones,
+// &nbsp; as a space, numeric ones by code point. An entity that is
+// none of those stands as written.
+std::string tocText(std::string_view value)
+{
+    std::string out;
+    out.reserve(value.size());
+    for (std::size_t i = 0; i < value.size();) {
+        if (value[i] != '&') {
+            out.push_back(value[i++]);
+            continue;
+        }
+        const std::size_t semi = value.find(';', i + 1);
+        if (semi == std::string_view::npos || semi - i > 10) {
+            out.push_back(value[i++]);
+            continue;
+        }
+        const std::string_view entity = value.substr(i + 1, semi - i - 1);
+        std::string folded(entity);
+        for (char& c : folded)
+            c = lower(c);
+        if (folded == "amp" || folded == "lt" || folded == "gt" || folded == "quot"
+            || folded == "apos" || folded == "nbsp") {
+            out.push_back(folded == "amp" ? '&'
+                    : folded == "lt"     ? '<'
+                    : folded == "gt"     ? '>'
+                    : folded == "quot"   ? '"'
+                    : folded == "apos"   ? '\''
+                                         : ' ');
+            i = semi + 1;
+            continue;
+        }
+        if (entity.size() > 1 && entity.front() == '#') {
+            std::uint32_t code = 0;
+            bool digits = true;
+            const bool hex = entity.size() > 2 && (entity[1] == 'x' || entity[1] == 'X');
+            for (std::size_t at = hex ? 2 : 1; at < entity.size() && digits; ++at) {
+                const int digit = hexDigit(entity[at]);
+                digits = digit >= 0 && (hex || digit < 10);
+                code = code * (hex ? 16u : 10u) + static_cast<std::uint32_t>(digit);
+                digits = digits && code <= 0x10FFFF;
+            }
+            if (digits && code != 0 && !(code >= 0xD800 && code <= 0xDFFF)) {
+                appendUtf8(out, code);
+                i = semi + 1;
+                continue;
+            }
+        }
+        out.push_back(value[i++]);
+    }
+    // Trimmed, runs of blanks one space: a heading, not a layout.
+    std::string made;
+    bool blank = true;
+    for (const char c : out) {
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            blank = true;
+            continue;
+        }
+        if (blank && !made.empty())
+            made.push_back(' ');
+        blank = false;
+        made.push_back(c);
+    }
+    return made;
+}
+
+// The .hhc sitemap: nested <UL> lists of <OBJECT type="text/sitemap">
+// entries, each carrying Name and Local <param>s in either order.
+// The list nesting is the level. False when the sitemap will not
+// read as one (no entries, past the entry or depth caps): the caller
+// falls back to the plain page order, never a failure. An entry
+// whose name and local are both empty names nothing and is passed
+// over; an unclosed object at the end is dropped, what read stands.
+bool parseToc(std::string_view text, std::vector<TocEntry>& out)
+{
+    out.clear();
+    int depth = 0;
+    bool inObject = false;
+    bool sitemap = false;
+    int objectLevel = 1;
+    std::string name;
+    std::string local;
+    std::size_t at = 0;
+    while (at < text.size()) {
+        const std::size_t open = text.find('<', at);
+        if (open == std::string_view::npos)
+            break;
+        std::size_t pos = open + 1;
+        const bool closing = pos < text.size() && text[pos] == '/';
+        if (closing)
+            ++pos;
+        const std::size_t nameStart = pos;
+        while (pos < text.size()
+            && ((text[pos] >= 'a' && text[pos] <= 'z') || (text[pos] >= 'A' && text[pos] <= 'Z')
+                || (text[pos] >= '0' && text[pos] <= '9')))
+            ++pos;
+        std::string tag(text.substr(nameStart, pos - nameStart));
+        for (char& c : tag)
+            c = lower(c);
+        // Attributes to the tag's end, quotes honoured.
+        std::vector<std::pair<std::string, std::string>> attributes;
+        bool ended = false;
+        while (pos < text.size()) {
+            while (pos < text.size()
+                && (text[pos] == ' ' || text[pos] == '\t' || text[pos] == '\r' || text[pos] == '\n'))
+                ++pos;
+            if (pos >= text.size())
+                break;
+            if (text[pos] == '>') {
+                ++pos;
+                ended = true;
+                break;
+            }
+            if (text[pos] == '/') {
+                ++pos;
+                continue;
+            }
+            const std::size_t attrStart = pos;
+            while (pos < text.size() && text[pos] != '=' && text[pos] != '>' && text[pos] != ' '
+                && text[pos] != '\t' && text[pos] != '\r' && text[pos] != '\n' && text[pos] != '/')
+                ++pos;
+            std::string attr(text.substr(attrStart, pos - attrStart));
+            for (char& c : attr)
+                c = lower(c);
+            while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t'))
+                ++pos;
+            std::string value;
+            if (pos < text.size() && text[pos] == '=') {
+                ++pos;
+                while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t'))
+                    ++pos;
+                if (pos < text.size() && (text[pos] == '"' || text[pos] == '\'')) {
+                    const char quote = text[pos++];
+                    const std::size_t valueStart = pos;
+                    while (pos < text.size() && text[pos] != quote)
+                        ++pos;
+                    value = std::string(text.substr(valueStart, pos - valueStart));
+                    if (pos < text.size())
+                        ++pos;
+                } else {
+                    const std::size_t valueStart = pos;
+                    while (pos < text.size() && text[pos] != '>' && text[pos] != ' '
+                        && text[pos] != '\t' && text[pos] != '\r' && text[pos] != '\n')
+                        ++pos;
+                    value = std::string(text.substr(valueStart, pos - valueStart));
+                }
+            }
+            if (!attr.empty())
+                attributes.emplace_back(std::move(attr), std::move(value));
+        }
+        if (!ended)
+            break; // a tag the file ends inside: what read stands
+        at = pos;
+        const auto attribute = [&](std::string_view wanted) -> std::string {
+            for (const auto& [attr, value] : attributes) {
+                if (attr == wanted)
+                    return value;
+            }
+            return {};
+        };
+        if (tag == "ul") {
+            if (closing) {
+                if (depth > 0)
+                    --depth;
+            } else if (++depth > kMaxTocDepth) {
+                return false;
+            }
+        } else if (tag == "object" && !closing) {
+            inObject = true;
+            const std::string type = attribute("type");
+            sitemap = type.empty() || foldedEqual(type, "text/sitemap");
+            objectLevel = std::max(depth, 1);
+            name.clear();
+            local.clear();
+        } else if (tag == "object" && closing) {
+            if (inObject && sitemap && (!name.empty() || !local.empty())) {
+                if (out.size() >= kMaxTocEntries)
+                    return false;
+                out.push_back({name, local, objectLevel});
+            }
+            inObject = false;
+            sitemap = false;
+        } else if (tag == "param" && inObject && sitemap) {
+            const std::string param = attribute("name");
+            const std::string value = attribute("value");
+            if (value.size() > 4096)
+                continue;
+            if (foldedEqual(param, "Name"))
+                name = tocText(value);
+            else if (foldedEqual(param, "Local"))
+                local = tocText(value);
+        }
+    }
+    return !out.empty();
+}
+
 } // namespace
 
 Status extractChmStruct(Source& source, unsigned codePage, structproto::Document& out)
@@ -1028,6 +1259,7 @@ Status extractChmStruct(Source& source, unsigned codePage, structproto::Document
     // in is the one read; one in no such section does not shadow it.
     std::string title;
     std::string defaultPage;
+    std::string tocFile;
     const Entry* system = nullptr;
     for (const Entry& entry : container.entries) {
         if (entry.key == "#system"
@@ -1054,7 +1286,9 @@ Status extractChmStruct(Source& source, unsigned codePage, structproto::Document
                 std::string_view trimmed = value;
                 while (!trimmed.empty() && trimmed.back() == '\0')
                     trimmed.remove_suffix(1);
-                if (code == 2)
+                if (code == 0)
+                    tocFile = codePageUtf8(trimmed, effectivePage);
+                else if (code == 2)
                     defaultPage = codePageUtf8(trimmed, effectivePage);
                 else if (code == 3)
                     title = codePageUtf8(trimmed, effectivePage);
@@ -1079,37 +1313,149 @@ Status extractChmStruct(Source& source, unsigned codePage, structproto::Document
     }
     if (pages.empty())
         return Status::NoText;
-    if (!defaultPage.empty()) {
-        const std::string wanted = keyOf(defaultPage);
-        const auto at = std::find_if(pages.begin(), pages.end(),
-            [&](const Entry* page) { return page->key == wanted; });
-        if (at != pages.end() && at != pages.begin())
-            std::rotate(pages.begin(), at, at + 1);
+
+    // Entries by key, a repeated name's first only, for a picture's
+    // src and a contents entry's local to resolve to.
+    std::unordered_map<std::string, const Entry*> byKey;
+    for (const Entry& entry : container.entries)
+        byKey.emplace(entry.key, &entry);
+    std::unordered_map<std::string, const Entry*> pageByKey;
+    for (const Entry* page : pages)
+        pageByKey.emplace(page->key, page);
+
+    // The table of contents: the .hhc #SYSTEM names when it is there
+    // to read, else the first .hhc entry in directory order (the
+    // only one, usually). Either section may hold it; missing,
+    // unreadable or unparsable is the plain order below, never a
+    // failure. A listed page shows under a heading block carrying
+    // its contents name and level (the page's own <title> then not
+    // repeated); a folder entry with no page is that heading alone;
+    // a page the contents does not list follows in directory order
+    // under its chapter path, its title a heading as before. A
+    // contents entry pointing at no page in the help is skipped and
+    // counted in a note; one pointing at a page already shown (an
+    // anchor into it, usually) does not show it twice.
+    struct Show {
+        const Entry* page = nullptr; // null: a folder heading alone
+        std::string heading;
+        int level = 0; // a contents level; 0: a chapter path instead
+    };
+    std::vector<Show> order;
+    std::size_t tocMissing = 0;
+    {
+        const Entry* toc = nullptr;
+        if (!tocFile.empty()) {
+            std::string resolved;
+            if (resolvePicturePath("/", tocFile, resolved)) {
+                const auto found = byKey.find(keyOf(resolved));
+                if (found != byKey.end() && found->second->key.ends_with(".hhc")
+                    && !internalName(found->second->name))
+                    toc = found->second;
+            }
+        }
+        if (toc == nullptr) {
+            for (const Entry& entry : container.entries) {
+                if (entry.key.ends_with(".hhc") && !internalName(entry.name)) {
+                    toc = &entry;
+                    break;
+                }
+            }
+        }
+        std::vector<TocEntry> entries;
+        std::string_view tocBytes;
+        if (toc != nullptr && toc->length <= kMaxTocBytes
+            && entryBytes(container, *toc, decompressed, span, tocBytes)
+            && parseToc(utf16ToUtf8(decodeText(tocBytes, effectivePage, true)), entries)) {
+            std::unordered_set<std::string> listed;
+            std::vector<Show> made;
+            std::size_t missing = 0;
+            for (const TocEntry& entry : entries) {
+                const int level = std::clamp(entry.level, 1, 6);
+                if (entry.local.empty()) {
+                    if (!entry.name.empty())
+                        made.push_back({nullptr, entry.name, level});
+                    continue;
+                }
+                std::string resolved;
+                const Entry* page = nullptr;
+                if (resolvePicturePath(toc->name, entry.local, resolved)) {
+                    const auto found = pageByKey.find(keyOf(resolved));
+                    if (found != pageByKey.end())
+                        page = found->second;
+                }
+                if (page == nullptr) {
+                    ++missing;
+                    continue;
+                }
+                if (!listed.insert(page->key).second)
+                    continue;
+                std::string heading = entry.name;
+                if (heading.empty()) {
+                    heading = page->name;
+                    if (!heading.empty() && heading.front() == '/')
+                        heading.erase(heading.begin());
+                }
+                made.push_back({page, heading, level});
+            }
+            if (!listed.empty()) {
+                order = std::move(made);
+                tocMissing = missing;
+                for (const Entry* page : pages) {
+                    if (!listed.contains(page->key))
+                        order.push_back({page, {}, 0});
+                }
+            }
+        }
+    }
+    if (order.empty()) {
+        if (!defaultPage.empty()) {
+            const std::string wanted = keyOf(defaultPage);
+            const auto at = std::find_if(pages.begin(), pages.end(),
+                [&](const Entry* page) { return page->key == wanted; });
+            if (at != pages.end() && at != pages.begin())
+                std::rotate(pages.begin(), at, at + 1);
+        }
+        for (const Entry* page : pages)
+            order.push_back({page, {}, 0});
     }
 
     structproto::Builder made;
     StructImages images(made);
-    // Entries by key, a repeated name's first only, for a picture's
-    // src to resolve to.
-    std::unordered_map<std::string, const Entry*> byKey;
-    for (const Entry& entry : container.entries)
-        byKey.emplace(entry.key, &entry);
     if (!title.empty())
         made.add(Kind::Heading, 1, title);
     std::uint64_t pageTotal = 0;
     std::size_t shown = 0;
     std::size_t unreadable = 0;
     bool anyContent = false; // a page's blocks, or a note saying why none
-    for (const Entry* page : pages) {
+    bool missingNoted = false;
+    for (const Show& show : order) {
+        if (show.page == nullptr) {
+            made.add(Kind::Heading, static_cast<std::uint8_t>(show.level), show.heading);
+            continue;
+        }
+        const Entry* page = show.page;
         if (shown >= kMaxPages) {
             made.document().truncated = true;
             break;
         }
         ++shown;
-        std::string chapter = page->name;
-        if (!chapter.empty() && chapter.front() == '/')
-            chapter.erase(chapter.begin());
-        made.add(Kind::Chapter, 0, chapter);
+        if (show.level > 0) {
+            made.add(Kind::Heading, static_cast<std::uint8_t>(show.level), show.heading);
+        } else {
+            if (tocMissing > 0 && !missingNoted) {
+                missingNoted = true;
+                made.add(Kind::Note, 0,
+                    "\xEF\xBC\x88\xE7\x9B\xAE\xE5\xBD\x95\xE4\xB8\xAD\xE6\x9C\x89 "
+                    + std::to_string(tocMissing)
+                    + " \xE9\xA1\xB5\xE4\xB8\x8D\xE5\x9C\xA8\xE6\x96\x87\xE4\xBB\xB6"
+                      "\xE4\xB8\xAD\xEF\xBC\x8C\xE5\xB7\xB2\xE8\xB7\xB3\xE8\xBF\x87"
+                      "\xEF\xBC\x89"); // （目录中有 N 页不在文件中，已跳过）
+            }
+            std::string chapter = page->name;
+            if (!chapter.empty() && chapter.front() == '/')
+                chapter.erase(chapter.begin());
+            made.add(Kind::Chapter, 0, chapter);
+        }
         std::string_view bytes;
         if (!entryBytes(container, *page, decompressed, span, bytes)) {
             ++unreadable;
@@ -1182,8 +1528,19 @@ Status extractChmStruct(Source& source, unsigned codePage, structproto::Document
             return images.addKeyed(key, encoded, entry.name);
         };
         const std::size_t before = made.blocks();
-        extractMarkupStruct(bytes, effectivePage, made, picture, true);
+        // A contents-listed page's heading is its contents name; its
+        // own <title> would say it again. An unlisted page's title
+        // heads it as before.
+        extractMarkupStruct(bytes, effectivePage, made, picture, show.level == 0);
         anyContent = anyContent || made.blocks() > before;
+    }
+    if (tocMissing > 0 && !missingNoted) {
+        made.add(Kind::Note, 0,
+            "\xEF\xBC\x88\xE7\x9B\xAE\xE5\xBD\x95\xE4\xB8\xAD\xE6\x9C\x89 "
+            + std::to_string(tocMissing)
+            + " \xE9\xA1\xB5\xE4\xB8\x8D\xE5\x9C\xA8\xE6\x96\x87\xE4\xBB\xB6"
+              "\xE4\xB8\xAD\xEF\xBC\x8C\xE5\xB7\xB2\xE8\xB7\xB3\xE8\xBF\x87"
+              "\xEF\xBC\x89"); // （目录中有 N 页不在文件中，已跳过）
     }
     if (unreadable == pages.size())
         return Status::Broken; // pages there are, and none of them readable

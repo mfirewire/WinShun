@@ -4994,6 +4994,284 @@ private slots:
             QVERIFY(anyText(doc, "Shadowed Help"));
         }
     }
+    void chmTocBlocks()
+    {
+        // The C2 face: the .hhc sitemap's order and nesting. Plain
+        // section only -- the compressed shape is C1b's pin; samples
+        // built from the plan's offset tables as there.
+        const auto put16 = [](std::string& at, std::size_t offset, std::uint16_t v) {
+            at[offset] = static_cast<char>(v);
+            at[offset + 1] = static_cast<char>(v >> 8);
+        };
+        const auto put32 = [](std::string& at, std::size_t offset, std::uint32_t v) {
+            for (int i = 0; i < 4; ++i)
+                at[offset + i] = static_cast<char>(v >> (8 * i));
+        };
+        const auto put64 = [](std::string& at, std::size_t offset, std::uint64_t v) {
+            for (int i = 0; i < 8; ++i)
+                at[offset + i] = static_cast<char>(v >> (8 * i));
+        };
+        const auto encint = [](std::uint64_t v) {
+            std::string out;
+            char groups[9];
+            int count = 0;
+            do {
+                groups[count++] = static_cast<char>(v & 0x7F);
+                v >>= 7;
+            } while (v != 0);
+            for (int i = count - 1; i >= 0; --i)
+                out.push_back(static_cast<char>(groups[i] | (i == 0 ? 0 : 0x80)));
+            return out;
+        };
+        using Part = std::pair<std::string, std::string>; // name, plain bytes
+        const auto assemble = [&](const std::vector<Part>& parts) {
+            std::string content;
+            std::vector<std::string> entries;
+            for (const auto& [name, bytes] : parts) {
+                std::string entry = encint(name.size());
+                entry += name;
+                entry += encint(0);
+                entry += encint(content.size());
+                entry += encint(bytes.size());
+                entries.push_back(entry);
+                content += bytes;
+            }
+            const std::size_t chunkSize = 4096;
+            std::vector<std::string> packed {std::string()};
+            for (const std::string& entry : entries) {
+                if (packed.back().size() + entry.size() > chunkSize - 20)
+                    packed.push_back(std::string());
+                packed.back() += entry;
+            }
+            std::string directory(84, '\0');
+            directory.replace(0, 4, "ITSP");
+            put32(directory, 4, 1);
+            put32(directory, 8, 84);
+            put32(directory, 16, static_cast<std::uint32_t>(chunkSize));
+            put32(directory, 20, 2);
+            put32(directory, 24, 1);
+            put32(directory, 32, 0);
+            put32(directory, 36, static_cast<std::uint32_t>(packed.size() - 1));
+            put32(directory, 40, 0xFFFFFFFF);
+            put32(directory, 44, static_cast<std::uint32_t>(packed.size()));
+            for (std::size_t chunk = 0; chunk < packed.size(); ++chunk) {
+                std::string made(chunkSize, '\0');
+                made.replace(0, 4, "PMGL");
+                made.replace(20, packed[chunk].size(), packed[chunk]);
+                put32(made, 4, static_cast<std::uint32_t>(chunkSize - 20 - packed[chunk].size()));
+                put32(made, 12, chunk == 0 ? 0xFFFFFFFF : static_cast<std::uint32_t>(chunk - 1));
+                put32(made, 16,
+                    chunk + 1 == packed.size() ? 0xFFFFFFFF : static_cast<std::uint32_t>(chunk + 1));
+                directory += made;
+            }
+            std::string out(120, '\0');
+            out.replace(0, 4, "ITSF");
+            put32(out, 4, 3);
+            put32(out, 8, 96);
+            put32(out, 20, 0x409);
+            put64(out, 56, 96);
+            put64(out, 64, 24);
+            put64(out, 72, 120);
+            put64(out, 80, directory.size());
+            put64(out, 88, 120 + directory.size());
+            out += directory;
+            out += content;
+            return out;
+        };
+        const auto nameList = [&] {
+            std::string out(4, '\0');
+            put16(out, 2, 1);
+            std::string made(2, '\0');
+            put16(made, 0, 12);
+            for (const char c : std::string("Uncompressed")) {
+                made.push_back(c);
+                made.push_back('\0');
+            }
+            made += std::string(2, '\0');
+            out += made;
+            put16(out, 0, static_cast<std::uint16_t>(out.size() / 2));
+            return out;
+        };
+        const auto systemFile = [&](const std::string& toc, const std::string& title,
+                                    const std::string& defaultPage) {
+            std::string out(4, '\0');
+            put16(out, 0, 3);
+            const auto add = [&](std::uint16_t code, const std::string& value) {
+                std::string made(4, '\0');
+                put16(made, 0, code);
+                put16(made, 2, static_cast<std::uint16_t>(value.size() + 1));
+                made += value;
+                made.push_back('\0');
+                out += made;
+            };
+            if (!toc.empty())
+                add(0, toc);
+            if (!defaultPage.empty())
+                add(2, defaultPage);
+            if (!title.empty())
+                add(3, title);
+            return out;
+        };
+        const auto structOf = [](const std::string& bytes, structproto::Document& doc) {
+            extract::MemorySource mem(bytes);
+            return extract::extractStruct(mem, 1252, doc);
+        };
+        const auto page = [](const std::string& title, const std::string& body) {
+            return "<html><head><title>" + title + "</title></head><body><h1>" + title
+                + " head</h1><p>" + body + "</p></body></html>";
+        };
+        const auto outline = [](const structproto::Document& doc) {
+            std::vector<std::string> made;
+            for (const structproto::Block& block : doc.blocks) {
+                if (block.kind == structproto::Kind::Heading)
+                    made.push_back("H" + std::to_string(block.level) + ":" + block.text);
+                else if (block.kind == structproto::Kind::Chapter)
+                    made.push_back("C:" + block.text);
+                else if (block.kind == structproto::Kind::Note)
+                    made.push_back("N:" + block.text);
+            }
+            return made;
+        };
+
+        // Contents order and nesting whole: a folder heading, pages
+        // under their contents names at their levels (the page title
+        // not repeated, its own h1 kept), an anchor entry not showing
+        // its page twice, a missing page counted in a note, and the
+        // unlisted page after under its chapter path. Entities read,
+        // params in either order, single quotes.
+        {
+            const std::string toc = "<html><body><ul>"
+                "<li><object type=\"text/sitemap\">"
+                "<param name=\"Name\" value=\"Guide &amp; Reference\"></object>"
+                "<ul>"
+                "<li><object type=\"text/sitemap\">"
+                "<param name=\"Local\" value=\"b.html\">"
+                "<param name=\"Name\" value=\"Bee\"></object>"
+                "<li><object type=\"text/sitemap\">"
+                "<param name='Name' value='Ay &#8212; one'>"
+                "<param name='Local' value='docs/a.html#part'></object>"
+                "<li><object type=\"text/sitemap\">"
+                "<param name=\"Name\" value=\"Ay again\">"
+                "<param name=\"Local\" value=\"docs/a.html#other\"></object>"
+                "<li><object type=\"text/sitemap\">"
+                "<param name=\"Name\" value=\"Gone\">"
+                "<param name=\"Local\" value=\"gone.html\"></object>"
+                "</ul>"
+                "<li><object type=\"text/sitemap\">"
+                "<param name=\"Name\" value=\"Top\">"
+                "<param name=\"Local\" value=\"top.html\"></object>"
+                "</ul></body></html>";
+            structproto::Document doc;
+            QCOMPARE(structOf(assemble({
+                         {"::DataSpace/NameList", nameList()},
+                         {"/#SYSTEM", systemFile("help.hhc", "Toc Help", "top.html")},
+                         {"/help.hhc", toc},
+                         {"/top.html", page("Top", "Top body.")},
+                         {"/docs/a.html", page("Ay", "Ay body.")},
+                         {"/b.html", page("Bee", "Bee body.")},
+                         {"/extra.html", page("Extra", "Extra body.")},
+                     }),
+                         doc),
+                extract::Status::Ok);
+            const std::vector<std::string> wanted = {
+                "H1:Toc Help",
+                "H1:Guide & Reference",
+                "H2:Bee",
+                "H1:Bee head",
+                "H2:Ay \xE2\x80\x94 one",
+                "H1:Ay head",
+                "H1:Top",
+                "H1:Top head",
+                "N:\xEF\xBC\x88\xE7\x9B\xAE\xE5\xBD\x95\xE4\xB8\xAD\xE6\x9C\x89 1 "
+                "\xE9\xA1\xB5\xE4\xB8\x8D\xE5\x9C\xA8\xE6\x96\x87\xE4\xBB\xB6\xE4\xB8\xAD"
+                "\xEF\xBC\x8C\xE5\xB7\xB2\xE8\xB7\xB3\xE8\xBF\x87\xEF\xBC\x89",
+                "C:extra.html",
+                "H1:Extra",
+                "H1:Extra head",
+            };
+            QVERIFY(outline(doc) == wanted);
+        }
+
+        // #SYSTEM code 0 names the contents over an earlier .hhc;
+        // without it the first .hhc in directory order stands. A
+        // contents in a subdirectory resolves its locals against
+        // itself, .. included. Nesting past six clamps the heading.
+        {
+            const auto tocFor = [](const std::string& name, const std::string& local) {
+                return "<ul><li><object type=\"text/sitemap\">"
+                    "<param name=\"Name\" value=\"" + name + "\">"
+                    "<param name=\"Local\" value=\"" + local + "\"></object></ul>";
+            };
+            structproto::Document doc;
+            QCOMPARE(structOf(assemble({
+                         {"::DataSpace/NameList", nameList()},
+                         {"/#SYSTEM", systemFile("docs/real.hhc", "", "")},
+                         {"/aaa.hhc", tocFor("Wrong", "b.html")},
+                         {"/docs/real.hhc", tocFor("Right", "../a.html")},
+                         {"/a.html", page("Ay", "Ay body.")},
+                         {"/b.html", page("Bee", "Bee body.")},
+                     }),
+                         doc),
+                extract::Status::Ok);
+            QVERIFY(outline(doc) == (std::vector<std::string> {
+                        "H1:Right", "H1:Ay head", "C:b.html", "H1:Bee", "H1:Bee head"}));
+            QCOMPARE(structOf(assemble({
+                         {"::DataSpace/NameList", nameList()},
+                         {"/aaa.hhc", tocFor("First", "b.html")},
+                         {"/zzz.hhc", tocFor("Second", "a.html")},
+                         {"/a.html", page("Ay", "Ay body.")},
+                         {"/b.html", page("Bee", "Bee body.")},
+                     }),
+                         doc),
+                extract::Status::Ok);
+            QVERIFY(outline(doc) == (std::vector<std::string> {
+                        "H1:First", "H1:Bee head", "C:a.html", "H1:Ay", "H1:Ay head"}));
+            std::string deep;
+            for (int i = 0; i < 8; ++i)
+                deep += "<ul><li>";
+            deep += "<object type=\"text/sitemap\">"
+                "<param name=\"Name\" value=\"Deep\">"
+                "<param name=\"Local\" value=\"a.html\"></object>";
+            QCOMPARE(structOf(assemble({
+                         {"::DataSpace/NameList", nameList()},
+                         {"/help.hhc", deep},
+                         {"/a.html", page("Ay", "Ay body.")},
+                     }),
+                         doc),
+                extract::Status::Ok);
+            QVERIFY(outline(doc) == (std::vector<std::string> {"H6:Deep", "H1:Ay head"}));
+        }
+
+        // No contents, a contents that will not parse, and one
+        // listing no page in the help all fall back to the plain
+        // order: the default page first, chapters, titles heading.
+        {
+            structproto::Document doc;
+            const std::vector<Part> pages = {
+                {"/a.html", page("Ay", "Ay body.")},
+                {"/b.html", page("Bee", "Bee body.")},
+            };
+            const std::vector<std::string> plain = {
+                "C:b.html", "H1:Bee", "H1:Bee head", "C:a.html", "H1:Ay", "H1:Ay head"};
+            std::vector<Part> parts = {
+                {"::DataSpace/NameList", nameList()},
+                {"/#SYSTEM", systemFile("", "", "b.html")},
+            };
+            parts.insert(parts.end(), pages.begin(), pages.end());
+            QCOMPARE(structOf(assemble(parts), doc), extract::Status::Ok);
+            QVERIFY(outline(doc) == plain);
+            parts.insert(parts.begin() + 2, {"/help.hhc", "<html><body>no sitemap</body></html>"});
+            QCOMPARE(structOf(assemble(parts), doc), extract::Status::Ok);
+            QVERIFY(outline(doc) == plain);
+            parts[2] = {"/help.hhc",
+                "<ul><li><object type=\"text/sitemap\">"
+                "<param name=\"Name\" value=\"Gone\">"
+                "<param name=\"Local\" value=\"gone.html\"></object></ul>"};
+            QCOMPARE(structOf(assemble(parts), doc), extract::Status::Ok);
+            QVERIFY(outline(doc) == plain);
+        }
+    }
+
 };
 
 QTEST_GUILESS_MAIN(ContentDetailsTest)
