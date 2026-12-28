@@ -10,7 +10,6 @@
 #include "FileIndex.h"
 #include "ContentTable.h"
 #include "ExcelDate.h"
-#include "Extract.h"
 #include "FileText.h"
 #include "TableProtocol.h"
 #include "platform/ContentReportPrint.h"
@@ -467,6 +466,7 @@ private slots:
             QCOMPARE(rtfRead.extractStatus, extractproto::Status::Ok);
             QVERIFY(rtfRead.document && QString::fromStdString(rtfRead.document->text).contains(u"会议纪要"_s));
         }
+    }
     void tableProtocolRoundTripAndValidation()
     {
         tableproto::Workbook wb;
