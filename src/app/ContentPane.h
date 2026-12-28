@@ -187,6 +187,8 @@ private:
     struct Worker;
     void schedule();
     void load();
+    void clearRows();
+    void clearDetailFiles();
     void showRows();
     void savePreferences();
     void buildReport(SearchResults files, bool full, bool complete, bool includeFiles, bool includeMatches, bool context);
@@ -232,6 +234,7 @@ private:
     quint64 m_auditId = 0;
     SearchResults m_auditFiles;
     std::shared_ptr<Worker> m_detailState, m_reportState;
+    bool m_detailFilesCached = false;
     std::unique_ptr<FilePreview> m_filePreview;
     bool m_resultPreview = false;
     std::optional<FilePreview::Item> m_previewItem;

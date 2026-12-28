@@ -68,6 +68,22 @@ private slots:
         const auto ends = cd::find(doc, contentPattern(u"none$ ^tel x*"_s, true).needles);
         QCOMPARE(ends.counts, (std::vector<qint64> {1, 2, 0}));
     }
+    void nonEmptyMatchesAfterEmoji()
+    {
+        const QString csv = u"标题,日期\n例会,📅2026\n"_s;
+        const auto doc = cd::document({csv.toStdString(), {}, {}, false});
+        const auto needles = contentPattern(uR"(regex:\d*)"_s).needles;
+        const auto matches = std::make_shared<cd::Matches>(cd::find(doc, needles));
+        QCOMPARE(matches->items.size(), 1u);
+        QCOMPARE(matches->items.front().start, 5);
+        QCOMPARE(matches->items.front().length, 4);
+
+        // The upstream table-model half of this case rides with the
+        // spreadsheet table base (not in lean yet); the match offsets
+        // above are the search-correctness part.
+        const auto rows = cd::filter(*matches, {true}, {}, 0);
+        QCOMPARE(rows.lines, (std::vector<int>{1}));
+    }
     void refinementIsIndependentOfContext()
     {
         const auto found = cd::find(cd::document({"Needle region\nneedle regional\nneedle other\nREGION\n", {}, {}, false}), {u"needle"_s});
@@ -270,16 +286,19 @@ private slots:
         QCOMPARE(needOf(upgraded, emptyDoc), ContentIndex::Need::Read);
         QCOMPARE(needOf(upgraded, liveXls), ContentIndex::Need::Read);
         QCOMPARE(needOf(upgraded, emptyWps), ContentIndex::Need::Read);
-        // Too-large legacy files and unaffected formats stay clean.
+        // Too-large files stay clean; v10 re-reads every other extracted
+        // document once, whatever its format.
         QCOMPARE(needOf(upgraded, largeDoc), ContentIndex::Need::None);
-        QCOMPARE(needOf(upgraded, liveDocx), ContentIndex::Need::None);
-        QCOMPARE(needOf(upgraded, liveTxt), ContentIndex::Need::None);
+        QCOMPARE(needOf(upgraded, liveDocx), ContentIndex::Need::Read);
+        QCOMPARE(needOf(upgraded, liveTxt), ContentIndex::Need::Read);
 
-        // Once re-saved as v9, restoring again does not dirty anything anew.
+        // Once re-saved as v10, restoring again does not dirty anything anew.
         QVERIFY(upgraded.add(liveDoc, gramsOf(u"合同"_s), false, 1, 0));
         QVERIFY(upgraded.add(emptyDoc, gramsOf(u"合同"_s), false, 2, 0));
         QVERIFY(upgraded.add(liveXls, gramsOf(u"表格"_s), false, 4, 0));
         QVERIFY(upgraded.add(emptyWps, gramsOf(u"文档"_s), false, 7, 0));
+        QVERIFY(upgraded.add(liveDocx, gramsOf(u"报告"_s), false, 5, 0));
+        QVERIFY(upgraded.add(liveTxt, gramsOf(u"笔记"_s), false, 6, 0));
         std::vector<std::uint64_t> segmentsV9;
         const std::vector<char> savedV9 = upgraded.serialize(ids, segmentsV9);
         ContentIndex again(dir.path());
@@ -289,6 +308,52 @@ private slots:
         QCOMPARE(needOf(again, emptyDoc), ContentIndex::Need::None);
         QCOMPARE(needOf(again, liveXls), ContentIndex::Need::None);
         QCOMPARE(needOf(again, emptyWps), ContentIndex::Need::None);
+        QCOMPARE(needOf(again, liveDocx), ContentIndex::Need::None);
+        QCOMPARE(needOf(again, liveTxt), ContentIndex::Need::None);
+    }
+    // v9 -> v10: the search-correctness extraction/encoding fixes re-read
+    // every extracted document once; too-large ones stay clean, and a
+    // re-saved v10 state restores clean.
+    void contentIndexV9Upgrade()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        FileIndex files;
+        const EntryId root = files.add(kNoEntry, "C:", EntryFlag::Directory | EntryFlag::Root);
+        const EntryId liveTxt = files.add(root, "a.txt", 0);
+        const EntryId emptyTxt = files.add(root, "b.txt", 0);
+        const EntryId largeTxt = files.add(root, "c.txt", 0);
+        ContentIndex index(dir.path());
+        QVERIFY(index.add(liveTxt, grams::ofPhrase(u"笔记"_s), false, 1, 0));
+        QVERIFY(index.add(emptyTxt, {}, true, 2, 0));
+        QVERIFY(index.add(largeTxt, {}, true, 3, 0, {}, true));
+        std::vector<EntryId> ids(files.slotCount());
+        std::iota(ids.begin(), ids.end(), EntryId {0});
+        std::vector<std::uint64_t> segments;
+        std::vector<char> saved = index.serialize(ids, segments);
+        saved[0] = 9; // v9 snapshot from before the extraction/encoding fixes
+        ContentIndex upgraded(dir.path());
+        QVERIFY(upgraded.restore(saved, files.slotCount(), &files));
+        QVERIFY(upgraded.takeChanged());
+        const auto needOf = [](const ContentIndex& ci, EntryId id) {
+            for (const auto& d : ci.documents()) {
+                if (d.entry == id)
+                    return d.need;
+            }
+            return ContentIndex::Need::None;
+        };
+        QCOMPARE(needOf(upgraded, liveTxt), ContentIndex::Need::Read);
+        QCOMPARE(needOf(upgraded, emptyTxt), ContentIndex::Need::Read);
+        QCOMPARE(needOf(upgraded, largeTxt), ContentIndex::Need::None);
+        QVERIFY(upgraded.add(liveTxt, grams::ofPhrase(u"笔记"_s), false, 1, 0));
+        QVERIFY(upgraded.add(emptyTxt, grams::ofPhrase(u"合同"_s), false, 2, 0));
+        std::vector<std::uint64_t> segmentsV10;
+        const std::vector<char> savedV10 = upgraded.serialize(ids, segmentsV10);
+        ContentIndex again(dir.path());
+        QVERIFY(again.restore(savedV10, files.slotCount(), &files));
+        QVERIFY(!again.takeChanged());
+        QCOMPARE(needOf(again, liveTxt), ContentIndex::Need::None);
+        QCOMPARE(needOf(again, emptyTxt), ContentIndex::Need::None);
     }
 
     void contentIndexerDocumentDiagnostics()
