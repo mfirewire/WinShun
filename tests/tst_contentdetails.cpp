@@ -2312,7 +2312,7 @@ private slots:
             QVERIFY(!wb.truncated);
             QCOMPARE(wb.sheets.size(), 2u);
             QCOMPARE(wb.sheets[0].name, std::string("销售"));
-            QCOMPARE(wb.sheets[0].maxCol, static_cast<std::uint16_t>(6));
+            QCOMPARE(wb.sheets[0].maxCol, static_cast<std::uint16_t>(7));
             QCOMPARE(wb.sheets[0].rows.size(), 6u); // 1 + 2 empty + 1 + 2 repeated, no tail
             QCOMPARE(wb.sheets[0].rows[0].number, 1u);
             QCOMPARE(wb.sheets[0].rows[0].cells.size(), 2u);
@@ -2322,13 +2322,15 @@ private slots:
             QCOMPARE(wb.sheets[0].rows[2].number, 3u);
             const auto& data = wb.sheets[0].rows[3];
             QCOMPARE(data.number, 4u);
-            QCOMPARE(data.cells.size(), 6u);
+            QCOMPARE(data.cells.size(), 7u); // 5 single + the repeated cell twice
             QCOMPARE(data.cells[1].text, std::string("1,234.50")); // cached, formatted
             QCOMPARE(data.cells[2].text, std::string("2026-01-01"));
             QCOMPARE(data.cells[3].text, std::string("true"));
             QCOMPARE(data.cells[4].text, std::string("42"));
             QCOMPARE(data.cells[4].col, static_cast<std::uint16_t>(4));
             QCOMPARE(data.cells[5].col, static_cast<std::uint16_t>(5));
+            QCOMPARE(data.cells[6].col, static_cast<std::uint16_t>(6));
+            QCOMPARE(data.cells[6].text, std::string("重"));
             QCOMPARE(wb.sheets[0].rows[4].number, 5u);
             QCOMPARE(wb.sheets[0].rows[5].number, 6u);
             QCOMPARE(wb.sheets[1].name, std::string("第二表"));
