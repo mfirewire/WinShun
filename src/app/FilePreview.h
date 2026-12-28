@@ -92,6 +92,9 @@ class FilePreview : public QObject {
     // row (spansAt, marksAt); the first row with a word searched for in it
     // (-1: none), which the view brings into sight.
     Q_PROPERTY(int revision READ revision NOTIFY contentChanged FINAL)
+    // Text: a code file's symbols for the outline beside its lines
+    // (title, indent, row …), heuristic; empty for other kinds.
+    Q_PROPERTY(QVariantList codeSymbols READ codeSymbols NOTIFY contentChanged FINAL)
     Q_PROPERTY(int firstMarkRow READ firstMarkRow NOTIFY contentChanged FINAL)
     // Facts: label, value, label, value …
     Q_PROPERTY(QStringList facts READ facts NOTIFY contentChanged FINAL)
@@ -269,6 +272,10 @@ public:
     // searched for are in it (start, length …): LineHighlighter draws them.
     Q_INVOKABLE QList<int> spansAt(int row) const { return m_spans.value(row); }
     Q_INVOKABLE QList<int> marksAt(int row) const { return m_marks.value(row); }
+    // A row's whole-line kind (syntax::LineRole: a log level, a diff
+    // line), 0 for none.
+    Q_INVOKABLE int roleAt(int row) const { return m_roles.value(row); }
+    QVariantList codeSymbols() const { return m_codeSymbols; }
     int revision() const { return m_revision; }
     int firstMarkRow() const { return m_firstMarkRow; }
     // The text picked with the mouse, from a position in a row to one in a
@@ -493,6 +500,8 @@ private:
     QVector<int> m_lineNumbers;
     QVector<QList<int>> m_spans; // by row; shorter than the rows when the last ones have none
     QVector<QList<int>> m_marks;
+    QVector<int> m_roles; // by row: syntax::LineRole
+    QVariantList m_codeSymbols;
     int m_revision = 0;
     int m_firstMarkRow = -1;
     int m_selFromRow = 0, m_selFromPos = 0, m_selToRow = 0, m_selToPos = 0; // empty when equal

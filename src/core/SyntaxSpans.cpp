@@ -658,4 +658,218 @@ std::vector<Found> findWords(QStringView line, const QStringList& words)
     return merged;
 }
 
+
+namespace {
+
+QString suffixOf(QStringView fileName)
+{
+    const qsizetype slash = std::max(fileName.lastIndexOf(u'/'), fileName.lastIndexOf(u'\\'));
+    const QString name = fileName.mid(slash + 1).toString().toLower();
+    const qsizetype dot = name.lastIndexOf(u'.');
+    return dot < 0 ? QString() : name.mid(dot + 1);
+}
+
+bool wordAt(QStringView text, qsizetype at, QStringView word)
+{
+    if (text.mid(at, word.size()).compare(word, Qt::CaseInsensitive) != 0)
+        return false;
+    const auto wordChar = [](QChar c) { return c.isLetterOrNumber() || c == u'_'; };
+    if (at > 0 && wordChar(text[at - 1]))
+        return false;
+    const qsizetype after = at + word.size();
+    return after >= text.size() || !wordChar(text[after]);
+}
+
+bool isIdentStart(QChar c) { return c.isLetter() || c == u'_'; }
+bool isIdent(QChar c) { return c.isLetterOrNumber() || c == u'_'; }
+
+// The identifier at or after `at` (skipping spaces), and where it ends.
+std::pair<QStringView, qsizetype> identAt(QStringView text, qsizetype at)
+{
+    while (at < text.size() && text[at] == u' ')
+        ++at;
+    const qsizetype start = at;
+    if (at < text.size() && isIdentStart(text[at])) {
+        while (at < text.size() && isIdent(text[at]))
+            ++at;
+    }
+    return {text.mid(start, at - start), at};
+}
+
+QString symbolTitle(QStringView line)
+{
+    QStringView title = line.trimmed();
+    if (title.endsWith(u'{'))
+        title = title.left(title.size() - 1).trimmed();
+    if (title.size() > 120)
+        title = title.left(120);
+    return title.toString();
+}
+
+} // namespace
+
+LineRole lineRoleFor(QStringView fileName, QStringView line)
+{
+    const QString suffix = suffixOf(fileName);
+    if (suffix == u"diff" || suffix == u"patch") {
+        if (line.startsWith(u"@@"))
+            return LineRole::DiffHunk;
+        if (line.startsWith(u"diff ") || line.startsWith(u"Index:") || line.startsWith(u"--- ")
+            || line.startsWith(u"+++ ") || line == u"---" || line == u"+++"
+            || line.startsWith(u"Binary files") || line.startsWith(u"GIT binary patch"))
+            return LineRole::DiffHeader;
+        if (line.startsWith(u'+'))
+            return LineRole::DiffAdd;
+        if (line.startsWith(u'-'))
+            return LineRole::DiffRemove;
+        return LineRole::None;
+    }
+    if (suffix != u"log")
+        return LineRole::None;
+    const QStringView head = line.left(64);
+    for (qsizetype at = 0; at < head.size(); ++at) {
+        if (!isIdentStart(head[at]) || (at > 0 && isIdent(head[at - 1])))
+            continue;
+        if (wordAt(head, at, u"error") || wordAt(head, at, u"fatal"))
+            return LineRole::LogError;
+        if (wordAt(head, at, u"warn") || wordAt(head, at, u"warning"))
+            return LineRole::LogWarn;
+        if (wordAt(head, at, u"debug") || wordAt(head, at, u"trace"))
+            return LineRole::LogDebug;
+    }
+    return LineRole::None;
+}
+
+std::vector<Symbol> symbolsFor(QStringView fileName, const QStringList& lines)
+{
+    const QString suffix = suffixOf(fileName);
+    const bool python = suffix == u"py" || suffix == u"pyw" || suffix == u"pyi";
+    const bool qml = suffix == u"qml";
+    static constexpr std::array kCodeSuffixes {
+        u"c"sv, u"h"sv, u"cc"sv, u"cpp"sv, u"cxx"sv, u"hpp"sv, u"hxx"sv, u"hh"sv, u"inl"sv, u"cs"sv,
+        u"java"sv, u"kt"sv, u"kts"sv, u"js"sv, u"mjs"sv, u"cjs"sv, u"ts"sv, u"tsx"sv, u"jsx"sv,
+        u"go"sv, u"rs"sv, u"qml"sv, u"swift"sv, u"dart"sv, u"php"sv, u"scala"sv,
+    };
+    if (!python && std::ranges::none_of(kCodeSuffixes, [&](std::u16string_view s) {
+            return suffix == QStringView(s.data(), static_cast<qsizetype>(s.size()));
+        }))
+        return {};
+
+    std::vector<Symbol> symbols;
+    const auto add = [&](int line, int level, QStringView text) {
+        if (symbols.size() < kMostSymbols)
+            symbols.push_back({line, level, symbolTitle(text)});
+    };
+    static constexpr std::array kTypeWords {
+        u"class"sv, u"struct"sv, u"interface"sv, u"enum"sv, u"namespace"sv, u"trait"sv,
+        u"protocol"sv, u"record"sv, u"object"sv, u"impl"sv, u"module"sv, u"type"sv,
+    };
+    static constexpr std::array kFuncWords {u"fn"sv, u"func"sv, u"fun"sv, u"function"sv};
+    static constexpr std::array kNotFuncs {
+        u"if"sv, u"for"sv, u"while"sv, u"switch"sv, u"catch"sv, u"return"sv, u"sizeof"sv,
+        u"else"sv, u"do"sv, u"new"sv, u"delete"sv, u"throw"sv, u"case"sv, u"typeof"sv,
+    };
+    const auto inList = [](const auto& list, QStringView word) {
+        return std::ranges::any_of(list, [&](std::u16string_view s) {
+            return word == QStringView(s.data(), static_cast<qsizetype>(s.size()));
+        });
+    };
+
+    for (int i = 0; i < lines.size() && symbols.size() < kMostSymbols; ++i) {
+        const QStringView line = lines[i];
+        const QStringView trimmed = line.trimmed();
+        if (trimmed.isEmpty() || trimmed.startsWith(u"//") || trimmed.startsWith(u"/*")
+            || trimmed.startsWith(u'*') || trimmed.startsWith(u'#'))
+            continue;
+        qsizetype indent = 0; // columns, a tab counting 4
+        for (qsizetype at = 0; at < line.size() && (line[at] == u' ' || line[at] == u'\t'); ++at)
+            indent += line[at] == u'\t' ? 4 : 1;
+        if (python) {
+            QStringView rest = trimmed;
+            if (rest.startsWith(u"async "))
+                rest = rest.mid(6).trimmed();
+            const auto [word, after] = identAt(rest, 0);
+            if ((word == u"def" || word == u"class") && !identAt(rest, after).first.isEmpty())
+                add(i, static_cast<int>(std::min<qsizetype>(indent / 4, 4)), trimmed);
+            continue;
+        }
+        if (qml && trimmed.startsWith(u"id:")) {
+            const auto [name, after] = identAt(trimmed, 3);
+            if (!name.isEmpty())
+                add(i, 1, trimmed.left(after));
+            continue;
+        }
+        // Leading modifiers do not hide the declaration word.
+        QStringView rest = trimmed;
+        for (;;) {
+            const auto [word, after] = identAt(rest, 0);
+            if (word == u"public" || word == u"private" || word == u"protected" || word == u"static"
+                || word == u"final" || word == u"abstract" || word == u"sealed" || word == u"export"
+                || word == u"default" || word == u"async" || word == u"pub" || word == u"open"
+                || word == u"internal" || word == u"override" || word == u"virtual") {
+                rest = rest.mid(after).trimmed();
+                continue;
+            }
+            break;
+        }
+        const auto [word, afterWord] = identAt(rest, 0);
+        if (inList(kTypeWords, word)) {
+            // impl<T> / impl Trait for Type: the word after may start
+            // with '<' or be a name; either way the line is the symbol.
+            if (!identAt(rest, afterWord).first.isEmpty() || word == u"impl")
+                add(i, 0, trimmed);
+            continue;
+        }
+        if (inList(kFuncWords, word)) {
+            // Go methods: func (r T) Name( -- skip the receiver.
+            QStringView after = rest.mid(afterWord).trimmed();
+            if (after.startsWith(u'(')) {
+                const qsizetype close = after.indexOf(u')');
+                if (close >= 0)
+                    after = after.mid(close + 1).trimmed();
+            }
+            if (!identAt(after, 0).first.isEmpty())
+                add(i, 1, trimmed);
+            continue;
+        }
+        // JS/TS: const name = (…) => … / const name = function …
+        if (word == u"const" || word == u"let" || word == u"var") {
+            const auto [name, afterName] = identAt(rest, afterWord);
+            const QStringView tail = rest.mid(afterName).trimmed();
+            if (!name.isEmpty() && tail.startsWith(u'=') && (tail.contains(u"=>") || tail.contains(u"function")))
+                add(i, 1, trimmed);
+            continue;
+        }
+        // C-like: … name(…) { -- a definition, not a call or a
+        // declaration ending in ';'. The name is the identifier before
+        // the first '('; something (a return type, ::, *, &) or an
+        // indentation (a method) must precede it.
+        const qsizetype paren = trimmed.indexOf(u'(');
+        if (paren <= 0 || trimmed.endsWith(u';'))
+            continue;
+        qsizetype nameEnd = paren;
+        while (nameEnd > 0 && trimmed[nameEnd - 1] == u' ')
+            --nameEnd;
+        qsizetype nameStart = nameEnd;
+        while (nameStart > 0 && isIdent(trimmed[nameStart - 1]))
+            --nameStart;
+        const QStringView name = trimmed.mid(nameStart, nameEnd - nameStart);
+        if (name.isEmpty() || inList(kNotFuncs, name))
+            continue;
+        const QStringView before = trimmed.left(nameStart).trimmed();
+        const bool braced = trimmed.endsWith(u'{') || trimmed.contains(u") {") || trimmed.contains(u") const {")
+            || trimmed.contains(u") noexcept {") || trimmed.contains(u") override {");
+        if (!braced && indent == 0)
+            continue;
+        if (before.isEmpty() && indent == 0)
+            continue; // a bare call at column 0
+        if (!before.isEmpty() && !before.back().isLetterOrNumber() && before.back() != u'>'
+            && before.back() != u':' && before.back() != u'*' && before.back() != u'&'
+            && before.back() != u'~')
+            continue;
+        add(i, indent > 0 ? 1 : 0, trimmed);
+    }
+    return symbols;
+}
+
 } // namespace ws::syntax

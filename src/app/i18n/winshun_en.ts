@@ -4082,6 +4082,14 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
         <translation>Document outline</translation>
     </message>
     <message>
+        <source>符号大纲</source>
+        <translation>Symbol outline</translation>
+    </message>
+    <message>
+        <source>大纲</source>
+        <translation>Outline</translation>
+    </message>
+    <message>
         <source>字幕时间轴</source>
         <translation>Subtitle timeline</translation>
     </message>

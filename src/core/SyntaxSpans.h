@@ -92,4 +92,35 @@ struct Found {
 };
 std::vector<Found> findWords(QStringView line, const QStringList& words);
 
+// A whole line's kind in a log or a diff (preview small-items B1b): the
+// row is coloured by it, over the spans. Diff files (.diff/.patch) take
+// the Diff kinds, log files (.log) the Log kinds; anything else None.
+// A log level counts only as a word in the line's first 64 characters,
+// so prose mentioning one later is not dyed.
+enum class LineRole : quint8 {
+    None,
+    LogError, // ERROR, FATAL
+    LogWarn, // WARN, WARNING
+    LogDebug, // DEBUG, TRACE (INFO stays plain)
+    DiffAdd, // +…, not the +++ file header
+    DiffRemove, // -…, not the --- file header
+    DiffHunk, // @@ … @@
+    DiffHeader, // diff --git, ---/+++, Index:, Binary files, GIT binary patch
+};
+LineRole lineRoleFor(QStringView fileName, QStringView line);
+
+// A code symbol for the outline beside the text face: heuristic, by
+// line-start patterns per language family (C/C++/C#/Java/Go/Rust/JS/TS/
+// Python/QML), not a parse -- a miss or a false hit is acceptable.
+// `line` is 0-based in the lines given; level 0 a type/namespace, 1 a
+// function (Python: by indentation). At most kMostSymbols, in order.
+inline constexpr std::size_t kMostSymbols = 2000;
+struct Symbol {
+    int line = 0;
+    int level = 0;
+    QString title;
+    bool operator==(const Symbol&) const = default;
+};
+std::vector<Symbol> symbolsFor(QStringView fileName, const QStringList& lines);
+
 } // namespace ws::syntax

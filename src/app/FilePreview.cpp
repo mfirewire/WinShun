@@ -674,6 +674,8 @@ struct FilePreview::Loaded {
     QVector<int> numbers;
     QVector<QList<int>> spans; // by row: start, length, kind …
     QVector<QList<int>> marks; // by row: start, length …
+    QVector<int> roles; // by row: syntax::LineRole
+    QVariantList codeSymbols; // title, indent, row per symbol
     int firstMark = -1;
     int lineCount = 0;
     int rows = 0; // Text: lines as shown, long ones wrapped (about)
@@ -1394,6 +1396,8 @@ void FilePreview::close()
     m_lineNumbers.clear();
     m_spans.clear();
     m_marks.clear();
+    m_roles.clear();
+    m_codeSymbols.clear();
     m_firstMarkRow = -1;
     m_markdownDoc = {};
     m_structDocument = false;
@@ -1726,14 +1730,16 @@ void FilePreview::load(const Item& item, LoadMode mode)
     // surrogate pair).
     // Each row's colours by the kind of file it is, and where the words
     // searched for are in it (GitHub #291).
-    const syntax::Language language = syntax::languageFor(item.name.isEmpty() ? item.path : item.name);
+    const QString fileName = item.name.isEmpty() ? item.path : item.name;
+    const syntax::Language language = syntax::languageFor(fileName);
     const QStringList words = item.words;
-    const auto split = [language, words](const QString& text, Loaded& loaded) {
+    const auto split = [language, words, fileName](const QString& text, Loaded& loaded) {
         const QStringList lines = text.split(u'\n');
         int count = static_cast<int>(lines.size());
         if (count > 1 && lines.last().isEmpty())
             --count; // the end of the last line, not a line
         loaded.lineCount = count;
+        QVector<int> rowOfLine(count, -1);
         syntax::State state;
         for (int i = 0; i < count; ++i) {
             const QString& line = lines[i];
@@ -1753,11 +1759,23 @@ void FilePreview::load(const Item& item, LoadMode mode)
                     loaded.firstMark = static_cast<int>(loaded.lines.size());
                 loaded.spans.append(std::move(spans));
                 loaded.marks.append(std::move(marks));
+                loaded.roles.append(static_cast<int>(syntax::lineRoleFor(fileName, line)));
+                if (at == 0)
+                    rowOfLine[i] = static_cast<int>(loaded.lines.size());
                 loaded.lines.append(line.mid(at, n));
                 loaded.numbers.append(at == 0 ? i + 1 : 0);
                 loaded.rows += std::max<int>(1, static_cast<int>((n + 99) / 100));
                 at += n;
             } while (at < line.size());
+        }
+        for (const syntax::Symbol& symbol : syntax::symbolsFor(fileName, lines.left(count))) {
+            if (symbol.line < 0 || symbol.line >= count || rowOfLine[symbol.line] < 0)
+                continue;
+            loaded.codeSymbols.append(QVariantMap {
+                {u"title"_s, symbol.title},
+                {u"indent"_s, std::clamp(symbol.level, 0, 4)},
+                {u"row"_s, rowOfLine[symbol.line]},
+            });
         }
         return count;
     };
@@ -2606,6 +2624,8 @@ void FilePreview::apply(quint64 generation, std::shared_ptr<Loaded> loaded)
     m_lineNumbers = loaded->numbers;
     m_spans = loaded->spans;
     m_marks = loaded->marks;
+    m_roles = loaded->roles;
+    m_codeSymbols = loaded->codeSymbols;
     m_firstMarkRow = loaded->firstMark;
     m_markdownDoc = std::move(loaded->markdownDoc);
     m_markdownBase = loaded->markdownBase;

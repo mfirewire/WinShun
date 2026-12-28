@@ -192,6 +192,7 @@ Item {
 
         visible: shown
         anchors.fill: parent
+        anchors.leftMargin: body.showCodeOutline ? body.markdownOutlineWidth : 0
         anchors.topMargin: 8
         anchors.bottomMargin: why.visible ? why.height : 8
         clip: true
@@ -255,6 +256,9 @@ Item {
             // next file's list keeps what the model told it before.
             readonly property string content: (body.preview.revision, body.preview.lineAt(index))
             readonly property int number: (body.preview.revision, body.preview.lineNumberAt(index))
+            // syntax::LineRole: 1 log error, 2 warn, 3 debug, 4 diff
+            // added, 5 diff removed, 6 diff hunk, 7 diff header.
+            readonly property int role: (body.preview.revision, body.preview.roleAt(index))
             readonly property int length: lineText.length
             readonly property bool inPick: index >= lines.fromRow && index <= lines.toRow
             readonly property int pickFrom: inPick && index === lines.fromRow ? lines.fromPos : 0
@@ -262,6 +266,12 @@ Item {
             width: lines.width
             height: lineText.height
 
+            Rectangle { // a diff line's ground: green added, red removed
+                anchors.fill: parent
+                visible: line.role === 4 || line.role === 5
+                color: line.role === 4 ? (Theme.dark ? "#12261A" : "#E6F4EA")
+                                       : (Theme.dark ? "#2B1618" : "#FDECEA")
+            }
             Rectangle { // the line the list's match is on
                 anchors.fill: parent
                 visible: (body.preview.revision, line.index === body.preview.firstMarkRow)
@@ -302,8 +312,15 @@ Item {
                 persistentSelection: true
                 selectionColor: Theme.textSelection
                 selectedTextColor: Theme.text
-                color: Theme.text
-                font: lineFont.font
+                color: line.role === 1 ? (Theme.dark ? "#FF7B72" : "#B42318")
+                     : line.role === 2 ? (Theme.dark ? "#E3B341" : "#8A6100")
+                     : line.role === 3 ? Theme.faint
+                     : line.role === 6 ? (Theme.dark ? "#58A6FF" : "#0969DA")
+                     : Theme.text
+                font.family: lineFont.font.family
+                font.pixelSize: lineFont.font.pixelSize
+                font.contextFontMerging: true
+                font.weight: line.role === 7 ? Theme.fontStrong : Font.Normal
             }
             LineHighlighter {
                 textDocument: lineText.textDocument
@@ -501,6 +518,119 @@ Item {
 
         Hook {
             id: mdOutlineRule
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: Theme.edge(body.dpr)
+            part: Theme.separator
+            orientation: Qt.Vertical
+            dpr: body.dpr
+        }
+    }
+
+
+    // Left symbol-outline sidebar for a code file with >= 2 symbols
+    // (heuristic, FilePreview.codeSymbols): a click brings its line
+    // into sight. Same rail shape as the Markdown headings'.
+    readonly property bool showCodeOutline: lines.shown && body.preview.codeSymbols.length >= 2
+        && body.width >= 560
+
+    Item {
+        id: codeOutlineRail
+        objectName: "previewCodeOutline"
+        visible: body.showCodeOutline
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: why.visible ? why.top : parent.bottom
+        width: visible ? body.markdownOutlineWidth : 0
+        clip: true
+        Accessible.role: Accessible.Pane
+        Accessible.name: qsTr("符号大纲")
+
+        Rectangle {
+            anchors.fill: parent
+            color: Theme.layer
+            opacity: Theme.backdrop && SystemTheme.materials ? 0.6 : 1
+        }
+        Text {
+            x: 12
+            y: 10
+            width: parent.width - 24
+            text: qsTr("大纲")
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            color: Theme.faint
+            font.pixelSize: Theme.uiSmall
+            font.weight: Theme.fontStrong
+        }
+        ListView {
+            id: codeOutlineList
+            objectName: "previewCodeOutlineList"
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.topMargin: 36
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 8
+            spacing: 2
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            model: body.showCodeOutline ? body.preview.codeSymbols : []
+            Accessible.role: Accessible.List
+            Accessible.name: qsTr("符号大纲")
+
+            ListWheelScroll {
+                view: codeOutlineList
+                logicalPixelSteps: true
+                animate: SystemTheme.animations
+            }
+            delegate: Item {
+                id: symbolItem
+                objectName: "previewCodeSymbol"
+                required property int index
+                required property var modelData
+                function jump() {
+                    lines.positionViewAtIndex(Math.min(modelData.row, lines.count - 1),
+                                              ListView.Beginning)
+                }
+                width: codeOutlineList.width
+                height: Math.max(26, symbolLabel.implicitHeight + 10)
+                Accessible.role: Accessible.ListItem
+                Accessible.name: modelData.title ?? ""
+                Accessible.onPressAction: jump()
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.leftMargin: 6
+                    anchors.rightMargin: 6
+                    radius: Theme.smallControlRadius
+                    color: symbolArea.containsMouse ? Theme.hover : "transparent"
+                }
+                Text {
+                    id: symbolLabel
+                    anchors.left: parent.left
+                    anchors.leftMargin: 14 + (symbolItem.modelData.indent ?? 0) * 10
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: symbolItem.modelData.title ?? ""
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    color: (symbolItem.modelData.indent ?? 0) === 0 ? Theme.text : Theme.subtext
+                    font.pixelSize: Theme.uiCaption
+                    font.weight: (symbolItem.modelData.indent ?? 0) === 0 ? Theme.fontStrong : Font.Normal
+                    font.contextFontMerging: true
+                }
+                MouseArea {
+                    id: symbolArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: symbolItem.jump()
+                }
+            }
+        }
+        Hook {
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.bottom: parent.bottom
