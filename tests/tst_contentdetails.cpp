@@ -3957,6 +3957,633 @@ private slots:
         damaged.resize(damaged.size() - 100); // no longer whole pages
         QCOMPARE(tableOf(damaged, wb), extract::Status::Broken);
     }
+    void chmContainerLzxBlocks()
+    {
+        // A help file stays out of the content index this round.
+        QVERIFY(!isDocumentExtension("chm"));
+        QVERIFY(!isTextDocumentExtension("chm"));
+
+        // Synthetic samples built from the plan's offset tables, not
+        // from the reader: ITSF header, ITSP directory of PMGL
+        // chunks, encint entries, plain entries laid in the content
+        // area, compressed entries naming stretches of the stream.
+        const auto put16 = [](std::string& at, std::size_t offset, std::uint16_t v) {
+            at[offset] = static_cast<char>(v);
+            at[offset + 1] = static_cast<char>(v >> 8);
+        };
+        const auto put32 = [](std::string& at, std::size_t offset, std::uint32_t v) {
+            for (int i = 0; i < 4; ++i)
+                at[offset + i] = static_cast<char>(v >> (8 * i));
+        };
+        const auto put64 = [](std::string& at, std::size_t offset, std::uint64_t v) {
+            for (int i = 0; i < 8; ++i)
+                at[offset + i] = static_cast<char>(v >> (8 * i));
+        };
+        const auto encint = [](std::uint64_t v) {
+            std::string out;
+            char groups[9];
+            int count = 0;
+            do {
+                groups[count++] = static_cast<char>(v & 0x7F);
+                v >>= 7;
+            } while (v != 0);
+            for (int i = count - 1; i >= 0; --i)
+                out.push_back(static_cast<char>(groups[i] | (i == 0 ? 0 : 0x80)));
+            return out;
+        };
+        struct Part {
+            std::string name;
+            int section = 0;
+            std::string bytes; // plain section: laid in the content area
+            std::uint64_t offset = 0; // compressed section: in the stream
+            std::uint64_t length = 0;
+            std::uint64_t declaredLength = 0; // plain section: overrides bytes.size() when set
+        };
+        const auto assemble = [&](const std::vector<Part>& parts, std::uint32_t language = 0x409) {
+            std::string content;
+            std::vector<std::string> entries;
+            for (const Part& part : parts) {
+                std::uint64_t offset = part.offset;
+                std::uint64_t length = part.length;
+                if (part.section == 0) {
+                    offset = content.size();
+                    length = part.declaredLength != 0 ? part.declaredLength : part.bytes.size();
+                    content += part.bytes;
+                }
+                std::string entry = encint(part.name.size());
+                entry += part.name;
+                entry += encint(static_cast<std::uint64_t>(part.section));
+                entry += encint(offset);
+                entry += encint(length);
+                entries.push_back(entry);
+            }
+            // Entries are packed whole into PMGL chunks, never split
+            // across one, the rest of a chunk its free space.
+            const std::size_t chunkSize = 4096;
+            std::vector<std::string> packed {std::string()};
+            for (const std::string& entry : entries) {
+                if (packed.back().size() + entry.size() > chunkSize - 20)
+                    packed.push_back(std::string());
+                packed.back() += entry;
+            }
+            const std::size_t chunks = packed.size();
+            std::string directory(84, '\0');
+            directory.replace(0, 4, "ITSP");
+            put32(directory, 4, 1);
+            put32(directory, 8, 84);
+            put32(directory, 12, 10);
+            put32(directory, 16, static_cast<std::uint32_t>(chunkSize));
+            put32(directory, 20, 2);
+            put32(directory, 24, 1);
+            put32(directory, 28, 0);
+            put32(directory, 32, 0);
+            put32(directory, 36, static_cast<std::uint32_t>(chunks - 1));
+            put32(directory, 40, 0xFFFFFFFF);
+            put32(directory, 44, static_cast<std::uint32_t>(chunks));
+            for (std::size_t chunk = 0; chunk < chunks; ++chunk) {
+                std::string made(chunkSize, '\0');
+                made.replace(0, 4, "PMGL");
+                const std::size_t take = packed[chunk].size();
+                made.replace(20, take, packed[chunk]);
+                put32(made, 4, static_cast<std::uint32_t>(chunkSize - 20 - take));
+                put32(made, 12, chunk == 0 ? 0xFFFFFFFF : static_cast<std::uint32_t>(chunk - 1));
+                put32(made, 16, chunk + 1 == chunks ? 0xFFFFFFFF : static_cast<std::uint32_t>(chunk + 1));
+                directory += made;
+            }
+            std::string out(120, '\0');
+            out.replace(0, 4, "ITSF");
+            put32(out, 4, 3);
+            put32(out, 8, 96);
+            put32(out, 20, language);
+            put64(out, 56, 96);
+            put64(out, 64, 24);
+            put64(out, 72, 120);
+            put64(out, 80, directory.size());
+            put64(out, 88, 120 + directory.size());
+            out += directory;
+            out += content;
+            return out;
+        };
+        const auto nameList = [&](const std::vector<std::string>& names) {
+            std::string out(4, '\0');
+            put16(out, 2, static_cast<std::uint16_t>(names.size()));
+            for (const std::string& name : names) {
+                std::string made(2, '\0');
+                put16(made, 0, static_cast<std::uint16_t>(name.size()));
+                for (const char c : name) {
+                    made.push_back(c);
+                    made.push_back('\0');
+                }
+                made += std::string(2, '\0');
+                out += made;
+            }
+            put16(out, 0, static_cast<std::uint16_t>(out.size() / 2));
+            return out;
+        };
+        const auto systemFile = [&](const std::string& title, const std::string& defaultPage) {
+            std::string out(4, '\0');
+            put16(out, 0, 3);
+            const auto add = [&](std::uint16_t code, const std::string& value) {
+                std::string made(4, '\0');
+                put16(made, 0, code);
+                put16(made, 2, static_cast<std::uint16_t>(value.size() + 1));
+                made += value;
+                made.push_back('\0');
+                out += made;
+            };
+            if (!defaultPage.empty())
+                add(2, defaultPage);
+            if (!title.empty())
+                add(3, title);
+            return out;
+        };
+        const auto structOf = [](const std::string& bytes, structproto::Document& doc,
+                                  unsigned page = 1252) {
+            extract::MemorySource mem(bytes);
+            return extract::extractStruct(mem, page, doc);
+        };
+        const auto chapters = [](const structproto::Document& doc) {
+            std::vector<std::string> out;
+            for (const structproto::Block& block : doc.blocks) {
+                if (block.kind == structproto::Kind::Chapter)
+                    out.push_back(block.text);
+            }
+            return out;
+        };
+        const auto anyText = [](const structproto::Document& doc, const std::string& needle) {
+            for (const structproto::Block& block : doc.blocks) {
+                if (block.text.find(needle) != std::string::npos)
+                    return true;
+            }
+            return false;
+        };
+
+        // Plain pages: the title heads it, the default page first,
+        // directory order after, a repeated name's first entry only,
+        // internal entries never pages, a picture a placeholder.
+        {
+            const std::string bytes = assemble({
+                {"::DataSpace/NameList", 0, nameList({"Uncompressed"})},
+                {"/#SYSTEM", 0, systemFile("My Help", "b.html")},
+                {"/a.html", 0, "<html><head><title>Page A</title></head><body>"
+                               "<h1>Alpha</h1><p>First page.</p><img src=\"x.gif\" alt=\"pic\">"
+                               "</body></html>"},
+                {"/b.html", 0, "<html><body><h1>Beta</h1><p>Second page.</p></body></html>"},
+                {"/a.html", 0, "<html><body><p>Duplicate, never shown.</p></body></html>"},
+                {"/#TOPICS.htm", 0, "<html><body><p>Internal.</p></body></html>"},
+            });
+            structproto::Document doc;
+            QCOMPARE(structOf(bytes, doc), extract::Status::Ok);
+            QVERIFY(chapters(doc) == (std::vector<std::string> {"b.html", "a.html"}));
+            QVERIFY(!doc.blocks.empty());
+            QCOMPARE(doc.blocks.front().kind, structproto::Kind::Heading);
+            QCOMPARE(doc.blocks.front().text, std::string("My Help"));
+            QVERIFY(anyText(doc, "Beta"));
+            QVERIFY(anyText(doc, "Alpha"));
+            QVERIFY(!anyText(doc, "Duplicate"));
+            QVERIFY(!anyText(doc, "Internal"));
+            bool picture = false;
+            for (const structproto::Block& block : doc.blocks)
+                picture = picture || block.kind == structproto::Kind::Image;
+            QVERIFY(picture);
+        }
+
+        // The directory is scanned whole, not walked by its chain:
+        // a generator shape whose header names chunk 1 first while
+        // chunk 0 (prev -1, next -1 here) carries the NameList and
+        // the title, the page in chunk 1 whose next link loops.
+        // Walking the chain would miss chunk 0 and loop; scanning
+        // every PMGL chunk reads the help whole.
+        {
+            std::vector<Part> parts;
+            parts.push_back({"::DataSpace/NameList", 0, nameList({"Uncompressed"})});
+            parts.push_back({"/#SYSTEM", 0, systemFile("Scanned Help", "page.html")});
+            for (int i = 0; i < 300; ++i)
+                parts.push_back({"/dummy" + std::to_string(i) + ".txt", 0, "x"});
+            parts.push_back({"/page.html", 0, "<html><body><p>Scanned page.</p></body></html>"});
+            std::string bytes = assemble(parts);
+            put32(bytes, 120 + 32, 1); // first PMGL: chunk 1
+            put32(bytes, 120 + 84 + 16, 0xFFFFFFFF); // chunk 0's next: none
+            put32(bytes, 120 + 84 + 4096 + 16, 1); // chunk 1's next: itself
+            structproto::Document doc;
+            QCOMPARE(structOf(bytes, doc), extract::Status::Ok);
+            QVERIFY(chapters(doc) == (std::vector<std::string> {"page.html"}));
+            QVERIFY(anyText(doc, "Scanned Help"));
+            QVERIFY(anyText(doc, "Scanned page."));
+        }
+
+        // The language names the code page: a Chinese help's ANSI
+        // entry name and title read as GBK on a 1252 machine.
+        {
+            const std::string bytes = assemble(
+                {
+                    {"::DataSpace/NameList", 0, nameList({"Uncompressed"})},
+                    {"/#SYSTEM", 0, systemFile("\xD6\xD0\xCE\xC4\xB1\xEA\xCC\xE2", "")},
+                    {"/\xD6\xD0\xCE\xC4.html", 0, "<html><body><p>Page.</p></body></html>"},
+                },
+                0x0804); // zh-CN
+            structproto::Document doc;
+            QCOMPARE(structOf(bytes, doc, 1252), extract::Status::Ok);
+            QVERIFY(chapters(doc)
+                == (std::vector<std::string> {"\xE4\xB8\xAD\xE6\x96\x87.html"}));
+            QVERIFY(anyText(doc, "\xE4\xB8\xAD\xE6\x96\x87\xE6\xA0\x87\xE9\xA2\x98"));
+        }
+
+        // An LZX stream built by hand from the format: 16-bit
+        // little-endian words, bits from the top.
+        struct Bits {
+            std::string bytes;
+            std::uint32_t word = 0;
+            int filled = 0;
+            void write(std::uint32_t value, int count)
+            {
+                for (int i = count - 1; i >= 0; --i) {
+                    word = (word << 1) | ((value >> i) & 1);
+                    if (++filled == 16) {
+                        bytes.push_back(static_cast<char>(word));
+                        bytes.push_back(static_cast<char>(word >> 8));
+                        word = 0;
+                        filled = 0;
+                    }
+                }
+            }
+            void align()
+            {
+                if (filled != 0)
+                    write(0, 16 - filled);
+            }
+            std::string finish()
+            {
+                align();
+                return bytes;
+            }
+        };
+        const auto codesOf = [](const std::vector<std::uint8_t>& lengths) {
+            std::vector<std::pair<std::uint32_t, int>> codes(lengths.size(), {0, 0});
+            std::array<int, 17> per {};
+            for (const std::uint8_t length : lengths) {
+                if (length != 0)
+                    ++per[length];
+            }
+            std::array<std::uint32_t, 17> next {};
+            std::uint32_t code = 0;
+            for (int length = 1; length <= 16; ++length) {
+                code = (code + static_cast<std::uint32_t>(per[length - 1])) << 1;
+                next[length] = code;
+            }
+            for (std::size_t i = 0; i < lengths.size(); ++i) {
+                if (lengths[i] != 0)
+                    codes[i] = {next[lengths[i]]++, lengths[i]};
+            }
+            return codes;
+        };
+        // One tree's lengths from zero, through a pretree whose
+        // lengths are given: zero runs, shared-difference runs and
+        // single differences, as the format writes them.
+        const auto writeLengths = [&](Bits& bits, const std::vector<std::uint8_t>& lengths,
+                                      const std::vector<std::uint8_t>& pretreeLengths) {
+            for (int i = 0; i < 20; ++i)
+                bits.write(pretreeLengths[static_cast<std::size_t>(i)], 4);
+            const auto codes = codesOf(pretreeLengths);
+            const auto symbol = [&](int at) {
+                bits.write(codes[static_cast<std::size_t>(at)].first,
+                    codes[static_cast<std::size_t>(at)].second);
+            };
+            std::size_t at = 0;
+            while (at < lengths.size()) {
+                if (lengths[at] == 0) {
+                    std::size_t run = 0;
+                    while (at + run < lengths.size() && lengths[at + run] == 0)
+                        ++run;
+                    while (run >= 20) {
+                        const std::size_t take = std::min<std::size_t>(51, run);
+                        if (run - take != 0 && run - take < 4) {
+                            symbol(18);
+                            bits.write(static_cast<std::uint32_t>(run - 4 - 20), 5);
+                            symbol(17);
+                            bits.write(0, 4);
+                            at += run;
+                            run = 0;
+                            break;
+                        }
+                        symbol(18);
+                        bits.write(static_cast<std::uint32_t>(take - 20), 5);
+                        at += take;
+                        run -= take;
+                    }
+                    if (run >= 4) {
+                        symbol(17);
+                        bits.write(static_cast<std::uint32_t>(run - 4), 4);
+                        at += run;
+                    } else {
+                        for (std::size_t i = 0; i < run; ++i)
+                            symbol(0);
+                        at += run;
+                    }
+                    continue;
+                }
+                const std::uint8_t delta = static_cast<std::uint8_t>((17 - lengths[at]) % 17);
+                std::size_t run = 0;
+                while (at + run < lengths.size() && lengths[at + run] == lengths[at])
+                    ++run;
+                while (run >= 4) {
+                    const std::size_t take = run == 6 ? 4 : std::min<std::size_t>(5, run);
+                    symbol(19);
+                    bits.write(static_cast<std::uint32_t>(take - 4), 1);
+                    symbol(delta);
+                    at += take;
+                    run -= take;
+                }
+                for (std::size_t i = 0; i < run; ++i)
+                    symbol(delta);
+                at += run;
+            }
+        };
+        const auto pretreeFor = [](std::initializer_list<std::pair<int, int>> held) {
+            std::vector<std::uint8_t> lengths(20, 0);
+            for (const auto& [symbol, length] : held)
+                lengths[static_cast<std::size_t>(symbol)] = static_cast<std::uint8_t>(length);
+            return lengths;
+        };
+        // A verbatim block of literals only: every literal eight
+        // bits, no match symbols, an empty length tree.
+        const auto literalBlock = [&](Bits& bits, const std::string& text) {
+            bits.write(1, 3);
+            bits.write(static_cast<std::uint32_t>(text.size()) >> 8, 16);
+            bits.write(static_cast<std::uint32_t>(text.size()) & 0xFF, 8);
+            writeLengths(bits, std::vector<std::uint8_t>(256, 8),
+                pretreeFor({{9, 1}, {18, 2}, {19, 2}}));
+            writeLengths(bits, std::vector<std::uint8_t>(256, 0),
+                pretreeFor({{17, 1}, {18, 1}}));
+            writeLengths(bits, std::vector<std::uint8_t>(249, 0),
+                pretreeFor({{17, 1}, {18, 1}}));
+            for (const char c : text)
+                bits.write(static_cast<unsigned char>(c), 8);
+        };
+        const auto controlData = [&](std::uint32_t reset, std::uint32_t window) {
+            std::string out(28, '\0');
+            put32(out, 0, 6);
+            out.replace(4, 4, "LZXC");
+            put32(out, 8, 2);
+            put32(out, 12, reset);
+            put32(out, 16, window);
+            put32(out, 20, 1);
+            return out;
+        };
+        const auto compressedHelp = [&](const std::string& stream, std::uint64_t span,
+                                        std::uint32_t reset = 2, std::uint32_t window = 2) {
+            std::string spanBytes(8, '\0');
+            put64(spanBytes, 0, span);
+            return assemble({
+                {"::DataSpace/NameList", 0, nameList({"Uncompressed", "MSCompressed"})},
+                {"::DataSpace/Storage/MSCompressed/Content", 0, stream},
+                {"::DataSpace/Storage/MSCompressed/ControlData", 0, controlData(reset, window)},
+                {"::DataSpace/Storage/MSCompressed/SpanInfo", 0, spanBytes},
+                {"/page.html", 1, "", 0, span},
+            });
+        };
+        const auto compressedOk = [&](const std::string& stream, std::uint64_t span,
+                                      std::uint32_t reset = 2) {
+            structproto::Document doc;
+            QCOMPARE(structOf(compressedHelp(stream, span, reset), doc), extract::Status::Ok);
+            QVERIFY(chapters(doc) == (std::vector<std::string> {"page.html"}));
+        };
+
+        // Verbatim literals, a match through a recent offset, an
+        // aligned-offset match, an uncompressed block, and a reset
+        // frame carrying the Intel header again: each stream
+        // decompresses whole to its SpanInfo, the page a note for
+        // now.
+        {
+            Bits bits;
+            bits.write(0, 1); // no Intel translation
+            literalBlock(bits, "<html><body><p>Compressed.</p></body></html>");
+            compressedOk(bits.finish(), 44);
+        }
+        {
+            // A=0, B=10, the match (slot 3, length 7) = 11: "AB" and
+            // seven more B's through offset 1.
+            Bits bits;
+            bits.write(0, 1);
+            bits.write(1, 3);
+            bits.write(0, 16);
+            bits.write(9, 8);
+            std::vector<std::uint8_t> first(256, 0);
+            first['A'] = 1;
+            first['B'] = 2;
+            writeLengths(bits, first, pretreeFor({{15, 2}, {16, 2}, {17, 2}, {18, 2}}));
+            std::vector<std::uint8_t> second(256, 0);
+            second[3 * 8 + 5] = 2;
+            writeLengths(bits, second, pretreeFor({{15, 2}, {16, 2}, {17, 2}, {18, 2}}));
+            writeLengths(bits, std::vector<std::uint8_t>(249, 0),
+                pretreeFor({{17, 1}, {18, 1}}));
+            bits.write(0, 1); // A
+            bits.write(2, 2); // B
+            bits.write(3, 2); // the match, slot 3: no footer bits
+            compressedOk(bits.finish(), 9);
+            // The same stream ending at SpanInfo 5: the match runs
+            // past the span as a compressor's tail padding does, and
+            // is copied only to the span.
+            compressedOk(bits.finish(), 5);
+        }
+        {
+            // Aligned: A=0, the match (slot 8, length 2) = 1, its
+            // three footer bits through the aligned tree (symbol 2,
+            // offset 16): twenty A's and two more.
+            Bits bits;
+            bits.write(0, 1);
+            bits.write(2, 3);
+            bits.write(0, 16);
+            bits.write(22, 8);
+            for (int i = 0; i < 8; ++i)
+                bits.write(3, 3);
+            std::vector<std::uint8_t> first(256, 0);
+            first['A'] = 1;
+            writeLengths(bits, first, pretreeFor({{16, 1}, {17, 2}, {18, 2}}));
+            std::vector<std::uint8_t> second(256, 0);
+            second[8 * 8] = 1;
+            writeLengths(bits, second, pretreeFor({{16, 1}, {17, 2}, {18, 2}}));
+            writeLengths(bits, std::vector<std::uint8_t>(249, 0),
+                pretreeFor({{17, 1}, {18, 1}}));
+            for (int i = 0; i < 20; ++i)
+                bits.write(0, 1);
+            bits.write(1, 1);
+            bits.write(2, 3); // aligned symbol 2
+            compressedOk(bits.finish(), 22);
+        }
+        {
+            Bits bits;
+            bits.write(0, 1);
+            bits.write(3, 3);
+            bits.write(0, 16);
+            bits.write(5, 8);
+            bits.align(); // 1-16 zero bits to a word boundary
+            std::string stream = bits.bytes;
+            std::string recent(12, '\0');
+            put32(recent, 0, 1);
+            put32(recent, 4, 1);
+            put32(recent, 8, 1);
+            stream += recent;
+            stream += "HELLO";
+            stream.push_back('\0'); // the odd block's pad byte
+            compressedOk(stream, 5);
+        }
+        {
+            // One frame a reset: the second frame reads the Intel
+            // header (set, with its size) and a fresh block.
+            Bits bits;
+            bits.write(0, 1);
+            literalBlock(bits, std::string(32768, 'A'));
+            bits.align();
+            bits.write(1, 1);
+            bits.write(0, 16);
+            bits.write(32778, 16);
+            literalBlock(bits, std::string(10, 'B'));
+            compressedOk(bits.finish(), 32778, 1);
+        }
+        {
+            // A main-tree code of length 16, as a real help's tree
+            // carries: A at length 1 (code 0), B at length 16 (code
+            // 1 followed by fifteen zeroes), "AB" out.
+            Bits bits;
+            bits.write(0, 1);
+            bits.write(1, 3);
+            bits.write(0, 16);
+            bits.write(2, 8);
+            std::vector<std::uint8_t> first(256, 0);
+            first['A'] = 1;
+            first['B'] = 16;
+            writeLengths(bits, first, pretreeFor({{1, 2}, {16, 2}, {17, 2}, {18, 2}}));
+            writeLengths(bits, std::vector<std::uint8_t>(256, 0),
+                pretreeFor({{17, 1}, {18, 1}}));
+            writeLengths(bits, std::vector<std::uint8_t>(249, 0),
+                pretreeFor({{17, 1}, {18, 1}}));
+            bits.write(0, 1); // A
+            bits.write(1u << 15, 16); // B
+            compressedOk(bits.finish(), 2);
+        }
+
+        // The failure forms.
+        {
+            structproto::Document doc;
+            QCOMPARE(structOf("not a help file at all, just words", doc),
+                extract::Status::Unsupported);
+            std::string bytes = assemble({
+                {"::DataSpace/NameList", 0, nameList({"Uncompressed"})},
+                {"/a.html", 0, "<html><body><p>Page.</p></body></html>"},
+            });
+            std::string versioned = bytes;
+            put32(versioned, 4, 9);
+            QCOMPARE(structOf(versioned, doc), extract::Status::Unsupported);
+            std::string chunked = bytes;
+            put32(chunked, 120 + 16, 3000); // not a power of two
+            QCOMPARE(structOf(chunked, doc), extract::Status::Broken);
+            std::string leafless = bytes;
+            leafless.replace(120 + 84, 4, "PMGX"); // no PMGL chunk: no NameList
+            QCOMPARE(structOf(leafless, doc), extract::Status::Broken);
+            QCOMPARE(structOf(assemble({
+                         {"/a.html", 0, "<html><body><p>Page.</p></body></html>"},
+                     }),
+                         doc),
+                extract::Status::Broken); // no NameList
+            QCOMPARE(structOf(assemble({
+                         {"::DataSpace/NameList", 0, nameList({"Uncompressed"})},
+                         {"/a.txt", 0, "words"},
+                     }),
+                         doc),
+                extract::Status::NoText); // no HTML page
+            QCOMPARE(structOf(assemble({
+                         {"::DataSpace/NameList", 0, nameList({"Uncompressed"})},
+                         {"/a.html", 5, "", 0, 10},
+                     }),
+                         doc),
+                extract::Status::Broken); // a page in no section there is
+        }
+        {
+            // ControlData in the compressed section is not read:
+            // the parameters never come from the stream itself.
+            std::string spanBytes(8, '\0');
+            put64(spanBytes, 0, 5);
+            structproto::Document doc;
+            QCOMPARE(structOf(assemble({
+                         {"::DataSpace/NameList", 0, nameList({"Uncompressed", "MSCompressed"})},
+                         {"::DataSpace/Storage/MSCompressed/Content", 0, "12345"},
+                         {"::DataSpace/Storage/MSCompressed/ControlData", 1, "", 0, 28},
+                         {"::DataSpace/Storage/MSCompressed/SpanInfo", 0, spanBytes},
+                         {"/page.html", 1, "", 0, 5},
+                     }),
+                         doc),
+                extract::Status::Broken);
+            // A SpanInfo past the cap is Unsupported, unread.
+            Bits bits;
+            bits.write(0, 1);
+            literalBlock(bits, "HELLO");
+            QCOMPARE(structOf(compressedHelp(bits.finish(), 129ull << 20), doc),
+                extract::Status::Unsupported);
+            // Output short of the SpanInfo is Broken.
+            Bits shortBits;
+            shortBits.write(0, 1);
+            literalBlock(shortBits, "HELLO");
+            QCOMPARE(structOf(compressedHelp(shortBits.finish(), 6), doc),
+                extract::Status::Broken);
+            // Content declared past the file's end is Broken, not
+            // clamped to what is there: the stream itself is whole
+            // and would decode, its declared length two bytes more
+            // than the file holds.
+            Bits wholeBits;
+            wholeBits.write(0, 1);
+            literalBlock(wholeBits, "HELLO");
+            const std::string stream = wholeBits.finish();
+            std::string spanFive(8, '\0');
+            put64(spanFive, 0, 5);
+            QCOMPARE(structOf(assemble({
+                         {"::DataSpace/NameList", 0, nameList({"Uncompressed", "MSCompressed"})},
+                         {"::DataSpace/Storage/MSCompressed/ControlData", 0, controlData(2, 2)},
+                         {"::DataSpace/Storage/MSCompressed/SpanInfo", 0, spanFive},
+                         {"::DataSpace/Storage/MSCompressed/Content", 0, stream, 0, 0,
+                             static_cast<std::uint64_t>(stream.size()) + 2},
+                         {"/page.html", 1, "", 0, 5},
+                     }),
+                         doc),
+                extract::Status::Broken);
+        }
+        {
+            // A match before anything is output, and an
+            // oversubscribed main tree, are Broken whole.
+            Bits bits;
+            bits.write(0, 1);
+            bits.write(1, 3);
+            bits.write(0, 16);
+            bits.write(7, 8);
+            std::vector<std::uint8_t> first(256, 0);
+            first['A'] = 1;
+            first['B'] = 2;
+            writeLengths(bits, first, pretreeFor({{15, 2}, {16, 2}, {17, 2}, {18, 2}}));
+            std::vector<std::uint8_t> second(256, 0);
+            second[3 * 8 + 5] = 2;
+            writeLengths(bits, second, pretreeFor({{15, 2}, {16, 2}, {17, 2}, {18, 2}}));
+            writeLengths(bits, std::vector<std::uint8_t>(249, 0),
+                pretreeFor({{17, 1}, {18, 1}}));
+            bits.write(3, 2); // the match first: offset 1, nothing output
+            structproto::Document doc;
+            QCOMPARE(structOf(compressedHelp(bits.finish(), 7), doc), extract::Status::Broken);
+
+            Bits over;
+            over.write(0, 1);
+            over.write(1, 3);
+            over.write(0, 16);
+            over.write(1, 8);
+            for (int i = 0; i < 20; ++i)
+                over.write(i == 16 ? 1 : 0, 4);
+            for (int i = 0; i < 256; ++i)
+                over.write(0, 1); // every literal length 1: oversubscribed
+            writeLengths(over, std::vector<std::uint8_t>(256, 0),
+                pretreeFor({{17, 1}, {18, 1}}));
+            writeLengths(over, std::vector<std::uint8_t>(249, 0),
+                pretreeFor({{17, 1}, {18, 1}}));
+            QCOMPARE(structOf(compressedHelp(over.finish(), 1), doc), extract::Status::Broken);
+        }
+    }
 };
 
 QTEST_GUILESS_MAIN(ContentDetailsTest)

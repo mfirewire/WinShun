@@ -75,6 +75,14 @@ struct Azw4Pdf {
     std::string bytes; // spliced: the PDF itself; empty when continuous
 };
 Status locateAzw4Pdf(Source& source, Azw4Pdf& out);
+// A compiled HTML help file's (.chm) structure: its title, then its
+// HTML pages in reading order (the default page first) as chapter
+// blocks and their blocks; a page in the compressed section is a
+// chapter and a note for now, its LZX stream decompressed and
+// checked whole all the same. Pictures are placeholders for now.
+// `codePage` is the system's, for names and strings the help's own
+// language does not name a page for.
+Status extractChmStruct(Source& source, unsigned codePage, structproto::Document& out);
 // Rich Text Format (often saved with a ".doc" extension by WordPad/WPS/OA systems).
 Status extractRtf(std::string_view bytes, Writer& out, unsigned codePage);
 // RTF's structure: headings from its stylesheet, paragraphs, list items,

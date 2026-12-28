@@ -1,0 +1,1028 @@
+// A compiled HTML help file (.chm): an ITSF container whose directory
+// (ITSP/PMGL chunks) names entries in two sections -- Uncompressed,
+// whose entries lie in the file as they are, and MSCompressed, whose
+// entries are stretches of one LZX stream decompressed whole. The
+// structure is the help's HTML pages in reading order (the default
+// page #SYSTEM names first, then directory order), each page's blocks
+// as a web page's are, under a chapter block naming the page; the
+// title #SYSTEM carries heads it. Pictures are placeholders in this
+// batch (the container and the decoder first, the compressed pages'
+// bodies and the pictures next); a page in the compressed section is
+// a chapter and a note saying so, its bytes still decompressed and
+// checked whole. Nothing is fetched, no script or style is read, the
+// table of contents, index and full-text entries are not read here.
+// The LZX decoder is hand-written and read-only, as the sqlite and
+// Mobipocket readers are: no library enters the sandbox for it.
+
+#include "ExcelDate.h"
+#include "Formats.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+namespace ws::extract {
+
+namespace {
+
+using structproto::ImageReason;
+using structproto::Kind;
+
+constexpr std::size_t kMaxEntries = 100'000;
+constexpr std::size_t kMaxNameBytes = 1024;
+constexpr std::uint64_t kMaxDirectoryBytes = 32ull << 20;
+constexpr std::uint64_t kMaxDecompressed = 128ull << 20; // SpanInfo past this: Unsupported
+constexpr std::size_t kMaxPages = 5000;
+constexpr std::uint64_t kMaxPageBytes = 4ull << 20;
+constexpr std::uint64_t kMaxPageTotal = 32ull << 20; // page bytes fed to the markup reader
+constexpr std::uint64_t kMaxSystemBytes = 1ull << 20;
+constexpr std::size_t kFrameBytes = 32768; // one LZX output frame
+
+std::uint16_t le16(std::string_view at)
+{
+    return static_cast<std::uint16_t>(static_cast<unsigned char>(at[0])
+        | (static_cast<unsigned char>(at[1]) << 8));
+}
+
+std::uint32_t le32(std::string_view at)
+{
+    return static_cast<std::uint32_t>(static_cast<unsigned char>(at[0]))
+        | (static_cast<std::uint32_t>(static_cast<unsigned char>(at[1])) << 8)
+        | (static_cast<std::uint32_t>(static_cast<unsigned char>(at[2])) << 16)
+        | (static_cast<std::uint32_t>(static_cast<unsigned char>(at[3])) << 24);
+}
+
+std::uint64_t le64(std::string_view at)
+{
+    return static_cast<std::uint64_t>(le32(at)) | (static_cast<std::uint64_t>(le32(at.substr(4))) << 32);
+}
+
+char lower(char c)
+{
+    return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+}
+
+bool foldedEqual(std::string_view a, std::string_view b)
+{
+    if (a.size() != b.size())
+        return false;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        if (lower(a[i]) != lower(b[i]))
+            return false;
+    }
+    return true;
+}
+
+// A lookup key: ASCII-folded, one leading '/' dropped (entries are
+// named with it or without; the ::DataSpace ones never carry it).
+std::string keyOf(std::string_view name)
+{
+    if (!name.empty() && name.front() == '/')
+        name.remove_prefix(1);
+    std::string key(name);
+    for (char& c : key)
+        c = lower(c);
+    return key;
+}
+
+bool validUtf8(std::string_view text)
+{
+    for (std::size_t at = 0; at < text.size();) {
+        const std::size_t length = structproto::detail::utf8CharBytes(text, at);
+        if (length == 0)
+            return false;
+        at += length;
+    }
+    return true;
+}
+
+// Bytes in a legacy code page as UTF-8; a page Windows does not know
+// reads as nothing, and the caller falls back.
+std::string codePageUtf8(std::string_view bytes, unsigned codePage)
+{
+    if (bytes.empty() || codePage == 0)
+        return {};
+    return utf16ToUtf8(decodeCodePage(bytes, codePage));
+}
+
+// The code page the help's own language names, ahead of the system's:
+// a Chinese help on a machine whose ANSI page is not Chinese still
+// names its entries and its title rightly. 0: no mapping, the
+// system's page stands.
+unsigned languageCodePage(std::uint32_t language)
+{
+    const std::uint32_t primary = language & 0x3FF;
+    const std::uint32_t sub = (language >> 10) & 0x3F;
+    switch (primary) {
+    case 0x04: // Chinese: Taiwan/Hong Kong/Macau are Traditional
+        return sub == 0x01 || sub == 0x03 || sub == 0x05 ? 950 : 936;
+    case 0x11:
+        return 932; // Japanese
+    case 0x12:
+        return 949; // Korean
+    case 0x1E:
+        return 874; // Thai
+    case 0x0D:
+        return 1255; // Hebrew
+    case 0x01:
+        return 1256; // Arabic
+    case 0x08:
+        return 1253; // Greek
+    case 0x1F:
+        return 1254; // Turkish
+    case 0x2A:
+        return 1258; // Vietnamese
+    case 0x19: // Russian
+    case 0x22: // Ukrainian
+    case 0x23: // Belarusian
+    case 0x02: // Bulgarian
+    case 0x2F: // Macedonian
+        return 1251;
+    case 0x1A: // Croatian (sublanguage 1) is Central European, Serbian Cyrillic
+        return sub == 0x01 ? 1250 : 1251;
+    case 0x05: // Czech
+    case 0x15: // Polish
+    case 0x0E: // Hungarian
+    case 0x1B: // Slovak
+    case 0x24: // Slovenian
+    case 0x18: // Romanian
+        return 1250;
+    default:
+        return 0;
+    }
+}
+
+struct Entry {
+    std::string name; // as decoded, for the chapter block
+    std::string key; // keyOf(name)
+    std::uint64_t section = 0;
+    std::uint64_t offset = 0; // in its section
+    std::uint64_t length = 0;
+};
+
+// One encint: 7-bit groups, big-endian, the high bit continuing. At
+// most nine bytes; a tenth, or a value that would shift past 64 bits,
+// is broken. False also when the chunk ends inside it.
+bool readEncint(std::string_view bytes, std::size_t& at, std::uint64_t& value)
+{
+    value = 0;
+    for (int groups = 0; groups < 9; ++groups) {
+        if (at >= bytes.size())
+            return false;
+        const unsigned char byte = static_cast<unsigned char>(bytes[at++]);
+        if (value > (UINT64_MAX >> 7))
+            return false;
+        value = (value << 7) | (byte & 0x7F);
+        if ((byte & 0x80) == 0)
+            return true;
+    }
+    return false; // nine groups all continuing: past any length here
+}
+
+// The LZX bit stream: 16-bit little-endian words, bits taken from the
+// top of each word. Reading past the stream's end fails the decode.
+class Bits {
+public:
+    explicit Bits(std::string_view data)
+        : m_data(data)
+    {
+    }
+
+    bool read(int count, std::uint32_t& value)
+    {
+        value = 0;
+        if (count == 0)
+            return true;
+        while (m_bits < count) {
+            if (m_pos + 2 > m_data.size())
+                return false;
+            const std::uint32_t word = static_cast<unsigned char>(m_data[m_pos])
+                | (static_cast<std::uint32_t>(static_cast<unsigned char>(m_data[m_pos + 1])) << 8);
+            m_pos += 2;
+            m_buffer = (m_buffer << 16) | word;
+            m_bits += 16;
+        }
+        m_bits -= count;
+        value = static_cast<std::uint32_t>((m_buffer >> m_bits) & ((std::uint64_t {1} << count) - 1));
+        m_buffer &= m_bits == 0 ? 0 : ((std::uint64_t {1} << m_bits) - 1);
+        return true;
+    }
+
+    // Put back bits just read (a Huffman code shorter than the
+    // longest: the table answers on a whole window, the tail of the
+    // window is the next field's).
+    void unread(int count, std::uint32_t value)
+    {
+        m_buffer = (static_cast<std::uint64_t>(value) << m_bits) | m_buffer;
+        m_bits += count;
+    }
+
+    // To the next 16-bit word boundary, dropping the rest of the word
+    // being read (a frame's tail padding). Whole words not yet started
+    // stay.
+    bool alignWord()
+    {
+        std::uint32_t dropped = 0;
+        return read(m_bits % 16, dropped);
+    }
+
+    // An uncompressed block starts on a word boundary with 1-16 zero
+    // bits of padding: the rest of the current word, or a whole word
+    // when the reader sits exactly on a boundary. Afterwards the raw
+    // bytes are read bytewise; bytePos() says where.
+    bool alignUncompressed()
+    {
+        if (m_bits == 0) {
+            std::uint32_t word = 0;
+            if (!read(16, word))
+                return false;
+        }
+        const int rest = m_bits % 16;
+        std::uint32_t dropped = 0;
+        return read(rest == 0 ? 16 : rest, dropped);
+    }
+
+    // Where the next unread byte lies; only meaningful word-aligned.
+    std::size_t bytePos() const { return m_pos - static_cast<std::size_t>(m_bits / 8); }
+
+    // Resume bit reading at a byte position (after raw bytes).
+    void seek(std::size_t pos)
+    {
+        m_pos = pos;
+        m_buffer = 0;
+        m_bits = 0;
+    }
+
+private:
+    std::string_view m_data;
+    std::size_t m_pos = 0; // next word to load
+    std::uint64_t m_buffer = 0;
+    int m_bits = 0; // bits held in m_buffer
+};
+
+// A canonical Huffman tree from code lengths (0: no code). LZX
+// code lengths run 0-16 (the pretree's differences are modulo 17,
+// and a real help's main tree carries length-16 codes); the pretree
+// and aligned trees' own lengths are narrower fields and never
+// reach the bound. An oversubscribed set of lengths is refused; an
+// incomplete one (a single code, an empty length tree) decodes what
+// it has and refuses the rest, as the format tolerates.
+class Huffman {
+public:
+    bool build(const std::uint8_t* lengths, std::size_t count)
+    {
+        m_table.clear();
+        m_max = 0;
+        std::array<int, 17> perLength {};
+        for (std::size_t i = 0; i < count; ++i) {
+            if (lengths[i] > 16)
+                return false;
+            if (lengths[i] != 0) {
+                ++perLength[lengths[i]];
+                m_max = std::max(m_max, static_cast<int>(lengths[i]));
+            }
+        }
+        int left = 1;
+        for (int length = 1; length <= 16; ++length) {
+            left <<= 1;
+            left -= perLength[length];
+            if (left < 0)
+                return false; // oversubscribed
+        }
+        std::array<std::uint32_t, 17> next {};
+        std::uint32_t code = 0;
+        for (int length = 1; length <= 16; ++length) {
+            code = (code + static_cast<std::uint32_t>(perLength[length - 1])) << 1;
+            next[length] = code;
+        }
+        m_table.assign(std::size_t {1} << m_max, {-1, 0});
+        for (std::size_t i = 0; i < count; ++i) {
+            if (lengths[i] == 0)
+                continue;
+            const std::uint32_t first = next[lengths[i]]++ << (m_max - lengths[i]);
+            const std::uint32_t span = std::uint32_t {1} << (m_max - lengths[i]);
+            for (std::uint32_t at = first; at < first + span; ++at)
+                m_table[at] = {static_cast<std::int32_t>(i), lengths[i]};
+        }
+        return true;
+    }
+
+    bool decode(Bits& bits, std::uint16_t& symbol) const
+    {
+        if (m_max == 0)
+            return false;
+        std::uint32_t code = 0;
+        if (!bits.read(m_max, code))
+            return false;
+        const Entry found = m_table[code];
+        if (found.symbol < 0)
+            return false;
+        const int tail = m_max - found.length;
+        if (tail > 0)
+            bits.unread(tail, code & ((std::uint32_t {1} << tail) - 1));
+        symbol = static_cast<std::uint16_t>(found.symbol);
+        return true;
+    }
+
+private:
+    // By the next m_max bits whole: a code shorter than m_max fills
+    // every continuation of itself, so one read answers, and the
+    // bits past the code go back for the next field.
+    struct Entry {
+        std::int32_t symbol;
+        std::uint8_t length;
+    };
+    std::vector<Entry> m_table;
+    int m_max = 0;
+};
+
+// One tree's lengths, as differences from the previous block's: a
+// pretree of 20 four-bit lengths codes symbols 0-16 (the new length
+// is the old less the symbol, modulo 17), 17 (4-19 zeroes), 18
+// (20-51 zeroes) and 19 (4-5 lengths sharing one difference, the old
+// of the first of them).
+bool readLengths(Bits& bits, std::uint8_t* lengths, std::size_t count)
+{
+    std::array<std::uint8_t, 20> pretreeLengths {};
+    for (std::uint8_t& length : pretreeLengths) {
+        std::uint32_t value = 0;
+        if (!bits.read(4, value))
+            return false;
+        length = static_cast<std::uint8_t>(value);
+    }
+    Huffman pretree;
+    if (!pretree.build(pretreeLengths.data(), pretreeLengths.size()))
+        return false;
+    std::size_t at = 0;
+    while (at < count) {
+        std::uint16_t symbol = 0;
+        if (!pretree.decode(bits, symbol))
+            return false;
+        if (symbol <= 16) {
+            lengths[at] = static_cast<std::uint8_t>((lengths[at] + 17 - symbol) % 17);
+            ++at;
+        } else if (symbol == 17 || symbol == 18) {
+            std::uint32_t extra = 0;
+            if (!bits.read(symbol == 17 ? 4 : 5, extra))
+                return false;
+            const std::size_t run = extra + (symbol == 17 ? 4 : 20);
+            if (run > count - at)
+                return false;
+            std::memset(lengths + at, 0, run);
+            at += run;
+        } else if (symbol == 19) {
+            std::uint32_t extra = 0;
+            std::uint16_t delta = 0;
+            if (!bits.read(1, extra) || !pretree.decode(bits, delta) || delta > 16)
+                return false;
+            const std::size_t run = extra + 4;
+            if (run > count - at)
+                return false;
+            const std::uint8_t made = static_cast<std::uint8_t>((lengths[at] + 17 - delta) % 17);
+            std::memset(lengths + at, made, run);
+            at += run;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+int footerBits(int slot)
+{
+    return slot < 4 ? 0 : std::min(slot / 2 - 1, 17);
+}
+
+std::uint32_t positionBase(int slot)
+{
+    std::uint32_t base = 0;
+    for (int i = 0; i < slot; ++i)
+        base += std::uint32_t {1} << footerBits(i);
+    return base;
+}
+
+int positionSlots(int windowBits)
+{
+    switch (windowBits) {
+    case 15:
+        return 30;
+    case 16:
+        return 32;
+    case 17:
+        return 34;
+    case 18:
+        return 36;
+    case 19:
+        return 38;
+    case 20:
+        return 42;
+    default:
+        return 50; // 21
+    }
+}
+
+// The x86 E8 call translation, undone in one frame: a relative call
+// address the compressor made absolute against the translation size
+// is made relative again. Only below 1 GiB, and never in a frame's
+// last ten bytes.
+void undoE8(std::string& out, std::size_t frameStart, std::uint32_t translationSize)
+{
+    if (translationSize == 0 || frameStart >= (std::size_t {1} << 30))
+        return;
+    const std::size_t frameSize = out.size() - frameStart;
+    if (frameSize <= 10)
+        return;
+    for (std::size_t i = 0; i < frameSize - 10;) {
+        if (static_cast<unsigned char>(out[frameStart + i]) != 0xE8) {
+            ++i;
+            continue;
+        }
+        const std::int64_t at = static_cast<std::int64_t>(frameStart + i);
+        const std::int32_t value = static_cast<std::int32_t>(le32(
+            std::string_view(out).substr(frameStart + i + 1, 4)));
+        if (value >= -at && value < static_cast<std::int64_t>(translationSize)) {
+            const std::int32_t made = value >= 0
+                ? static_cast<std::int32_t>(value - at)
+                : static_cast<std::int32_t>(value + static_cast<std::int64_t>(translationSize));
+            std::memcpy(&out[frameStart + i + 1], &made, 4);
+        }
+        i += 5;
+    }
+}
+
+// The whole MSCompressed stream, decompressed to exactly `span`
+// bytes: frames of 32,768 output bytes, the state (trees, the three
+// recent offsets) reset every `resetFrames` frames with the Intel
+// header read again there, blocks verbatim, aligned-offset or
+// uncompressed. Any bound crossed -- the bit stream's end, a match
+// past what has been output since the reset or past the window, a
+// match over the frame's or block's end, an oversubscribed tree --
+// fails the whole decode: a stream out of step makes every entry in
+// it untrustworthy, so half a help is never shown. The one
+// exception is the stream's own tail: a compressor may end the
+// final block with a match running past SpanInfo as padding, and
+// that match is copied only to SpanInfo (real helps end so);
+// a match over a frame end short of SpanInfo still fails whole.
+bool decompressLzx(std::string_view stream, std::uint64_t span, int windowBits,
+    std::uint32_t resetFrames, std::string& out)
+{
+    out.clear();
+    out.reserve(static_cast<std::size_t>(span));
+    const int slots = positionSlots(windowBits);
+    const std::size_t mainCount = 256 + static_cast<std::size_t>(slots) * 8;
+    const std::uint32_t windowBytes = std::uint32_t {1} << windowBits;
+    Bits bits(stream);
+    std::vector<std::uint8_t> mainLengths(mainCount, 0);
+    std::array<std::uint8_t, 249> lengthLengths {};
+    Huffman mainTree;
+    Huffman lengthTree;
+    Huffman alignedTree;
+    std::array<std::uint32_t, 3> recent {1, 1, 1};
+    std::uint64_t blockRemaining = 0;
+    int blockType = 0;
+    std::size_t rawPos = 0; // an uncompressed block's next raw byte
+    std::uint64_t rawBlockSize = 0; // ... and its whole size, for the pad byte
+    bool intel = false;
+    std::uint32_t translationSize = 0;
+    std::size_t resetStart = 0;
+
+    std::uint32_t frame = 0;
+    while (out.size() < span) {
+        const std::size_t frameStart = out.size();
+        const std::size_t frameEnd = std::min<std::size_t>(
+            frameStart + kFrameBytes, static_cast<std::size_t>(span));
+        if (frame % resetFrames == 0) {
+            // A reset: trees and recent offsets start over, and the
+            // Intel header (one bit; a 32-bit translation size, high
+            // half first, when set) is read before the next block.
+            std::fill(mainLengths.begin(), mainLengths.end(), 0);
+            lengthLengths.fill(0);
+            recent = {1, 1, 1};
+            blockRemaining = 0;
+            resetStart = frameStart;
+            std::uint32_t bit = 0;
+            if (!bits.read(1, bit))
+                return false;
+            intel = bit != 0;
+            translationSize = 0;
+            if (intel) {
+                std::uint32_t high = 0;
+                std::uint32_t low = 0;
+                if (!bits.read(16, high) || !bits.read(16, low))
+                    return false;
+                translationSize = (high << 16) | low;
+            }
+        }
+        while (out.size() < frameEnd) {
+            if (blockRemaining > 0 && blockType == 3) {
+                // An uncompressed block carried over the frame's end:
+                // its raw bytes simply continue.
+                const std::size_t take = static_cast<std::size_t>(std::min<std::uint64_t>(
+                    {blockRemaining, frameEnd - out.size(), span - out.size()}));
+                if (stream.size() - rawPos < take)
+                    return false;
+                out.append(stream.substr(rawPos, take));
+                rawPos += take;
+                blockRemaining -= take;
+                if (blockRemaining == 0) {
+                    if (rawBlockSize % 2 == 1)
+                        ++rawPos; // the odd block's pad byte
+                    if (rawPos > stream.size())
+                        return false;
+                    bits.seek(rawPos);
+                }
+                continue;
+            }
+            if (blockRemaining == 0) {
+                std::uint32_t type = 0;
+                std::uint32_t high = 0;
+                std::uint32_t low = 0;
+                if (!bits.read(3, type) || !bits.read(16, high) || !bits.read(8, low))
+                    return false;
+                blockType = static_cast<int>(type);
+                blockRemaining = (static_cast<std::uint64_t>(high) << 8) | low;
+                if (blockType < 1 || blockType > 3 || blockRemaining == 0)
+                    return false;
+                if (blockType == 2) {
+                    std::array<std::uint8_t, 8> alignedLengths {};
+                    for (std::uint8_t& length : alignedLengths) {
+                        std::uint32_t value = 0;
+                        if (!bits.read(3, value))
+                            return false;
+                        length = static_cast<std::uint8_t>(value);
+                    }
+                    if (!alignedTree.build(alignedLengths.data(), alignedLengths.size()))
+                        return false;
+                }
+                if (blockType == 1 || blockType == 2) {
+                    if (!readLengths(bits, mainLengths.data(), 256)
+                        || !readLengths(bits, mainLengths.data() + 256, mainCount - 256)
+                        || !readLengths(bits, lengthLengths.data(), lengthLengths.size())
+                        || !mainTree.build(mainLengths.data(), mainLengths.size())
+                        || !lengthTree.build(lengthLengths.data(), lengthLengths.size()))
+                        return false;
+                } else {
+                    // Uncompressed: padding to a word boundary, the
+                    // three recent offsets back as little-endian
+                    // dwords, then the raw bytes (a pad byte after
+                    // an odd-sized block, skipped when it ends).
+                    if (!bits.alignUncompressed())
+                        return false;
+                    std::size_t at = bits.bytePos();
+                    if (stream.size() - at < 12)
+                        return false;
+                    for (int i = 0; i < 3; ++i)
+                        recent[i] = le32(stream.substr(at + 4 * i, 4));
+                    at += 12;
+                    rawPos = at;
+                    rawBlockSize = blockRemaining;
+                    continue; // the raw bytes are taken above
+                }
+            }
+            std::uint16_t symbol = 0;
+            if (!mainTree.decode(bits, symbol))
+                return false;
+            if (symbol < 256) {
+                out.push_back(static_cast<char>(symbol));
+                --blockRemaining;
+                continue;
+            }
+            const int slot = (symbol - 256) / 8;
+            const int lengthHead = (symbol - 256) % 8;
+            std::uint32_t length = static_cast<std::uint32_t>(lengthHead) + 2;
+            if (lengthHead == 7) {
+                std::uint16_t extra = 0;
+                if (!lengthTree.decode(bits, extra))
+                    return false;
+                length = 9 + extra;
+            }
+            std::uint32_t offset = 0;
+            if (slot < 3) {
+                offset = recent[slot];
+                std::swap(recent[0], recent[slot]);
+            } else {
+                const int footer = footerBits(slot);
+                std::uint32_t value = 0;
+                if (blockType == 2 && footer >= 3) {
+                    std::uint32_t high = 0;
+                    std::uint16_t low = 0;
+                    if (!bits.read(footer - 3, high) || !alignedTree.decode(bits, low))
+                        return false;
+                    value = (high << 3) | low;
+                } else if (!bits.read(footer, value)) {
+                    return false;
+                }
+                offset = positionBase(slot) + value - 2;
+                recent = {offset, recent[0], recent[1]};
+            }
+            if (offset == 0 || offset > windowBytes || offset > out.size() - resetStart
+                || length > blockRemaining)
+                return false;
+            // Past the frame's end is broken, unless this frame ends
+            // at SpanInfo itself: the tail match above.
+            if (length > frameEnd - out.size() && frameEnd != span)
+                return false;
+            const std::size_t take = std::min<std::size_t>(length, frameEnd - out.size());
+            const std::size_t from = out.size() - offset;
+            for (std::size_t i = 0; i < take; ++i)
+                out.push_back(out[from + i]);
+            blockRemaining -= length;
+        }
+        if (intel)
+            undoE8(out, frameStart, translationSize);
+        ++frame;
+        if (out.size() < span && !bits.alignWord())
+            return false;
+    }
+    return out.size() == span;
+}
+
+struct Container {
+    std::string file;
+    std::uint64_t contentOffset = 0;
+    std::uint32_t language = 0;
+    std::vector<Entry> entries; // directory order
+    int plainSection = -1;
+    int compressedSection = -1;
+    int sectionCount = 0;
+};
+
+// An entry's bytes in the plain section, checked inside the file.
+// False: the entry is not there to read (wrong section, out of
+// bounds) -- the caller says what that means for its kind.
+bool plainBytes(const Container& container, const Entry& entry, std::string_view& bytes)
+{
+    if (static_cast<int>(entry.section) != container.plainSection)
+        return false;
+    const std::uint64_t at = container.contentOffset + entry.offset;
+    if (at < container.contentOffset || entry.length > container.file.size()
+        || at > container.file.size() - entry.length)
+        return false;
+    bytes = std::string_view(container.file).substr(
+        static_cast<std::size_t>(at), static_cast<std::size_t>(entry.length));
+    return true;
+}
+
+// The first entry of `key` in the section it is expected in; an entry
+// of the same name in another section does not shadow it.
+const Entry* findEntry(const Container& container, std::string_view key, int section)
+{
+    for (const Entry& entry : container.entries) {
+        if (entry.key == key && static_cast<int>(entry.section) == section)
+            return &entry;
+    }
+    return nullptr;
+}
+
+} // namespace
+
+Status extractChmStruct(Source& source, unsigned codePage, structproto::Document& out)
+{
+    out = {};
+    Container container;
+    container.file.assign(static_cast<std::size_t>(source.size()), '\0');
+    container.file.resize(source.read(0, container.file.data(), container.file.size()));
+    const std::string_view file(container.file);
+    if (file.size() < 96 || !file.starts_with("ITSF"))
+        return Status::Unsupported;
+    const std::uint32_t version = le32(file.substr(4, 4));
+    if (version != 2 && version != 3)
+        return Status::Unsupported;
+    const std::uint32_t headerLength = le32(file.substr(8, 4));
+    container.language = le32(file.substr(20, 4));
+    const std::uint64_t section0Offset = le64(file.substr(56, 8));
+    const std::uint64_t section0Length = le64(file.substr(64, 8));
+    const std::uint64_t directoryOffset = le64(file.substr(72, 8));
+    const std::uint64_t directoryLength = le64(file.substr(80, 8));
+    container.contentOffset = le64(file.substr(88, 8));
+    const auto inside = [&](std::uint64_t offset, std::uint64_t length) {
+        return length <= file.size() && offset <= file.size() - length;
+    };
+    if (headerLength < 96 || headerLength > file.size() || !inside(section0Offset, section0Length)
+        || !inside(directoryOffset, directoryLength) || container.contentOffset > file.size())
+        return Status::Broken;
+
+    // The directory: an ITSP header, then chunks -- PMGI index
+    // chunks and PMGL leaf chunks naming the entries.
+    if (directoryLength < 84)
+        return Status::Broken;
+    const std::string_view directory = file.substr(
+        static_cast<std::size_t>(directoryOffset), static_cast<std::size_t>(directoryLength));
+    if (!directory.starts_with("ITSP") || le32(directory.substr(4, 4)) != 1
+        || le32(directory.substr(8, 4)) != 84)
+        return Status::Broken;
+    const std::uint32_t chunkSize = le32(directory.substr(16, 4));
+    const std::uint32_t chunkCount = le32(directory.substr(44, 4));
+    if (chunkSize < 1024 || chunkSize > 16384 || (chunkSize & (chunkSize - 1)) != 0
+        || static_cast<std::uint64_t>(chunkCount) * chunkSize > kMaxDirectoryBytes
+        || directoryLength < 84ull + static_cast<std::uint64_t>(chunkCount) * chunkSize
+        || directoryLength > 84ull + static_cast<std::uint64_t>(chunkCount + 1) * chunkSize)
+        return Status::Broken;
+
+    const unsigned mapped = languageCodePage(container.language);
+    unsigned effectivePage = codePage;
+    if (mapped != 0 && !decodeCodePage("\x41", mapped).empty())
+        effectivePage = mapped;
+
+    // Every PMGL chunk is scanned in chunk order, not walked by the
+    // header's first-PMGL index and the chunks' next links: that
+    // chain is not the whole directory in every generator's shape
+    // (a depth-2 help from one names chunk 1 first while chunk 0,
+    // prev -1, still carries the NameList and more), and the index
+    // chunks between the leaves are simply not leaves. The caps
+    // above (directory bytes, entry count) bound the scan as they
+    // bounded the chain.
+    std::size_t skippedNames = 0;
+    for (std::uint32_t chunk = 0; chunk < chunkCount; ++chunk) {
+        const std::string_view at = directory.substr(84 + static_cast<std::size_t>(chunk) * chunkSize, chunkSize);
+        if (!at.starts_with("PMGL"))
+            continue;
+        const std::uint32_t freeSpace = le32(at.substr(4, 4));
+        if (freeSpace > chunkSize - 20)
+            return Status::Broken;
+        const std::string_view entries = at.substr(20, chunkSize - 20 - freeSpace);
+        std::size_t pos = 0;
+        while (pos < entries.size()) {
+            std::uint64_t nameLength = 0;
+            std::uint64_t section = 0;
+            std::uint64_t offset = 0;
+            std::uint64_t length = 0;
+            if (!readEncint(entries, pos, nameLength) || nameLength > kMaxNameBytes
+                || nameLength > entries.size() - pos)
+                return Status::Broken;
+            const std::string_view rawName = entries.substr(pos, static_cast<std::size_t>(nameLength));
+            pos += static_cast<std::size_t>(nameLength);
+            if (!readEncint(entries, pos, section) || !readEncint(entries, pos, offset)
+                || !readEncint(entries, pos, length))
+                return Status::Broken;
+            if (container.entries.size() >= kMaxEntries)
+                return Status::Broken;
+            if (rawName.find('\0') != std::string_view::npos) {
+                ++skippedNames; // a name that cannot be a name: skipped, counted
+                continue;
+            }
+            Entry entry;
+            entry.name = validUtf8(rawName) ? std::string(rawName) : codePageUtf8(rawName, effectivePage);
+            if (entry.name.empty())
+                entry.name = std::string(rawName);
+            entry.key = keyOf(entry.name);
+            entry.section = section;
+            entry.offset = offset;
+            entry.length = length;
+            container.entries.push_back(std::move(entry));
+        }
+    }
+    (void)skippedNames;
+
+    // The section table: ::DataSpace/NameList, itself in section 0.
+    const Entry* nameList = findEntry(container, "::dataspace/namelist", 0);
+    std::string_view nameListBytes;
+    if (nameList == nullptr)
+        return Status::Broken;
+    {
+        // Its bytes are plain-section bytes by position, before the
+        // sections have names: contentOffset + offset, checked.
+        const std::uint64_t at = container.contentOffset + nameList->offset;
+        if (at < container.contentOffset || nameList->length > file.size()
+            || at > file.size() - nameList->length)
+            return Status::Broken;
+        nameListBytes = file.substr(static_cast<std::size_t>(at), static_cast<std::size_t>(nameList->length));
+    }
+    if (nameListBytes.size() < 4)
+        return Status::Broken;
+    const std::uint16_t sectionCount = le16(nameListBytes.substr(2, 2));
+    if (sectionCount == 0 || sectionCount > 8)
+        return Status::Broken;
+    container.sectionCount = sectionCount;
+    {
+        std::size_t pos = 4;
+        for (int i = 0; i < sectionCount; ++i) {
+            if (nameListBytes.size() - pos < 2)
+                return Status::Broken;
+            const std::uint16_t chars = le16(nameListBytes.substr(pos, 2));
+            pos += 2;
+            if (nameListBytes.size() - pos < static_cast<std::size_t>(chars) * 2 + 2)
+                return Status::Broken;
+            std::u16string name;
+            for (std::uint16_t c = 0; c < chars; ++c)
+                name.push_back(le16(nameListBytes.substr(pos + 2 * c, 2)));
+            pos += static_cast<std::size_t>(chars) * 2 + 2; // the name and its NUL
+            const std::string utf8 = utf16ToUtf8(name);
+            if (foldedEqual(utf8, "Uncompressed"))
+                container.plainSection = i;
+            else if (foldedEqual(utf8, "MSCompressed"))
+                container.compressedSection = i;
+        }
+    }
+
+    const bool hasCompressedEntries = container.compressedSection >= 0
+        && std::any_of(container.entries.begin(), container.entries.end(), [&](const Entry& entry) {
+               return static_cast<int>(entry.section) == container.compressedSection;
+           });
+
+    // The compressed stream, decompressed whole and checked, even
+    // though this batch does not read its pages yet: the decoder is
+    // what this batch proves, and a stream that will not decompress
+    // makes the whole help broken, not half of it shown.
+    std::string decompressed;
+    std::uint64_t span = 0;
+    if (hasCompressedEntries) {
+        const Entry* content = findEntry(
+            container, "::dataspace/storage/mscompressed/content", container.plainSection);
+        const Entry* control = findEntry(
+            container, "::dataspace/storage/mscompressed/controldata", container.plainSection);
+        const Entry* spanInfo = findEntry(
+            container, "::dataspace/storage/mscompressed/spaninfo", container.plainSection);
+        std::string_view controlBytes;
+        std::string_view spanBytes;
+        if (content == nullptr || control == nullptr || spanInfo == nullptr
+            || !plainBytes(container, *control, controlBytes)
+            || !plainBytes(container, *spanInfo, spanBytes)
+            || controlBytes.size() < 28 || spanBytes.size() != 8)
+            return Status::Broken;
+        span = le64(spanBytes);
+        if (span > kMaxDecompressed)
+            return Status::Unsupported; // too large to read whole, said as such
+        if (le32(controlBytes.substr(0, 4)) != 6 || controlBytes.substr(4, 4) != "LZXC")
+            return Status::Broken;
+        const std::uint32_t controlVersion = le32(controlBytes.substr(8, 4));
+        if (controlVersion != 1 && controlVersion != 2)
+            return Status::Unsupported;
+        // Version 1 counts the reset interval and the window in
+        // bytes, version 2 in 32,768-byte blocks. The cache size
+        // names no decoder state and is not read.
+        const std::uint64_t unit = controlVersion == 2 ? kFrameBytes : 1;
+        const std::uint64_t resetBytes = static_cast<std::uint64_t>(le32(controlBytes.substr(12, 4))) * unit;
+        const std::uint64_t windowBytes = static_cast<std::uint64_t>(le32(controlBytes.substr(16, 4))) * unit;
+        if (resetBytes == 0 || resetBytes % kFrameBytes != 0
+            || resetBytes / kFrameBytes > 1024)
+            return Status::Broken;
+        int windowBits = 0;
+        for (int bits = 15; bits <= 21; ++bits) {
+            if (windowBytes == (std::uint64_t {1} << bits))
+                windowBits = bits;
+        }
+        if (windowBits == 0)
+            return Status::Broken;
+        // The stream's bytes, strictly inside the file as every
+        // internal entry's are: a declared length past the file's
+        // end is broken, not clamped to what is there.
+        std::string_view stream;
+        if (!plainBytes(container, *content, stream))
+            return Status::Broken;
+        // The ResetTable, when it is there to read, is checked and
+        // otherwise ignored: the stream is decompressed whole, never
+        // addressed by it.
+        if (const Entry* reset = findEntry(container,
+                "::dataspace/storage/mscompressed/transform/"
+                "{7fc28940-9d31-11d0-9b27-00a0c91e9c7c}/instancedata/resettable",
+                container.plainSection)) {
+            std::string_view resetBytes;
+            if (plainBytes(container, *reset, resetBytes) && resetBytes.size() >= 40
+                && le32(resetBytes.substr(0, 4)) == 2 && le32(resetBytes.substr(8, 4)) == 8
+                && le32(resetBytes.substr(12, 4)) == 40
+                && le64(resetBytes.substr(16, 8)) == span
+                && le32(resetBytes.substr(32, 4)) == kFrameBytes) {
+                const std::uint32_t resetEntries = le32(resetBytes.substr(4, 4));
+                std::uint64_t previous = 0;
+                for (std::uint32_t i = 0; i < resetEntries; ++i) {
+                    const std::size_t atEntry = 40 + static_cast<std::size_t>(i) * 8;
+                    if (atEntry + 8 > resetBytes.size())
+                        break;
+                    const std::uint64_t entryAt = le64(resetBytes.substr(atEntry, 8));
+                    if (entryAt < previous || entryAt > stream.size())
+                        break; // a table that does not check out is ignored whole
+                    previous = entryAt;
+                }
+            }
+        }
+        if (span == 0
+            || !decompressLzx(stream, span, windowBits,
+                static_cast<std::uint32_t>(resetBytes / kFrameBytes), decompressed))
+            return Status::Broken;
+    }
+
+    // #SYSTEM, in its plain form this batch: the title and the
+    // default page. Missing, compressed or unreadable is no title
+    // and no default, never a failure.
+    std::string title;
+    std::string defaultPage;
+    if (const Entry* system = findEntry(container, "#system", container.plainSection)) {
+        std::string_view bytes;
+        if (system->length <= kMaxSystemBytes && plainBytes(container, *system, bytes)
+            && bytes.size() >= 4) {
+            std::size_t pos = 4;
+            while (bytes.size() - pos >= 4) {
+                const std::uint16_t code = le16(bytes.substr(pos, 2));
+                const std::uint16_t length = le16(bytes.substr(pos + 2, 2));
+                pos += 4;
+                if (length > bytes.size() - pos)
+                    break; // out of bounds: what was read stands
+                const std::string_view value = bytes.substr(pos, length);
+                pos += length;
+                std::string_view trimmed = value;
+                while (!trimmed.empty() && trimmed.back() == '\0')
+                    trimmed.remove_suffix(1);
+                if (code == 2)
+                    defaultPage = codePageUtf8(trimmed, effectivePage);
+                else if (code == 3)
+                    title = codePageUtf8(trimmed, effectivePage);
+            }
+        }
+    }
+
+    // The pages: .htm/.html entries that are not internal, directory
+    // order, a repeated name's first entry only, the default page
+    // first when #SYSTEM names one of them.
+    std::vector<const Entry*> pages;
+    std::unordered_set<std::string> seen;
+    for (const Entry& entry : container.entries) {
+        if (entry.name.starts_with("/#") || entry.name.starts_with("/$")
+            || entry.name.starts_with("::"))
+            continue;
+        const std::string& key = entry.key;
+        if (!key.ends_with(".htm") && !key.ends_with(".html"))
+            continue;
+        if (!seen.insert(key).second)
+            continue;
+        pages.push_back(&entry);
+    }
+    if (pages.empty())
+        return Status::NoText;
+    if (!defaultPage.empty()) {
+        const std::string wanted = keyOf(defaultPage);
+        const auto at = std::find_if(pages.begin(), pages.end(),
+            [&](const Entry* page) { return page->key == wanted; });
+        if (at != pages.end() && at != pages.begin())
+            std::rotate(pages.begin(), at, at + 1);
+    }
+
+    structproto::Builder made;
+    if (!title.empty())
+        made.add(Kind::Heading, 1, title);
+    const StructImageFn picture = [](std::string_view, std::string_view) {
+        return StructImages::placeholder(ImageReason::None); // pictures: the next batch
+    };
+    std::uint64_t pageTotal = 0;
+    std::size_t shown = 0;
+    std::size_t unreadable = 0;
+    for (const Entry* page : pages) {
+        if (shown >= kMaxPages) {
+            made.document().truncated = true;
+            break;
+        }
+        ++shown;
+        std::string chapter = page->name;
+        if (!chapter.empty() && chapter.front() == '/')
+            chapter.erase(chapter.begin());
+        made.add(Kind::Chapter, 0, chapter);
+        if (static_cast<int>(page->section) == container.compressedSection
+            && container.compressedSection >= 0) {
+            if (page->offset > span || page->length > span - page->offset) {
+                ++unreadable;
+                made.add(Kind::Note, 0,
+                    "\xEF\xBC\x88\xE8\xBF\x99\xE4\xB8\x80\xE9\xA1\xB5\xE6\xB2\xA1\xE8\x83\xBD"
+                    "\xE8\xAF\xBB\xE5\x87\xBA\xEF\xBC\x89"); // （这一页没能读出）
+                continue;
+            }
+            // Its body is the next batch; the stream holding it has
+            // been decompressed and checked above.
+            made.add(Kind::Note, 0,
+                "\xEF\xBC\x88\xE5\x8E\x8B\xE7\xBC\xA9\xE9\xA1\xB5\xE6\xAD\xA3\xE6\x96\x87"
+                "\xE5\xBE\x85\xE6\x8E\xA5\xE9\x80\x9A\xEF\xBC\x89"); // （压缩页正文待接通）
+            continue;
+        }
+        std::string_view bytes;
+        if (!plainBytes(container, *page, bytes)) {
+            ++unreadable;
+            made.add(Kind::Note, 0,
+                "\xEF\xBC\x88\xE8\xBF\x99\xE4\xB8\x80\xE9\xA1\xB5\xE6\xB2\xA1\xE8\x83\xBD"
+                "\xE8\xAF\xBB\xE5\x87\xBA\xEF\xBC\x89"); // （这一页没能读出）
+            continue;
+        }
+        if (bytes.size() > kMaxPageBytes || pageTotal + bytes.size() > kMaxPageTotal) {
+            made.document().truncated = true;
+            made.add(Kind::Note, 0,
+                "\xEF\xBC\x88\xE8\xBF\x99\xE4\xB8\x80\xE9\xA1\xB5\xE8\xB6\x85\xE8\xBF\x87"
+                "\xE4\xB8\x8A\xE9\x99\x90\xEF\xBC\x8C\xE6\x9C\xAA\xE6\x98\xBE\xE7\xA4\xBA"
+                "\xEF\xBC\x89"); // （这一页超过上限，未显示）
+            continue;
+        }
+        pageTotal += bytes.size();
+        extractMarkupStruct(bytes, effectivePage, made, picture, true);
+    }
+    if (unreadable == pages.size())
+        return Status::Broken; // pages there are, and none of them readable
+    out = made.take();
+    return out.blocks.empty() ? Status::NoText : Status::Ok;
+}
+
+} // namespace ws::extract

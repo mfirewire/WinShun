@@ -145,6 +145,10 @@ Status extractStruct(Source& source, unsigned codePage, structproto::Document& o
     // (its head holds NULs, so the text road below never claims it).
     if (head.size() >= 68 && head.substr(60, 8) == "BOOKMOBI")
         return extractMobiStruct(source, out);
+    // A compiled HTML help file, by its ITSF signature (its head
+    // holds NULs, so the text road below never claims it).
+    if (head.size() >= 96 && head.starts_with("ITSF"))
+        return extractChmStruct(source, page, out);
     // A web page, saved or single-file: what it is comes from its bytes,
     // not its name (an .html that is MHTML, an .mhtml that is plain
     // HTML, each read as what it is). MHTML is asked first, and not
