@@ -2621,12 +2621,19 @@ private slots:
             QVERIFY(rows.rows.empty());
         }
         // A YAML file past the head: rows of its start, inputCut said,
-        // the partial last line dropped.
+        // the partial last line dropped. Lines are long enough that the
+        // 1 MiB head holds ~10k rows, under the 50,000 row cap.
         std::string bigYaml = "a: 1\n";
+        const std::string longLine = "b: " + std::string(100, 'x') + "\n";
         while (bigYaml.size() <= (1u << 20))
-            bigYaml += "b: 2\n";
+            bigYaml += longLine;
         QCOMPARE(rowsOf(rowsproto::Kind::Yaml, bigYaml, rows), extract::Status::Ok);
         QVERIFY(rows.inputCut);
+        // Past the row cap the tree is declined whole, like JSON nodes.
+        std::string manyYaml;
+        for (int i = 0; i < 50'001; ++i)
+            manyYaml += "b: 2\n";
+        QCOMPARE(rowsOf(rowsproto::Kind::Yaml, manyYaml, rows), extract::Status::Unsupported);
         // UTF-16 with a byte order mark decodes in the sandbox.
         std::string utf16 = "\xFF\xFE";
         for (const char c : std::string("a: 1\n")) {
