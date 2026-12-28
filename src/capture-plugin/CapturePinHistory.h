@@ -69,10 +69,16 @@ public:
 
     int count() const { return static_cast<int>(m_items.size()); }
     int restorableCount() const { return m_restorableCount; }
+    int cachedThumbnails() const { return static_cast<int>(m_thumbCache.size()); }
+    bool active() const { return m_active; }
     bool historyEnabled() const { return m_historyEnabled; }
     QString orderLabel() const { return m_orderLabel; }
     QString usageText() const { return m_usageText; }
     QString hotkeyText() const { return m_hotkeyText; }
+
+    // Inactive while the panel window is hidden: release cached thumbnails and
+    // ignore passive refresh() calls so idle memory and background decoding stay zero.
+    void setActive(bool on);
 
     // Rebuilds the view model from live PinHistory + optional on-disk CaptureHistory.
     // Reuses cached thumbnails for unchanged entries and decodes missing ones asynchronously.
@@ -150,6 +156,7 @@ private:
     std::vector<Entry> m_items;
     QHash<QString, QImage> m_thumbCache;
     int m_restorableCount = 0;
+    bool m_active = true;
     bool m_historyEnabled = true;
     QString m_orderLabel;
     QString m_usageText;

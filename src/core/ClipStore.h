@@ -88,7 +88,7 @@ QList<ClipFormat> unpackClipFormats(const QByteArray& packed);
 struct Clip {
     qint64 id = 0;
     ClipKind kind = ClipKind::Text;
-    // Text, Link, Path: the text, or its first kTextInMemory characters;
+    // Text, Link, Path: the text up to kTextInMemory UTF-16 units;
     // Files: one path per line; Image: empty, but for an equation's or an
     // object's own text (Word's linear form of an equation).
     QString text;
@@ -305,15 +305,22 @@ public:
     // Whether the program so named may be this one; any, when none is.
     bool matchesSource(QStringView source) const;
     bool matches(const Clip& clip) const;
-    // Where the words occur in `text` (start, length), at most one each.
+    // Whether any content keyword matches the entry's user-written note.
+    bool matchesNote(const Clip& clip) const;
+    bool hasTerms() const { return !m_terms.isEmpty(); }
+    // Where the words occur in `text` (start, length), in order, at most one each.
     QList<std::pair<qsizetype, qsizetype>> spans(QStringView text) const;
 
 private:
     struct Term {
         QString text;
         std::optional<pinyin::Matcher> pinyin; // when the term can be pinyin ("hy" for 会议)
+        qsizetype literalFrom = 0;
+        Qt::CaseSensitivity literalCase = Qt::CaseInsensitive;
+
+        std::optional<pinyin::Span> findPinyin(QStringView value) const;
+        bool matches(QStringView value) const;
     };
-    static bool find(const Term& term, QStringView text, qsizetype* start, qsizetype* length);
 
     QList<Term> m_terms;
     QList<Term> m_sourceTerms; // "@微信"
@@ -360,7 +367,7 @@ ClipBundle bundle(std::span<const Clip* const> clips, const std::function<QStrin
 class ClipStore {
 public:
     static constexpr qint64 kPinned = 1; // the built-in group "固定"
-    static constexpr qsizetype kTextInMemory = 64 * 1024; // characters of each text, for the list and searching
+    static constexpr qsizetype kTextInMemory = 64 * 1024; // UTF-16 units of each text for the list and searching
 
     struct Limits {
         int maxItems = 300; // entries in no group; 0 = no limit

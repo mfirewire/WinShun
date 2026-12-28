@@ -108,6 +108,9 @@ struct ScrollStitcher::Analysis {
     std::vector<uint8_t> mean; // h x kSegments
     std::vector<uint8_t> act; // h x kSegments, 0 = flat (cross-axis visual texture)
     std::vector<uint8_t> scrollAct; // h x kSegments, 0 = flat or invariant along scroll axis
+    // The preview and export use the same starting frame. For a narrow
+    // scrolling strip, avoid scanning almost the whole page on each preview.
+    mutable std::vector<std::optional<uint32_t>> columnBackground;
     // Flat CSR index: (segment, brightness, texture) -> contiguous slice of rows.
     std::array<uint32_t, kBuckets + 1> bucketOffset {};
     std::vector<int> bucketRows;
@@ -2047,14 +2050,20 @@ void ScrollStitcher::updateFixedColumns(const Analysis& a, const Analysis& b, in
         checkIgnoredMoved();
 }
 
+// A table may scroll in just a narrow strip. updateFixedColumns already
+// stops at the first moving pixel column on each side. A percentage cutoff
+// here would discard the entire stationary page as the table gets narrower.
 int ScrollStitcher::activeFixedLeft() const
 {
     if (!m_nearAnalysis || height() <= m_size.height())
         return 0;
+    // Horizontal: no percentage cap (a narrow scrolling table under a
+    // tall fixed header keeps the whole header; upstream 5ecd493c).
+    // Vertical keeps the verified clamps: A over 4/5 clamps to 4/5
+    // instead of vanishing, B caps at 45%.
+    if (m_options.horizontal)
+        return m_fixedLeftTravel >= 24 ? m_fixedLeftPx : 0;
     const int W = m_nearAnalysis->width;
-    // A over 4/5 clamps to 4/5 instead of vanishing (its px never passes
-    // the cap, the min first-moving column, so the clamp cannot cover
-    // content any pair showed moving); B caps at 45%.
     const int leftA = m_fixedLeftTravel >= 24 ? std::min(m_fixedLeftPx, W * 4 / 5) : 0;
     const int leftB = m_parallaxL.state == ParallaxState::Active
         ? std::min(m_parallaxL.px, W * 45 / 100) : 0;
@@ -2065,6 +2074,8 @@ int ScrollStitcher::activeFixedRight() const
 {
     if (!m_nearAnalysis || height() <= m_size.height())
         return 0;
+    if (m_options.horizontal)
+        return m_fixedRightPx + (!m_fixedRightIgnoredMoved ? (m_size.width() - m_nearAnalysis->width) : 0);
     const int W = m_nearAnalysis->width;
     const int w = m_size.width();
     // Compare A and B by mask left edge x0 in compared coordinates, then
@@ -2095,9 +2106,16 @@ std::vector<uint32_t> ScrollStitcher::fixedColumnBackground(int leftFix, int rig
     // 4-bit-per-channel RGB histogram per fixed column picks the true dominant
     // background pixel (never synthesizing blended hues) while preserving
     // continuous divider lines along that column.
+    auto& cached = m_nearAnalysis->columnBackground;
+    cached.resize(size_t(w));
     std::array<uint16_t, 4096> counts {};
     std::array<uint32_t, 4096> sample {};
     const auto computeCol = [&](int x) {
+        auto& color = cached[size_t(x)];
+        if (color) {
+            bg[size_t(x)] = *color;
+            return;
+        }
         counts.fill(0);
         uint16_t bestCount = 0;
         uint32_t bestColor = 0;
@@ -2112,6 +2130,7 @@ std::vector<uint32_t> ScrollStitcher::fixedColumnBackground(int leftFix, int rig
                 bestColor = sample[bin];
             }
         }
+        color = bestColor;
         bg[size_t(x)] = bestColor;
     };
     for (int x = 0; x < leftFix; ++x)

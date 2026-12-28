@@ -75,7 +75,8 @@ void CaptureApp::showPinHistory()
         m_pinHistoryWindow = window;
     }
 
-    refreshPinHistoryWindow(true); // about to show: rebuild rows + thumbnails
+    m_pinHistoryModel->setActive(true);
+    refreshPinHistoryWindow(true);
 
     if (!m_pinHistoryWindow->isVisible()) {
         QScreen* screen = QGuiApplication::screenAt(QCursor::pos());
@@ -107,6 +108,8 @@ void CaptureApp::refreshPinHistoryWindow(bool force)
     // forces a refresh before the window appears.
     if (!m_pinHistoryModel || !m_pinHistoryWindow || (!force && !m_pinHistoryWindow->isVisible()))
         return;
+    if (!force && (!m_pinHistoryModel->active() || !m_pinHistoryWindow->isVisible()))
+        return;
     const auto isOpen = [this](quint64 id) { return m_pins && m_pins->hasHistoryPin(id); };
     const QString diskFolder = m_capture ? m_capture->historyFolder() : QString();
     const QStringList diskIds = m_capture ? m_capture->historyIds() : QStringList();
@@ -115,6 +118,8 @@ void CaptureApp::refreshPinHistoryWindow(bool force)
 
 void CaptureApp::closePinHistory(bool destroy)
 {
+    if (m_pinHistoryModel)
+        m_pinHistoryModel->setActive(false);
     if (m_pinHistoryWindow) {
         if (destroy) {
             delete m_pinHistoryWindow.data(); // before its view-model
@@ -123,8 +128,6 @@ void CaptureApp::closePinHistory(bool destroy)
             m_pinHistoryWindow->releaseResources();
         }
     }
-    if (m_pinHistoryModel)
-        m_pinHistoryModel->releaseThumbnails();
     if (destroy) {
         m_pinHistoryFrame.reset();
         m_pinHistoryModel.reset();

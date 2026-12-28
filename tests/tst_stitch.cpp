@@ -1718,19 +1718,34 @@ private slots:
     // Verifies: (1) exact dx at every small/medium step (no duplicated or
     // clipped letters in the table), (2) the fixed top header appears cleanly
     // once at the left and never smears/repeats across the rest of the width.
+    void horizontalTableUnderTallFixedHeader_data()
+    {
+        QTest::addColumn<int>("fixedH");
+        QTest::addColumn<bool>("tableAtTop");
+        QTest::newRow("header") << 148 << false;
+        // Only a narrow strip scrolls. The page on either side can occupy
+        // over 80% of the height compared, excluding the scrollbar.
+        QTest::newRow("table-at-bottom") << 480 << false;
+        QTest::newRow("table-at-top") << 560 << true;
+    }
+
     void horizontalTableUnderTallFixedHeader()
     {
+        QFETCH(int, fixedH);
+        QFETCH(bool, tableAtTop);
+        const auto orient = [tableAtTop](QImage image) {
+            return tableAtTop ? std::move(image).flipped(Qt::Vertical) : image;
+        };
         constexpr int frameW = 880;
-        constexpr int frameH = 260;
-        constexpr int fixedH = 148; // 57% of viewport height (> 50%)
+        const int frameH = fixedH + 112;
         constexpr int tableW = 2400;
         constexpr int ignoreBottom = 16;
 
-        // Build the static top header (880 x 148): logo, KPIs, title, tab bar, dividers.
+        // Static page above the table: logo, KPIs, title, tab bar, dividers.
         QImage header(frameW, fixedH, QImage::Format_RGB32);
         fill(header, 0, fixedH, kPaper);
         fill(header, 38, 1, qRgb(225, 228, 232)); // top divider
-        fill(header, 136, 1, qRgb(215, 218, 222)); // tab bar bottom divider
+        fill(header, fixedH - 12, 1, qRgb(215, 218, 222)); // tab bar bottom divider
         // Logo + top nav
         for (int y = 8; y < 28; ++y)
             for (int x = 16; x < 72; ++x)
@@ -1739,9 +1754,9 @@ private slots:
         // KPI row + "Reports" + tab bar spanning across h/4 (= 220)
         text(header, 48, 140, 840, 1002);
         text(header, 88, 16, 160, 1003);
-        text(header, 114, 16, 620, 1004); // tabs right across x = 220 (h/4)
+        text(header, fixedH - 34, 16, 620, 1004); // tabs right across x = 220 (h/4)
         for (int x = 150; x < 215; ++x)
-            header.setPixel(x, 134, qRgb(32, 64, 128)); // active tab underline
+            header.setPixel(x, fixedH - 14, qRgb(32, 64, 128)); // active tab underline
 
         // Build the wide scrolling table (2400 x 112): sparse headers,
         // repeating empty filter boxes, and one shaded data row with continuous text.
@@ -1786,7 +1801,7 @@ private slots:
             for (int y = 0; y < tableH; ++y)
                 std::memcpy(f.scanLine(fixedH + y),
                     reinterpret_cast<const QRgb*>(table.constScanLine(y)) + scrollX, size_t(frameW) * 4);
-            return f;
+            return orient(std::move(f));
         };
 
         ScrollStitcher stitcher(QSize(frameW, frameH), {}, {ignoreBottom, true});
@@ -1809,7 +1824,7 @@ private slots:
                                .arg(pos).arg(stepDx).arg(stateName(step.state)).arg(step.dy)));
         }
 
-        const QImage result = stitcher.result();
+        const QImage result = orient(stitcher.result());
         QCOMPARE(result.size(), QSize(pos + frameW, frameH));
         // 1. The scrolling table must match ground truth pixel-for-pixel.
         QPoint at;
@@ -1829,7 +1844,7 @@ private slots:
             }
         }
         // 4. Live preview of the trailing end must also show the clean header (not smeared text).
-        const QImage prev = stitcher.preview(QSize(400, frameH));
+        const QImage prev = orient(stitcher.preview(QSize(400, frameH)));
         QCOMPARE(prev.height(), frameH);
         for (int y = 0; y < fixedH; ++y) {
             const auto* row = reinterpret_cast<const QRgb*>(prev.constScanLine(y));
@@ -1838,6 +1853,54 @@ private slots:
                     qPrintable(u"preview fixed header smeared at %1,%2"_s.arg(x).arg(y)));
             }
         }
+    }
+
+    // Vertical counterpart of the horizontal header fix: a fixed left
+    // column wider than 80% keeps the verified 4/5 clamp (the cap removal
+    // is horizontal-only); dy still locks on the narrow scrolling strip
+    // and its pixels stay exact.
+    void verticalWideFixedColumnClamped()
+    {
+        constexpr int W = 1000;
+        constexpr int H = 600;
+        constexpr int fixedW = 850; // > 80% of W; clamp is 800
+        QImage side(fixedW, H, QImage::Format_RGB32);
+        fill(side, 0, H, qRgb(243, 243, 243));
+        for (int y = 16, i = 0; y < H - 24; y += 44, ++i)
+            text(side, y, 14, 700, uint32_t(9100 + i));
+        QImage body(W, 1600, QImage::Format_RGB32);
+        fill(body, 0, body.height(), kPaper);
+        for (int y = 16, i = 0; y < body.height() - 24; y += 22, ++i)
+            text(body, y, fixedW + 8, W - 8, uint32_t(9200 + i));
+        const auto frameAt = [&](int off) {
+            QImage f = body.copy(0, off, W, H);
+            for (int y = 0; y < H; ++y)
+                std::memcpy(f.scanLine(y), side.constScanLine(y), size_t(fixedW) * 4);
+            return f;
+        };
+        ScrollStitcher stitcher(QSize(W, H), {}, {0});
+        QCOMPARE(stitcher.add(frameAt(0)).state, ScrollStitcher::State::Appended);
+        int pos = 0;
+        for (int dy : {96, 128, 96, 128}) {
+            pos += dy;
+            const auto r = stitcher.add(frameAt(pos));
+            QVERIFY2(r.state == ScrollStitcher::State::Appended && r.dy == dy,
+                qPrintable(u"wide vertical at %1 expected dy %2, got %3 dy %4"_s
+                               .arg(pos).arg(dy).arg(stateName(r.state)).arg(r.dy)));
+        }
+        const QImage res = stitcher.result();
+        QCOMPARE(res.height(), pos + H);
+        // Below the first frame the clamped fixed area is background only.
+        for (int y = H; y < res.height(); ++y) {
+            const auto* row = reinterpret_cast<const QRgb*>(res.constScanLine(y));
+            const auto* ref = reinterpret_cast<const QRgb*>(res.constScanLine(H));
+            for (int x = 0; x < W * 4 / 5; ++x)
+                QVERIFY2(row[x] == ref[x], qPrintable(u"clamped column not frozen at %1,%2"_s.arg(x).arg(y)));
+        }
+        QPoint at;
+        const int bodyDiff = difference(res.copy(fixedW, 0, W - fixedW, pos + H),
+            body.copy(fixedW, 0, W - fixedW, pos + H), QRect(), &at);
+        QVERIFY2(bodyDiff <= 1, qPrintable(u"wide vertical body mismatch %1 at %2,%3"_s.arg(bodyDiff).arg(at.x()).arg(at.y())));
     }
 
     // Fixed sidebars in vertical long screenshots (left or right, including

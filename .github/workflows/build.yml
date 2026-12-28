@@ -934,38 +934,38 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $env:PATH = "$env:QTDIR\bin;$env:PATH"
-          & build/release/tst_stitch.exe -o stitch-subset.txt,txt horizontalTableUnderTallFixedHeader verticalSideBarNotSmearedAndBlankMarginPreserved verticalBordersAndSparseTextExactShift stickyBarsSurviveBlinkingCursorAndTallerLatePin quasiStaticSideBarWithMovingHighlightFrozen sameSpeedLeftColumnNotFrozen parallaxSlowSideBarFrozen parallaxTinyRatioAccumulates parallaxHalfAndAnimationNotFrozen parallaxWideSideBarClampedSparseBody
+          & build/release/tst_stitch.exe -o stitch-subset.txt,txt horizontalTableUnderTallFixedHeader verticalWideFixedColumnClamped verticalSideBarNotSmearedAndBlankMarginPreserved verticalBordersAndSparseTextExactShift stickyBarsSurviveBlinkingCursorAndTallerLatePin quasiStaticSideBarWithMovingHighlightFrozen sameSpeedLeftColumnNotFrozen parallaxSlowSideBarFrozen parallaxTinyRatioAccumulates parallaxHalfAndAnimationNotFrozen parallaxWideSideBarClampedSparseBody
           $code = $LASTEXITCODE
           $body = Get-Content stitch-subset.txt -Raw
           Write-Host $body
           if ($code -ne 0) { throw "tst_stitch subset exited $code" }
           if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_stitch subset output' }
-          if ([int]$Matches[1] -ne 12 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
-            throw "tst_stitch subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 12/0/0"
+          if ([int]$Matches[1] -ne 15 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_stitch subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 15/0/0"
           }
-          Write-Host 'long-screenshot subset C1 (tst_stitch) ok: 12 passed, 0 failed, 0 skipped'
+          Write-Host 'long-screenshot subset C1 (tst_stitch) ok: 15 passed, 0 failed, 0 skipped'
 
       # Pin-history subset C2 (tst_pinhistory, upstream #868): only the
       # two new functions run here, not the gate. Totals are exactly
-      # 4 passed / 0 failed / 0 skipped: two functions with no data
+      # 6 passed / 0 failed / 0 skipped: four functions with no data
       # rows, plus QtTest counting initTestCase/cleanupTestCase as
-      # PASS even when the file does not define them (2 + 2). The
+      # PASS even when the file does not define them (4 + 2). The
       # pinsOnly segment was trimmed with the substrate (plan D3).
       - name: Pin-history subset C2 (tst_pinhistory)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $env:PATH = "$env:QTDIR\bin;$env:PATH"
-          & build/release/tst_pinhistory.exe -o pinhistory-subset.txt,txt orderedListRemoveAndImageSizePreservedAcrossEncoding captureHistorySummaryRemoveAndClear
+          & build/release/tst_pinhistory.exe -o pinhistory-subset.txt,txt orderedListRemoveAndImageSizePreservedAcrossEncoding captureHistorySummaryRemoveAndClear visibleBytesExcludesHiddenUnpinnedEntriesInPinsOnlyMode panelModelSkipsDecodeWhenInactive
           $code = $LASTEXITCODE
           $body = Get-Content pinhistory-subset.txt -Raw
           Write-Host $body
           if ($code -ne 0) { throw "tst_pinhistory subset exited $code" }
           if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_pinhistory subset output' }
-          if ([int]$Matches[1] -ne 4 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
-            throw "tst_pinhistory subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 4/0/0"
+          if ([int]$Matches[1] -ne 6 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_pinhistory subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 6/0/0"
           }
-          Write-Host 'pin-history subset C2 (tst_pinhistory) ok: 4 passed, 0 failed, 0 skipped'
+          Write-Host 'pin-history subset C2 (tst_pinhistory) ok: 6 passed, 0 failed, 0 skipped'
 
       # AVX2 containment (P2a): the _mm256 intrinsics live only in the four
       # __declspec(noinline) *Avx2 functions in TextUtil.cpp, dispatched after
