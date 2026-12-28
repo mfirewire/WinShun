@@ -2323,7 +2323,7 @@ void FilePreview::load(const Item& item, LoadMode mode)
                 } else if (!done && webPage) {
                     done = readText(); // its source, as before structure
                 }
-            } else if (rowsKind && mode != LoadMode::Source && (mode == LoadMode::Rows || words.isEmpty())) {
+            } else if (rowsKind && mode != LoadMode::Source && (mode == LoadMode::Rows || item.words.isEmpty())) {
                 // Its rows (a tree, a subtitle's timeline), parsed in the
                 // document reader's process: the untrusted text is never
                 // parsed here. One that cannot be read so (damaged, past
