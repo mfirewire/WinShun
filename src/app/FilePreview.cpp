@@ -1907,7 +1907,7 @@ void FilePreview::load(const Item& item, LoadMode mode)
             // A Mobipocket e-book: its structure by default, a reader's
             // laid-out face on 原样预览. Not in the content index (its
             // suffixes are the preview's own, as a database's are).
-            const bool ebook = !cloudOnly && (suffix == u"mobi" || suffix == u"azw");
+            const bool ebook = !cloudOnly && (suffix == u"mobi" || suffix == u"azw" || suffix == u"azw3");
             loaded->html = webPage;
             const std::optional<rowsproto::Kind> rowsKind = cloudOnly ? std::nullopt : rowsKindFor(suffix);
             loaded->rowsFile = rowsKind.has_value();

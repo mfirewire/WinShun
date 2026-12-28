@@ -56,10 +56,11 @@ Status extractOdfTable(Zip& zip, tableproto::Workbook& out);
 // Whether the zip is an OpenDocument package: its mimetype entry names
 // one (read to 128 bytes only), or it holds content.xml with a manifest.
 bool isOdfPackage(Zip& zip);
-// A Mobipocket e-book's (.mobi/.azw) structure: title, cover, author,
-// publisher and description from its headers, then its HTML's blocks
-// with its picture records in place. DRM is Encrypted; HUFF/CDIC
-// compression and a KF8 book are Unsupported.
+// A Mobipocket e-book's (.mobi/.azw/.azw3) structure: title, cover,
+// author, publisher and description from its headers, then its HTML's
+// blocks with its picture records in place; a KF8 book's skeletons
+// and fragments are spliced back first (a combined file reads its
+// KF8 half). DRM is Encrypted; HUFF/CDIC compression is Unsupported.
 Status extractMobiStruct(Source& source, structproto::Document& out);
 // Rich Text Format (often saved with a ".doc" extension by WordPad/WPS/OA systems).
 Status extractRtf(std::string_view bytes, Writer& out, unsigned codePage);

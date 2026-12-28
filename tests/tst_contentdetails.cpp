@@ -3207,8 +3207,8 @@ private slots:
             QCOMPARE(textAt(doc, 1), u"caf\xE9 \u201Cquoted\u201D"_s);
         }
 
-        // The facts forms: DRM (either encryption), HUFF/CDIC, a KF8
-        // book, an unknown compression, a renamed non-book, a record
+        // The facts forms: DRM (either encryption), HUFF/CDIC, an
+        // unknown compression, a renamed non-book, a record
         // table going backwards or past the file, no MOBI header, text
         // records that are not there, a book with no words.
         {
@@ -3222,12 +3222,15 @@ private slots:
             book = Book {};
             book.compression = 17480;
             QCOMPARE(read(assemble(book, {html}), doc), extract::Status::Unsupported);
+            // A KF8 header with no FDST/INDX to splice by reads in
+            // raw order and says so (the splicing itself is
+            // kf8StructBlocks).
             book = Book {};
             book.version = 8;
-            QCOMPARE(read(assemble(book, {html}), doc), extract::Status::Unsupported);
+            QCOMPARE(read(assemble(book, {html}), doc), extract::Status::Ok);
             book = Book {};
             book.type = 248;
-            QCOMPARE(read(assemble(book, {html}), doc), extract::Status::Unsupported);
+            QCOMPARE(read(assemble(book, {html}), doc), extract::Status::Ok);
             book = Book {};
             book.compression = 3;
             QCOMPARE(read(assemble(book, {html}), doc), extract::Status::Broken);
@@ -3285,6 +3288,400 @@ private slots:
             book.exth.assign(1025, {100, "Author"});
             QCOMPARE(read(assemble(book, {palmDoc("<p>words</p>")}), doc), extract::Status::Ok);
             QCOMPARE(doc.blocks.size(), 2u);
+        }
+    }
+    void kf8StructBlocks()
+    {
+        QVERIFY(!isDocumentExtension("azw3"));
+        QVERIFY(!isTextDocumentExtension("azw3"));
+
+        using Kind = structproto::Kind;
+        const auto putBe16 = [](std::string& at, std::size_t offset, std::uint16_t v) {
+            at[offset] = static_cast<char>(v >> 8);
+            at[offset + 1] = static_cast<char>(v);
+        };
+        const auto putBe32 = [](std::string& at, std::size_t offset, std::uint32_t v) {
+            at[offset] = static_cast<char>(v >> 24);
+            at[offset + 1] = static_cast<char>(v >> 16);
+            at[offset + 2] = static_cast<char>(v >> 8);
+            at[offset + 3] = static_cast<char>(v);
+        };
+        const auto bmp = [&](char blue, char green, char red) {
+            std::string out(54, '\0');
+            out[0] = 'B';
+            out[1] = 'M';
+            const auto put32 = [&](std::size_t at, std::uint32_t v) { std::memcpy(&out[at], &v, 4); };
+            const auto put16 = [&](std::size_t at, std::uint16_t v) { std::memcpy(&out[at], &v, 2); };
+            put32(2, 54 + 16);
+            put32(10, 54);
+            put32(14, 40);
+            put32(18, 2);
+            put32(22, 2);
+            put16(26, 1);
+            put16(28, 24);
+            for (int i = 0; i < 4; ++i)
+                out += std::string {blue, green, red, '\0'};
+            return out;
+        };
+        // Forward variable-width integers: seven bits a byte, most
+        // significant first, the high bit set on the last byte.
+        const auto encint = [](std::uint64_t v) {
+            std::string out;
+            do {
+                out.push_back(static_cast<char>(v & 0x7F));
+                v >>= 7;
+            } while (v != 0);
+            std::reverse(out.begin(), out.end());
+            out.back() = static_cast<char>(out.back() | 0x80);
+            return out;
+        };
+        struct TagDef {
+            int tag;
+            int valuesPerEntry;
+            int mask;
+        };
+        // One INDX table as its two records: the meta record (192-byte
+        // header, TAGX at 192) and one entry record (header, entries,
+        // IDXT). A tag whose mask has two bits is written in the
+        // byte-count form, as a real writer does when the count does
+        // not fit the mask.
+        const auto indx = [&](const std::vector<TagDef>& defs,
+                              const std::vector<std::pair<std::string,
+                                  std::vector<std::pair<int, std::vector<std::uint64_t>>>>>& entries) {
+            std::string tagx = "TAGX";
+            tagx.resize(12, '\0');
+            for (const TagDef& def : defs) {
+                tagx.push_back(static_cast<char>(def.tag));
+                tagx.push_back(static_cast<char>(def.valuesPerEntry));
+                tagx.push_back(static_cast<char>(def.mask));
+                tagx.push_back('\0');
+            }
+            tagx += std::string("\0\0\0\x01", 4); // end of control byte
+            putBe32(tagx, 4, static_cast<std::uint32_t>(tagx.size()));
+            putBe32(tagx, 8, 1); // one control byte
+            std::string meta(192, '\0');
+            meta.replace(0, 4, "INDX");
+            putBe32(meta, 4, 192);
+            putBe32(meta, 24, 1); // one entry record follows
+            putBe32(meta, 28, 65001);
+            putBe32(meta, 36, static_cast<std::uint32_t>(entries.size()));
+            putBe32(meta, 180, 192); // TAGX offset
+            meta += tagx;
+
+            std::string body;
+            std::vector<std::uint16_t> starts;
+            for (const auto& [key, tags] : entries) {
+                starts.push_back(static_cast<std::uint16_t>(192 + body.size()));
+                body.push_back(static_cast<char>(key.size()));
+                body += key;
+                int control = 0;
+                for (const auto& [tag, values] : tags) {
+                    for (const TagDef& def : defs) {
+                        if (def.tag != tag)
+                            continue;
+                        const std::size_t count = values.size() / def.valuesPerEntry;
+                        if ((def.mask & (def.mask - 1)) != 0) {
+                            control |= def.mask; // byte-count form
+                        } else {
+                            int shift = 0;
+                            while (((def.mask >> shift) & 1) == 0)
+                                ++shift;
+                            control |= static_cast<int>(count) << shift;
+                        }
+                    }
+                }
+                body.push_back(static_cast<char>(control));
+                for (const TagDef& def : defs) {
+                    for (const auto& [tag, values] : tags) {
+                        if (tag != def.tag)
+                            continue;
+                        std::string coded;
+                        for (const std::uint64_t value : values)
+                            coded += encint(value);
+                        if ((def.mask & (def.mask - 1)) != 0)
+                            body += encint(coded.size());
+                        body += coded;
+                    }
+                }
+            }
+            std::string record(192, '\0');
+            record.replace(0, 4, "INDX");
+            putBe32(record, 4, 192);
+            putBe32(record, 20, static_cast<std::uint32_t>(192 + body.size()));
+            putBe32(record, 24, static_cast<std::uint32_t>(entries.size()));
+            putBe32(record, 28, 65001);
+            record += body;
+            record += "IDXT";
+            for (const std::uint16_t start : starts) {
+                std::string at(2, '\0');
+                putBe16(at, 0, start);
+                record += at;
+            }
+            return std::pair {meta, record};
+        };
+        struct Half {
+            std::uint16_t encryption = 0;
+            std::uint32_t version = 8;
+            std::uint32_t type = 248;
+            std::uint16_t textRecords = 2;
+            std::uint32_t firstImage = 0xFFFFFFFFu;
+            std::uint32_t fdst = 0xFFFFFFFFu;
+            std::uint32_t fragmentIndex = 0xFFFFFFFFu;
+            std::uint32_t skeletonIndex = 0xFFFFFFFFu;
+            std::string title;
+            std::vector<std::pair<std::uint32_t, std::string>> exth;
+        };
+        const auto record0 = [&](const Half& half) {
+            std::string exth;
+            if (!half.exth.empty()) {
+                exth = "EXTH";
+                exth.resize(12, '\0');
+                for (const auto& [type, data] : half.exth) {
+                    std::string entry(8, '\0');
+                    putBe32(entry, 0, type);
+                    const std::size_t padded = (data.size() + 3) / 4 * 4;
+                    putBe32(entry, 4, static_cast<std::uint32_t>(8 + padded));
+                    entry += data;
+                    entry.resize(8 + padded, '\0');
+                    exth += entry;
+                }
+                putBe32(exth, 4, static_cast<std::uint32_t>(exth.size()));
+                putBe32(exth, 8, static_cast<std::uint32_t>(half.exth.size()));
+            }
+            std::string out(16 + 264, '\0'); // header long enough for the KF8 fields
+            putBe16(out, 0, 1); // no compression
+            putBe16(out, 8, half.textRecords);
+            putBe16(out, 10, 4096);
+            putBe16(out, 12, half.encryption);
+            out.replace(16, 4, "MOBI");
+            putBe32(out, 20, 264);
+            putBe32(out, 24, half.type);
+            putBe32(out, 28, 65001);
+            putBe32(out, 36, half.version);
+            putBe32(out, 108, half.firstImage);
+            putBe32(out, 128, half.exth.empty() ? 0 : 0x40);
+            putBe32(out, 192, half.fdst);
+            putBe32(out, 248, half.fragmentIndex);
+            putBe32(out, 252, half.skeletonIndex);
+            out += exth;
+            putBe32(out, 84, half.title.empty() ? 0 : static_cast<std::uint32_t>(out.size()));
+            putBe32(out, 88, static_cast<std::uint32_t>(half.title.size()));
+            out += half.title;
+            return out;
+        };
+        const auto assemble = [&](const std::vector<std::string>& records) {
+            std::string out(78 + 8 * records.size() + 2, '\0');
+            out.replace(0, 8, "KF8BOOK");
+            out.replace(60, 8, "BOOKMOBI");
+            putBe16(out, 76, static_cast<std::uint16_t>(records.size()));
+            std::size_t at = out.size();
+            for (std::size_t i = 0; i < records.size(); ++i) {
+                putBe32(out, 78 + 8 * i, static_cast<std::uint32_t>(at));
+                at += records[i].size();
+            }
+            for (const std::string& record : records)
+                out += record;
+            return out;
+        };
+        const auto read = [](const std::string& bytes, structproto::Document& doc) {
+            extract::MemorySource mem(bytes);
+            return extract::extractStruct(mem, 936, doc);
+        };
+        const auto texts = [](const structproto::Document& doc) {
+            QStringList out;
+            for (const auto& block : doc.blocks) {
+                if (!block.text.empty())
+                    out.append(QString::fromUtf8(block.text.data(),
+                        static_cast<qsizetype>(block.text.size())));
+            }
+            return out;
+        };
+
+        // A pure KF8 book: two skeletons in flow 0, the first with two
+        // fragments stored after it, a style sheet as flow 1 (not
+        // read), pictures by kindle:embed from the first image record.
+        // Records: 0 header, 1-2 text, 3 FDST, 4-5 skeleton INDX,
+        // 6-7 fragment INDX, 8-9 pictures.
+        const std::string skelA = u"<html><body><h1>第一章</h1></body></html>"_s.toUtf8().toStdString();
+        const std::string fragA1 = u"<p>甲段 <img src=\"kindle:embed:0001?mime=image/bmp\"/></p>"_s.toUtf8().toStdString();
+        const std::string fragA2 = u"<p>乙段</p>"_s.toUtf8().toStdString();
+        const std::string skelB = u"<html><body><h1>第二章</h1><p><img src=\"kindle:embed:0002\"/></p></body></html>"_s.toUtf8().toStdString();
+        const std::string flow0 = skelA + fragA1 + fragA2 + skelB;
+        const std::string css = "p { color: red; }";
+        const std::string raw = flow0 + css;
+        const std::size_t insertAt = skelA.find("</body>");
+        const auto kf8Records = [&](const Half& half) {
+            std::string fdst(12, '\0');
+            fdst.replace(0, 4, "FDST");
+            putBe32(fdst, 4, 12);
+            putBe32(fdst, 8, 2);
+            const auto pair = [&](std::uint32_t start, std::uint32_t end) {
+                std::string at(8, '\0');
+                putBe32(at, 0, start);
+                putBe32(at, 4, end);
+                return at;
+            };
+            fdst += pair(0, static_cast<std::uint32_t>(flow0.size()));
+            fdst += pair(static_cast<std::uint32_t>(flow0.size()),
+                static_cast<std::uint32_t>(raw.size()));
+            const auto skel = indx({{1, 1, 1}, {6, 2, 2}},
+                {{"SKEL0000000000", {{1, {2}}, {6, {0, skelA.size()}}}},
+                    {"SKEL0000000001",
+                        {{1, {0}},
+                            {6, {skelA.size() + fragA1.size() + fragA2.size(), skelB.size()}}}}});
+            const auto frag = indx({{2, 1, 1}, {3, 1, 2}, {4, 1, 4}, {6, 2, 0x18}},
+                {{std::to_string(insertAt),
+                     {{2, {0}}, {3, {0}}, {4, {0}}, {6, {skelA.size(), fragA1.size()}}}},
+                    {std::to_string(insertAt),
+                        {{2, {16}},
+                            {3, {0}},
+                            {4, {1}},
+                            {6, {skelA.size() + fragA1.size(), fragA2.size()}}}}});
+            return std::vector<std::string> {record0(half),
+                raw.substr(0, raw.size() / 2), raw.substr(raw.size() / 2), fdst,
+                skel.first, skel.second, frag.first, frag.second,
+                bmp(0, 0, '\xFF'), bmp(0, '\xFF', 0)};
+        };
+        const auto kf8Half = [&] {
+            Half half;
+            half.firstImage = 8;
+            half.fdst = 3;
+            half.skeletonIndex = 4;
+            half.fragmentIndex = 6;
+            half.title = u"KF8 之书"_s.toUtf8().toStdString();
+            half.exth = {{100, u"作者乙"_s.toUtf8().toStdString()},
+                {201, std::string("\0\0\0\0", 4)}}; // cover: first picture record
+            return half;
+        };
+        {
+            structproto::Document doc;
+            QCOMPARE(read(assemble(kf8Records(kf8Half())), doc), extract::Status::Ok);
+            QCOMPARE(texts(doc),
+                QStringList({u"KF8 之书"_s, u"作者乙"_s, u"第一章"_s, u"甲段"_s,
+                    u"乙段"_s, u"第二章"_s}));
+            std::vector<const structproto::Block*> pictures;
+            for (const auto& block : doc.blocks) {
+                if (block.kind == Kind::Image)
+                    pictures.push_back(&block);
+            }
+            QCOMPARE(pictures.size(), 3u); // cover, then the body's two
+            QCOMPARE(pictures[1]->imageIndex, pictures[0]->imageIndex); // embed 0001 is the cover record
+            QVERIFY(pictures[2]->imageIndex >= 0);
+            QVERIFY(pictures[2]->imageIndex != pictures[0]->imageIndex);
+            QCOMPARE(doc.images.size(), 2u);
+            QVERIFY(!doc.truncated);
+            QVERIFY(structproto::parse(structproto::serialize(doc)).has_value());
+        }
+
+        // A combined file: a MOBI 7 half, a BOUNDARY record, then the
+        // KF8 half, whose record numbers count from its own record 0
+        // and whose metadata wins. The boundary value pointing
+        // straight at the KF8 record 0 reads the same.
+        const auto combined = [&](bool marker, std::uint16_t kf8Encryption) {
+            Half front;
+            front.version = 6;
+            front.type = 2;
+            front.textRecords = 1;
+            front.title = u"旧半书名"_s.toUtf8().toStdString();
+            const std::uint32_t boundary = marker ? 2 : 2;
+            front.exth = {{121, std::string("\0\0\0", 3) + static_cast<char>(boundary)}};
+            Half kf8 = kf8Half();
+            kf8.encryption = kf8Encryption;
+            std::vector<std::string> records {record0(front),
+                u"<html><body><p>旧半正文</p></body></html>"_s.toUtf8().toStdString()};
+            if (marker)
+                records.push_back("BOUNDARY");
+            const std::vector<std::string> rest = kf8Records(kf8);
+            records.insert(records.end(), rest.begin(), rest.end());
+            return assemble(records);
+        };
+        {
+            structproto::Document doc;
+            QCOMPARE(read(combined(true, 0), doc), extract::Status::Ok);
+            QCOMPARE(texts(doc).first(), u"KF8 之书"_s);
+            QVERIFY(texts(doc).contains(u"甲段"_s));
+            QVERIFY(!texts(doc).contains(u"旧半正文"_s));
+            QCOMPARE(read(combined(false, 0), doc), extract::Status::Ok);
+            QVERIFY(texts(doc).contains(u"甲段"_s));
+            // The KF8 half's DRM is the book's: no silent fall back to
+            // the MOBI 7 half.
+            QCOMPARE(read(combined(true, 2), doc), extract::Status::Encrypted);
+        }
+
+        // A boundary that leads nowhere: the MOBI 7 half, said among
+        // the front matter.
+        {
+            Half front;
+            front.version = 6;
+            front.type = 2;
+            front.textRecords = 1;
+            front.title = u"旧半书名"_s.toUtf8().toStdString();
+            front.exth = {{121, std::string("\0\0\0\x63", 4)}}; // record 99: not there
+            structproto::Document doc;
+            QCOMPARE(read(assemble({record0(front),
+                              u"<html><body><p>旧半正文</p></body></html>"_s.toUtf8().toStdString()}),
+                         doc),
+                extract::Status::Ok);
+            QCOMPARE(texts(doc),
+                QStringList({u"旧半书名"_s, u"未读出 KF8 部分，按 MOBI 格式显示"_s,
+                    u"旧半正文"_s}));
+        }
+
+        // A skeleton index that is not an index: the raw order, said,
+        // the words still there.
+        {
+            std::vector<std::string> records = kf8Records(kf8Half());
+            records[4] = "XXXX not an index";
+            structproto::Document doc;
+            QCOMPARE(read(assemble(records), doc), extract::Status::Ok);
+            QVERIFY(texts(doc).contains(u"结构重构失败，按原始顺序显示"_s));
+            QVERIFY(texts(doc).contains(u"第一章"_s));
+            QVERIFY(texts(doc).contains(u"甲段"_s));
+        }
+
+        // An IDXT offset near UINT32_MAX: bounds-checked and degraded
+        // to the raw order, not wrapped past the check into a throw.
+        {
+            std::vector<std::string> records = kf8Records(kf8Half());
+            putBe32(records[5], 20, 0xFFFFFFFEu);
+            structproto::Document doc;
+            QCOMPARE(read(assemble(records), doc), extract::Status::Ok);
+            QVERIFY(texts(doc).contains(u"结构重构失败，按原始顺序显示"_s));
+            QVERIFY(texts(doc).contains(u"第一章"_s));
+        }
+
+        // Skeletons overlapping one 1 MiB flow, thirty-three of them:
+        // the assembled total passes the 32 MiB cap (the newline after
+        // each skeleton counted), so reconstruction fails whole and
+        // the raw order is shown instead of an unbounded splice.
+        {
+            Half half;
+            half.textRecords = 1;
+            half.fdst = 2;
+            half.skeletonIndex = 3;
+            half.fragmentIndex = 5;
+            const std::string flow(1u << 20, 'a');
+            std::string fdst(20, '\0');
+            fdst.replace(0, 4, "FDST");
+            putBe32(fdst, 4, 12);
+            putBe32(fdst, 8, 1);
+            putBe32(fdst, 12, 0);
+            putBe32(fdst, 16, static_cast<std::uint32_t>(flow.size()));
+            std::vector<std::pair<std::string,
+                std::vector<std::pair<int, std::vector<std::uint64_t>>>>> skelEntries;
+            for (int i = 0; i < 33; ++i) {
+                skelEntries.push_back({"SKEL" + std::to_string(i),
+                    {{1, {i == 0 ? 1u : 0u}}, {6, {0, flow.size()}}}});
+            }
+            const auto skel = indx({{1, 1, 1}, {6, 2, 2}}, skelEntries);
+            const auto frag = indx({{3, 1, 1}, {4, 1, 2}, {6, 2, 4}},
+                {{"0", {{3, {0}}, {4, {0}}, {6, {0, 0}}}}});
+            structproto::Document doc;
+            QCOMPARE(read(assemble({record0(half), flow, fdst, skel.first,
+                              skel.second, frag.first, frag.second}),
+                         doc),
+                extract::Status::Ok);
+            QVERIFY(texts(doc).contains(u"结构重构失败，按原始顺序显示"_s));
         }
     }
     void sqliteTableBlocks()
