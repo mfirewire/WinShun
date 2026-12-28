@@ -13713,6 +13713,30 @@ Content index: %5</translation>
         <translation>Could not read this document; it may be damaged</translation>
     </message>
     <message>
+        <source>超过 64 MB，没有读取这本电子书</source>
+        <translation>Over 64 MB; this e-book was not read</translation>
+    </message>
+    <message>
+        <source>读取电子书的后台程序没能启动，稍后再试；一直这样，请重启 Win顺</source>
+        <translation>The background program that reads e-books could not start; try again later, and restart WinShun if it keeps happening</translation>
+    </message>
+    <message>
+        <source>此电子书受 DRM 保护，无法预览内容，请打开查看</source>
+        <translation>This e-book is DRM-protected; its contents cannot be previewed. Open it to read it</translation>
+    </message>
+    <message>
+        <source>此电子书的格式暂不支持预览</source>
+        <translation>This e-book's format cannot be previewed yet</translation>
+    </message>
+    <message>
+        <source>这本电子书里没有可显示的文字</source>
+        <translation>There is no text to show in this e-book</translation>
+    </message>
+    <message>
+        <source>没能读出这本电子书，文件可能已损坏</source>
+        <translation>Could not read this e-book; the file may be damaged</translation>
+    </message>
+    <message>
         <source>没能读出这封邮件的正文，文件可能已损坏</source>
         <translation>Could not read this mail's body; the file may be damaged</translation>
     </message>

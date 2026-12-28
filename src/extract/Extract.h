@@ -35,8 +35,9 @@ Status extract(Source& source, const Options& options, doctext::DocText& out);
 Status extractTable(Source& source, const Options& options, tableproto::Workbook& out);
 
 // A document's structure for its structured preview (StructProtocol.h):
-// an EPUB, a Word document or presentation (Office Open XML or the
-// 97-2003 binary forms), RTF, and an Outlook mail. Anything else answers
+// an EPUB or Mobipocket e-book, a Word document or presentation (Office
+// Open XML or the 97-2003 binary forms), RTF, and an Outlook mail.
+// Anything else answers
 // Unsupported, and the caller shows its text instead. A file over 64 MiB
 // is not read for its structure.
 Status extractStruct(Source& source, unsigned codePage, structproto::Document& out);

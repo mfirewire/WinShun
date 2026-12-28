@@ -141,6 +141,10 @@ Status extractStruct(Source& source, unsigned codePage, structproto::Document& o
         bytes.resize(source.read(0, bytes.data(), bytes.size()));
         return extractRtfStruct(bytes, page, out);
     }
+    // A Mobipocket e-book, by the type/creator in its PalmDB header
+    // (its head holds NULs, so the text road below never claims it).
+    if (head.size() >= 68 && head.substr(60, 8) == "BOOKMOBI")
+        return extractMobiStruct(source, out);
     // A web page, saved or single-file: what it is comes from its bytes,
     // not its name (an .html that is MHTML, an .mhtml that is plain
     // HTML, each read as what it is). MHTML is asked first, and not

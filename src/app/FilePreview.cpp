@@ -1904,6 +1904,10 @@ void FilePreview::load(const Item& item, LoadMode mode)
             const bool savedPage = !cloudOnly && (suffix == u"mhtml" || suffix == u"mht");
             const bool openDocument = !cloudOnly
                 && (suffix == u"odt" || suffix == u"ott" || suffix == u"odp" || suffix == u"otp");
+            // A Mobipocket e-book: its structure by default, a reader's
+            // laid-out face on 原样预览. Not in the content index (its
+            // suffixes are the preview's own, as a database's are).
+            const bool ebook = !cloudOnly && (suffix == u"mobi" || suffix == u"azw");
             loaded->html = webPage;
             const std::optional<rowsproto::Kind> rowsKind = cloudOnly ? std::nullopt : rowsKindFor(suffix);
             loaded->rowsFile = rowsKind.has_value();
@@ -1916,13 +1920,14 @@ void FilePreview::load(const Item& item, LoadMode mode)
             // a PDF, a spreadsheet, a folder) is never switchable, and a
             // cloud file is not read at all.
             // An OpenDocument text/presentation is switchable like a Word
-            // document's (its handler's face one click away); a web page
-            // and a saved page are built in only, never a handler's.
-            loaded->switchable = loaded->document || font || audio || mail || outlook || openDocument;
+            // document's (its handler's face one click away), and so is
+            // a Mobipocket e-book; a web page and a saved page are built
+            // in only, never a handler's.
+            loaded->switchable = loaded->document || font || audio || mail || outlook || openDocument || ebook;
             const bool builtinKind = isDir || cloudOnly || loaded->spreadsheet || loaded->document || suffix == u"pdf"
                 || isVideo(suffix) || isPicture(suffix) || isDrawn(suffix) || isArchive(suffix)
                 || isText(suffix, textTypes) || font || audio || mail || outlook || webPage || savedPage
-                || openDocument;
+                || openDocument || ebook;
             if ((loaded->spreadsheet && !loaded->delimited) || loaded->switchable || !builtinKind) {
                 loaded->hasHandler = PreviewHost::handlerFor(item.path).has_value();
                 if (!builtinKind && loaded->hasHandler)
@@ -2338,19 +2343,21 @@ void FilePreview::load(const Item& item, LoadMode mode)
                 && (suffix == u"epub" || suffix == u"docx" || suffix == u"docm" || suffix == u"dotx"
                     || suffix == u"dotm" || suffix == u"wps" || suffix == u"wpt" || suffix == u"doc"
                     || suffix == u"dot" || suffix == u"rtf" || suffix == u"msg" || isPresentationSuffix(suffix)
-                    || webPage || savedPage || openDocument)) {
+                    || webPage || savedPage || openDocument || ebook)) {
                 // Its structure (an e-book's chapters, a Word or
                 // OpenDocument document's headings, lists, tables and
                 // saved page breaks, a presentation's slides as cards, an
-                // Outlook mail's body, a web page's headings and words;
-                // the older binary Office forms and RTF too), read in the
-                // document reader's process and shown on the Markdown
-                // face. One that cannot be read so (too large, encrypted,
-                // damaged) falls through to its text below, as before; a
-                // mail, a saved page or an OpenDocument document that
-                // cannot be read falls to its facts, with why; a web page
-                // falls to its source, the way back to its structure
-                // still there.
+                // Outlook mail's body, a web page's headings and words,
+                // a Mobipocket e-book's chapters; the older binary
+                // Office forms and RTF too), read in the document
+                // reader's process and shown on the Markdown face. One
+                // that cannot be read so (too large, encrypted, damaged)
+                // falls through to its text below, as before; a mail, a
+                // saved page, an OpenDocument document or an e-book that
+                // cannot be read falls to its facts, with why (an
+                // e-book's container bytes are never its text); a web
+                // page falls to its source, the way back to its
+                // structure still there.
                 step("reading its structure (the document reader)");
                 DocExtractor::StructResult read = previewReader().structFile(native, kDocumentBytes, stale);
                 if (stale())
@@ -2365,7 +2372,7 @@ void FilePreview::load(const Item& item, LoadMode mode)
                         loaded->markdownBase = QUrl(); // nothing of the document's is loaded from disk
                         step("its lines and their colours");
                         split(shown.plain, *loaded);
-                        summary.insert(1, suffix == u"epub"
+                        summary.insert(1, suffix == u"epub" || ebook
                                 ? QCoreApplication::translate("ws::FilePreview", "内置预览 · 电子书结构")
                             : webPage || savedPage
                                 ? QCoreApplication::translate("ws::FilePreview", "内置预览 · 网页结构")
@@ -2388,6 +2395,22 @@ void FilePreview::load(const Item& item, LoadMode mode)
                         : read.retry
                         ? QCoreApplication::translate("ws::FilePreview", "读取网页的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
                         : QCoreApplication::translate("ws::FilePreview", "没能读出这个网页文件，可能已损坏");
+                } else if (!done && ebook) {
+                    // Its facts, with why: a DRM book is never decrypted,
+                    // an unsupported compression or form says no more
+                    // than that, and its container is never shown as text.
+                    builtInWhy = read.large
+                        ? QCoreApplication::translate("ws::FilePreview", "超过 64 MB，没有读取这本电子书")
+                        : read.retry
+                        ? QCoreApplication::translate("ws::FilePreview", "读取电子书的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
+                        : read.status == extractproto::Status::Encrypted
+                        ? QCoreApplication::translate("ws::FilePreview", "此电子书受 DRM 保护，无法预览内容，请打开查看")
+                        : read.status == extractproto::Status::Unsupported
+                        ? QCoreApplication::translate("ws::FilePreview", "此电子书的格式暂不支持预览")
+                        : read.status == extractproto::Status::NoText
+                            || read.status == extractproto::Status::Ok
+                        ? QCoreApplication::translate("ws::FilePreview", "这本电子书里没有可显示的文字")
+                        : QCoreApplication::translate("ws::FilePreview", "没能读出这本电子书，文件可能已损坏");
                 } else if (!done && openDocument) {
                     builtInWhy = read.large
                         ? QCoreApplication::translate("ws::FilePreview", "超过 64 MB，没有读取这个文档")
@@ -2464,7 +2487,7 @@ void FilePreview::load(const Item& item, LoadMode mode)
                     if (done && !rowsNote.isEmpty())
                         summary.insert(1, rowsNote);
                 }
-            } else if (!cloudOnly && !isPdf && !savedPage
+            } else if (!cloudOnly && !isPdf && !savedPage && !ebook
                 // A spreadsheet export can be HTML. Let the document reader try
                 // its cells and then its text, before treating markup as plain text.
                 && !(loaded->spreadsheet && !loaded->delimited && mode != LoadMode::LeaveTable)
@@ -2485,6 +2508,7 @@ void FilePreview::load(const Item& item, LoadMode mode)
             const bool fromInternet = !done && !isDir && !cloudOnly && (loaded->fromInternet || fromTheInternet(native));
             const bool pdfAsText = isPdf && pdf.asText;
             if (!done && !isDir && !cloudOnly && !isPdf && !noHandler && !fromInternet && !webPage && !savedPage
+                && !(ebook && mode != LoadMode::Handler) // its structure, or its facts: a handler only when asked
                 && !(loaded->spreadsheet && mode != LoadMode::LeaveTable)
                 && !(loaded->switchable && mode != LoadMode::Handler)) {
                 if (const std::optional<QUuid> handler = PreviewHost::handlerFor(item.path)) {

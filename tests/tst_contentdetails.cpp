@@ -2949,6 +2949,344 @@ private slots:
         QCOMPARE(render("wOFF" + std::string(64, '\0'), 0), extract::Status::Broken);
         QCOMPARE(render(std::string(64, 'x'), 0), extract::Status::Unsupported);
     }
+    void mobiStructBlocks()
+    {
+        // Mobipocket stays out of the content index: its suffixes are
+        // the preview's own.
+        QVERIFY(!isDocumentExtension("mobi"));
+        QVERIFY(!isDocumentExtension("azw"));
+        QVERIFY(!isTextDocumentExtension("mobi"));
+        QVERIFY(!isTextDocumentExtension("azw"));
+
+        using Kind = structproto::Kind;
+        using Reason = structproto::ImageReason;
+        const auto putBe16 = [](std::string& at, std::size_t offset, std::uint16_t v) {
+            at[offset] = static_cast<char>(v >> 8);
+            at[offset + 1] = static_cast<char>(v);
+        };
+        const auto putBe32 = [](std::string& at, std::size_t offset, std::uint32_t v) {
+            at[offset] = static_cast<char>(v >> 24);
+            at[offset + 1] = static_cast<char>(v >> 16);
+            at[offset + 2] = static_cast<char>(v >> 8);
+            at[offset + 3] = static_cast<char>(v);
+        };
+        // A 2x2 24-bit BMP of one colour, so two picture records differ.
+        const auto bmp = [&](char blue, char green, char red) {
+            std::string out(54, '\0');
+            out[0] = 'B';
+            out[1] = 'M';
+            const auto put32 = [&](std::size_t at, std::uint32_t v) { std::memcpy(&out[at], &v, 4); };
+            const auto put16 = [&](std::size_t at, std::uint16_t v) { std::memcpy(&out[at], &v, 2); };
+            put32(2, 54 + 16);
+            put32(10, 54);
+            put32(14, 40);
+            put32(18, 2);
+            put32(22, 2);
+            put16(26, 1);
+            put16(28, 24);
+            for (int i = 0; i < 4; ++i)
+                out += std::string {blue, green, red, '\0'};
+            return out;
+        };
+        // PalmDOC literal encoding only: bytes 9..127 as themselves,
+        // anything else in a literal run of up to eight.
+        const auto palmDoc = [](std::string_view plain) {
+            std::string out;
+            std::size_t i = 0;
+            const auto single = [](unsigned char c) { return c >= 9 && c < 128; };
+            while (i < plain.size()) {
+                if (single(static_cast<unsigned char>(plain[i]))) {
+                    out.push_back(plain[i++]);
+                    continue;
+                }
+                std::size_t run = 0;
+                while (i + run < plain.size() && run < 8
+                    && !single(static_cast<unsigned char>(plain[i + run])))
+                    ++run;
+                out.push_back(static_cast<char>(run));
+                out.append(plain.substr(i, run));
+                i += run;
+            }
+            return out;
+        };
+        struct Book {
+            std::uint16_t compression = 2;
+            std::uint16_t encryption = 0;
+            std::uint32_t encoding = 65001;
+            std::uint32_t version = 6;
+            std::uint32_t type = 2;
+            std::uint16_t textRecords = 1;
+            std::uint32_t firstImage = 0xFFFFFFFFu;
+            std::uint32_t extraFlags = 0;
+            std::uint32_t headerLength = 232;
+            std::string title = "A Book";
+            std::string palmName = "TestBook";
+            std::vector<std::pair<std::uint32_t, std::string>> exth;
+        };
+        // Record 0 by the MOBI field offsets (PalmDOC header, then the
+        // MOBI header at 16, EXTH after it, the full name last).
+        const auto record0 = [&](const Book& book) {
+            std::string exth;
+            if (!book.exth.empty()) {
+                exth = "EXTH";
+                exth.resize(12, '\0');
+                for (const auto& [type, data] : book.exth) {
+                    std::string entry(8, '\0');
+                    putBe32(entry, 0, type);
+                    const std::size_t padded = (data.size() + 3) / 4 * 4;
+                    putBe32(entry, 4, static_cast<std::uint32_t>(8 + padded));
+                    entry += data;
+                    entry.resize(8 + padded, '\0');
+                    exth += entry;
+                }
+                putBe32(exth, 4, static_cast<std::uint32_t>(exth.size()));
+                putBe32(exth, 8, static_cast<std::uint32_t>(book.exth.size()));
+            }
+            std::string out(std::max<std::size_t>(248, 16 + book.headerLength), '\0');
+            putBe16(out, 0, book.compression);
+            putBe16(out, 8, book.textRecords);
+            putBe16(out, 10, 4096);
+            putBe16(out, 12, book.encryption);
+            out.replace(16, 4, "MOBI");
+            putBe32(out, 20, book.headerLength);
+            putBe32(out, 24, book.type);
+            putBe32(out, 28, book.encoding);
+            putBe32(out, 36, book.version);
+            putBe32(out, 104, 6);
+            putBe32(out, 108, book.firstImage);
+            putBe32(out, 128, book.exth.empty() ? 0 : 0x40);
+            putBe32(out, 240, book.extraFlags);
+            out += exth;
+            putBe32(out, 84, book.title.empty() ? 0 : static_cast<std::uint32_t>(out.size()));
+            putBe32(out, 88, static_cast<std::uint32_t>(book.title.size()));
+            out += book.title;
+            return out;
+        };
+        const auto assemble = [&](const Book& book, const std::vector<std::string>& rest) {
+            std::vector<std::string> records {record0(book)};
+            records.insert(records.end(), rest.begin(), rest.end());
+            std::string out(78 + 8 * records.size() + 2, '\0');
+            out.replace(0, std::min<std::size_t>(book.palmName.size(), 32), book.palmName);
+            out.replace(60, 8, "BOOKMOBI");
+            putBe16(out, 76, static_cast<std::uint16_t>(records.size()));
+            std::size_t at = out.size();
+            for (std::size_t i = 0; i < records.size(); ++i) {
+                putBe32(out, 78 + 8 * i, static_cast<std::uint32_t>(at));
+                at += records[i].size();
+            }
+            for (const std::string& record : records)
+                out += record;
+            return out;
+        };
+        const auto read = [](const std::string& bytes, structproto::Document& doc) {
+            extract::MemorySource mem(bytes);
+            return extract::extractStruct(mem, 936, doc);
+        };
+        const auto textAt = [](const structproto::Document& doc, std::size_t i) {
+            const std::string& text = doc.blocks.at(i).text;
+            return QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size()));
+        };
+
+        // The whole book: two text records with trailing data (a
+        // multibyte overlap and an index entry, extra flags 3), filler
+        // records, then the pictures from record 5 -- so the picture
+        // bases are pinned against a first image index that is not 1.
+        {
+            Book book;
+            book.textRecords = 2;
+            book.firstImage = 5;
+            book.extraFlags = 3;
+            book.title = u"结构之书"_s.toUtf8().toStdString();
+            const auto cover = std::string("\0\0\0\0", 4);
+            book.exth = {
+                {100, u"作者甲"_s.toUtf8().toStdString()},
+                {100, "Second Author"},
+                {101, "A Publisher"},
+                {103, "<p>A <b>fine</b> book &amp; more</p>"},
+                {201, cover}, // cover offset 0: record 5, as recindex="1"
+            };
+            const std::string trailing("\x00\x01\x01\x02\x03\x04\x85", 7);
+            const std::string html1 = u"<html><head><title>Not The Title</title>"
+                "<meta charset=\"gbk\"></head><body><h1>第一章</h1><p>正文 &amp; 实体</p>"
+                "<p><img recindex=\"00001\" alt=\"first\"/><img recindex=\"2\" alt=\"second\"/>"
+                "<img recindex=\"0\"/><img recindex=\"99\"/>"
+                "<img src=\"http://example.invalid/x.jpg\"/>"
+                "<img src=\"kindle:embed:0002?mime=image/bmp\"/>"
+                "<img recindex=\"3\"/><img recindex=\"4\"/></p>"_s.toUtf8().toStdString();
+            const std::string html2 = u"<mbp:pagebreak/><h2>第二节</h2>"
+                "<ul><li>条目一</li></ul><p>caf\xE9</p></body></html>"_s.toUtf8().toStdString();
+            const std::string webp = std::string("RIFF\x10\0\0\0WEBPVP8 ", 16) + std::string(16, '\0');
+            const std::string bytes = assemble(book,
+                {palmDoc(html1) + trailing, palmDoc(html2) + trailing, "GUIDE", "NCX",
+                    bmp(0, 0, '\xFF'), bmp(0, '\xFF', 0), webp, ""});
+            structproto::Document doc;
+            QCOMPARE(read(bytes, doc), extract::Status::Ok);
+            QCOMPARE(doc.blocks.at(0).kind, Kind::Heading);
+            QCOMPARE(textAt(doc, 0), u"结构之书"_s);
+            QCOMPARE(doc.blocks.at(1).kind, Kind::Image); // the cover
+            QCOMPARE(textAt(doc, 2), u"作者甲"_s);
+            QCOMPARE(textAt(doc, 3), u"Second Author"_s);
+            QCOMPARE(textAt(doc, 4), u"A Publisher"_s);
+            QCOMPARE(textAt(doc, 5), u"A fine book & more"_s);
+            QCOMPARE(doc.blocks.at(6).kind, Kind::Heading);
+            QCOMPARE(textAt(doc, 6), u"第一章"_s);
+            QCOMPARE(textAt(doc, 7), u"正文 & 实体"_s);
+            std::vector<const structproto::Block*> pictures;
+            for (const auto& block : doc.blocks) {
+                if (block.kind == Kind::Image)
+                    pictures.push_back(&block);
+            }
+            QCOMPARE(pictures.size(), 9u); // cover, then the body's eight
+            QVERIFY(pictures[0]->imageIndex >= 0);
+            QCOMPARE(pictures[1]->imageIndex, pictures[0]->imageIndex); // recindex 1 is the cover record
+            QVERIFY(pictures[2]->imageIndex >= 0);
+            QVERIFY(pictures[2]->imageIndex != pictures[0]->imageIndex); // recindex 2, the next record
+            QCOMPARE(pictures[6]->imageIndex, pictures[2]->imageIndex); // kindle:embed 0002 likewise
+            QCOMPARE(pictures[3]->imageReason, Reason::Failed); // recindex 0
+            QCOMPARE(pictures[4]->imageReason, Reason::Failed); // past the records
+            QCOMPARE(pictures[5]->imageReason, Reason::External); // http, never fetched
+            QCOMPARE(pictures[7]->imageReason, Reason::Unsupported); // WebP record
+            QCOMPARE(pictures[8]->imageReason, Reason::Failed); // empty record
+            QCOMPARE(doc.images.size(), 2u); // each picture decoded once
+            QVERIFY(doc.images[0].bgra != doc.images[1].bgra);
+            // The page break is a scene break, then the second section.
+            const std::size_t scene = doc.blocks.size() - 4;
+            QCOMPARE(textAt(doc, scene), u"———"_s);
+            QCOMPARE(doc.blocks.at(scene + 1).kind, Kind::Heading);
+            QCOMPARE(textAt(doc, scene + 1), u"第二节"_s);
+            QCOMPARE(doc.blocks.at(scene + 2).kind, Kind::ListItem);
+            QCOMPARE(textAt(doc, scene + 3), u"caf\xE9"_s);
+            QVERIFY(!doc.truncated);
+            QVERIFY(structproto::parse(structproto::serialize(doc)).has_value());
+        }
+
+        // PalmDOC's own shapes, hand-made: a literal run (with a NUL),
+        // a space-and-character byte, a back-reference.
+        {
+            std::string record = "<p>";
+            record += std::string("\x04" "a\0" "bc", 5);
+            record.push_back('\xE4'); // space + 'd'
+            record += std::string("\x80\x33", 2); // distance 6, length 6: "abc d" again
+            record += "</p>";
+            structproto::Document doc;
+            QCOMPARE(read(assemble(Book {}, {record}), doc), extract::Status::Ok);
+            QCOMPARE(textAt(doc, 1), u"abc dabc d"_s);
+            // A distance before the record's start, a literal run past
+            // its end, trailing data larger than the record: Broken.
+            std::string bad = "<p>x";
+            bad += std::string("\x83\x20", 2); // distance 100
+            bad += "</p>";
+            QCOMPARE(read(assemble(Book {}, {bad}), doc), extract::Status::Broken);
+            QCOMPARE(read(assemble(Book {}, {std::string("<p>\x08" "ab", 6)}), doc),
+                extract::Status::Broken);
+            Book trailing;
+            trailing.extraFlags = 2;
+            QCOMPARE(read(assemble(trailing, {palmDoc("<p>x</p>") + std::string("\xE4", 1)}), doc),
+                extract::Status::Broken);
+            // A trailing entry whose size needs two backwards bytes
+            // (300 = 2*128 + 44, the first of them marked).
+            std::string big = palmDoc("<p>kept</p>") + std::string(298, 'z');
+            big += std::string("\x82\x2C", 2);
+            QCOMPARE(read(assemble(trailing, {big}), doc), extract::Status::Ok);
+            QCOMPARE(textAt(doc, 1), u"kept"_s);
+        }
+
+        // No compression, CP1252 (its meta charset saying otherwise is
+        // not applied over the book's encoding), the PalmDB name when
+        // there is no full name.
+        {
+            Book book;
+            book.compression = 1;
+            book.encoding = 1252;
+            book.title.clear();
+            book.palmName = "PALMNAME";
+            const std::string html = "<meta charset=\"utf-8\"><p>caf\xE9 \x93quoted\x94</p>";
+            structproto::Document doc;
+            QCOMPARE(read(assemble(book, {html}), doc), extract::Status::Ok);
+            QCOMPARE(textAt(doc, 0), u"PALMNAME"_s);
+            QCOMPARE(textAt(doc, 1), u"caf\xE9 \u201Cquoted\u201D"_s);
+        }
+
+        // The facts forms: DRM (either encryption), HUFF/CDIC, a KF8
+        // book, an unknown compression, a renamed non-book, a record
+        // table going backwards or past the file, no MOBI header, text
+        // records that are not there, a book with no words.
+        {
+            structproto::Document doc;
+            const std::string html = palmDoc("<p>words</p>");
+            Book book;
+            book.encryption = 1;
+            QCOMPARE(read(assemble(book, {html}), doc), extract::Status::Encrypted);
+            book.encryption = 2;
+            QCOMPARE(read(assemble(book, {html}), doc), extract::Status::Encrypted);
+            book = Book {};
+            book.compression = 17480;
+            QCOMPARE(read(assemble(book, {html}), doc), extract::Status::Unsupported);
+            book = Book {};
+            book.version = 8;
+            QCOMPARE(read(assemble(book, {html}), doc), extract::Status::Unsupported);
+            book = Book {};
+            book.type = 248;
+            QCOMPARE(read(assemble(book, {html}), doc), extract::Status::Unsupported);
+            book = Book {};
+            book.compression = 3;
+            QCOMPARE(read(assemble(book, {html}), doc), extract::Status::Broken);
+            std::string renamed = assemble(Book {}, {html});
+            renamed.replace(60, 8, "TEXtREAd");
+            QCOMPARE(read(renamed, doc), extract::Status::Unsupported);
+            std::string backwards = assemble(Book {}, {html, "x"});
+            putBe32(backwards, 78 + 8, 90); // record 1 before record 0
+            QCOMPARE(read(backwards, doc), extract::Status::Broken);
+            std::string past = assemble(Book {}, {html});
+            putBe32(past, 78, 0xFFFFFFF0u);
+            QCOMPARE(read(past, doc), extract::Status::Broken);
+            std::string noHeader = assemble(Book {}, {html});
+            const std::size_t record0At = 78 + 16 + 2;
+            noHeader.replace(record0At + 16, 4, "XXXX");
+            QCOMPARE(read(noHeader, doc), extract::Status::Broken);
+            book = Book {};
+            book.textRecords = 3;
+            QCOMPARE(read(assemble(book, {html}), doc), extract::Status::Broken);
+            QCOMPARE(read(assemble(Book {}, {palmDoc("<html><body></body></html>")}), doc),
+                extract::Status::NoText);
+        }
+
+        // A short MOBI header: the fields past it (EXTH flag, extra
+        // data flags) are absent, not read from the bytes that lie
+        // there. Caps: a record decompressing past 1 MiB is cut and
+        // said; a long full name and description are cut at theirs; an
+        // EXTH past the entry cap is skipped whole.
+        {
+            structproto::Document doc;
+            Book book;
+            book.headerLength = 100;
+            book.extraFlags = 3;
+            book.exth = {{100, "Hidden Author"}};
+            QCOMPARE(read(assemble(book, {palmDoc("<p>words</p>")}), doc), extract::Status::Ok);
+            QCOMPARE(doc.blocks.size(), 2u); // title and the paragraph, no author note
+
+            std::string bomb = "<p>abcdefghij";
+            for (int i = 0; i < 120'000; ++i)
+                bomb += std::string("\x80\x57", 2); // distance 10, length 10
+            bomb += "</p>";
+            QCOMPARE(read(assemble(Book {}, {bomb}), doc), extract::Status::Ok);
+            QVERIFY(doc.truncated);
+
+            book = Book {};
+            book.title = std::string(5000, 't');
+            book.exth = {{103, std::string(70'000, 'd')}};
+            QCOMPARE(read(assemble(book, {palmDoc("<p>words</p>")}), doc), extract::Status::Ok);
+            QCOMPARE(doc.blocks.at(0).text.size(), 4096u);
+            QCOMPARE(doc.blocks.at(1).kind, Kind::Note);
+            QCOMPARE(doc.blocks.at(1).text.size(), structproto::kMaxBlockChars);
+            QVERIFY(doc.truncated);
+
+            book = Book {};
+            book.exth.assign(1025, {100, "Author"});
+            QCOMPARE(read(assemble(book, {palmDoc("<p>words</p>")}), doc), extract::Status::Ok);
+            QCOMPARE(doc.blocks.size(), 2u);
+        }
+    }
     void sqliteTableBlocks()
     {
         // SQLite stays out of the content index: its suffixes are the
