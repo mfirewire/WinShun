@@ -1,6 +1,10 @@
 #pragma once
 
 #include <QElapsedTimer>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QList>
+#include <QStringList>
 #include <QObject>
 #include <QString>
 #include <QTimer>

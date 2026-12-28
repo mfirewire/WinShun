@@ -2,6 +2,8 @@
 
 #include "WindowEffects.h"
 
+#include <QCoreApplication>
+#include <QJsonArray>
 #include <QPointer>
 #include <QScopeGuard>
 
@@ -145,6 +147,17 @@ std::optional<QUuid> registeredHandler(const QString& path)
     if (FAILED(::CLSIDFromString(clsid, &guid)))
         return std::nullopt;
     return QUuid(guid);
+}
+
+QString assocString(const QString& ext, ASSOCSTR which)
+{
+    if (ext.isEmpty())
+        return {};
+    wchar_t text[MAX_PATH] {};
+    DWORD length = MAX_PATH;
+    if (::AssocQueryStringW(ASSOCF_NONE, which, ext.toStdWString().c_str(), nullptr, text, &length) != S_OK)
+        return {};
+    return QString::fromWCharArray(text);
 }
 
 bool givenUp(const QUuid& handler)
@@ -967,6 +980,20 @@ PreviewHost::HandlerInfo PreviewHost::inspect(const QString& pathOrExtension, co
             info.serverFileExists = localTargetExists(inprocTarget);
     }
     return info;
+}
+
+const char* nameOf(PreviewHost::Failure::Step step)
+{
+    switch (step) {
+    case PreviewHost::Failure::Starting: return "starting";
+    case PreviewHost::Failure::Making: return "making";
+    case PreviewHost::Failure::Giving: return "giving";
+    case PreviewHost::Failure::SettingWindow: return "set_window";
+    case PreviewHost::Failure::Drawing: return "do_preview";
+    case PreviewHost::Failure::NoAnswer: return "no_answer";
+    case PreviewHost::Failure::AreaNotReady: return "area_not_ready";
+    }
+    return "unknown";
 }
 
 QString PreviewHost::stepName(Failure::Step step)

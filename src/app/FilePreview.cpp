@@ -16,6 +16,7 @@
 #include "platform/ComWorker.h"
 #include "platform/ExternalPreview.h"
 #include "platform/FileTypeName.h"
+#include "platform/Integrity.h"
 #include "platform/PreviewHost.h"
 #include "platform/Shell.h"
 #include "platform/WindowEffects.h"
@@ -45,6 +46,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <deque>
 #include <mutex>
 #include <utility>
 
@@ -86,8 +88,6 @@ constexpr std::size_t kMaxRecordedFailures = 16;
 std::mutex g_failuresMutex;
 std::deque<QJsonObject> g_recentFailures;
 qint64 g_failureCount = 0;
-std::deque<QJsonObject> g_recentFallbacks;
-qint64 g_fallbackCount = 0;
 
 void recordPreviewFailure(const PreviewHost::Failure& failure, const PreviewHost::HandlerInfo& info, bool elevated,
     std::optional<bool> tableFallback)
@@ -102,33 +102,6 @@ void recordPreviewFailure(const PreviewHost::Failure& failure, const PreviewHost
     if (g_recentFailures.size() >= kMaxRecordedFailures)
         g_recentFailures.pop_front();
     g_recentFailures.push_back(std::move(event));
-}
-
-void recordPreviewFallback(const QString& path, const QUuid& primary, const QUuid& alternate, bool elevated)
-{
-    const PreviewHost::HandlerInfo altInfo = PreviewHost::inspect(path, alternate, false);
-    const QString ext = altInfo.extension.isEmpty() ? u"?"_s : altInfo.extension;
-    const QString serverLabel = altInfo.server.isEmpty() ? u"unknown"_s : altInfo.server;
-    qInfo("Preview: switched %s preview handler from %s to %s (%s)", qUtf8Printable(ext),
-        qUtf8Printable(primary.toString(QUuid::WithBraces)), qUtf8Printable(alternate.toString(QUuid::WithBraces)),
-        qUtf8Printable(serverLabel));
-    QJsonObject event {
-        {u"ext"_s, altInfo.extension},
-        {u"from_clsid"_s, primary.toString(QUuid::WithBraces)},
-        {u"to_clsid"_s, alternate.toString(QUuid::WithBraces)},
-        {u"elevated"_s, elevated},
-    };
-    if (!altInfo.name.isEmpty())
-        event[u"to_name"_s] = altInfo.name;
-    if (!altInfo.server.isEmpty())
-        event[u"to_server"_s] = altInfo.server;
-    diagnostics::record(u"preview-handler-fallback"_s, event);
-    event[u"at"_s] = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
-    std::lock_guard lock(g_failuresMutex);
-    ++g_fallbackCount;
-    if (g_recentFallbacks.size() >= kMaxRecordedFailures)
-        g_recentFallbacks.pop_front();
-    g_recentFallbacks.push_back(std::move(event));
 }
 
 // Kinds Windows Imaging Component reads, with the codecs it comes with or a

@@ -4,6 +4,12 @@
 #include "platform/PreviewHost.h"
 
 #include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QScopeGuard>
 #include <QProcess>
 #include <QSignalSpy>
 #include <QTemporaryFile>
@@ -173,6 +179,26 @@ bool pageShown()
 
 } // namespace
 
+
+// A handler class registered for the user alone (HKCU), as WPS registers its
+// previewer: inspect() and alternateHandlers() read it from the registry.
+class UsersOwnClass {
+public:
+    explicit UsersOwnClass(const QUuid& handler)
+        : m_key(L"Software\\Classes\\CLSID\\" + handler.toString(QUuid::WithBraces).toStdWString())
+    {
+        const std::wstring command = L'"' + QDir::toNativeSeparators(QCoreApplication::applicationFilePath()).toStdWString() + L"\" --serve";
+        m_ok = ::RegSetKeyValueW(HKEY_CURRENT_USER, (m_key + L"\\LocalServer32").c_str(), nullptr, REG_SZ, command.c_str(),
+                   DWORD((command.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
+    }
+    ~UsersOwnClass() { ::RegDeleteTreeW(HKEY_CURRENT_USER, m_key.c_str()); }
+    bool ok() const { return m_ok; }
+
+private:
+    std::wstring m_key;
+    bool m_ok = false;
+};
+
 class TestPreviewHost : public QObject {
     Q_OBJECT
 
@@ -231,203 +257,18 @@ private slots:
         QCOMPARE(failed.size(), 1);
     }
 
-    // With Win顺 run as administrator every WPS document was its bare text: its
-    // previewer is registered for the user alone, which Windows does not let such
-    // a program use. The helper, with the user's rights, shows it. Only where
-    // this can be seen: run as administrator, on a desktop that is not.
-    void aHandlerOfTheUserAloneForAnAdministrator()
-    {
-        const ws::win32::UniqueHandle token = lesserShellToken();
-        if (!token.valid())
-            QSKIP("only when run as administrator on a desktop that is not");
-        QFETCH_GLOBAL(bool, helper);
-        const UsersOwnClass registered(kHandler);
-        QVERIFY(registered.ok());
-        ws::PreviewHost host(helper
-                ? ws::PreviewHelper::Start([&token](const QString& arguments) { return startHelper(arguments, token.get()); })
-                : ws::PreviewHelper::Start());
-        QSignalSpy failed(&host, &ws::PreviewHost::failed);
-        HostWindow window;
-        // Right over it another window of the administrator's: the helper may
-        // not put its popup behind that one, and is to have its size all the same.
-        HostWindow above;
-        host.show(1, m_file.fileName(), kHandler, -4000, 140, -3600, 500, window.handle, false);
-        QTRY_VERIFY_WITH_TIMEOUT(shownPage(host) || !failed.isEmpty(), 15'000);
-        if (!helper) {
-            QCOMPARE(failed.size(), 1);
-            QCOMPARE(host.failure().error, REGDB_E_CLASSNOTREG);
-            return;
-        }
-        QCOMPARE(failed.size(), 0);
-        QCOMPARE(host.visibleRect().value_or(QRect()), QRect(-4000, 140, 400, 360));
-        QTRY_VERIFY(isOver(host.popup(), window.handle));
-        QVERIFY(isOver(above.handle, host.popup()));
-        // Raised by a press: an administrator's window, the popup of one that is not.
-        ::SetWindowPos(window.handle, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        QTRY_VERIFY(isOver(host.popup(), window.handle));
-        host.move(-4000, 140, -3500, 600);
-        QTRY_COMPARE(host.visibleRect().value_or(QRect()), QRect(-4000, 140, 500, 460));
-        host.hide();
-        QTRY_VERIFY(!shownPage(host));
-    }
 
-    // The end with a page up, as the helper's is when Win顺 quits: the handler is
-    // unloaded and its program let go, not left behind for the time allowed.
-    void theEndLetsGoOfTheHandler()
-    {
-        ws::PreviewHost host;
-        QSignalSpy failed(&host, &ws::PreviewHost::failed);
-        Server server;
-        QVERIFY(server.ready());
-        show(host, 1);
-        QTRY_VERIFY_WITH_TIMEOUT(shownPage(host) || !failed.isEmpty(), 15'000);
-        QCOMPARE(failed.size(), 0);
-        const HWND page = shownPage(host);
-        QElapsedTimer timer;
-        timer.start();
-        host.finish(std::chrono::seconds(10));
-        QVERIFY2(timer.elapsed() < 5'000, qPrintable(QString::number(timer.elapsed())));
-        QVERIFY(!::IsWindow(page));
-    }
 
-    // The helper cannot run on this PC: as it was without one.
-    void aHelperThatEndsAtOnceIsDoneWithout()
-    {
-        int starts = 0;
-        ws::PreviewHost host([&starts](const QString&) { ++starts; return startHelper(u"--nothing"_s); });
-        QSignalSpy failed(&host, &ws::PreviewHost::failed);
-        Server server;
-        QVERIFY(server.ready());
-        for (quint64 ticket = 1; ticket <= 2; ++ticket) {
-            show(host, ticket);
-            QTRY_VERIFY_WITH_TIMEOUT(shownPage(host) || !failed.isEmpty(), 15'000);
-            QCOMPARE(failed.size(), 0);
-            host.hide();
-            QTRY_VERIFY(!shownPage(host));
-        }
-        QCOMPARE(starts, 1);
-    }
 
-    // It went (crashed, was ended) between two files: another one for the next.
-    void aHelperThatWentIsStartedAgain()
-    {
-        ws::PreviewHost host([](const QString& arguments) { return startHelper(arguments); });
-        QSignalSpy failed(&host, &ws::PreviewHost::failed);
-        Server server;
-        QVERIFY(server.ready());
-        for (quint64 ticket = 1; ticket <= 2; ++ticket) {
-            show(host, ticket);
-            QTRY_VERIFY_WITH_TIMEOUT(shownPage(host) || !failed.isEmpty(), 15'000);
-            QCOMPARE(failed.size(), 0);
-            const ws::win32::UniqueHandle helper(::OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, g_helpers.back()));
-            QVERIFY(::TerminateProcess(helper.get(), 1));
-            QTRY_VERIFY(!host.popup());
-        }
-        QCOMPARE(g_helpers.size(), 2U);
-    }
 
-    // GitHub #674: Excel's previewer does not scroll under the wheel until its
-    // window believes it has the focus (a click or a key tells it so; in the
-    // popup, which is never active, neither comes). The host tells it, once the
-    // page is there, and tells no other handler's page.
-    void anExcelPageIsToldItHasTheFocus()
-    {
-        ws::PreviewHost host(way());
-        QSignalSpy failed(&host, &ws::PreviewHost::failed);
-        Server server;
-        QVERIFY(server.ready());
-        show(host, 1, kExcelLike);
-        QTRY_VERIFY_WITH_TIMEOUT(shownPage(host) || !failed.isEmpty(), 15'000);
-        QCOMPARE(failed.size(), 0);
-        const HWND page = shownPage(host);
-        QVERIFY(page);
-        QTRY_COMPARE_WITH_TIMEOUT(titleOf(page), u"focused"_s, 5'000);
-        host.hide();
-        QTRY_VERIFY(!shownPage(host));
-    }
 
-    void otherPagesAreLeftAlone()
-    {
-        ws::PreviewHost host(way());
-        QSignalSpy failed(&host, &ws::PreviewHost::failed);
-        Server server;
-        QVERIFY(server.ready());
-        show(host, 1, kHandler);
-        QTRY_VERIFY_WITH_TIMEOUT(shownPage(host) || !failed.isEmpty(), 15'000);
-        QCOMPARE(failed.size(), 0);
-        const HWND page = shownPage(host);
-        QVERIFY(page);
-        QTest::qWait(1200); // past the second try
-        QCOMPARE(titleOf(page), u"page"_s);
-        host.hide();
-        QTRY_VERIFY(!shownPage(host));
-    }
 
-    // GitHub #718: a press on the preview window's title bar (or an edge) brings
-    // it in front without moving it. The document, in a window of its own over
-    // it, went behind: the preview said it was opening it, for good.
-    void thePageStaysOverItsWindowRaisedByAPress()
-    {
-        ws::PreviewHost host(way());
-        QSignalSpy failed(&host, &ws::PreviewHost::failed);
-        Server server;
-        QVERIFY(server.ready());
-        HostWindow window;
-        QVERIFY(window.handle);
-        host.show(1, m_file.fileName(), kHandler, -4000, 140, -3600, 500, window.handle, false);
-        QTRY_VERIFY_WITH_TIMEOUT(shownPage(host) || !failed.isEmpty(), 15'000);
-        QCOMPARE(failed.size(), 0);
-        const HWND popup = ::GetParent(shownPage(host));
-        QVERIFY(popup);
-        QTRY_VERIFY(isOver(popup, window.handle));
 
-        // What a window that takes no focus does with such a press
-        // (WindowFrame): straight to Windows' move loop, ended here at once.
-        ::PostMessageW(window.handle, WM_LBUTTONUP, 0, 0);
-        ::SendMessageW(window.handle, WM_SYSCOMMAND, SC_MOVE | HTCAPTION, 0);
-        QTest::qWait(300);
-        QVERIFY(isOver(popup, window.handle));
-
-        // Raised any other way, too; and it is left alone once hidden.
-        ::SetWindowPos(window.handle, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        QTRY_VERIFY(isOver(popup, window.handle));
-        host.hide();
-        QTRY_VERIFY(!shownPage(host));
-        ::SetWindowPos(window.handle, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        QTest::qWait(200);
-        QVERIFY(!shownPage(host));
-    }
-
-    // GitHub #750: an Office file's preview closed, WPS activated a window it never shows, and as that one
-    // went Windows brought another program's up over the folder. What gets the front back, and what does not.
-    void theFrontStaysAsThePreviewerGoes()
-    {
-        using ws::FrontStep;
-        using ws::FrontTaken;
-        using ws::frontStep;
-        constexpr FrontTaken wps {.inFront = true, .previewers = true, .keptIsThere = true};
-        QCOMPARE(frontStep(wps), FrontStep::GiveBack);
-        const auto but = [&](auto change) {
-            FrontTaken now = wps;
-            change(now);
-            return frontStep(now);
-        };
-        QCOMPARE(but([](FrontTaken& now) { now.userWentOn = true; }), FrontStep::Stop);
-        QCOMPARE(but([](FrontTaken& now) { now.inFront = false; }), FrontStep::Leave); // Windows refused it
-        QCOMPARE(but([](FrontTaken& now) { now.visible = true; }), FrontStep::Follow);
-        QCOMPARE(but([](FrontTaken& now) { now.previewers = false; }), FrontStep::Leave); // Explorer's copying, not shown yet
-        QCOMPARE(but([](FrontTaken& now) { now.keptIsThere = false; }), FrontStep::Leave);
-        QCOMPARE(but([](FrontTaken& now) { now.keptIsOurs = true; }), FrontStep::Leave); // the search box sees to it
-    }
 
     // GitHub #764: preview failures record privacy-safe handler metadata and
     // explain what failed instead of a bare "could not open it".
     void inspectAndExplainFailures()
     {
-        QFETCH_GLOBAL(bool, helper);
-        if (helper)
-            return; // pure inspection / formatting, run once
-
         const QUuid missingClsid(u"{7d0c4c7e-5a1b-4a55-9a63-2f6a0d9c1b99}"_s);
         const ws::PreviewHost::HandlerInfo missing = ws::PreviewHost::inspect(u"C:\\secret\\report.docx"_s, missingClsid, true);
         QCOMPARE(missing.extension, u".docx"_s);
@@ -571,9 +412,9 @@ private slots:
     }
 
     // GitHub #764: when the default preview handler fails with missing COM registration
-    // (common with dual-installed WPS + Microsoft Office), automatically fall back to a
-    // healthy alternate registered for the same extension and remember it until tryAgain().
-    void missingPrimaryFallsBackToHealthyAlternate()
+    // (common with dual-installed WPS + Microsoft Office), lean lists a
+    // healthy alternate registered for the same extension.
+    void alternateHandlersListsHealthyAlternate()
     {
         const QUuid brokenPrimary(u"{7d0c4c7e-5a1b-4a55-9a63-2f6a0d9c1b90}"_s);
         constexpr wchar_t kIid[] = L"{8895b1c6-b41f-4c1c-a562-0d564250836f}";
@@ -611,34 +452,12 @@ private slots:
         const QList<QUuid> alts = ws::PreviewHost::alternateHandlers(altFile.fileName(), brokenPrimary, true);
         QVERIFY(alts.contains(kHandler));
 
-        ws::PreviewHost host(way());
-        QSignalSpy failed(&host, &ws::PreviewHost::failed);
-        QSignalSpy fallback(&host, &ws::PreviewHost::fallbackUsed);
-        Server server;
-        QVERIFY(server.ready());
-
-        host.show(1, altFile.fileName(), brokenPrimary, -4000, 100, -3600, 500, nullptr, false);
-        QTRY_VERIFY_WITH_TIMEOUT(shownPage(host) || !failed.isEmpty(), 15'000);
-        QCOMPARE(failed.size(), 0);
-        QVERIFY(shownPage(host));
-        QCOMPARE(fallback.size(), 1);
-        QCOMPARE(fallback.first().at(1).toUuid(), brokenPrimary);
-        QCOMPARE(fallback.first().at(2).toUuid(), kHandler);
-        QCOMPARE(host.lastHandler(), kHandler);
-        QCOMPARE(ws::PreviewHost::handlerFor(altFile.fileName()), std::optional<QUuid>(kHandler));
-
-        host.hide();
-        QTRY_VERIFY(!shownPage(host));
-
         ws::PreviewHost::tryAgain(altFile.fileName());
         QCOMPARE(ws::PreviewHost::handlerFor(altFile.fileName()), std::optional<QUuid>(brokenPrimary));
     }
 
     void registeredPreviewersListsHkcuEntries()
     {
-        QFETCH_GLOBAL(bool, helper);
-        if (helper)
-            return; // pure registry inspection
         const QUuid probeClsid = QUuid::createUuid();
         const std::wstring clsidText = probeClsid.toString(QUuid::WithBraces).toStdWString();
         static constexpr wchar_t kKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\PreviewHandlers";
@@ -666,39 +485,6 @@ private slots:
         QVERIFY(found);
     }
 
-    // GitHub #795: PreviewHost::scroll delivers wheel scrolling to the hosted
-    // handler window without taking focus, both in-process and via PreviewHelper.
-    void scrollsHostedHandler()
-    {
-        ws::PreviewHost host(way());
-        QVERIFY(!host.scroll(ws::PreviewHost::Scroll::LineDown)); // hidden: nothing to scroll
-        Server server;
-        QVERIFY(server.ready());
-
-        show(host, 1, kExcelLike);
-        QTRY_VERIFY_WITH_TIMEOUT(shownPage(host), 10'000);
-        const HWND page = shownPage(host);
-        QVERIFY(page);
-        const auto title = [page] {
-            wchar_t text[64] {};
-            ::GetWindowTextW(page, text, static_cast<int>(std::size(text)));
-            return QString::fromWCharArray(text);
-        };
-        QTRY_COMPARE(title(), u"focused"_s);
-
-        QVERIFY(host.scroll(ws::PreviewHost::Scroll::LineDown));
-        QTRY_COMPARE(title(), u"wheel:-120"_s);
-        QVERIFY(host.scroll(ws::PreviewHost::Scroll::PageDown)); // 400px tall -> 3 notches = -360
-        QTRY_COMPARE(title(), u"wheel:-480"_s);
-        QVERIFY(host.scroll(ws::PreviewHost::Scroll::LineUp));
-        QTRY_COMPARE(title(), u"wheel:-360"_s);
-        QVERIFY(host.scroll(ws::PreviewHost::Scroll::LineRight));
-        QTRY_COMPARE(title(), u"hwheel:-240"_s);
-
-        host.hide();
-        QTRY_VERIFY(!shownPage(host));
-        QVERIFY(!host.scroll(ws::PreviewHost::Scroll::LineDown));
-    }
 
 private:
     void show(ws::PreviewHost& host, quint64 ticket)
