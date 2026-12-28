@@ -23,6 +23,7 @@
 #include "MarkdownPreview.h"
 #include "ArchiveRows.h"
 #include "PdfPageModel.h"
+#include "PreviewRows.h"
 #include "PictureFile.h"
 #include "PreviewPlacement.h"
 
@@ -151,6 +152,16 @@ class FilePreview : public QObject {
     // could not be read and the source is, the way back still there).
     Q_PROPERTY(bool html READ html NOTIFY contentChanged FINAL)
     Q_PROPERTY(bool sourceMode READ sourceMode NOTIFY contentChanged FINAL)
+    // A text file with a second built-in face (toggleRows): a
+    // .json/.jsonc/.yaml/.yml tree or a subtitle's timeline, parsed in
+    // the document reader's process, its text one click away -- both
+    // built in, never a handler's, and the choice is not remembered.
+    // rowsMode: the rows face is the one shown (not: its text is, the
+    // way back still there). subtitle: the rows are a timeline.
+    Q_PROPERTY(bool rowsFile READ rowsFile NOTIFY contentChanged FINAL)
+    Q_PROPERTY(bool rowsMode READ rowsMode NOTIFY contentChanged FINAL)
+    Q_PROPERTY(bool subtitle READ subtitle NOTIFY contentChanged FINAL)
+    Q_PROPERTY(QAbstractItemModel* previewRows READ previewRows CONSTANT FINAL)
     Q_PROPERTY(ws::ContentTableModel* tableModel READ tableModel NOTIFY contentChanged FINAL)
     Q_PROPERTY(QStringList sheetNames READ sheetNames NOTIFY contentChanged FINAL)
     // Sidebar page thumbnails for multi-page PDFs (togglePdfThumbnails), kept
@@ -160,7 +171,7 @@ class FilePreview : public QObject {
     Q_PROPERTY(int startRow READ startRow NOTIFY contentChanged FINAL)
 
 public:
-    enum Kind { Loading, Picture, Text, Handler, Facts, Message, Video, Archive, Pages, Table, Audio };
+    enum Kind { Loading, Picture, Text, Handler, Facts, Message, Video, Archive, Pages, Table, Audio, Rows };
     Q_ENUM(Kind)
     // Formatted: nothing to say. NoHandler: nothing on this PC draws its
     // kind. HandlerFailed: what does would not, this time. FromInternet:
@@ -329,6 +340,12 @@ public:
     bool html() const { return m_html; }
     bool sourceMode() const { return m_sourceMode; }
     Q_INVOKABLE void toggleSource();
+    bool rowsFile() const { return m_rowsFile; }
+    bool rowsMode() const { return m_rowsMode; }
+    bool subtitle() const { return m_subtitle; }
+    QAbstractItemModel* previewRows() { return &m_previewRows; }
+    Q_INVOKABLE void toggleRows();
+    Q_INVOKABLE void togglePreviewRow(int row) { m_previewRows.toggle(row); }
     // The sound file shown would not play (no decoder for it here, or it is
     // damaged): what is known of it instead, the handler a click away. The
     // engine is the QML item's (AudioPreview), so it says so from there.
@@ -395,9 +412,11 @@ private:
     QString textRange(int firstRow, int firstPos, int lastRow, int lastPos) const;
     // Follow: a handler waits until the row stayed. Table/LeaveTable: a
     // spreadsheet's faces. Handler: a switchable file's handler face, asked
-    // for. Source: a web page's source, asked for (its structure is the
-    // default face).
-    enum class LoadMode { Default, Follow, Table, LeaveTable, Handler, Source };
+    // for. Source: a web page's source, or a tree/timeline file's text,
+    // asked for (the other face is the default). Rows: that file's rows,
+    // asked for (the default face, unless words searched for are marked
+    // in its text instead).
+    enum class LoadMode { Default, Follow, Table, LeaveTable, Handler, Source, Rows };
     void load(const Item& item, LoadMode mode = LoadMode::Default);
     void clearTable();
     void showReading(); // nothing of the file yet: its name, and that it is being read
@@ -455,6 +474,10 @@ private:
     bool m_handlerMode = false; // ... and its handler's face is the one shown
     bool m_html = false; // a web page: structure and source, both built in (toggleSource)
     bool m_sourceMode = false; // ... and its source is the face shown
+    bool m_rowsFile = false; // a tree/timeline file: rows and text, both built in (toggleRows)
+    bool m_rowsMode = false; // ... and its rows are the face shown
+    bool m_subtitle = false; // ... a subtitle's timeline, not a tree
+    PreviewRows m_previewRows;
     std::shared_ptr<const tableproto::Workbook> m_workbook;
     std::unique_ptr<ContentTableModel> m_table;
     bool m_keepPlace = false; // ... in the window as it is: the button stays under the pointer

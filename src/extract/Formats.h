@@ -108,5 +108,8 @@ bool looksLikeMarkup(std::string_view head); // <html, <?xml, <table...
 // Single-byte and double-byte code pages to UTF-16 (MultiByteToWideChar),
 // for formats that store text in one.
 std::u16string decodeCodePage(std::string_view bytes, unsigned codePage);
+// A text file as UTF-16: a byte order mark, else (markup) what it
+// declares, else UTF-8 if it is valid, else the legacy code page.
+std::u16string decodeText(std::string_view bytes, unsigned codePage, bool markup);
 
 } // namespace ws::extract

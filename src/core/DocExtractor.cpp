@@ -850,6 +850,42 @@ DocExtractor::StructResult DocExtractor::structFile(
     return result;
 }
 
+DocExtractor::RowsResult DocExtractor::rowsFile(
+    std::wstring_view path, rowsproto::Kind kind, const std::function<bool()>& cancelled)
+{
+    RowsResult result;
+    const win32::UniqueHandle file(::CreateFileW(win32::longPath(path).c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN,
+        nullptr));
+    FILE_BASIC_INFO basic {};
+    LARGE_INTEGER size {};
+    if (!file.valid() || !::GetFileInformationByHandleEx(file.get(), FileBasicInfo, &basic, sizeof basic)
+        || !::GetFileSizeEx(file.get(), &size))
+        return result;
+    constexpr DWORD kNotHere = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN
+        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+    if ((basic.FileAttributes & kNotHere) || size.QuadPart <= 0)
+        return result;
+    std::string payload;
+    extractproto::Status status = extractproto::Status::Failed;
+    // Only the head is read there, so the size it is told (and the time
+    // it is given, which grows with it) is capped just past the head:
+    // one byte over still says the file goes on.
+    const std::uint64_t told = std::min<std::uint64_t>(static_cast<std::uint64_t>(size.QuadPart),
+        static_cast<std::uint64_t>(rowsproto::kInputBytes) + 1);
+    if (!ask(file.get(), told, extractproto::kRowsMagic, static_cast<std::uint64_t>(kind), rowsproto::kMaxPayload,
+            false, cancelled, status, payload, result.retry))
+        return result;
+    result.status = status;
+    if (status == extractproto::Status::Ok) {
+        if (auto rows = rowsproto::parse(payload))
+            result.rows = std::move(*rows);
+        else
+            result.status = extractproto::Status::Failed;
+    }
+    return result;
+}
+
 DocExtractor::Result DocExtractor::extract(HANDLE file, std::uint64_t size, const std::function<bool()>& cancelled)
 {
     Result result;

@@ -5,6 +5,7 @@
 #include "FontProtocol.h"
 #include "MailProtocol.h"
 #include "Protocol.h"
+#include "RowsProtocol.h"
 #include "StructProtocol.h"
 #include "TableProtocol.h"
 #include "Win32Util.h"
@@ -172,6 +173,18 @@ public:
         bool large = false;
     };
     StructResult structFile(std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled);
+    // A text file's rows for its tree or timeline preview (a
+    // .json/.jsonc/.yaml/.yml tree, a subtitle's timed entries), read
+    // in WinShunExtract.exe (extract::extractRows), never in WinShun:
+    // the untrusted text is parsed there, the rows come back. Only the
+    // first 1 MiB is read, so there is no size cap; Unsupported: not
+    // read as rows, and its text is shown instead.
+    struct RowsResult {
+        extractproto::Status status = extractproto::Status::Failed;
+        rowsproto::Rows rows; // when Ok (lowConfidence: no rows, the text face)
+        bool retry = false;
+    };
+    RowsResult rowsFile(std::wstring_view path, rowsproto::Kind kind, const std::function<bool()>& cancelled);
     void closeIdle(); // ends the extractor processes not reading now
 
     static std::wstring programPath(); // WinShunExtract.exe, next to this program

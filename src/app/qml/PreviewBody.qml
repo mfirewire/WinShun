@@ -1118,6 +1118,122 @@ Item {
             anchors.bottom: archiveList.bottom
         }
     }
+    // A text file's rows: a .json/.jsonc/.yaml/.yml tree (a container's
+    // rows folded by a click on it, the first two levels open) or a
+    // subtitle's timeline (its time, then its words). The text face is
+    // one click away in the header (SpreadsheetButton).
+    Item {
+        id: rowsFace
+        objectName: "previewRowsFace"
+        readonly property bool shown: body.preview.kind === FilePreview.Rows
+        visible: shown
+        anchors.fill: parent
+
+        ListView {
+            id: rowsList
+            objectName: "previewRows"
+            anchors.fill: parent
+            anchors.topMargin: 8
+            anchors.bottomMargin: why.visible ? why.height : 8
+            clip: true
+            model: rowsFace.shown ? body.preview.previewRows : null
+            boundsBehavior: Flickable.StopAtBounds
+            reuseItems: true
+            Accessible.role: Accessible.List
+            Accessible.name: body.preview.subtitle ? qsTr("字幕时间轴") : qsTr("树形预览")
+
+            Connections {
+                target: body.preview
+                function onContentChanged() { rowsList.positionViewAtBeginning() }
+            }
+
+            delegate: Item {
+                id: row
+                required property int index
+                required property string key
+                required property string text
+                required property int level
+                required property int children
+                required property int container
+                required property bool open
+                readonly property bool foldable: container !== 0 && children > 0
+                readonly property real indent: body.padding + Math.min(level, 24) * 16
+
+                width: rowsList.width
+                height: Math.max(28, rowText.implicitHeight + 8)
+                Accessible.role: Accessible.ListItem
+                Accessible.name: key + " " + text
+                Accessible.onPressAction: if (foldable) body.preview.togglePreviewRow(index)
+
+                Rectangle { // a container is a button: it answers the pointer
+                    anchors.fill: parent
+                    anchors.leftMargin: 6
+                    anchors.rightMargin: 6
+                    radius: Theme.smallControlRadius
+                    color: Theme.hover
+                    visible: row.foldable && rowPointer.hovered
+                }
+                HoverHandler {
+                    id: rowPointer
+                    cursorShape: row.foldable ? Qt.PointingHandCursor : Qt.ArrowCursor
+                }
+                TapHandler {
+                    enabled: row.foldable
+                    onTapped: body.preview.togglePreviewRow(row.index)
+                }
+
+                Glyph {
+                    id: rowCaret
+                    x: row.indent
+                    y: 7
+                    size: 14
+                    iconName: row.open ? "caret-down" : "caret-right"
+                    color: Theme.faint
+                    visible: row.foldable && !body.preview.subtitle
+                }
+                Text {
+                    id: rowKey
+                    x: body.preview.subtitle ? body.padding : row.indent + 18
+                    y: 4
+                    width: body.preview.subtitle ? 196 : Math.min(320, Math.max(80, implicitWidth))
+                    text: row.key
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    color: body.preview.subtitle ? Theme.faint : Theme.text
+                    font.pixelSize: Theme.uiBody
+                    font.weight: body.preview.subtitle ? Font.Normal : Theme.fontStrong
+                    font.contextFontMerging: true
+                }
+                Text {
+                    id: rowText
+                    anchors.left: rowKey.right
+                    anchors.leftMargin: 12
+                    anchors.right: parent.right
+                    anchors.rightMargin: body.padding
+                    y: 4
+                    text: row.container !== 0
+                        ? (row.container === 1 ? "{ " : "[ ") + row.children + (row.container === 1 ? " }" : " ]")
+                        : row.text
+                    textFormat: Text.PlainText
+                    wrapMode: body.preview.subtitle ? Text.Wrap : Text.NoWrap
+                    elide: body.preview.subtitle ? Text.ElideNone : Text.ElideRight
+                    color: row.container !== 0 ? Theme.faint : Theme.subtext
+                    font.pixelSize: Theme.uiBody
+                    font.contextFontMerging: true
+                }
+            }
+        }
+        ListScrollBar {
+            dpr: body.dpr
+            visible: rowsFace.shown && rowsList.contentHeight > rowsList.height
+            flickable: rowsList
+            anchors.right: parent.right
+            anchors.rightMargin: body.resizeMargin
+            anchors.top: rowsList.top
+            anchors.bottom: rowsList.bottom
+        }
+    }
+
     // A document through its preview handler: drawn by the handler in a
     // window of its own placed over this area (PreviewHost).
     Item {

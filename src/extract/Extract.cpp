@@ -1,9 +1,12 @@
 #include "Extract.h"
 
 #include "Cfb.h"
+#include "ExcelDate.h"
 #include "Formats.h"
+#include "TextRows.h"
 #include "Zip.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace ws::extract {
@@ -147,6 +150,35 @@ Status extractStruct(Source& source, unsigned codePage, structproto::Document& o
                                      : extractHtmlStruct(bytes, page, out);
     }
     return Status::Unsupported;
+}
+
+Status extractRows(Source& source, rowsproto::Kind kind, unsigned codePage, rowsproto::Rows& out)
+{
+    out = {};
+    if (source.size() == 0)
+        return Status::Unsupported;
+    const unsigned page = codePage != 0 ? codePage : ::GetACP();
+    // The head of the file, as the text face reads it: a longer file's
+    // rows are of its start, and said so (a longer JSON file is not
+    // parsed at all, in parseTextRows).
+    const bool inputCut = source.size() > rowsproto::kInputBytes;
+    std::string bytes(static_cast<std::size_t>(std::min<std::uint64_t>(source.size(), rowsproto::kInputBytes)), '\0');
+    bytes.resize(source.read(0, bytes.data(), bytes.size()));
+    if (bytes.empty())
+        return Status::Broken;
+    std::string text = utf16ToUtf8(decodeText(bytes, page, false));
+    // A lone surrogate in the file encodes as bytes that are not UTF-8:
+    // they become U+FFFD here, so the rows the parser makes are UTF-8.
+    for (std::size_t i = 0; i < text.size();) {
+        const std::size_t length = rowsproto::detail::utf8CharBytes(text, i);
+        if (length == 0) {
+            text.replace(i, 1, "\xEF\xBF\xBD");
+            i += 3;
+        } else {
+            i += length;
+        }
+    }
+    return parseTextRows(kind, text, inputCut, out) ? Status::Ok : Status::Unsupported;
 }
 
 Status extractTable(Source& source, const Options& options, tableproto::Workbook& out)

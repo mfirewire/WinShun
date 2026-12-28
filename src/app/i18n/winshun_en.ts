@@ -4082,6 +4082,14 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
         <translation>Document outline</translation>
     </message>
     <message>
+        <source>字幕时间轴</source>
+        <translation>Subtitle timeline</translation>
+    </message>
+    <message>
+        <source>树形预览</source>
+        <translation>Tree preview</translation>
+    </message>
+    <message>
         <source>目录</source>
         <translation>Outline</translation>
     </message>
@@ -10281,6 +10289,14 @@ Double-click grip: expand/collapse search panel</translation>
         <source>重试原样预览</source>
         <translation>Retry original preview</translation>
     </message>
+    <message>
+        <source>时间轴预览</source>
+        <translation>Timeline preview</translation>
+    </message>
+    <message>
+        <source>树形预览</source>
+        <translation>Tree preview</translation>
+    </message>
 </context>
 <context>
     <name>SyntaxSheet</name>
@@ -13587,6 +13603,30 @@ Content index: %5</translation>
     <message>
         <source>内置预览 · 网页结构</source>
         <translation>Built-in preview · web page structure</translation>
+    </message>
+    <message>
+        <source>内置预览 · 树形</source>
+        <translation>Built-in preview · Tree</translation>
+    </message>
+    <message>
+        <source>内置预览 · 字幕时间轴</source>
+        <translation>Built-in preview · Subtitle timeline</translation>
+    </message>
+    <message>
+        <source>仅显示前 1 MB</source>
+        <translation>Showing the first 1 MB only</translation>
+    </message>
+    <message>
+        <source>内容过长，只显示一部分</source>
+        <translation>Too long to show in full</translation>
+    </message>
+    <message>
+        <source>YAML 结构复杂（锚点、多文档或流式集合等），以文本显示</source>
+        <translation>Complex YAML (anchors, multiple documents, flow collections…), shown as text</translation>
+    </message>
+    <message>
+        <source>文件超过 1 MB，以文本显示</source>
+        <translation>Over 1 MB, shown as text</translation>
     </message>
     <message>
         <source>超过 64 MB，没有读取这个网页文件</source>

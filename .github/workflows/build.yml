@@ -189,11 +189,12 @@ jobs:
       #      e4 bumped 2026-12-26 with the first batch of the next round,
       #      per the bump-at-round-start rule. e5 bumped 2026-12-29: the
       #      e4 tree had accumulated the 0.99.29, default-built-in and
-      #      structured-preview rounds. Every bump keeps the previous
-      #      epoch as a restore-keys fallback: the first e5 run restores
-      #      the e4 tree (no cold build) and saves the refreshed tree
-      #      under the e5 key; after that the fallback never matches and
-      #      the old entry ages out under LRU, no manual deletion.)
+      #      structured-preview rounds. That bump kept e4 as a
+      #      restore-keys fallback for its first run (restoring the e4
+      #      tree, saving the refreshed tree under the e5 key, no cold
+      #      build); the e5 entry is saved now, so the e4 fallback line
+      #      is removed and the old entry ages out under LRU, no manual
+      #      deletion.)
       #   7. The scripts/build.ps1 configure invocation/arguments change.
       # Pointer comments at each pin site repeat this; this list is the
       # canonical one. The marker file written before the save step
@@ -206,7 +207,6 @@ jobs:
           key: lean-build-win2022-deps-qt6.12.1-e5-${{ hashFiles('CMakePresets.json', 'cmake/**') }}
           restore-keys: |
             lean-build-win2022-deps-qt6.12.1-e5-
-            lean-build-win2022-deps-qt6.12.1-e4-
 
       # The restore outputs do not appear in the log by themselves, and
       # hashFiles returns an empty string when its patterns match nothing,
@@ -528,24 +528,24 @@ jobs:
       # in the gate, but the v9/v10 upgrade, emoji-match and
       # document-diagnostics cases run here against the real
       # WinShunExtract.exe. Totals are exactly
-      # 20 passed / 0 failed / 0 skipped: QtTest's own initTestCase and
+      # 22 passed / 0 failed / 0 skipped: QtTest's own initTestCase and
       # cleanupTestCase (neither defined in the file, both counted) plus
-      # the eighteen functions, which have no data rows.
+      # the twenty functions, which have no data rows.
       - name: Legacy document subset (tst_contentdetails)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $env:PATH = "$env:QTDIR\bin;$env:PATH"
-          & build/release/tst_contentdetails.exe -o contentdetails-subset.txt,txt contentIndexLegacyDocUpgrade contentIndexV9Upgrade nonEmptyMatchesAfterEmoji contentIndexerDocumentDiagnostics tableProtocolRoundTripAndValidation excelDateRecognitionAndFormatting extractTableOoxmlAndMarkup csvTsvParsingAndTableModel structProtocolRoundTripAndValidation epubStructBlocks docxStructBlocks rtfPptStructBlocks msgStructBlocks structImageCaps htmlStructBlocks mhtmlStructBlocks odfStructBlocks odsTableBlocks
+          & build/release/tst_contentdetails.exe -o contentdetails-subset.txt,txt contentIndexLegacyDocUpgrade contentIndexV9Upgrade nonEmptyMatchesAfterEmoji contentIndexerDocumentDiagnostics tableProtocolRoundTripAndValidation excelDateRecognitionAndFormatting extractTableOoxmlAndMarkup csvTsvParsingAndTableModel structProtocolRoundTripAndValidation epubStructBlocks docxStructBlocks rtfPptStructBlocks msgStructBlocks structImageCaps htmlStructBlocks mhtmlStructBlocks odfStructBlocks odsTableBlocks jsonYamlTreeRows subtitleTimelineRows
           $code = $LASTEXITCODE
           $body = Get-Content contentdetails-subset.txt -Raw
           Write-Host $body
           if ($code -ne 0) { throw "tst_contentdetails subset exited $code" }
           if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_contentdetails subset output' }
-          if ([int]$Matches[1] -ne 20 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
-            throw "tst_contentdetails subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 20/0/0"
+          if ([int]$Matches[1] -ne 22 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_contentdetails subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 22/0/0"
           }
-          Write-Host 'legacy document subset ok: 20 passed, 0 failed, 0 skipped'
+          Write-Host 'legacy document subset ok: 22 passed, 0 failed, 0 skipped'
 
       # Held-file subset (F1+F2, 4bea6ee6 part): tst_favorites is not in
       # the gate, but its held-favorites case (with the F2 History part)

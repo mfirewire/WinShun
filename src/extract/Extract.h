@@ -2,6 +2,7 @@
 
 #include "DocText.h"
 #include "Protocol.h"
+#include "RowsProtocol.h"
 #include "Source.h"
 #include "StructProtocol.h"
 #include "TableProtocol.h"
@@ -39,6 +40,14 @@ Status extractTable(Source& source, const Options& options, tableproto::Workbook
 // Unsupported, and the caller shows its text instead. A file over 64 MiB
 // is not read for its structure.
 Status extractStruct(Source& source, unsigned codePage, structproto::Document& out);
+
+// A text file's rows for its tree or timeline preview (RowsProtocol.h,
+// TextRows.h): a .json/.jsonc/.yaml/.yml tree, a subtitle's timed
+// entries. Only the first 1 MiB is read, as the text face reads; a
+// longer JSON file, a damaged one, a subtitle with no timed entry
+// answers Unsupported and its text is shown instead. A YAML shape the
+// light reader declines answers Ok with lowConfidence and no rows.
+Status extractRows(Source& source, rowsproto::Kind kind, unsigned codePage, rowsproto::Rows& out);
 
 const char* statusName(Status status) noexcept;
 

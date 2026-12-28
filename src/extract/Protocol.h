@@ -35,7 +35,10 @@
 // (StructProtocol.h, the structured preview of an .epub, a Word document
 // or presentation in either Office form, RTF, or an Outlook mail; a kind
 // with no structured reader answers Unsupported and its text is shown
-// instead).
+// instead). A request with kRowsMagic asks for a text file's rows
+// (RowsProtocol.h, the tree preview of a .json/.jsonc/.yaml/.yml and
+// the timeline preview of a subtitle): `maxText` is then the
+// rowsproto::Kind, and only the first 1 MiB of the file is read.
 // Qt-free.
 
 #include <cstdint>
@@ -56,6 +59,7 @@ inline constexpr std::uint32_t kTableMagic = 0x42545857; // "WXTB": a Request fo
 inline constexpr std::uint32_t kMailMagic = 0x4C4D5857; // "WXML": a Request for a mail's headers, body and attachments
 inline constexpr std::uint32_t kFontMagic = 0x54465857; // "WXFT": a Request for a font's specimen
 inline constexpr std::uint32_t kStructMagic = 0x54535857; // "WXST": a Request for a document's structure
+inline constexpr std::uint32_t kRowsMagic = 0x57525857; // "WXRW": a Request for a text file's rows
 
 enum class Status : std::uint8_t {
     Ok, // text found

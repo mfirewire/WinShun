@@ -129,7 +129,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
             && request.magic != ws::extractproto::kListMagic && request.magic != ws::extractproto::kPagesMagic
             && request.magic != ws::extractproto::kDrawMagic && request.magic != ws::extractproto::kFindMagic
             && request.magic != ws::extractproto::kTableMagic && request.magic != ws::extractproto::kMailMagic
-            && request.magic != ws::extractproto::kFontMagic && request.magic != ws::extractproto::kStructMagic)
+            && request.magic != ws::extractproto::kFontMagic && request.magic != ws::extractproto::kStructMagic
+            && request.magic != ws::extractproto::kRowsMagic)
             return 3;
         const auto file = reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(request.file));
         const auto answer = [pipe](ws::extractproto::Status status, const void* payload, std::size_t bytes) {
@@ -229,6 +230,19 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
             ::CloseHandle(file);
             const std::string payload
                 = status == ws::extractproto::Status::Ok ? ws::structproto::serialize(document) : std::string();
+            if (!answer(status, payload.data(), payload.size()))
+                return 0;
+            continue;
+        }
+        if (request.magic == ws::extractproto::kRowsMagic) { // a text file's rows (tree / subtitle timeline)
+            ws::rowsproto::Rows rows;
+            ws::extract::HandleSource source(file, request.fileSize);
+            const auto kind = static_cast<ws::rowsproto::Kind>(
+                std::min<std::uint64_t>(request.maxText, static_cast<std::uint64_t>(ws::rowsproto::Kind::Lrc)));
+            const ws::extractproto::Status status = ws::extract::extractRows(source, kind, request.codePage, rows);
+            ::CloseHandle(file);
+            const std::string payload
+                = status == ws::extractproto::Status::Ok ? ws::rowsproto::serialize(rows) : std::string();
             if (!answer(status, payload.data(), payload.size()))
                 return 0;
             continue;

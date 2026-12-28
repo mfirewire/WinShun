@@ -82,6 +82,8 @@ unsigned declaredCodePage(std::string_view head)
     return 0;
 }
 
+} // namespace
+
 // The file as UTF-16: a byte order mark, else what it declares, else UTF-8
 // if it is valid, else the legacy code page.
 std::u16string decodeText(std::string_view bytes, unsigned codePage, bool markup)
@@ -102,6 +104,8 @@ std::u16string decodeText(std::string_view bytes, unsigned codePage, bool markup
         cp = isUtf8(bytes.substr(0, 1u << 20)) ? 65001 : codePage;
     return decodeCodePage(bytes, cp);
 }
+
+namespace {
 
 bool isSpace(char16_t c)
 {

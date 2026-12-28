@@ -560,6 +560,28 @@ bool isText(const QString& suffix, const QStringList& more)
     return kTypes.contains(suffix) || more.contains(suffix);
 }
 
+// A text file with a second built-in face: a tree (.json/.jsonc/.yaml/
+// .yml) or a subtitle's timeline (.srt/.vtt/.ass/.lrc), parsed in the
+// document reader's process (DocExtractor::rowsFile).
+std::optional<rowsproto::Kind> rowsKindFor(const QString& suffix)
+{
+    if (suffix == u"json")
+        return rowsproto::Kind::Json;
+    if (suffix == u"jsonc")
+        return rowsproto::Kind::Jsonc;
+    if (suffix == u"yaml" || suffix == u"yml")
+        return rowsproto::Kind::Yaml;
+    if (suffix == u"srt")
+        return rowsproto::Kind::Srt;
+    if (suffix == u"vtt")
+        return rowsproto::Kind::Vtt;
+    if (suffix == u"ass")
+        return rowsproto::Kind::Ass;
+    if (suffix == u"lrc")
+        return rowsproto::Kind::Lrc;
+    return std::nullopt;
+}
+
 QString timeText(const FILETIME& time)
 {
     ULARGE_INTEGER t;
@@ -638,6 +660,11 @@ struct FilePreview::Loaded {
     bool handlerMode = false; // ... its handler's face asked for and shown
     bool html = false; // a web page: structure and source, both built in
     bool sourceMode = false; // ... and its source is the face shown
+    bool rowsFile = false; // a tree/timeline file: rows and text, both built in
+    bool rowsMode = false; // ... and its rows are the face shown
+    bool subtitle = false; // ... a subtitle's timeline, not a tree
+    QList<PreviewRows::Row> previewRows; // Rows: the tree/timeline rows
+    int previewOpenDepth = 2; // ... containers above this level open
     std::shared_ptr<const tableproto::Workbook> workbook;
     QImage image; // Picture; Facts: the thumbnail or icon
     QSize imageSize; // Picture: as decoded
@@ -1398,6 +1425,10 @@ void FilePreview::clearTable()
     m_handlerMode = false;
     m_html = false;
     m_sourceMode = false;
+    m_rowsFile = false;
+    m_rowsMode = false;
+    m_subtitle = false;
+    m_previewRows.clear();
     m_workbook.reset();
     if (m_table)
         m_table.release()->deleteLater(); // the Loader drops its view on contentChanged
@@ -1466,6 +1497,17 @@ void FilePreview::toggleSource()
     // 源码预览, and back (retrying the structure when it could not be
     // read and the source is what showed).
     load(m_item, m_sourceMode ? LoadMode::Default : LoadMode::Source);
+    m_keepPlace = true;
+}
+
+void FilePreview::toggleRows()
+{
+    if (!m_open || m_external || m_reading || !m_rowsFile)
+        return;
+    // Both faces are built in: the rows by default, the text on 文本预览,
+    // and back (retrying the rows when they could not be read and the
+    // text is what showed).
+    load(m_item, m_rowsMode ? LoadMode::Source : LoadMode::Rows);
     m_keepPlace = true;
 }
 
@@ -1614,6 +1656,11 @@ void FilePreview::load(const Item& item, LoadMode mode)
     if (mode == LoadMode::Follow && m_sourceMode
         && m_item.path.compare(item.path, Qt::CaseInsensitive) == 0)
         mode = LoadMode::Source;
+    // The same tree/timeline file again keeps the face it is on, as a
+    // web page does; another file starts on its rows.
+    if (mode == LoadMode::Follow && m_rowsFile && !m_rowsMode && m_kind == Text
+        && m_item.path.compare(item.path, Qt::CaseInsensitive) == 0)
+        mode = LoadMode::Source;
     const quint64 generation = ++m_generation;
     const bool asTable = mode == LoadMode::Table;
     m_handlerNotBefore = mode == LoadMode::Follow ? QDeadlineTimer(kFollowedHandlerWait) : QDeadlineTimer();
@@ -1630,7 +1677,8 @@ void FilePreview::load(const Item& item, LoadMode mode)
     // the rows look slow (GitHub #186). A document's own window is gone
     // already and a video must stop: those give way at once.
     if (asTable || m_tableMode
-        || (m_kind != Text && m_kind != Picture && m_kind != Facts && m_kind != Message && m_kind != Archive && m_kind != Pages))
+        || (m_kind != Text && m_kind != Picture && m_kind != Facts && m_kind != Message && m_kind != Archive
+            && m_kind != Pages && m_kind != Rows))
         showReading();
 
     const QStringList textTypes = m_textExtensions;
@@ -1787,6 +1835,9 @@ void FilePreview::load(const Item& item, LoadMode mode)
             const bool openDocument = !cloudOnly
                 && (suffix == u"odt" || suffix == u"ott" || suffix == u"odp" || suffix == u"otp");
             loaded->html = webPage;
+            const std::optional<rowsproto::Kind> rowsKind = cloudOnly ? std::nullopt : rowsKindFor(suffix);
+            loaded->rowsFile = rowsKind.has_value();
+            loaded->subtitle = rowsKind && rowsproto::isSubtitle(*rowsKind);
             // Shown built-in by default, the handler's face on 原样预览: a
             // document's text, a font's specimen, a sound file playing, a
             // mail's body, an Outlook mail's facts — and any other kind a
@@ -2272,6 +2323,69 @@ void FilePreview::load(const Item& item, LoadMode mode)
                 } else if (!done && webPage) {
                     done = readText(); // its source, as before structure
                 }
+            } else if (rowsKind && mode != LoadMode::Source && (mode == LoadMode::Rows || words.isEmpty())) {
+                // Its rows (a tree, a subtitle's timeline), parsed in the
+                // document reader's process: the untrusted text is never
+                // parsed here. One that cannot be read so (damaged, past
+                // a cap, a JSON file longer than the head read, a YAML
+                // shape the light reader declines, no timed entry) falls
+                // to its text, the way back still there. Words searched
+                // for are marked in the text instead (the default face
+                // then), as a Markdown file's are.
+                step("reading its rows (the document reader)");
+                const DocExtractor::RowsResult read = previewReader().rowsFile(native, *rowsKind, stale);
+                if (stale())
+                    return;
+                QString rowsNote; // why the text face, when that is what shows
+                if (read.status == extractproto::Status::Ok && read.rows.lowConfidence) {
+                    rowsNote = QCoreApplication::translate("ws::FilePreview",
+                        "YAML 结构复杂（锚点、多文档或流式集合等），以文本显示");
+                } else if (read.status == extractproto::Status::Ok && !read.rows.rows.empty()) {
+                    loaded->kind = Rows;
+                    loaded->rowsMode = true;
+                    loaded->previewOpenDepth = loaded->subtitle ? 1 : 2;
+                    loaded->previewRows.reserve(static_cast<qsizetype>(read.rows.rows.size()));
+                    int shown = 0; // rows at first, for the window's height
+                    for (const rowsproto::Row& row : read.rows.rows) {
+                        PreviewRows::Row made;
+                        made.key = QString::fromUtf8(row.key);
+                        made.text = QString::fromUtf8(row.text);
+                        made.level = row.level;
+                        made.children = static_cast<int>(row.children);
+                        made.container = static_cast<int>(row.value);
+                        loaded->previewRows.append(std::move(made));
+                        if (row.level <= loaded->previewOpenDepth)
+                            ++shown;
+                    }
+                    // Each container's end: the first row after it at its
+                    // level or above (the rows are in tree order, their
+                    // levels and child counts already checked there).
+                    for (qsizetype i = 0; i < loaded->previewRows.size(); ++i) {
+                        qsizetype end = i + 1;
+                        while (end < loaded->previewRows.size()
+                            && loaded->previewRows[end].level > loaded->previewRows[i].level)
+                            ++end;
+                        loaded->previewRows[i].end = static_cast<int>(end);
+                    }
+                    loaded->rows = shown;
+                    summary.insert(1, loaded->subtitle
+                            ? QCoreApplication::translate("ws::FilePreview", "内置预览 · 字幕时间轴")
+                            : QCoreApplication::translate("ws::FilePreview", "内置预览 · 树形"));
+                    if (read.rows.inputCut)
+                        summary.insert(2, QCoreApplication::translate("ws::FilePreview", "仅显示前 1 MB"));
+                    if (read.rows.truncated)
+                        summary.insert(read.rows.inputCut ? 3 : 2,
+                            QCoreApplication::translate("ws::FilePreview", "内容过长，只显示一部分"));
+                    done = true;
+                } else if (bytes > static_cast<qint64>(kTextBytes)
+                    && (*rowsKind == rowsproto::Kind::Json || *rowsKind == rowsproto::Kind::Jsonc)) {
+                    rowsNote = QCoreApplication::translate("ws::FilePreview", "文件超过 1 MB，以文本显示");
+                }
+                if (!done) {
+                    done = readText();
+                    if (done && !rowsNote.isEmpty())
+                        summary.insert(1, rowsNote);
+                }
             } else if (!cloudOnly && !isPdf && !savedPage
                 // A spreadsheet export can be HTML. Let the document reader try
                 // its cells and then its text, before treating markup as plain text.
@@ -2476,6 +2590,13 @@ void FilePreview::apply(quint64 generation, std::shared_ptr<Loaded> loaded)
     m_handlerMode = loaded->handlerMode;
     m_html = loaded->html;
     m_sourceMode = loaded->sourceMode;
+    m_rowsFile = loaded->rowsFile;
+    m_rowsMode = loaded->rowsMode;
+    m_subtitle = loaded->subtitle;
+    if (loaded->kind == Rows)
+        m_previewRows.reset(std::move(loaded->previewRows), loaded->previewOpenDepth);
+    else
+        m_previewRows.clear();
     m_plain = loaded->plain;
     m_plainNote = loaded->plainNote;
     m_summary = loaded->summary;
@@ -2648,7 +2769,8 @@ QRect FilePreview::placeBeside(QSize wanted)
         want = QSize(std::max(360, wanted.width() > 0 ? qCeil(wanted.width() / screen->devicePixelRatio()) + kPad : 720),
             std::max(280, wanted.height() > 0 ? qCeil(wanted.height() / screen->devicePixelRatio()) + kPad + kHeader : 540));
         break;
-    case Text: {
+    case Text:
+    case Rows: {
         // As tall as the text, about (a line of the code font, by 界面大小).
         const int step = uisize::fontStep(uisize::parse(SystemTheme::uiSize()));
         const int line = step == 0 ? 18 : step == 2 ? 22 : 20;
@@ -2750,7 +2872,8 @@ QRect FilePreview::placeCentred(QSize wanted)
         want = QSize(std::max(480, qCeil(content.width()) + kPad), std::max(360, qCeil(content.height()) + kPad + chrome));
         break;
     }
-    case Text: {
+    case Text:
+    case Rows: {
         const int step = uisize::fontStep(uisize::parse(SystemTheme::uiSize()));
         const int line = step == 0 ? 18 : step == 2 ? 22 : 20;
         want = QSize(960, std::clamp(chrome + kPad + m_textRows * line, 360, most.height()));

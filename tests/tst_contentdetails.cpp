@@ -2534,6 +2534,175 @@ private slots:
         QCOMPARE(model.formatColumnValues(1, &colItems), u"华东, 上海\n"_s);
         QCOMPARE(colItems, 1);
     }
+    void jsonYamlTreeRows()
+    {
+        const auto rowsOf = [](rowsproto::Kind kind, const std::string& text, rowsproto::Rows& rows) {
+            extract::MemorySource mem(text);
+            return extract::extractRows(mem, kind, 936, rows);
+        };
+        rowsproto::Rows rows;
+        QCOMPARE(rowsOf(rowsproto::Kind::Json,
+                     R"({"a":[1,{"b":"x"},"s"],"c":{},"d":true})", rows),
+            extract::Status::Ok);
+        QCOMPARE(rows.rows.size(), 8u);
+        QCOMPARE(rows.rows[0].value, rowsproto::Value::Object);
+        QCOMPARE(rows.rows[0].children, 3u);
+        QCOMPARE(rows.rows[1].key, std::string("a"));
+        QCOMPARE(rows.rows[1].value, rowsproto::Value::Array);
+        QCOMPARE(rows.rows[2].key, std::string("[0]"));
+        QCOMPARE(rows.rows[2].text, std::string("1"));
+        QCOMPARE(rows.rows[4].level, std::uint8_t {3});
+        QCOMPARE(rows.rows[4].text, std::string("\"x\""));
+        QCOMPARE(rows.rows[6].children, 0u); // an empty object
+        // The protocol round-trips, and refuses a lying child count, a
+        // level jump, and a row count past the cap.
+        const std::string bytes = rowsproto::serialize(rows);
+        QVERIFY(rowsproto::parse(bytes).has_value());
+        rowsproto::Rows lying = rows;
+        lying.rows[0].children = 2;
+        QVERIFY(!rowsproto::parse(rowsproto::serialize(lying)).has_value());
+        lying = rows;
+        lying.rows[1].level = 3;
+        QVERIFY(!rowsproto::parse(rowsproto::serialize(lying)).has_value());
+        QVERIFY(!rowsproto::parse(std::string_view(bytes).substr(0, bytes.size() - 1)).has_value());
+        QVERIFY(!rowsproto::parse(bytes + "x").has_value());
+
+        // Damaged, trailing, and over-cap JSON falls to the text face.
+        QCOMPARE(rowsOf(rowsproto::Kind::Json, R"({"a":})", rows), extract::Status::Unsupported);
+        QCOMPARE(rowsOf(rowsproto::Kind::Json, "{} {}", rows), extract::Status::Unsupported);
+        QCOMPARE(rowsOf(rowsproto::Kind::Json, std::string(64, '[') + std::string(64, ']'), rows),
+            extract::Status::Ok); // depth 64 exactly
+        QCOMPARE(rowsOf(rowsproto::Kind::Json, std::string(65, '[') + std::string(65, ']'), rows),
+            extract::Status::Unsupported); // depth past 64
+        std::string many = "[";
+        for (int i = 0; i < 50'000; ++i)
+            many += i ? ",0" : "0";
+        many += "]";
+        QCOMPARE(rowsOf(rowsproto::Kind::Json, many, rows), extract::Status::Unsupported); // nodes past 50,000
+        // A long string is a capped preview, said truncated.
+        QCOMPARE(rowsOf(rowsproto::Kind::Json, "[\"" + std::string(300, 'a') + "\"]", rows), extract::Status::Ok);
+        QVERIFY(rows.truncated);
+        QVERIFY(rowsproto::detail::utf8Chars(rows.rows[1].text) <= rowsproto::kMaxPreviewChars);
+        // A JSON file longer than the 1 MiB head is not parsed at all.
+        QCOMPARE(rowsOf(rowsproto::Kind::Json, "[\"" + std::string(1u << 20, 'a') + "\"]", rows),
+            extract::Status::Unsupported);
+
+        // JSONC: comments and trailing commas stripped, strings untouched;
+        // an unterminated comment falls to text.
+        QCOMPARE(rowsOf(rowsproto::Kind::Jsonc,
+                     "{ // note\n \"a\": [1, 2,], /* x */ \"b\": \"//not a comment\", }", rows),
+            extract::Status::Ok);
+        QCOMPARE(rows.rows.size(), 5u);
+        QCOMPARE(rows.rows[4].text, std::string("\"//not a comment\""));
+        QCOMPARE(rowsOf(rowsproto::Kind::Jsonc, "{\"a\": 1 /* open", rows), extract::Status::Unsupported);
+
+        // YAML by indentation: maps, lists (indentless too), a list of
+        // maps, nested lists, a block scalar as text, null for empty.
+        QCOMPARE(rowsOf(rowsproto::Kind::Yaml,
+                     "name: test\nlist:\n  - one\n  - key: val\n    other: 2\nseq:\n- a\n- b\nempty:\n"
+                     "block: |\n  line1\n  line2\n",
+                     rows),
+            extract::Status::Ok);
+        QCOMPARE(rows.rows.size(), 11u);
+        QCOMPARE(rows.rows[1].value, rowsproto::Value::Array);
+        QCOMPARE(rows.rows[1].children, 2u);
+        QCOMPARE(rows.rows[3].value, rowsproto::Value::Object);
+        QCOMPARE(rows.rows[3].children, 2u);
+        QCOMPARE(rows.rows[6].value, rowsproto::Value::Array); // the indentless sequence
+        QCOMPARE(rows.rows[9].text, std::string("null"));
+        QCOMPARE(rows.rows[10].text, std::string("line1\nline2"));
+        QVERIFY(rowsproto::parse(rowsproto::serialize(rows)).has_value());
+        // Anchors, flow collections and a second document are declined
+        // as low confidence: no rows, the text face says why.
+        for (const std::string& text : {std::string("a: &x 1\nb: *x\n"), std::string("a: [1, 2]\n"),
+                 std::string("a: 1\n---\nb: 2\n"), std::string("a: !!str x\n")}) {
+            QCOMPARE(rowsOf(rowsproto::Kind::Yaml, text, rows), extract::Status::Ok);
+            QVERIFY(rows.lowConfidence);
+            QVERIFY(rows.rows.empty());
+        }
+        // A YAML file past the head: rows of its start, inputCut said,
+        // the partial last line dropped.
+        std::string bigYaml = "a: 1\n";
+        while (bigYaml.size() <= (1u << 20))
+            bigYaml += "b: 2\n";
+        QCOMPARE(rowsOf(rowsproto::Kind::Yaml, bigYaml, rows), extract::Status::Ok);
+        QVERIFY(rows.inputCut);
+        // UTF-16 with a byte order mark decodes in the sandbox.
+        std::string utf16 = "\xFF\xFE";
+        for (const char c : std::string("a: 1\n")) {
+            utf16 += c;
+            utf16 += '\0';
+        }
+        QCOMPARE(rowsOf(rowsproto::Kind::Yaml, utf16, rows), extract::Status::Ok);
+        QCOMPARE(rows.rows[0].key, std::string("a"));
+    }
+
+    void subtitleTimelineRows()
+    {
+        const auto rowsOf = [](rowsproto::Kind kind, const std::string& text, rowsproto::Rows& rows) {
+            extract::MemorySource mem(text);
+            return extract::extractRows(mem, kind, 936, rows);
+        };
+        rowsproto::Rows rows;
+        QCOMPARE(rowsOf(rowsproto::Kind::Srt,
+                     "1\n00:00:01,000 --> 00:00:03,500\n<i>Hello</i> world\nsecond line\n\n"
+                     "bad block\n\n2\n00:00:04,000 --> 00:00:05,000\nBye\n",
+                     rows),
+            extract::Status::Ok);
+        QCOMPARE(rows.rows.size(), 2u);
+        QCOMPARE(rows.rows[0].key, std::string("0:00:01.000 \xE2\x86\x92 0:00:03.500"));
+        QCOMPARE(rows.rows[0].text, std::string("Hello world\nsecond line"));
+        QVERIFY(rowsproto::parse(rowsproto::serialize(rows)).has_value());
+        // A GBK subtitle decodes by the legacy code page in the sandbox.
+        QCOMPARE(rowsOf(rowsproto::Kind::Srt,
+                     "1\n00:00:01,000 --> 00:00:02,000\n\xD6\xD0\xCE\xC4\n", rows),
+            extract::Status::Ok);
+        QCOMPARE(rows.rows[0].text, std::string("\xE4\xB8\xAD\xE6\x96\x87"));
+
+        QCOMPARE(rowsOf(rowsproto::Kind::Vtt,
+                     "WEBVTT\n\nNOTE a comment\nmore\n\ncue1\n00:01.000 --> 00:03.000 align:start\n<c>Hi</c>\n",
+                     rows),
+            extract::Status::Ok);
+        QCOMPARE(rows.rows.size(), 1u);
+        QCOMPARE(rows.rows[0].key, std::string("00:01.000 \xE2\x86\x92 00:03.000"));
+        QCOMPARE(rows.rows[0].text, std::string("Hi"));
+        QCOMPARE(rowsOf(rowsproto::Kind::Vtt, "00:01.000 --> 00:03.000\nHi\n", rows),
+            extract::Status::Unsupported); // no WEBVTT header
+
+        // ASS: Dialogue fields by the Format line (reordered here), the
+        // style tags stripped, commas in the words kept, Comment skipped.
+        QCOMPARE(rowsOf(rowsproto::Kind::Ass,
+                     "[Events]\nFormat: Start, End, Layer, Style, Text\n"
+                     "Dialogue: 0:00:01.00,0:00:03.50,0,Default,{\\an8}Hello, world\\Nnext\n"
+                     "Comment: 0:00:01.00,0:00:02.00,0,Default,hidden\n",
+                     rows),
+            extract::Status::Ok);
+        QCOMPARE(rows.rows.size(), 1u);
+        QCOMPARE(rows.rows[0].text, std::string("Hello, world\nnext"));
+
+        QCOMPARE(rowsOf(rowsproto::Kind::Lrc, "[ti:Song]\n[00:01.50]first\n[00:03][00:05.25]again\nbad\n", rows),
+            extract::Status::Ok);
+        QCOMPARE(rows.rows.size(), 3u);
+        QCOMPARE(rows.rows[1].key, std::string("00:03.000"));
+        QCOMPARE(rows.rows[2].text, std::string("again"));
+
+        // No timed entry: the text face. One entry's words are capped,
+        // and the entries are capped, both said truncated.
+        QCOMPARE(rowsOf(rowsproto::Kind::Srt, "just words\nmore words\n", rows), extract::Status::Unsupported);
+        QCOMPARE(rowsOf(rowsproto::Kind::Lrc, "[ti:Song]\nno times\n", rows), extract::Status::Unsupported);
+        QCOMPARE(rowsOf(rowsproto::Kind::Srt,
+                     "1\n00:00:01,000 --> 00:00:02,000\n" + std::string(1500, 'a') + "\n", rows),
+            extract::Status::Ok);
+        QVERIFY(rows.truncated);
+        QVERIFY(rowsproto::detail::utf8Chars(rows.rows[0].text) <= rowsproto::kMaxSubtitleChars);
+        std::string many;
+        for (int i = 0; i < 20'001; ++i)
+            many += "[00:01.00]line\n";
+        QCOMPARE(rowsOf(rowsproto::Kind::Lrc, many, rows), extract::Status::Ok);
+        QCOMPARE(rows.rows.size(), 20'000u);
+        QVERIFY(rows.truncated);
+        QVERIFY(rowsproto::parse(rowsproto::serialize(rows)).has_value());
+    }
 };
 QTEST_GUILESS_MAIN(ContentDetailsTest)
 #include "tst_contentdetails.moc"

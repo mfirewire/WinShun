@@ -413,6 +413,7 @@ qt_add_qml_module(WinShun
         KeyPresser.cpp KeyPresser.h
         FilePreview.cpp FilePreview.h
         ArchiveRows.cpp ArchiveRows.h # the tree in the preview of an archive (#739)
+        PreviewRows.cpp PreviewRows.h # the tree / timeline rows of a text file's preview
         PdfPageModel.cpp PdfPageModel.h # a PDF's pages in the preview (#813): where they are
         PdfPageRenderer.cpp PdfPageRenderer.h # ... and their pictures
         MarkdownPreview.cpp MarkdownPreview.h
