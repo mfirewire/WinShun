@@ -1768,7 +1768,7 @@ void FilePreview::load(const Item& item, LoadMode mode)
                 at += n;
             } while (at < line.size());
         }
-        for (const syntax::Symbol& symbol : syntax::symbolsFor(fileName, lines.left(count))) {
+        for (const syntax::Symbol& symbol : syntax::symbolsFor(fileName, lines.mid(0, count))) {
             if (symbol.line < 0 || symbol.line >= count || rowOfLine[symbol.line] < 0)
                 continue;
             loaded.codeSymbols.append(QVariantMap {

@@ -2747,10 +2747,10 @@ private slots:
     {
         // C++: a type, a free function, a method; calls, control
         // flow and declarations are not symbols.
-        const auto cpp = syntax::symbolsFor(u"x.cpp",
-            {u"namespace ws {", u"class Preview {", u"    void show(int row) {", u"        if (row) {",
-             u"            hide();", u"        }", u"    }", u"    void hide();", u"};",
-             u"int main() {", u"    return run();", u"}"});
+        const auto cpp = syntax::symbolsFor(u"x.cpp"_s,
+            {u"namespace ws {"_s, u"class Preview {"_s, u"    void show(int row) {"_s, u"        if (row) {"_s,
+             u"            hide();"_s, u"        }"_s, u"    }"_s, u"    void hide();"_s, u"};"_s,
+             u"int main() {"_s, u"    return run();"_s, u"}"_s});
         QCOMPARE(cpp.size(), 4u);
         QCOMPARE(cpp[0].title, u"namespace ws");
         QCOMPARE(cpp[1].title, u"class Preview");
@@ -2760,27 +2760,27 @@ private slots:
         QCOMPARE(cpp[3].title, u"int main()");
         // Python by indentation, async included; Go receiver methods,
         // Rust fn/impl, JS arrow consts, QML ids and functions.
-        const auto py = syntax::symbolsFor(u"x.py",
-            {u"class A:", u"    def run(self):", u"        pass", u"async def main():", u"    pass"});
+        const auto py = syntax::symbolsFor(u"x.py"_s,
+            {u"class A:"_s, u"    def run(self):"_s, u"        pass"_s, u"async def main():"_s, u"    pass"_s});
         QCOMPARE(py.size(), 3u);
         QCOMPARE(py[1].level, 1);
         QCOMPARE(py[2].level, 0);
-        const auto go = syntax::symbolsFor(u"x.go",
-            {u"type Server struct {", u"}", u"func (s *Server) Start() error {", u"}"});
+        const auto go = syntax::symbolsFor(u"x.go"_s,
+            {u"type Server struct {"_s, u"}"_s, u"func (s *Server) Start() error {"_s, u"}"_s});
         QCOMPARE(go.size(), 2u);
         QCOMPARE(go[1].level, 1);
-        const auto rs = syntax::symbolsFor(u"x.rs",
-            {u"struct Point {", u"}", u"impl Point {", u"    fn new() -> Self {", u"    }", u"}"});
+        const auto rs = syntax::symbolsFor(u"x.rs"_s,
+            {u"struct Point {"_s, u"}"_s, u"impl Point {"_s, u"    fn new() -> Self {"_s, u"    }"_s, u"}"_s});
         QCOMPARE(rs.size(), 3u);
-        const auto js = syntax::symbolsFor(u"x.ts",
-            {u"export class App {", u"  run() {", u"  }", u"}", u"const helper = (x) => x + 1;"});
+        const auto js = syntax::symbolsFor(u"x.ts"_s,
+            {u"export class App {"_s, u"  run() {"_s, u"  }"_s, u"}"_s, u"const helper = (x) => x + 1;"_s});
         QCOMPARE(js.size(), 3u);
-        const auto qml = syntax::symbolsFor(u"x.qml",
-            {u"Item {", u"    id: root", u"    function jump() {", u"    }", u"}"});
+        const auto qml = syntax::symbolsFor(u"x.qml"_s,
+            {u"Item {"_s, u"    id: root"_s, u"    function jump() {"_s, u"    }"_s, u"}"_s});
         QCOMPARE(qml.size(), 2u);
         // Not code, and the cap.
-        QVERIFY(syntax::symbolsFor(u"x.txt", {u"class A {"}).empty());
-        QVERIFY(syntax::symbolsFor(u"x.md", {u"# Title"}).empty());
+        QVERIFY(syntax::symbolsFor(u"x.txt"_s, {u"class A {"_s}).empty());
+        QVERIFY(syntax::symbolsFor(u"x.md"_s, {u"# Title"_s}).empty());
         QStringList many;
         for (int i = 0; i < 2100; ++i)
             many.append(u"void f%1() {"_s.arg(i));
