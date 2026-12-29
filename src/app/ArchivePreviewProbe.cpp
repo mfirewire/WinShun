@@ -17,6 +17,8 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QScreen>
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <miniz.h>
@@ -130,6 +132,123 @@ bool writeTarLongName(const QString& path)
     QFile out(path);
     return out.open(QIODevice::WriteOnly) && out.write(tar) == tar.size();
 }
+// The smallest Word document, spreadsheet and Photoshop picture the
+// readers take (as tst_archivepreview makes them), for members of those
+// kinds; and a SQLite database made here, as the app can.
+QByteArray zipBytes(const QList<QPair<QByteArray, QByteArray>>& parts)
+{
+    mz_zip_archive zip {};
+    if (!mz_zip_writer_init_heap(&zip, 0, 0))
+        return {};
+    for (const auto& [name, bytes] : parts)
+        mz_zip_writer_add_mem(&zip, name.constData(), bytes.constData(), static_cast<size_t>(bytes.size()),
+            MZ_BEST_SPEED);
+    void* raw = nullptr;
+    size_t len = 0;
+    mz_zip_writer_finalize_heap_archive(&zip, &raw, &len);
+    const QByteArray out(static_cast<const char*>(raw), static_cast<qsizetype>(len));
+    mz_free(raw);
+    mz_zip_writer_end(&zip);
+    return out;
+}
+
+QByteArray docxBytes()
+{
+    return zipBytes({
+        {"_rels/.rels",
+            "<?xml version=\"1.0\"?>"
+            "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+            "<Relationship Id=\"rId1\" "
+            "Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" "
+            "Target=\"word/document.xml\"/></Relationships>"},
+        {"word/document.xml",
+            u"<?xml version=\"1.0\"?><w:document xmlns:w=\"urn:w\"><w:body>"
+            "<w:p><w:pPr><w:outlineLvl w:val=\"0\"/></w:pPr><w:r><w:t>成员标题</w:t></w:r></w:p>"
+            "<w:p><w:r><w:t>成员正文</w:t></w:r></w:p>"
+            "</w:body></w:document>"_s.toUtf8()},
+    });
+}
+
+QByteArray xlsxBytes()
+{
+    return zipBytes({
+        {"_rels/.rels",
+            "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+            "<Relationship Id=\"rId1\" "
+            "Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" "
+            "Target=\"xl/workbook.xml\"/></Relationships>"},
+        {"xl/workbook.xml",
+            u"<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" "
+            "xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">"
+            "<sheets><sheet name=\"销售\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>"_s.toUtf8()},
+        {"xl/_rels/workbook.xml.rels",
+            "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+            "<Relationship Id=\"rId1\" "
+            "Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" "
+            "Target=\"worksheets/sheet1.xml\"/></Relationships>"},
+        {"xl/worksheets/sheet1.xml",
+            u"<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>"
+            "<row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>客户</t></is></c>"
+            "<c r=\"B1\" t=\"inlineStr\"><is><t>华东科技</t></is></c></row>"
+            "</sheetData></worksheet>"_s.toUtf8()},
+    });
+}
+
+QByteArray psdBytes()
+{
+    std::string psd = "8BPS";
+    const auto big = [&](quint64 value, int size) {
+        for (int i = size - 1; i >= 0; --i)
+            psd.push_back(static_cast<char>(value >> (8 * i)));
+    };
+    big(1, 2);
+    psd.append(6, '\0');
+    big(3, 2);
+    big(2, 4);
+    big(2, 4);
+    big(8, 2);
+    big(3, 2);
+    big(0, 4);
+    big(0, 4);
+    big(0, 4);
+    big(0, 2);
+    psd += std::string("\xFF\x00\x00\x00", 4);
+    psd += std::string("\x00\xFF\x00\x00", 4);
+    psd += std::string("\x00\x00\xFF\x00", 4);
+    return QByteArray::fromStdString(psd);
+}
+
+QByteArray sqliteBytes(const QString& path)
+{
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase(u"QSQLITE"_s, u"archive-probe"_s);
+        db.setDatabaseName(path);
+        if (!db.open())
+            return {};
+        QSqlQuery query(db);
+        query.exec(u"create table t (name text, n integer)"_s);
+        query.exec(u"insert into t values ('member', 3)"_s);
+        db.close();
+    }
+    QSqlDatabase::removeDatabase(u"archive-probe"_s);
+    QFile in(path);
+    return in.open(QIODevice::ReadOnly) ? in.readAll() : QByteArray();
+}
+
+// A system font's bytes for a member, the first .ttf/.ttc of a size the
+// specimen takes; empty when there is none to take.
+QByteArray systemFontBytes()
+{
+    const QDir fonts(qEnvironmentVariable("WINDIR") + u"/Fonts"_s);
+    for (const QFileInfo& font : fonts.entryInfoList({u"*.ttf"_s, u"*.ttc"_s}, QDir::Files, QDir::Name)) {
+        if (font.size() <= 0 || font.size() > 32 * 1024 * 1024)
+            continue;
+        QFile in(font.filePath());
+        if (in.open(QIODevice::ReadOnly))
+            return in.readAll();
+    }
+    return {};
+}
 } // namespace
 
 bool checkArchivePreview(QQmlEngine* engine, const QDir& output, const QString& fixtures, bool narrow)
@@ -168,22 +287,41 @@ bool checkArchivePreview(QQmlEngine* engine, const QDir& output, const QString& 
     check(writeZip(many, lots), u"made the zip of many files"_s);
     const QString empty = zips + u"/空的.zip"_s;
     check(writeZip(empty, {}), u"made the empty zip"_s);
-    // One of each face a member can take, and one too large to take out.
+    // One of each face a member can take, a sound member, and a text
+    // member past the whole-member cap (its head shows). A system font
+    // joins them when there is one of a size the specimen takes.
     QImage dot(16, 16, QImage::Format_RGB32);
     dot.fill(Qt::red);
     QByteArray png;
     QBuffer pngOut(&png);
     pngOut.open(QIODevice::WriteOnly);
     dot.save(&pngOut, "PNG");
+    QByteArray bigText;
+    while (bigText.size() < 65 * 1024 * 1024)
+        bigText += QByteArrayLiteral("a line of the big member\n");
+    QList<QPair<QString, QByteArray>> memberParts {
+        {u"01.png"_s, png},
+        {u"02.txt"_s, QByteArray("hello member\nsecond line\n")},
+        {u"03.csv"_s, QByteArray("name,score\nann,3\nbob,5\n")},
+        {u"04.docx"_s, docxBytes()},
+        {u"05.xlsx"_s, xlsxBytes()},
+        {u"06.eml"_s, QByteArrayLiteral("From: zhang@example.com\r\nSubject: member mail\r\n"
+                                        "Content-Type: text/plain; charset=utf-8\r\n\r\nmember body\r\n")},
+        {u"07.html"_s, QByteArrayLiteral("<html><head><title>Member Page</title></head>"
+                                         "<body><h1>Member Heading</h1><p>member words</p></body></html>")},
+        {u"08.json"_s, QByteArrayLiteral("{\"outer\": {\"inner\": [1, 2, 3]}}")},
+        {u"09.psd"_s, psdBytes()},
+        {u"10.db"_s, sqliteBytes(zips + u"/member.db"_s)},
+    };
+    const QByteArray font = systemFontBytes();
+    const bool hasFont = !font.isEmpty();
+    if (hasFont)
+        memberParts.append({u"11.ttf"_s, font});
+    memberParts.append({u"12.mp3"_s, QByteArray(400, '\0')});
+    memberParts.append({u"13-big.txt"_s, bigText});
+    const int memberCount = static_cast<int>(memberParts.size());
     const QString members = zips + u"/成员.zip"_s;
-    check(writeZipData(members,
-              {{u"01.png"_s, png},
-                  {u"02.txt"_s, QByteArray("hello member\nsecond line\n")},
-                  {u"03.csv"_s, QByteArray("name,score\nann,3\nbob,5\n")},
-                  {u"04.docx"_s, QByteArray(400, '\0')},
-                  {u"05.mp3"_s, QByteArray(400, '\0')},
-                  {u"06-big.txt"_s, QByteArray(65 * 1024 * 1024, '\0')}}),
-        u"made the members zip"_s);
+    check(writeZipData(members, memberParts), u"made the members zip"_s);
 
     FilePreview look;
     look.setBuiltInOnly(true);
@@ -244,7 +382,8 @@ bool checkArchivePreview(QQmlEngine* engine, const QDir& output, const QString& 
     // every other file in tree order by stepping, and the list again.
     showFile(members);
     check(look.kind() == FilePreview::Archive && look.archiveMember() == -1, u"the members zip lists first"_s);
-    check(look.archiveMemberCount() == 6, u"six members to step through: %1"_s.arg(look.archiveMemberCount()));
+    check(look.archiveMemberCount() == memberCount,
+        u"every member to step through: %1"_s.arg(look.archiveMemberCount()));
     const auto waitMember = [&] {
         for (int i = 0; i < 400 && look.reading(); ++i)
             wait(20);
@@ -277,16 +416,18 @@ bool checkArchivePreview(QQmlEngine* engine, const QDir& output, const QString& 
     waitMember();
     check(look.kind() == FilePreview::Picture && look.archiveMember() == 0,
         u"a click shows the picture member: kind %1 member %2"_s.arg(look.kind()).arg(look.archiveMember()));
-    check(text(u"previewArchiveMemberCount").contains(u"1 / 6"_s),
+    check(text(u"previewArchiveMemberCount").contains(u"1 / %1"_s.arg(memberCount)),
         u"the bar says which: "_s + text(u"previewArchiveMemberCount"));
     grab(u"archive-member-picture.png"_s);
-    look.stepArchiveMember(1);
-    waitMember();
-    check(look.kind() == FilePreview::Text && look.archiveMember() == 1 && look.lineAt(0) == u"hello member"_s,
-        u"the next member is its text: "_s + look.lineAt(0));
-    look.stepArchiveMember(1);
-    waitMember();
-    check(look.kind() == FilePreview::Table && look.archiveMember() == 2, u"the csv member is its table"_s);
+    const auto step = [&](int member, FilePreview::Kind kind, const QString& what) {
+        look.stepArchiveMember(1);
+        waitMember();
+        check(look.kind() == kind && look.archiveMember() == member,
+            what + u": kind %1 member %2 summary %3"_s.arg(look.kind()).arg(look.archiveMember()).arg(look.summary()));
+    };
+    step(1, FilePreview::Text, u"the next member is its text"_s);
+    check(look.lineAt(0) == u"hello member"_s, u"its first line: "_s + look.lineAt(0));
+    step(2, FilePreview::Table, u"the csv member is its table"_s);
     look.toggleTable();
     waitMember();
     check(look.kind() == FilePreview::Text && look.archiveMember() == 2,
@@ -295,21 +436,54 @@ bool checkArchivePreview(QQmlEngine* engine, const QDir& output, const QString& 
     waitMember();
     check(look.kind() == FilePreview::Table && look.archiveMember() == 2, u"and back to its table"_s);
     grab(u"archive-member-csv.png"_s);
+    step(3, FilePreview::Text, u"the docx member is its structure"_s);
+    check(look.structDocument() || look.summary().contains(u"文档结构"_s),
+        u"its summary says so: "_s + look.summary());
+    step(4, FilePreview::Table, u"the xlsx member is its table"_s);
+    step(5, FilePreview::Text, u"the eml member is its mail"_s);
+    check(look.summary().contains(u"邮件"_s), u"its summary says so: "_s + look.summary());
+    step(6, FilePreview::Text, u"the html member is its structure"_s);
+    check(look.summary().contains(u"网页结构"_s), u"its summary says so: "_s + look.summary());
+    look.toggleSource();
+    waitMember();
+    check(look.kind() == FilePreview::Text && look.summary().contains(u"网页源码"_s),
+        u"and its source a click away: "_s + look.summary());
+    look.toggleSource();
+    waitMember();
+    check(look.kind() == FilePreview::Text && look.summary().contains(u"网页结构"_s),
+        u"and back to its structure: "_s + look.summary());
+    step(7, FilePreview::Rows, u"the json member is its tree"_s);
+    look.toggleRows();
+    waitMember();
+    check(look.kind() == FilePreview::Text && look.archiveMember() == 7,
+        u"the json member toggles to its text, still in the archive"_s);
+    look.toggleRows();
+    waitMember();
+    check(look.kind() == FilePreview::Rows && look.archiveMember() == 7, u"and back to its tree"_s);
+    step(8, FilePreview::Picture, u"the psd member is its picture"_s);
+    step(9, FilePreview::Table, u"the sqlite member is its table"_s);
+    int at = 9;
+    if (hasFont) {
+        step(++at, FilePreview::Picture, u"the font member is its specimen"_s);
+        check(look.summary().contains(u"字体样张"_s), u"its summary says so: "_s + look.summary());
+        if (look.fontFaces().size() > 1) {
+            look.showFontFace(1);
+            waitMember();
+            check(look.kind() == FilePreview::Picture && look.archiveMember() == at,
+                u"another face of the font member"_s);
+            look.showFontFace(0);
+            waitMember();
+            check(look.kind() == FilePreview::Picture && look.archiveMember() == at, u"and back to its first"_s);
+        }
+    }
+    step(++at, FilePreview::Facts, u"a sound member is its facts"_s);
+    check(look.facts().join(u' ').contains(u"音视频"_s), u"saying so: "_s + look.facts().join(u' '));
+    step(++at, FilePreview::Text, u"a text member past 64 MB shows its head"_s);
+    check(look.summary().contains(u"前"_s), u"and says it is the head: "_s + look.summary());
+    check(at == memberCount - 1, u"every member was stepped to"_s);
     look.stepArchiveMember(1);
     waitMember();
-    check(look.kind() == FilePreview::Facts && look.facts().join(u' ').contains(u"暂不支持包内预览"_s),
-        u"a document member is its facts, saying so: "_s + look.facts().join(u' '));
-    look.stepArchiveMember(1);
-    waitMember();
-    check(look.kind() == FilePreview::Facts && look.facts().join(u' ').contains(u"音视频"_s),
-        u"a sound member is its facts: "_s + look.facts().join(u' '));
-    look.stepArchiveMember(1);
-    waitMember();
-    check(look.kind() == FilePreview::Facts && look.facts().join(u' ').contains(u"超过 64 MB"_s),
-        u"a text member past 64 MB is its facts, saying so: "_s + look.facts().join(u' '));
-    look.stepArchiveMember(1);
-    waitMember();
-    check(look.archiveMember() == 5, u"no step past the last member"_s);
+    check(look.archiveMember() == memberCount - 1, u"no step past the last member"_s);
     look.closeArchiveMember();
     wait(100);
     check(look.kind() == FilePreview::Archive && look.archiveMember() == -1, u"back to the list"_s);

@@ -34,6 +34,60 @@ std::chrono::milliseconds timeFor(std::uint64_t size)
     return std::min<std::chrono::milliseconds>(20s + std::chrono::milliseconds(size / 1024 / 8), 180s);
 }
 
+// A member's tail (Protocol.h) as the bytes sent after the request.
+bool memberPathOk(const DocExtractor::MemberRef& member)
+{
+    return !member.path.empty() && member.path.size() <= extractproto::kMaxMemberPath;
+}
+
+std::string memberTail(const DocExtractor::MemberRef& member, std::uint64_t limit, bool partial)
+{
+    extractproto::MemberTail tail;
+    tail.pathBytes = static_cast<std::uint32_t>(member.path.size());
+    tail.index = member.index;
+    tail.flags = partial ? extractproto::kMemberPartial : 0;
+    tail.limit = limit;
+    std::string after(reinterpret_cast<const char*>(&tail), sizeof tail);
+    after += member.path;
+    return after;
+}
+
+// A file (or an archive) opened for the reader: nothing for one that
+// cannot be opened, is a folder, is not on this computer (a cloud file is
+// not downloaded for this), or is empty.
+struct OpenedFile {
+    win32::UniqueHandle file;
+    std::uint64_t size = 0;
+};
+
+std::optional<OpenedFile> openFor(std::wstring_view path, DWORD flags)
+{
+    OpenedFile opened;
+    opened.file.reset(::CreateFileW(win32::longPath(path).c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, flags, nullptr));
+    FILE_BASIC_INFO basic {};
+    LARGE_INTEGER size {};
+    if (!opened.file.valid() || !::GetFileInformationByHandleEx(opened.file.get(), FileBasicInfo, &basic, sizeof basic)
+        || !::GetFileSizeEx(opened.file.get(), &size))
+        return std::nullopt;
+    constexpr DWORD kNotHere = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN
+        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+    if ((basic.FileAttributes & kNotHere) || size.QuadPart <= 0)
+        return std::nullopt;
+    opened.size = static_cast<std::uint64_t>(size.QuadPart);
+    return opened;
+}
+
+// The faces that read a file through (its text, a spreadsheet's cells) at
+// the lowest I/O priority, an archive member's taking included; the rest
+// are not set, as they were not.
+void lowIo(HANDLE file)
+{
+    FILE_IO_PRIORITY_HINT_INFO hint {};
+    hint.PriorityHint = IoPriorityHintLow;
+    ::SetFileInformationByHandle(file, FileIoPriorityHintInfo, &hint, sizeof hint);
+}
+
 enum class Io { Done, Failed, TimedOut, Cancelled };
 
 // Reads or writes all of `buffer` on the (overlapped) pipe by `deadline`.
@@ -161,7 +215,7 @@ struct DocExtractor::Process {
     // ended. `about`: the bytes of the file it is about, for the log.
     Io converse(extractproto::Request request, std::string_view after, std::uint64_t maxPayload, std::uint64_t about,
         std::chrono::milliseconds time, const std::function<bool()>& cancelled, extractproto::Status& status,
-        std::string& payload)
+        std::string& payload, bool* truncated)
     {
         const auto deadline = std::chrono::steady_clock::now() + time;
         extractproto::ResponseHeader header;
@@ -171,9 +225,12 @@ struct DocExtractor::Process {
             io = transfer(true, pipe.get(), event.get(), const_cast<char*>(after.data()), after.size(), deadline, cancelled);
         if (io == Io::Done)
             io = transfer(false, pipe.get(), event.get(), &header, sizeof header, deadline, cancelled);
-        if (io == Io::Done && (header.magic != extractproto::kResponseMagic || header.payloadBytes > maxPayload
-                                  || header.status == extractproto::Status::Failed
-                                  || header.status > extractproto::Status::Wal))
+        const bool cut = (header.reserved[0] & extractproto::kResponseTruncated) != 0;
+        if (io == Io::Done
+            && (header.magic != extractproto::kResponseMagic || header.payloadBytes > maxPayload
+                || header.status == extractproto::Status::Failed || header.status > extractproto::Status::TooLarge
+                || (header.reserved[0] & ~extractproto::kResponseTruncated) != 0 || header.reserved[1] != 0
+                || header.reserved[2] != 0 || (cut && !truncated)))
             io = Io::Failed;
         if (io == Io::Done && header.payloadBytes > 0) {
             payload.resize(static_cast<std::size_t>(header.payloadBytes));
@@ -181,6 +238,8 @@ struct DocExtractor::Process {
         }
         if (io == Io::Done) {
             status = header.status;
+            if (truncated)
+                *truncated = cut;
         } else if (io != Io::Cancelled) {
             DWORD exitCode = STILL_ACTIVE;
             ::WaitForSingleObject(process.get(), 100);
@@ -448,32 +507,71 @@ void DocExtractor::reap(std::stop_token stop)
 DocExtractor::Result DocExtractor::extractFile(
     std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled)
 {
-    const win32::UniqueHandle file(::CreateFileW(win32::longPath(path).c_str(), GENERIC_READ,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN,
-        nullptr));
-    FILE_BASIC_INFO basic {};
-    LARGE_INTEGER size {};
-    if (!file.valid() || !::GetFileInformationByHandleEx(file.get(), FileBasicInfo, &basic, sizeof basic)
-        || !::GetFileSizeEx(file.get(), &size))
-        return {};
-    constexpr DWORD kNotHere = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN
-        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
-    if ((basic.FileAttributes & kNotHere) || size.QuadPart <= 0)
-        return {};
-    if (size.QuadPart > maxBytes) {
-        Result result;
+    return extractImpl(path, maxBytes, nullptr, cancelled);
+}
+
+DocExtractor::Result DocExtractor::extractMemberFile(
+    std::wstring_view path, const MemberRef& member, const std::function<bool()>& cancelled)
+{
+    return extractImpl(path, 0, &member, cancelled);
+}
+
+DocExtractor::Result DocExtractor::extractImpl(
+    std::wstring_view path, std::int64_t maxBytes, const MemberRef* member, const std::function<bool()>& cancelled)
+{
+    Result result;
+    if (member && !memberPathOk(*member))
+        return result;
+    const auto opened = openFor(path, member ? FILE_FLAG_RANDOM_ACCESS : FILE_FLAG_SEQUENTIAL_SCAN);
+    if (!opened)
+        return result;
+    if (!member && static_cast<std::int64_t>(opened->size) > maxBytes) {
         result.large = true;
         return result;
     }
-    FILE_IO_PRIORITY_HINT_INFO hint {};
-    hint.PriorityHint = IoPriorityHintLow;
-    ::SetFileInformationByHandle(file.get(), FileIoPriorityHintInfo, &hint, sizeof hint);
-    return extract(file.get(), static_cast<std::uint64_t>(size.QuadPart), cancelled);
+    lowIo(opened->file.get());
+    if (!member)
+        return extract(opened->file.get(), opened->size, cancelled);
+    // A member's text: the archive is opened here, the member taken and
+    // read there. Its time counts the taking (up to the cap) as well as
+    // the archive, or a small archive's large member would be given less
+    // to be read in than the same file alone.
+    const bool alone = m_alone > 0 && extractproto::kMaxMemberBytes >= m_alone;
+    if (alone && !takeAlone(cancelled)) {
+        result.retry = true;
+        return result;
+    }
+    const struct Alone {
+        DocExtractor* extractor;
+        bool on;
+        ~Alone()
+        {
+            if (on)
+                extractor->releaseAlone();
+        }
+    } aloneTaken {this, alone};
+    std::string payload;
+    extractproto::Status status = extractproto::Status::Failed;
+    if (!ask(opened->file.get(), opened->size, extractproto::kRequestMagic | extractproto::kMemberFlag, kMaxText,
+            kMaxPayload, alone, timeFor(opened->size + extractproto::kMaxMemberBytes), opened->size, cancelled, status,
+            payload, result.retry, memberTail(*member, 0, false)))
+        return result;
+    result.status = status;
+    result.large = status == extractproto::Status::TooLarge;
+    if (status == extractproto::Status::Ok) {
+        auto text = doctext::deserialize(payload, kMaxText);
+        if (text)
+            result.text = std::move(*text);
+        else
+            result.status = extractproto::Status::Failed;
+    }
+    return result;
 }
 
-bool DocExtractor::ask(HANDLE file, std::uint64_t size, std::uint32_t magic, std::uint64_t argument,
-    std::uint64_t maxPayload, bool endAfter, const std::function<bool()>& cancelled, extractproto::Status& status,
-    std::string& payload, bool& retry, std::string after)
+bool DocExtractor::ask(HANDLE file, std::uint64_t fileSize, std::uint32_t magic, std::uint64_t argument,
+    std::uint64_t maxPayload, bool endAfter, std::chrono::milliseconds time, std::uint64_t about,
+    const std::function<bool()>& cancelled, extractproto::Status& status, std::string& payload, bool& retry,
+    std::string after, bool* truncated)
 {
     auto p = acquire(cancelled);
     if (!p) {
@@ -491,9 +589,9 @@ bool DocExtractor::ask(HANDLE file, std::uint64_t size, std::uint32_t magic, std
     request.magic = magic;
     request.codePage = m_codePage;
     request.file = reinterpret_cast<std::uintptr_t>(remote);
-    request.fileSize = size;
+    request.fileSize = fileSize;
     request.maxText = argument;
-    const Io io = p->converse(request, after, maxPayload, size, timeFor(size), cancelled, status, payload);
+    const Io io = p->converse(request, after, maxPayload, about, time, cancelled, status, payload, truncated);
     if (io != Io::Done) {
         p.reset(); // in the middle of something: ended, and replaced when needed
         release(nullptr);
@@ -557,7 +655,7 @@ DocExtractor::Opened DocExtractor::openPages(
     request.fileSize = fileSize;
     std::string payload;
     const Io io = p->converse(request, after, std::uint64_t {extractproto::kMaxPages} * sizeof(extractproto::PageSize), fileSize,
-        timeFor(fileSize), cancelled, result.status, payload);
+        timeFor(fileSize), cancelled, result.status, payload, nullptr);
     if (io != Io::Done) {
         result.retry = io == Io::Cancelled;
         return result;
@@ -607,7 +705,7 @@ std::shared_ptr<const void> DocExtractor::PageReader::draw(
     extractproto::Status status = extractproto::Status::Failed;
     std::string payload;
     if (m_process->converse(request, {reinterpret_cast<const char*>(&part), sizeof part}, 0, m_fileSize, kPageTime, cancelled,
-            status, payload)
+            status, payload, nullptr)
         != Io::Done) {
         m_process.reset();
         return nullptr;
@@ -627,7 +725,8 @@ std::optional<extractproto::Match> DocExtractor::PageReader::find(
     extractproto::Status status = extractproto::Status::Failed;
     extractproto::Match match;
     std::string payload;
-    if (m_process->converse(request, {}, sizeof match, m_fileSize, kPageTime, cancelled, status, payload) != Io::Done) {
+    if (m_process->converse(request, {}, sizeof match, m_fileSize, kPageTime, cancelled, status, payload, nullptr)
+        != Io::Done) {
         m_process.reset();
         return std::nullopt;
     }
@@ -642,28 +741,37 @@ std::optional<extractproto::Match> DocExtractor::PageReader::find(
 DocExtractor::Rendered DocExtractor::renderFile(
     std::wstring_view path, std::uint32_t largest, const std::function<bool()>& cancelled)
 {
+    return renderImpl(path, largest, nullptr, cancelled);
+}
+
+DocExtractor::Rendered DocExtractor::renderMemberFile(std::wstring_view path, const MemberRef& member,
+    std::uint32_t largest, const std::function<bool()>& cancelled)
+{
+    return renderImpl(path, largest, &member, cancelled);
+}
+
+DocExtractor::Rendered DocExtractor::renderImpl(std::wstring_view path, std::uint32_t largest, const MemberRef* member,
+    const std::function<bool()>& cancelled)
+{
     Rendered result;
-    const win32::UniqueHandle file(::CreateFileW(win32::longPath(path).c_str(), GENERIC_READ,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, nullptr));
-    FILE_BASIC_INFO basic {};
-    LARGE_INTEGER size {};
-    if (!file.valid() || !::GetFileInformationByHandleEx(file.get(), FileBasicInfo, &basic, sizeof basic)
-        || !::GetFileSizeEx(file.get(), &size))
+    if (member && !memberPathOk(*member))
         return result;
-    constexpr DWORD kNotHere = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN
-        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
-    if ((basic.FileAttributes & kNotHere) || size.QuadPart <= 0)
+    const auto opened = openFor(path, FILE_FLAG_RANDOM_ACCESS);
+    if (!opened)
         return result;
     largest = std::min(largest, kLargestPicture);
     std::string payload;
     extractproto::Status status = extractproto::Status::Failed;
     // The process is ended after it: a page of drawings can leave it with
     // hundreds of megabytes, and previews come one at a time.
-    if (!ask(file.get(), static_cast<std::uint64_t>(size.QuadPart), extractproto::kRenderMagic, largest,
-            sizeof(extractproto::PictureHeader) + std::uint64_t {kLargestPicture} * kLargestPicture * 4, true, cancelled,
-            status, payload, result.retry))
+    if (!ask(opened->file.get(), opened->size,
+            extractproto::kRenderMagic | (member ? extractproto::kMemberFlag : 0), largest,
+            sizeof(extractproto::PictureHeader) + std::uint64_t {kLargestPicture} * kLargestPicture * 4, true,
+            member ? timeFor(opened->size + extractproto::kMaxMemberBytes) : timeFor(opened->size), opened->size,
+            cancelled, status, payload, result.retry, member ? memberTail(*member, 0, false) : std::string()))
         return result;
     result.status = status;
+    result.large = status == extractproto::Status::TooLarge;
     if (status != extractproto::Status::Ok)
         return result;
     result.status = extractproto::Status::Failed;
@@ -704,7 +812,8 @@ DocExtractor::SvgRendered DocExtractor::renderSvg(std::wstring_view path, const 
     // The process is ended after it: it has Qt and a drawing's caches in
     // it by then, and previews come one at a time (as renderFile).
     if (!ask(file.get(), static_cast<std::uint64_t>(size.QuadPart), extractproto::kSvgMagic, kLargestPicture,
-            sizeof(extractproto::SvgHeader) + std::uint64_t {kLargestPicture} * kLargestPicture * 4, true, cancelled,
+            sizeof(extractproto::SvgHeader) + std::uint64_t {kLargestPicture} * kLargestPicture * 4, true,
+            timeFor(static_cast<std::uint64_t>(size.QuadPart)), static_cast<std::uint64_t>(size.QuadPart), cancelled,
             status, payload, result.retry))
         return result;
     result.status = status;
@@ -777,7 +886,8 @@ DocExtractor::Listed DocExtractor::listArchive(
     extractproto::Status status = extractproto::Status::Failed;
     // The process stays for the next one: a list is made of small strings.
     if (!ask(file.get(), static_cast<std::uint64_t>(size.QuadPart), extractproto::kListMagic,
-            static_cast<std::uint64_t>(std::max<std::int64_t>(budget.count(), 0)), archiveproto::kMaxPayload, false, cancelled,
+            static_cast<std::uint64_t>(std::max<std::int64_t>(budget.count(), 0)), archiveproto::kMaxPayload, false,
+            timeFor(static_cast<std::uint64_t>(size.QuadPart)), static_cast<std::uint64_t>(size.QuadPart), cancelled,
             status, payload, result.retry))
         return result;
     result.status = status;
@@ -790,32 +900,25 @@ DocExtractor::Listed DocExtractor::listArchive(
     return result;
 }
 
-DocExtractor::Member DocExtractor::readArchiveMember(
-    std::wstring_view path, const std::string& member, std::uint32_t index, const std::function<bool()>& cancelled)
+DocExtractor::Member DocExtractor::readArchiveMember(std::wstring_view path, const std::string& member,
+    std::uint32_t index, std::uint64_t limit, bool partial, const std::function<bool()>& cancelled)
 {
     Member result;
-    if (member.empty() || member.size() > extractproto::kMaxMemberPath)
+    const MemberRef ref {member, index};
+    if (!memberPathOk(ref) || (partial && limit == 0))
         return result;
-    const win32::UniqueHandle file(::CreateFileW(win32::longPath(path).c_str(), GENERIC_READ,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, nullptr));
-    FILE_BASIC_INFO basic {};
-    LARGE_INTEGER size {};
-    if (!file.valid() || !::GetFileInformationByHandleEx(file.get(), FileBasicInfo, &basic, sizeof basic)
-        || !::GetFileSizeEx(file.get(), &size))
+    const auto opened = openFor(path, FILE_FLAG_RANDOM_ACCESS);
+    if (!opened)
         return result;
-    constexpr DWORD kNotHere = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN
-        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
-    if ((basic.FileAttributes & kNotHere) || size.QuadPart <= 0)
-        return result;
-    extractproto::MemberPath named;
-    named.bytes = static_cast<std::uint32_t>(member.size());
-    std::string after(reinterpret_cast<const char*>(&named), sizeof named);
-    after += member;
+    const std::uint64_t taken = limit == 0 ? extractproto::kMaxMemberBytes
+                                            : std::min(limit, extractproto::kMaxMemberBytes);
     std::string payload;
     extractproto::Status status = extractproto::Status::Failed;
     // The process stays for the next one: a member is read into one string.
-    if (!ask(file.get(), static_cast<std::uint64_t>(size.QuadPart), extractproto::kMemberMagic, index,
-            extractproto::kMaxMemberBytes, false, cancelled, status, payload, result.retry, std::move(after)))
+    // No more than the limit is taken back, whatever it answers.
+    if (!ask(opened->file.get(), opened->size, extractproto::kMemberMagic, 0, taken, false,
+            timeFor(opened->size + taken), opened->size, cancelled, status, payload, result.retry,
+            memberTail(ref, taken, partial), &result.truncated))
         return result;
     result.status = status;
     if (status == extractproto::Status::Ok)
@@ -826,28 +929,31 @@ DocExtractor::Member DocExtractor::readArchiveMember(
 DocExtractor::TableResult DocExtractor::extractTableFile(
     std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled)
 {
+    return tableImpl(path, maxBytes, nullptr, cancelled);
+}
+
+DocExtractor::TableResult DocExtractor::extractTableMemberFile(
+    std::wstring_view path, const MemberRef& member, const std::function<bool()>& cancelled)
+{
+    return tableImpl(path, 0, &member, cancelled);
+}
+
+DocExtractor::TableResult DocExtractor::tableImpl(std::wstring_view path, std::int64_t maxBytes,
+    const MemberRef* member, const std::function<bool()>& cancelled)
+{
     TableResult result;
-    const win32::UniqueHandle file(::CreateFileW(win32::longPath(path).c_str(), GENERIC_READ,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN,
-        nullptr));
-    FILE_BASIC_INFO basic {};
-    LARGE_INTEGER size {};
-    if (!file.valid() || !::GetFileInformationByHandleEx(file.get(), FileBasicInfo, &basic, sizeof basic)
-        || !::GetFileSizeEx(file.get(), &size))
+    if (member && !memberPathOk(*member))
         return result;
-    constexpr DWORD kNotHere = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN
-        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
-    if ((basic.FileAttributes & kNotHere) || size.QuadPart <= 0)
+    const auto opened = openFor(path, member ? FILE_FLAG_RANDOM_ACCESS : FILE_FLAG_SEQUENTIAL_SCAN);
+    if (!opened)
         return result;
-    if (size.QuadPart > maxBytes) {
+    if (!member && static_cast<std::int64_t>(opened->size) > maxBytes) {
         result.large = true;
         return result;
     }
-    FILE_IO_PRIORITY_HINT_INFO hint {};
-    hint.PriorityHint = IoPriorityHintLow;
-    ::SetFileInformationByHandle(file.get(), FileIoPriorityHintInfo, &hint, sizeof hint);
-    const std::uint64_t fileBytes = static_cast<std::uint64_t>(size.QuadPart);
-    const bool alone = m_alone > 0 && fileBytes >= m_alone;
+    lowIo(opened->file.get());
+    const std::uint64_t basis = member ? extractproto::kMaxMemberBytes : opened->size;
+    const bool alone = m_alone > 0 && basis >= m_alone;
     if (alone && !takeAlone(cancelled)) {
         result.retry = true;
         return result;
@@ -863,10 +969,14 @@ DocExtractor::TableResult DocExtractor::extractTableFile(
     } aloneTaken {this, alone};
     std::string payload;
     extractproto::Status status = extractproto::Status::Failed;
-    if (!ask(file.get(), fileBytes, extractproto::kTableMagic, tableproto::kMaxTextBytes, tableproto::kMaxPayload,
-            alone, cancelled, status, payload, result.retry))
+    if (!ask(opened->file.get(), opened->size,
+            extractproto::kTableMagic | (member ? extractproto::kMemberFlag : 0), tableproto::kMaxTextBytes,
+            tableproto::kMaxPayload, alone,
+            member ? timeFor(opened->size + extractproto::kMaxMemberBytes) : timeFor(opened->size), opened->size,
+            cancelled, status, payload, result.retry, member ? memberTail(*member, 0, false) : std::string()))
         return result;
     result.status = status;
+    result.large = status == extractproto::Status::TooLarge;
     if (status == extractproto::Status::Ok) {
         if (auto wb = tableproto::parse(payload))
             result.workbook = std::move(*wb);
@@ -879,30 +989,38 @@ DocExtractor::TableResult DocExtractor::extractTableFile(
 DocExtractor::MailResult DocExtractor::mailFile(
     std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled)
 {
+    return mailImpl(path, maxBytes, nullptr, cancelled);
+}
+
+DocExtractor::MailResult DocExtractor::mailMemberFile(
+    std::wstring_view path, const MemberRef& member, const std::function<bool()>& cancelled)
+{
+    return mailImpl(path, 0, &member, cancelled);
+}
+
+DocExtractor::MailResult DocExtractor::mailImpl(std::wstring_view path, std::int64_t maxBytes, const MemberRef* member,
+    const std::function<bool()>& cancelled)
+{
     MailResult result;
-    const win32::UniqueHandle file(::CreateFileW(win32::longPath(path).c_str(), GENERIC_READ,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN,
-        nullptr));
-    FILE_BASIC_INFO basic {};
-    LARGE_INTEGER size {};
-    if (!file.valid() || !::GetFileInformationByHandleEx(file.get(), FileBasicInfo, &basic, sizeof basic)
-        || !::GetFileSizeEx(file.get(), &size))
+    if (member && !memberPathOk(*member))
         return result;
-    constexpr DWORD kNotHere = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN
-        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
-    if ((basic.FileAttributes & kNotHere) || size.QuadPart <= 0)
+    const auto opened = openFor(path, member ? FILE_FLAG_RANDOM_ACCESS : FILE_FLAG_SEQUENTIAL_SCAN);
+    if (!opened)
         return result;
-    if (size.QuadPart > maxBytes) {
+    if (!member && static_cast<std::int64_t>(opened->size) > maxBytes) {
         result.large = true;
         return result;
     }
     std::string payload;
     extractproto::Status status = extractproto::Status::Failed;
     // The process stays for the next one: a mail is read into bounded strings.
-    if (!ask(file.get(), static_cast<std::uint64_t>(size.QuadPart), extractproto::kMailMagic, 0, mailproto::kMaxPayload,
-            false, cancelled, status, payload, result.retry))
+    if (!ask(opened->file.get(), opened->size, extractproto::kMailMagic | (member ? extractproto::kMemberFlag : 0), 0,
+            mailproto::kMaxPayload, false,
+            member ? timeFor(opened->size + extractproto::kMaxMemberBytes) : timeFor(opened->size), opened->size,
+            cancelled, status, payload, result.retry, member ? memberTail(*member, 0, false) : std::string()))
         return result;
     result.status = status;
+    result.large = status == extractproto::Status::TooLarge;
     if (status == extractproto::Status::Ok) {
         if (auto mail = mailproto::parse(payload))
             result.mail = std::move(*mail);
@@ -915,20 +1033,25 @@ DocExtractor::MailResult DocExtractor::mailFile(
 DocExtractor::FontResult DocExtractor::fontFile(
     std::wstring_view path, std::int64_t maxBytes, std::uint32_t faceIndex, const std::function<bool()>& cancelled)
 {
+    return fontImpl(path, maxBytes, faceIndex, nullptr, cancelled);
+}
+
+DocExtractor::FontResult DocExtractor::fontMemberFile(std::wstring_view path, const MemberRef& member,
+    std::uint32_t faceIndex, const std::function<bool()>& cancelled)
+{
+    return fontImpl(path, 0, faceIndex, &member, cancelled);
+}
+
+DocExtractor::FontResult DocExtractor::fontImpl(std::wstring_view path, std::int64_t maxBytes,
+    std::uint32_t faceIndex, const MemberRef* member, const std::function<bool()>& cancelled)
+{
     FontResult result;
-    const win32::UniqueHandle file(::CreateFileW(win32::longPath(path).c_str(), GENERIC_READ,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS,
-        nullptr));
-    FILE_BASIC_INFO basic {};
-    LARGE_INTEGER size {};
-    if (!file.valid() || !::GetFileInformationByHandleEx(file.get(), FileBasicInfo, &basic, sizeof basic)
-        || !::GetFileSizeEx(file.get(), &size))
+    if (member && !memberPathOk(*member))
         return result;
-    constexpr DWORD kNotHere = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN
-        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
-    if ((basic.FileAttributes & kNotHere) || size.QuadPart <= 0)
+    const auto opened = openFor(path, FILE_FLAG_RANDOM_ACCESS);
+    if (!opened)
         return result;
-    if (size.QuadPart > maxBytes) {
+    if (!member && static_cast<std::int64_t>(opened->size) > maxBytes) {
         result.large = true;
         return result;
     }
@@ -936,11 +1059,13 @@ DocExtractor::FontResult DocExtractor::fontFile(
     extractproto::Status status = extractproto::Status::Failed;
     // The process is ended after it: DirectWrite keeps the font's tables and
     // caches, and previews come one at a time (as renderFile).
-    if (!ask(file.get(), static_cast<std::uint64_t>(size.QuadPart), extractproto::kFontMagic, faceIndex,
-            fontproto::kMaxPayload,
-            true, cancelled, status, payload, result.retry))
+    if (!ask(opened->file.get(), opened->size, extractproto::kFontMagic | (member ? extractproto::kMemberFlag : 0),
+            faceIndex, fontproto::kMaxPayload, true,
+            member ? timeFor(opened->size + extractproto::kFontMemberBytes) : timeFor(opened->size), opened->size,
+            cancelled, status, payload, result.retry, member ? memberTail(*member, 0, false) : std::string()))
         return result;
     result.status = status;
+    result.large = status == extractproto::Status::TooLarge;
     if (status == extractproto::Status::Ok) {
         if (auto specimen = fontproto::parse(payload))
             result.specimen = std::move(*specimen);
@@ -953,20 +1078,25 @@ DocExtractor::FontResult DocExtractor::fontFile(
 DocExtractor::StructResult DocExtractor::structFile(
     std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled)
 {
+    return structImpl(path, maxBytes, nullptr, cancelled);
+}
+
+DocExtractor::StructResult DocExtractor::structMemberFile(
+    std::wstring_view path, const MemberRef& member, const std::function<bool()>& cancelled)
+{
+    return structImpl(path, 0, &member, cancelled);
+}
+
+DocExtractor::StructResult DocExtractor::structImpl(std::wstring_view path, std::int64_t maxBytes,
+    const MemberRef* member, const std::function<bool()>& cancelled)
+{
     StructResult result;
-    const win32::UniqueHandle file(::CreateFileW(win32::longPath(path).c_str(), GENERIC_READ,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN,
-        nullptr));
-    FILE_BASIC_INFO basic {};
-    LARGE_INTEGER size {};
-    if (!file.valid() || !::GetFileInformationByHandleEx(file.get(), FileBasicInfo, &basic, sizeof basic)
-        || !::GetFileSizeEx(file.get(), &size))
+    if (member && !memberPathOk(*member))
         return result;
-    constexpr DWORD kNotHere = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN
-        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
-    if ((basic.FileAttributes & kNotHere) || size.QuadPart <= 0)
+    const auto opened = openFor(path, member ? FILE_FLAG_RANDOM_ACCESS : FILE_FLAG_SEQUENTIAL_SCAN);
+    if (!opened)
         return result;
-    if (size.QuadPart > maxBytes) {
+    if (!member && static_cast<std::int64_t>(opened->size) > maxBytes) {
         result.large = true;
         return result;
     }
@@ -974,10 +1104,13 @@ DocExtractor::StructResult DocExtractor::structFile(
     extractproto::Status status = extractproto::Status::Failed;
     // The process is ended after it: a structured document can hold
     // 16 MiB of text, and previews come one at a time (as fontFile).
-    if (!ask(file.get(), static_cast<std::uint64_t>(size.QuadPart), extractproto::kStructMagic, 0,
-            structproto::kMaxPayload, true, cancelled, status, payload, result.retry))
+    if (!ask(opened->file.get(), opened->size,
+            extractproto::kStructMagic | (member ? extractproto::kMemberFlag : 0), 0, structproto::kMaxPayload, true,
+            member ? timeFor(opened->size + extractproto::kMaxMemberBytes) : timeFor(opened->size), opened->size,
+            cancelled, status, payload, result.retry, member ? memberTail(*member, 0, false) : std::string()))
         return result;
     result.status = status;
+    result.large = status == extractproto::Status::TooLarge;
     if (status == extractproto::Status::Ok) {
         if (auto document = structproto::parse(payload))
             result.document = std::move(*document);
@@ -990,28 +1123,38 @@ DocExtractor::StructResult DocExtractor::structFile(
 DocExtractor::RowsResult DocExtractor::rowsFile(
     std::wstring_view path, rowsproto::Kind kind, const std::function<bool()>& cancelled)
 {
+    return rowsImpl(path, kind, nullptr, cancelled);
+}
+
+DocExtractor::RowsResult DocExtractor::rowsMemberFile(std::wstring_view path, const MemberRef& member,
+    rowsproto::Kind kind, const std::function<bool()>& cancelled)
+{
+    return rowsImpl(path, kind, &member, cancelled);
+}
+
+DocExtractor::RowsResult DocExtractor::rowsImpl(std::wstring_view path, rowsproto::Kind kind,
+    const MemberRef* member, const std::function<bool()>& cancelled)
+{
     RowsResult result;
-    const win32::UniqueHandle file(::CreateFileW(win32::longPath(path).c_str(), GENERIC_READ,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN,
-        nullptr));
-    FILE_BASIC_INFO basic {};
-    LARGE_INTEGER size {};
-    if (!file.valid() || !::GetFileInformationByHandleEx(file.get(), FileBasicInfo, &basic, sizeof basic)
-        || !::GetFileSizeEx(file.get(), &size))
+    if (member && !memberPathOk(*member))
         return result;
-    constexpr DWORD kNotHere = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN
-        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
-    if ((basic.FileAttributes & kNotHere) || size.QuadPart <= 0)
+    const auto opened = openFor(path, member ? FILE_FLAG_RANDOM_ACCESS : FILE_FLAG_SEQUENTIAL_SCAN);
+    if (!opened)
         return result;
     std::string payload;
     extractproto::Status status = extractproto::Status::Failed;
-    // Only the head is read there, so the size it is told (and the time
-    // it is given, which grows with it) is capped just past the head:
-    // one byte over still says the file goes on.
-    const std::uint64_t told = std::min<std::uint64_t>(static_cast<std::uint64_t>(size.QuadPart),
-        static_cast<std::uint64_t>(rowsproto::kInputBytes) + 1);
-    if (!ask(file.get(), told, extractproto::kRowsMagic, static_cast<std::uint64_t>(kind), rowsproto::kMaxPayload,
-            false, cancelled, status, payload, result.retry))
+    // Only the head is read there, so the size a file is told (and the time
+    // it is given, which grows with it) is capped just past the head: one
+    // byte over still says the file goes on. A member's head is taken the
+    // same way, partial past the sentinel byte, and the archive's size is
+    // what it is told; its time counts the taking too.
+    const std::uint64_t head = static_cast<std::uint64_t>(rowsproto::kInputBytes) + 1;
+    const std::uint64_t told = member ? opened->size : std::min(opened->size, head);
+    if (!ask(opened->file.get(), told, extractproto::kRowsMagic | (member ? extractproto::kMemberFlag : 0),
+            static_cast<std::uint64_t>(kind), rowsproto::kMaxPayload, false,
+            member ? timeFor(opened->size + head) : timeFor(told), member ? opened->size : told, cancelled, status,
+            payload, result.retry, member ? memberTail(*member, head, true) : std::string(),
+            member ? &result.truncated : nullptr))
         return result;
     result.status = status;
     if (status == extractproto::Status::Ok) {
@@ -1047,7 +1190,8 @@ DocExtractor::Result DocExtractor::extract(HANDLE file, std::uint64_t size, cons
     // (179 MB after a 46 MB PDF) while it reads the next ones. A fresh one
     // is quick: a small document read in a process of its own took 29 ms at
     // the median.
-    if (!ask(file, size, extractproto::kRequestMagic, kMaxText, kMaxPayload, alone, cancelled, status, payload, result.retry))
+    if (!ask(file, size, extractproto::kRequestMagic, kMaxText, kMaxPayload, alone, timeFor(size), size, cancelled,
+            status, payload, result.retry))
         return result;
     result.status = status;
     if (status == extractproto::Status::Ok) {

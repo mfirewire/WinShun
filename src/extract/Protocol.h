@@ -27,10 +27,17 @@
 // Match. Qt-free.
 // A request with kMemberMagic asks for one member of an archive, its bytes as
 // they unpack (the preview of a file inside it): the Request is followed by a
-// MemberPath and that many bytes of the member's path as the list gave it;
-// `maxText` is its index in the list. Ok: the payload is its bytes, at most
-// kMaxMemberBytes; Encrypted: it needs a password; Unsupported: it is larger;
-// Broken: not there any more, damaged, or it took too long. A request with
+// MemberTail and that many bytes of the member's path as the list gave it.
+// Ok: the payload is its bytes, at most kMaxMemberBytes; Encrypted: it needs
+// a password; TooLarge: it is larger than the tail's limit; Broken: not
+// there any more, damaged, or it took too long. The same tail, with
+// kMemberFlag set on the magic, turns the table, mail, font, structure,
+// rows, render and document-text requests into ones about a member: the
+// file is then the archive, the member is taken into memory in this process
+// (at most the tail's limit, clamped here to that face's cap) and the face
+// reads it from there, as it would the file itself. With kMemberPartial
+// (the member's own bytes and rows only) the head up to the limit is taken
+// and kResponseTruncated in the answer's reserved[0] says there was more. A request with
 // kTableMagic asks for a spreadsheet's sparse cells in their real
 // columns (TableProtocol.h, for the content pane's table preview): `maxText` is
 // the text-byte cap. A request with kMailMagic asks for a mail's headers, body
@@ -74,11 +81,19 @@ inline constexpr std::uint32_t kRowsMagic = 0x57525857; // "WXRW": a Request for
 inline constexpr std::uint32_t kMemberMagic = 0x424D5857; // "WXMB": a Request for one member of an archive
 inline constexpr std::uint32_t kMaxMemberPath = 64 * 1024; // bytes of UTF-8
 inline constexpr std::uint64_t kMaxMemberBytes = std::uint64_t {64} << 20;
+inline constexpr std::uint64_t kFontMemberBytes = std::uint64_t {32} << 20; // a font member's cap, as a font file's
+inline constexpr std::uint32_t kMemberFlag = 0x8000'0000; // on a magic: a MemberTail follows, the file is an archive
+inline constexpr std::uint32_t kMemberPartial = 1; // MemberTail.flags: take the head up to the limit, not TooLarge
+inline constexpr std::uint32_t kResponseTruncated = 1; // ResponseHeader.reserved[0]: a partial head was cut
 inline constexpr std::uint32_t kSvgMagic = 0x47565357; // "WSVG": a Request for an .svg as a picture
 inline constexpr std::uint64_t kSvgMaxBytes = 8ull << 20; // a larger .svg is not drawn (its source is shown)
 
-struct MemberPath {
-    std::uint32_t bytes = 0; // of the path that follows, at most kMaxMemberPath
+struct MemberTail {
+    std::uint32_t pathBytes = 0; // of the path that follows, at most kMaxMemberPath
+    std::uint32_t index = 0; // its place in the archive's list (the path tells apart same names with it)
+    std::uint32_t flags = 0; // kMemberPartial
+    std::uint32_t reserved = 0; // must be 0
+    std::uint64_t limit = 0; // most member bytes taken; 0: the face's cap (partial: must be over 0)
 };
 
 enum class Status : std::uint8_t {
@@ -89,6 +104,7 @@ enum class Status : std::uint8_t {
     Broken, // not what its type says, or damaged
     Failed, // (the app's verdict) the extractor crashed, ran out of time or memory
     Wal, // a SQLite database in WAL mode: its main file alone may be stale
+    TooLarge, // a member past its face's cap (a file's own size is checked before asking)
 };
 
 struct Ready {
@@ -192,5 +208,6 @@ static_assert(sizeof(SvgHeader) == 24);
 static_assert(sizeof(Ready) == 8);
 static_assert(sizeof(Request) == 32);
 static_assert(sizeof(ResponseHeader) == 16);
+static_assert(sizeof(MemberTail) == 24);
 
 } // namespace ws::extractproto

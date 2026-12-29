@@ -159,6 +159,103 @@ void writeLargeTarGz(const QString& path, qint64 bytes)
     out.write(reinterpret_cast<const char*>(tail), sizeof tail);
 }
 
+// A zip of `parts` in memory (a document's own container, or the archive
+// a member is read from), and one written to `path`.
+QByteArray zipBytes(const QList<QPair<QByteArray, QByteArray>>& parts)
+{
+    mz_zip_archive zip {};
+    if (!mz_zip_writer_init_heap(&zip, 0, 0))
+        return {};
+    for (const auto& [name, bytes] : parts)
+        mz_zip_writer_add_mem(&zip, name.constData(), bytes.constData(), static_cast<size_t>(bytes.size()),
+            MZ_BEST_SPEED);
+    void* raw = nullptr;
+    size_t len = 0;
+    mz_zip_writer_finalize_heap_archive(&zip, &raw, &len);
+    const QByteArray out(static_cast<const char*>(raw), static_cast<qsizetype>(len));
+    mz_free(raw);
+    mz_zip_writer_end(&zip);
+    return out;
+}
+
+bool writeZipFile(const QString& path, const QList<QPair<QByteArray, QByteArray>>& parts)
+{
+    const QByteArray bytes = zipBytes(parts);
+    QFile out(path);
+    return !bytes.isEmpty() && out.open(QIODevice::WriteOnly) && out.write(bytes) == bytes.size();
+}
+
+// The smallest Word document and spreadsheet the readers take: the
+// relationships that name the main part, and that part (as
+// tst_contentdetails makes them, without styles or shared strings).
+QByteArray docxBytes()
+{
+    return zipBytes({
+        {"_rels/.rels",
+            "<?xml version=\"1.0\"?>"
+            "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+            "<Relationship Id=\"rId1\" "
+            "Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" "
+            "Target=\"word/document.xml\"/></Relationships>"},
+        {"word/document.xml",
+            u"<?xml version=\"1.0\"?><w:document xmlns:w=\"urn:w\"><w:body>"
+            "<w:p><w:pPr><w:outlineLvl w:val=\"0\"/></w:pPr><w:r><w:t>成员标题</w:t></w:r></w:p>"
+            "<w:p><w:r><w:t>成员正文</w:t></w:r></w:p>"
+            "</w:body></w:document>"_s.toUtf8()},
+    });
+}
+
+QByteArray xlsxBytes()
+{
+    return zipBytes({
+        {"_rels/.rels",
+            "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+            "<Relationship Id=\"rId1\" "
+            "Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" "
+            "Target=\"xl/workbook.xml\"/></Relationships>"},
+        {"xl/workbook.xml",
+            u"<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" "
+            "xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">"
+            "<sheets><sheet name=\"销售\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>"_s.toUtf8()},
+        {"xl/_rels/workbook.xml.rels",
+            "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+            "<Relationship Id=\"rId1\" "
+            "Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" "
+            "Target=\"worksheets/sheet1.xml\"/></Relationships>"},
+        {"xl/worksheets/sheet1.xml",
+            u"<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>"
+            "<row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>客户</t></is></c>"
+            "<c r=\"B1\" t=\"inlineStr\"><is><t>华东科技</t></is></c></row>"
+            "</sheetData></worksheet>"_s.toUtf8()},
+    });
+}
+
+// A Photoshop file with nothing but its flattened picture, 2x2 raw RGB
+// planes (as tst_core's makePsd, the one shape needed here).
+QByteArray psdBytes()
+{
+    std::string psd = "8BPS";
+    const auto big = [&](quint64 value, int size) {
+        for (int i = size - 1; i >= 0; --i)
+            psd.push_back(static_cast<char>(value >> (8 * i)));
+    };
+    big(1, 2); // version
+    psd.append(6, '\0');
+    big(3, 2); // channels
+    big(2, 4); // height
+    big(2, 4); // width
+    big(8, 2); // depth
+    big(3, 2); // RGB
+    big(0, 4); // palette
+    big(0, 4); // resources
+    big(0, 4); // layers
+    big(0, 2); // raw
+    psd += std::string("\xFF\x00\x00\x00", 4); // red plane
+    psd += std::string("\x00\xFF\x00\x00", 4); // green
+    psd += std::string("\x00\x00\xFF\x00", 4); // blue
+    return QByteArray::fromStdString(psd);
+}
+
 } // namespace
 
 class TestArchivePreview : public QObject {
@@ -531,12 +628,13 @@ private slots:
             if (listed.list.members[i].path == "notes\\Read Me.TXT")
                 index = static_cast<std::uint32_t>(i);
         }
-        const DocExtractor::Member read = m_reader->readArchiveMember(path, "notes\\Read Me.TXT", index, {});
+        const DocExtractor::Member read = m_reader->readArchiveMember(path, "notes\\Read Me.TXT", index, 0, false, {});
         QCOMPARE(read.status, extractproto::Status::Ok);
         QCOMPARE(read.bytes.size(), static_cast<std::size_t>(listed.list.members[index].size));
         QVERIFY(!read.bytes.empty());
         // Not there any more (the archive changed under the list).
-        QCOMPARE(m_reader->readArchiveMember(path, "notes\\gone.txt", 999, {}).status, extractproto::Status::Broken);
+        QCOMPARE(m_reader->readArchiveMember(path, "notes\\gone.txt", 999, 0, false, {}).status,
+            extractproto::Status::Broken);
         // Behind a password.
         const DocExtractor::Listed locked = fixture(u"locked-files.7z"_s);
         QCOMPARE(locked.status, extractproto::Status::Ok);
@@ -545,7 +643,7 @@ private slots:
                 continue;
             const DocExtractor::Member shut = m_reader->readArchiveMember(
                 QDir::toNativeSeparators(kFixtures + u"/locked-files.7z").toStdWString(), locked.list.members[i].path,
-                static_cast<std::uint32_t>(i), {});
+                static_cast<std::uint32_t>(i), 0, false, {});
             QCOMPARE(shut.status, extractproto::Status::Encrypted);
             QVERIFY(shut.bytes.empty());
             break;
@@ -566,9 +664,164 @@ private slots:
         mz_zip_writer_end(&zip);
         std::free(buffer);
         const DocExtractor::Member big = m_reader->readArchiveMember(
-            QDir::toNativeSeparators(out.fileName()).toStdWString(), "big.txt", 0, {});
-        QCOMPARE(big.status, extractproto::Status::Unsupported);
+            QDir::toNativeSeparators(out.fileName()).toStdWString(), "big.txt", 0, 0, false, {});
+        QCOMPARE(big.status, extractproto::Status::TooLarge);
         QVERIFY(big.bytes.empty());
+    }
+
+    // Every face the reader makes, of a member: the tail takes it into
+    // memory there and the face reads it as it would the file. A member
+    // past the face's cap is TooLarge and large, not a format refused.
+    void memberFacesInSandbox()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(u"members.zip"_s);
+        const QByteArray eml = QByteArrayLiteral(
+            "From: zhang@example.com\r\n"
+            "To: li@example.com\r\n"
+            "Subject: member mail\r\n"
+            "Date: Mon, 28 Dec 2026 10:00:00 +0800\r\n"
+            "MIME-Version: 1.0\r\n"
+            "Content-Type: multipart/mixed; boundary=\"MIX\"\r\n"
+            "\r\n"
+            "--MIX\r\n"
+            "Content-Type: text/plain; charset=utf-8\r\n"
+            "\r\n"
+            "member body\r\n"
+            "--MIX\r\n"
+            "Content-Type: application/pdf; name=\"report.pdf\"\r\n"
+            "Content-Disposition: attachment; filename=\"report.pdf\"\r\n"
+            "Content-Transfer-Encoding: base64\r\n"
+            "\r\n"
+            "aGVsbG8=\r\n"
+            "--MIX--\r\n");
+        QVERIFY(writeZipFile(path,
+            {{"a.docx", docxBytes()},
+                {"b.xlsx", xlsxBytes()},
+                {"c.eml", eml},
+                {"d.html", QByteArrayLiteral("<html><head><title>Member Page</title></head>"
+                                             "<body><h1>Member Heading</h1><p>member words</p></body></html>")},
+                {"e.json", QByteArrayLiteral("{\"outer\": {\"inner\": [1, 2, 3]}}")},
+                {"f.rtf", QByteArrayLiteral("{\\rtf1\\ansi\\pard member rtf words\\par}")},
+                {"g.psd", psdBytes()},
+                {"h.docx", QByteArray(static_cast<qsizetype>(extractproto::kMaxMemberBytes) + 1, '\0')}}));
+        const std::wstring native = QDir::toNativeSeparators(path).toStdWString();
+        const auto ref = [](const char* name, std::uint32_t index) {
+            return DocExtractor::MemberRef {name, index};
+        };
+        const auto blocksHold = [](const DocExtractor::StructResult& read, const QString& word) {
+            for (const structproto::Block& block : read.document.blocks) {
+                if (QString::fromUtf8(block.text).contains(word))
+                    return true;
+            }
+            return false;
+        };
+        // A Word document's structure, and its text alone.
+        const DocExtractor::StructResult doc = m_reader->structMemberFile(native, ref("a.docx", 0), {});
+        QCOMPARE(doc.status, extractproto::Status::Ok);
+        QVERIFY(blocksHold(doc, u"成员标题"_s));
+        const DocExtractor::Result text = m_reader->extractMemberFile(native, ref("a.docx", 0), {});
+        QCOMPARE(text.status, extractproto::Status::Ok);
+        QVERIFY(QString::fromUtf8(text.text.text).contains(u"成员标题"_s));
+        // A spreadsheet's cells.
+        const DocExtractor::TableResult table = m_reader->extractTableMemberFile(native, ref("b.xlsx", 1), {});
+        QCOMPARE(table.status, extractproto::Status::Ok);
+        QVERIFY(!table.workbook.sheets.empty());
+        bool cell = false;
+        for (const tableproto::Row& row : table.workbook.sheets.front().rows) {
+            for (const tableproto::Cell& c : row.cells)
+                cell = cell || QString::fromUtf8(c.text) == u"华东科技"_s;
+        }
+        QVERIFY(cell);
+        // A mail's headers, body and attachment list.
+        const DocExtractor::MailResult mail = m_reader->mailMemberFile(native, ref("c.eml", 2), {});
+        QCOMPARE(mail.status, extractproto::Status::Ok);
+        QCOMPARE(QString::fromUtf8(mail.mail.subject), u"member mail"_s);
+        QVERIFY(QString::fromUtf8(mail.mail.body).contains(u"member body"_s));
+        QCOMPARE(mail.mail.attachments.size(), std::size_t {1});
+        QCOMPARE(QString::fromUtf8(mail.mail.attachments[0].name), u"report.pdf"_s);
+        // A web page's structure and an RTF's.
+        const DocExtractor::StructResult page = m_reader->structMemberFile(native, ref("d.html", 3), {});
+        QCOMPARE(page.status, extractproto::Status::Ok);
+        QVERIFY(blocksHold(page, u"Member Heading"_s));
+        const DocExtractor::StructResult rtf = m_reader->structMemberFile(native, ref("f.rtf", 5), {});
+        QCOMPARE(rtf.status, extractproto::Status::Ok);
+        QVERIFY(blocksHold(rtf, u"member rtf words"_s));
+        // A tree's rows, whole: neither cut is claimed.
+        const DocExtractor::RowsResult rows
+            = m_reader->rowsMemberFile(native, ref("e.json", 4), rowsproto::Kind::Json, {});
+        QCOMPARE(rows.status, extractproto::Status::Ok);
+        QVERIFY(!rows.rows.rows.empty());
+        QVERIFY(!rows.rows.inputCut && !rows.truncated);
+        // A drawing as a picture.
+        const DocExtractor::Rendered drawn = m_reader->renderMemberFile(native, ref("g.psd", 6), 4096, {});
+        QCOMPARE(drawn.status, extractproto::Status::Ok);
+        QCOMPARE(drawn.size.width, 2u);
+        QCOMPARE(drawn.size.height, 2u);
+        // Past the cap: TooLarge, and large with it.
+        const DocExtractor::StructResult big = m_reader->structMemberFile(native, ref("h.docx", 7), {});
+        QCOMPARE(big.status, extractproto::Status::TooLarge);
+        QVERIFY(big.large);
+    }
+
+    // A head taken partial: exactly the limit is whole and says so, past
+    // it the head and the cut. Rows keep their sentinel byte, so a member
+    // of 1 MiB + 1 is cut in its rows but not in its taking.
+    void memberHeadTruncation()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(u"heads.zip"_s);
+        const QByteArray line = QByteArrayLiteral("0123456789abcdef\n");
+        const auto repeated = [&line](qsizetype bytes) {
+            QByteArray out;
+            while (out.size() < bytes)
+                out += line;
+            out.truncate(bytes);
+            return out;
+        };
+        // YAML, not JSON: a cut JSON document is not parsed at all, so
+        // its inputCut could not be seen in the answer; a YAML head is
+        // parsed with its partial last line dropped. The lines are long
+        // enough that a 1 MiB head holds ~10k rows, under the row cap.
+        const auto yamlOf = [](qsizetype bytes) {
+            const QByteArray line = QByteArrayLiteral("b: ") + QByteArray(100, 'x') + '\n';
+            QByteArray out;
+            while (bytes - out.size() > line.size())
+                out += line;
+            const qsizetype rest = bytes - out.size(); // the last line, sized to fit
+            out += QByteArrayLiteral("b: ") + QByteArray(rest - 4, 'x') + '\n';
+            return out;
+        };
+        constexpr qsizetype kMiB = 1024 * 1024;
+        QVERIFY(writeZipFile(path,
+            {{"big.txt", repeated(2 * kMiB)},
+                {"exact.txt", repeated(kMiB)},
+                {"exact.yaml", yamlOf(kMiB)},
+                {"sentinel.yaml", yamlOf(kMiB + 1)},
+                {"big.yaml", yamlOf(2 * kMiB)}}));
+        const std::wstring native = QDir::toNativeSeparators(path).toStdWString();
+        const DocExtractor::Member head
+            = m_reader->readArchiveMember(native, "big.txt", 0, static_cast<std::uint64_t>(kMiB), true, {});
+        QCOMPARE(head.status, extractproto::Status::Ok);
+        QCOMPARE(head.bytes.size(), static_cast<std::size_t>(kMiB));
+        QVERIFY(head.truncated);
+        const DocExtractor::Member exact
+            = m_reader->readArchiveMember(native, "exact.txt", 1, static_cast<std::uint64_t>(kMiB), true, {});
+        QCOMPARE(exact.status, extractproto::Status::Ok);
+        QCOMPARE(exact.bytes.size(), static_cast<std::size_t>(kMiB));
+        QVERIFY(!exact.truncated);
+        const auto rowsOf = [&](const char* name, std::uint32_t index) {
+            return m_reader->rowsMemberFile(native, DocExtractor::MemberRef {name, index}, rowsproto::Kind::Yaml, {});
+        };
+        const DocExtractor::RowsResult whole = rowsOf("exact.yaml", 2);
+        QCOMPARE(whole.status, extractproto::Status::Ok);
+        QVERIFY(!whole.rows.inputCut && !whole.truncated);
+        const DocExtractor::RowsResult sentinel = rowsOf("sentinel.yaml", 3);
+        QCOMPARE(sentinel.status, extractproto::Status::Ok);
+        QVERIFY(sentinel.rows.inputCut && !sentinel.truncated);
+        const DocExtractor::RowsResult cut = rowsOf("big.yaml", 4);
+        QCOMPARE(cut.status, extractproto::Status::Ok);
+        QVERIFY(cut.rows.inputCut && cut.truncated);
     }
 
     void listsOldZipNamesInTheCodePageOfTheirPc()

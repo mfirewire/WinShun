@@ -44,6 +44,8 @@ const char* statusName(Status status) noexcept
         return "failed";
     case Status::Wal:
         return "wal";
+    case Status::TooLarge:
+        return "too large";
     }
     return "?";
 }

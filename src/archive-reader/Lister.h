@@ -94,9 +94,12 @@ Taken take(const std::wstring& file, const std::string& path, std::size_t index,
 
 // ... of a file already open (as list's handle), into `bytes`: for the reader
 // of documents, which is given handles and writes no files (the preview of a
-// picture inside an archive). `bytes` is empty unless Done.
+// picture inside an archive). `bytes` is empty unless Done. With `partial`
+// the head up to the limit is Done instead of TooLarge, and `truncated`
+// (when given) says the member went on past it; partial is this call's
+// alone, never TakeLimits', so take() to a file cannot be cut short by it.
 Taken read(void* file, const std::string& path, std::size_t index, std::string& bytes, const TakeLimits& limits,
-    std::string* problem = nullptr);
+    std::string* problem = nullptr, bool partial = false, bool* truncated = nullptr);
 
 // A member's path as shown and searched: '/' and '\' both become '\',
 // "./" and separators at the start are dropped, as one at the end is

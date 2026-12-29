@@ -53,25 +53,28 @@ extractproto::Status listArchive(HANDLE file, std::uint32_t codePage, std::uint6
     return extractproto::Status::Broken;
 }
 
-extractproto::Status readMember(HANDLE file, std::uint32_t codePage, const std::string& path, std::uint64_t index,
-    std::string& payload)
+extractproto::Status readMemberBytes(HANDLE file, std::uint32_t codePage, const std::string& path, std::uint64_t index,
+    std::uint64_t limit, bool partial, std::string& bytes, bool& truncated)
 {
     wsarchive::TakeLimits limits;
-    limits.maxBytes = extractproto::kMaxMemberBytes;
+    limits.maxBytes = limit;
     limits.codePage = codePage;
-    switch (wsarchive::read(file, path, static_cast<std::size_t>(std::min<std::uint64_t>(index, SIZE_MAX)), payload, limits)) {
+    truncated = false;
+    switch (wsarchive::read(file, path, static_cast<std::size_t>(std::min<std::uint64_t>(index, SIZE_MAX)), bytes,
+        limits, nullptr, partial, &truncated)) {
     case wsarchive::Taken::Done:
         return extractproto::Status::Ok;
     case wsarchive::Taken::Locked:
         return extractproto::Status::Encrypted;
     case wsarchive::Taken::TooLarge:
-        return extractproto::Status::Unsupported;
+        return extractproto::Status::TooLarge;
     case wsarchive::Taken::NotFound:
     case wsarchive::Taken::TimedOut:
     case wsarchive::Taken::Failed:
         break;
     }
-    payload.clear();
+    bytes.clear();
+    truncated = false;
     return extractproto::Status::Broken;
 }
 

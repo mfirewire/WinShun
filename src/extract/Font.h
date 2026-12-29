@@ -23,6 +23,7 @@ using extractproto::Status;
 // the app calls it only in WinShunExtract.exe (DocExtractor::fontFile),
 // never loading the font itself.
 inline constexpr std::uint64_t kFontBytes = 32ull << 20; // a larger font is not read
+static_assert(kFontBytes == extractproto::kFontMemberBytes); // one cap for a font file and a font member
 Status renderFont(Source& source, std::uint32_t faceIndex, fontproto::Specimen& out);
 
 // A WOFF's tables inflated (miniz) and laid out as the sfnt they came

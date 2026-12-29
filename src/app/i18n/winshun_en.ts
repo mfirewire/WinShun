@@ -13329,6 +13329,70 @@ Content index: %5</translation>
         <translation>Web page source</translation>
     </message>
     <message>
+        <source>包内 PDF 暂不支持预览，解压后可以预览</source>
+        <translation>A PDF inside an archive cannot be previewed yet; unpack it to preview it</translation>
+    </message>
+    <message>
+        <source>绘制的后台程序没能启动，稍后再试；一直这样，请重启 Win顺</source>
+        <translation>The background program that draws it did not start; try again later, and restart WinShun if it keeps happening</translation>
+    </message>
+    <message>
+        <source>没能绘制这个文件，文件可能已损坏</source>
+        <translation>This file could not be drawn; it may be damaged</translation>
+    </message>
+    <message>
+        <source>文件超过 64 MB，请解压后用 Excel 或 WPS 打开复制</source>
+        <translation>The file is over 64 MB; unpack it and open it in Excel or WPS to copy from it</translation>
+    </message>
+    <message>
+        <source>表格已加密，请解压后用 Excel 或 WPS 打开并输入密码</source>
+        <translation>The spreadsheet is encrypted; unpack it and open it in Excel or WPS with its password</translation>
+    </message>
+    <message>
+        <source>表格格式不支持或文件已损坏，请解压后用 Excel 或 WPS 打开后另存为 .xlsx</source>
+        <translation>The spreadsheet's format is not supported, or the file is damaged; unpack it, open it in Excel or WPS and save it as .xlsx</translation>
+    </message>
+    <message>
+        <source>不是 SQLite 数据库文件</source>
+        <translation>Not a SQLite database file</translation>
+    </message>
+    <message>
+        <source>此电子书受 DRM 保护或加了密码，无法预览内容，解压后可以打开查看</source>
+        <translation>This e-book is DRM-protected or password-protected, so its contents cannot be previewed; unpack it to open it</translation>
+    </message>
+    <message>
+        <source>文档已加密，解压后打开并输入密码查看</source>
+        <translation>The document is encrypted; unpack it and open it with its password</translation>
+    </message>
+    <message>
+        <source>这个文件或压缩包加了密码，解压时或打开时要输入密码才能看</source>
+        <translation>This file or its archive is password-protected; unpacking or opening it asks for the password</translation>
+    </message>
+    <message>
+        <source>超过 64 MB，没有读取里面的文字，解压后可以打开查看</source>
+        <translation>Over 64 MB, so the text inside was not read; unpack it to open it</translation>
+    </message>
+    <message>
+        <source>没有可提取的文字（可能主要是图片），暂不支持内置幻灯片排版预览，解压后可以打开查看</source>
+        <translation>No text could be taken out (it may be mostly pictures), and slides are not laid out in the built-in preview yet; unpack it to open it</translation>
+    </message>
+    <message>
+        <source>没有可提取的文字，解压后可以打开查看</source>
+        <translation>No text could be taken out; unpack it to open it</translation>
+    </message>
+    <message>
+        <source>没能读出里面的文字（格式不支持、文件已损坏），解压后可以打开查看</source>
+        <translation>The text inside could not be read (an unsupported format, or the file is damaged); unpack it to open it</translation>
+    </message>
+    <message>
+        <source>（已截断，解压后打开看全文）</source>
+        <translation>(cut short; unpack it and open it for the whole text)</translation>
+    </message>
+    <message>
+        <source>表格没能读出来，解压后可以打开查看</source>
+        <translation>The table could not be read; unpack it to open it</translation>
+    </message>
+    <message>
         <source>%1 文件</source>
         <translation>%1 File</translation>
     </message>

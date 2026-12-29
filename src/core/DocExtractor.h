@@ -57,6 +57,21 @@ public:
     // size (ContentSizeLimits::Document): most of a large one is pictures.
     static constexpr std::size_t kMaxText = 16u << 20;
 
+    // One member of an archive, as listArchive named it: its path and its
+    // index in the list. The *MemberFile faces below read that member in
+    // the reader's process (taken into memory there, never unpacked to a
+    // file here) on the same face the file itself would take; `path` in
+    // those calls is the archive's. A member past the face's cap
+    // (extractproto::kMaxMemberBytes, a font's kFontMemberBytes) comes
+    // back TooLarge with `large` set, as a file past maxBytes does; the
+    // archive's own size is no cap on it. The alone limit, when there is
+    // one, is judged by the cap, for the member and its answer are what
+    // the reader holds, not the archive.
+    struct MemberRef {
+        std::string path;
+        std::uint32_t index = 0;
+    };
+
     struct Result {
         extractproto::Status status = extractproto::Status::Failed;
         doctext::DocText text; // when Ok
@@ -70,6 +85,8 @@ public:
     // file that is not on this computer is not downloaded: it comes back
     // Failed, as does one that cannot be opened.
     Result extractFile(std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled);
+    // ... of a member of the archive at `path` (MemberRef above).
+    Result extractMemberFile(std::wstring_view path, const MemberRef& member, const std::function<bool()>& cancelled);
     // A file as a picture, for the preview (GitHub #297): a PDF's first
     // page (so an Illustrator .ai) or a Photoshop file's flattened picture,
     // at most `largest` pixels on its longer side (extract::render). As
@@ -79,9 +96,12 @@ public:
         extractproto::PictureHeader size;
         std::string bgra; // size.width * size.height * 4, opaque, top row first
         bool retry = false;
+        bool large = false; // a member past its cap (renderMemberFile)
     };
     static constexpr std::uint32_t kLargestPicture = 4096;
     Rendered renderFile(std::wstring_view path, std::uint32_t largest, const std::function<bool()>& cancelled);
+    Rendered renderMemberFile(std::wstring_view path, const MemberRef& member, std::uint32_t largest,
+        const std::function<bool()>& cancelled);
     // An .svg drawn as a picture, for the preview: rasterised by QtSvg in
     // WinShunExtract.exe after every reference outside itself is stripped
     // and verified away (extract/Svg.h), never parsed here. The pixels are
@@ -111,17 +131,21 @@ public:
     };
     Listed listArchive(std::wstring_view path, std::chrono::milliseconds budget, const std::function<bool()>& cancelled);
     // One member of an archive as it unpacks (a file in it, for the preview),
-    // named as listArchive gave it: its path and its index in the list.
-    // Status: Ok, the bytes; Encrypted, it needs a password; Unsupported,
-    // more than extractproto::kMaxMemberBytes; Broken, gone, damaged or too
-    // slow. As extractFile for an archive that cannot be opened.
+    // named as listArchive gave it: its path and its index in the list, at
+    // most `limit` bytes of it (0: extractproto::kMaxMemberBytes; more is
+    // clamped to that). Status: Ok, the bytes; Encrypted, it needs a
+    // password; TooLarge, more than the limit; Broken, gone, damaged or too
+    // slow. With `partial` (a limit over 0) the head up to the limit is Ok
+    // instead, `truncated` saying the member went on past it. As extractFile
+    // for an archive that cannot be opened.
     struct Member {
         extractproto::Status status = extractproto::Status::Failed;
         std::string bytes; // when Ok
         bool retry = false;
+        bool truncated = false; // a partial head was cut at the limit
     };
     Member readArchiveMember(std::wstring_view path, const std::string& member, std::uint32_t index,
-        const std::function<bool()>& cancelled);
+        std::uint64_t limit, bool partial, const std::function<bool()>& cancelled);
     // A PDF open in a process of its own while its pages are looked at (the
     // preview, GitHub #813), until this is gone. Used by one thread at a time.
     // `words` are marked on the pages.
@@ -166,6 +190,8 @@ public:
         bool large = false;
     };
     TableResult extractTableFile(std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled);
+    TableResult extractTableMemberFile(std::wstring_view path, const MemberRef& member,
+        const std::function<bool()>& cancelled);
     // A mail's headers, plain-text body and attachment list (.eml), parsed
     // in WinShunExtract.exe (extract::parseMail), never in WinShun. As
     // extractFile for what cannot be opened or is not on this computer;
@@ -177,6 +203,7 @@ public:
         bool large = false;
     };
     MailResult mailFile(std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled);
+    MailResult mailMemberFile(std::wstring_view path, const MemberRef& member, const std::function<bool()>& cancelled);
     // A font face's specimen picture and metadata (.ttf/.otf/.ttc/.woff;
     // faceIndex picks the face of a collection), drawn in
     // WinShunExtract.exe (extract::renderFont): WinShun never loads the
@@ -188,6 +215,8 @@ public:
         bool large = false;
     };
     FontResult fontFile(std::wstring_view path, std::int64_t maxBytes, std::uint32_t faceIndex,
+        const std::function<bool()>& cancelled);
+    FontResult fontMemberFile(std::wstring_view path, const MemberRef& member, std::uint32_t faceIndex,
         const std::function<bool()>& cancelled);
     // A document's structure for its structured preview (an .epub's
     // chapters, a Word document's headings, a presentation's slides, an
@@ -202,6 +231,8 @@ public:
         bool large = false;
     };
     StructResult structFile(std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled);
+    StructResult structMemberFile(std::wstring_view path, const MemberRef& member,
+        const std::function<bool()>& cancelled);
     // A text file's rows for its tree or timeline preview (a
     // .json/.jsonc/.yaml/.yml tree, a subtitle's timed entries), read
     // in WinShunExtract.exe (extract::extractRows), never in WinShun:
@@ -212,8 +243,11 @@ public:
         extractproto::Status status = extractproto::Status::Failed;
         rowsproto::Rows rows; // when Ok (lowConfidence: no rows, the text face)
         bool retry = false;
+        bool truncated = false; // a member's head was cut past the sentinel byte (rowsMemberFile)
     };
     RowsResult rowsFile(std::wstring_view path, rowsproto::Kind kind, const std::function<bool()>& cancelled);
+    RowsResult rowsMemberFile(std::wstring_view path, const MemberRef& member, rowsproto::Kind kind,
+        const std::function<bool()>& cancelled);
     void closeIdle(); // ends the extractor processes not reading now
 
     static std::wstring programPath(); // WinShunExtract.exe, next to this program
@@ -222,11 +256,32 @@ private:
     std::unique_ptr<Process> start();
     // One request and its answer. False: no answer (`retry`: not tried, or
     // cancelled); the process that was asked is ended then, and after an
-    // answer too with `endAfter`. `after`: sent right after the request (a
-    // member's path).
-    bool ask(HANDLE file, std::uint64_t size, std::uint32_t magic, std::uint64_t argument, std::uint64_t maxPayload,
-        bool endAfter, const std::function<bool()>& cancelled, extractproto::Status& status, std::string& payload,
-        bool& retry, std::string after = {});
+    // answer too with `endAfter`. `fileSize` is what the reader is told the
+    // handle holds (a rows file's head, an archive's whole size); `time`
+    // its deadline and `about` the bytes the log blames, the caller's to
+    // say (a member's taking counts in its time, not in the archive's
+    // size). `after`: sent right after the request (a member's tail).
+    // `truncated`: where a partial head's cut is said; an answer that
+    // claims one nobody asked to hear of is refused.
+    bool ask(HANDLE file, std::uint64_t fileSize, std::uint32_t magic, std::uint64_t argument, std::uint64_t maxPayload,
+        bool endAfter, std::chrono::milliseconds time, std::uint64_t about, const std::function<bool()>& cancelled,
+        extractproto::Status& status, std::string& payload, bool& retry, std::string after = {},
+        bool* truncated = nullptr);
+    // Each face, of a file (member null, maxBytes its cap) or of a member.
+    Result extractImpl(std::wstring_view path, std::int64_t maxBytes, const MemberRef* member,
+        const std::function<bool()>& cancelled);
+    Rendered renderImpl(std::wstring_view path, std::uint32_t largest, const MemberRef* member,
+        const std::function<bool()>& cancelled);
+    TableResult tableImpl(std::wstring_view path, std::int64_t maxBytes, const MemberRef* member,
+        const std::function<bool()>& cancelled);
+    MailResult mailImpl(std::wstring_view path, std::int64_t maxBytes, const MemberRef* member,
+        const std::function<bool()>& cancelled);
+    FontResult fontImpl(std::wstring_view path, std::int64_t maxBytes, std::uint32_t faceIndex, const MemberRef* member,
+        const std::function<bool()>& cancelled);
+    StructResult structImpl(std::wstring_view path, std::int64_t maxBytes, const MemberRef* member,
+        const std::function<bool()>& cancelled);
+    RowsResult rowsImpl(std::wstring_view path, rowsproto::Kind kind, const MemberRef* member,
+        const std::function<bool()>& cancelled);
     std::unique_ptr<Process> acquire(const std::function<bool()>& cancelled);
     void release(std::unique_ptr<Process> process); // null: it was ended
     void reap(std::stop_token stop);

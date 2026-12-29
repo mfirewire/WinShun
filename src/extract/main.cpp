@@ -35,6 +35,7 @@
 #include <chrono>
 #include <cwchar>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -137,22 +138,83 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
         ws::extractproto::Request request;
         if (!readExact(pipe, &request, sizeof request))
             return 0; // WinShun closed the pipe
-        if (request.magic != ws::extractproto::kRequestMagic && request.magic != ws::extractproto::kRenderMagic
-            && request.magic != ws::extractproto::kListMagic && request.magic != ws::extractproto::kPagesMagic
-            && request.magic != ws::extractproto::kDrawMagic && request.magic != ws::extractproto::kFindMagic
-            && request.magic != ws::extractproto::kTableMagic && request.magic != ws::extractproto::kMailMagic
-            && request.magic != ws::extractproto::kFontMagic && request.magic != ws::extractproto::kStructMagic
-            && request.magic != ws::extractproto::kRowsMagic && request.magic != ws::extractproto::kMemberMagic
-            && request.magic != ws::extractproto::kSvgMagic)
+        // A member request (Protocol.h): kMemberFlag on a face's magic, or
+        // kMemberMagic for the member's bytes themselves. The tail follows
+        // the request; the member is taken into memory here and the face
+        // reads it from there, the archive's handle closed before parsing.
+        const bool flagged = (request.magic & ws::extractproto::kMemberFlag) != 0;
+        const std::uint32_t magic = request.magic & ~ws::extractproto::kMemberFlag;
+        const bool memberFace = magic == ws::extractproto::kRequestMagic || magic == ws::extractproto::kRenderMagic
+            || magic == ws::extractproto::kTableMagic || magic == ws::extractproto::kMailMagic
+            || magic == ws::extractproto::kFontMagic || magic == ws::extractproto::kStructMagic
+            || magic == ws::extractproto::kRowsMagic;
+        if ((magic != ws::extractproto::kRequestMagic && magic != ws::extractproto::kRenderMagic
+                && magic != ws::extractproto::kListMagic && magic != ws::extractproto::kPagesMagic
+                && magic != ws::extractproto::kDrawMagic && magic != ws::extractproto::kFindMagic
+                && magic != ws::extractproto::kTableMagic && magic != ws::extractproto::kMailMagic
+                && magic != ws::extractproto::kFontMagic && magic != ws::extractproto::kStructMagic
+                && magic != ws::extractproto::kRowsMagic && magic != ws::extractproto::kMemberMagic
+                && magic != ws::extractproto::kSvgMagic)
+            || (flagged && !memberFace))
             return 3;
         const auto file = reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(request.file));
-        const auto answer = [pipe](ws::extractproto::Status status, const void* payload, std::size_t bytes) {
+        const auto answer = [pipe](ws::extractproto::Status status, const void* payload, std::size_t bytes,
+                                bool truncated = false) {
             ws::extractproto::ResponseHeader header;
             header.status = status;
+            header.reserved[0] = truncated ? ws::extractproto::kResponseTruncated : 0;
             header.payloadBytes = bytes;
             return writeExact(pipe, &header, sizeof header) && writeExact(pipe, payload, bytes);
         };
-        if (request.magic == ws::extractproto::kPagesMagic) { // a PDF opened for its pages
+        const bool member = flagged || magic == ws::extractproto::kMemberMagic;
+        std::string memberBytes; // a member's bytes, alive until its answer is written
+        bool truncated = false; // a partial head was cut at the limit
+        ws::extract::HandleSource handleSource(file, request.fileSize);
+        std::optional<ws::extract::MemorySource> memorySource;
+        if (member) {
+            ws::extractproto::MemberTail tail;
+            if (!readExact(pipe, &tail, sizeof tail)) {
+                ::CloseHandle(file);
+                return 0; // WinShun closed the pipe
+            }
+            const bool partial = (tail.flags & ws::extractproto::kMemberPartial) != 0;
+            const bool partialFace = magic == ws::extractproto::kMemberMagic || magic == ws::extractproto::kRowsMagic;
+            if (tail.pathBytes > ws::extractproto::kMaxMemberPath || tail.reserved != 0
+                || (tail.flags & ~ws::extractproto::kMemberPartial) != 0 || (partial && !partialFace)
+                || (partial && tail.limit == 0)) {
+                ::CloseHandle(file);
+                return 3; // not a tail this program speaks
+            }
+            std::string path(tail.pathBytes, '\0');
+            if (tail.pathBytes > 0 && !readExact(pipe, path.data(), path.size())) {
+                ::CloseHandle(file);
+                return 0;
+            }
+            // The face's cap, clamped here whatever the app asked for: a
+            // font member as a font file, rows their head and its sentinel
+            // byte, every other face the member cap.
+            const std::uint64_t cap = magic == ws::extractproto::kFontMagic ? ws::extractproto::kFontMemberBytes
+                : magic == ws::extractproto::kRowsMagic
+                ? static_cast<std::uint64_t>(ws::rowsproto::kInputBytes) + 1
+                : ws::extractproto::kMaxMemberBytes;
+            const std::uint64_t limit = tail.limit == 0 ? cap : std::min(tail.limit, cap);
+            const ws::extractproto::Status status = ws::extract::readMemberBytes(
+                file, request.codePage, path, tail.index, limit, partial, memberBytes, truncated);
+            ::CloseHandle(file); // parsing is in memory from here
+            if (status != ws::extractproto::Status::Ok) {
+                if (!answer(status, nullptr, 0))
+                    return 0;
+                continue;
+            }
+            if (magic == ws::extractproto::kMemberMagic) { // the bytes themselves are the payload
+                if (!answer(status, memberBytes.data(), memberBytes.size(), truncated))
+                    return 0;
+                continue;
+            }
+            memorySource.emplace(memberBytes);
+        }
+        ws::extract::Source& source = memorySource ? static_cast<ws::extract::Source&>(*memorySource) : handleSource;
+        if (magic == ws::extractproto::kPagesMagic) { // a PDF opened for its pages
             pdf.reset();
             ws::extractproto::WordsHeader sent;
             if (!readExact(pipe, &sent, sizeof sent) || sent.bytes > ws::extractproto::kMaxWords || sent.bytes % 2 != 0)
@@ -204,17 +266,18 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
                 return 0;
             continue;
         }
-        if (request.magic == ws::extractproto::kDrawMagic) { // part of a page of it
+        if (magic == ws::extractproto::kDrawMagic) { // part of a page of it
             ws::extractproto::PagePart part;
             if (!readExact(pipe, &part, sizeof part))
                 return 0;
             const ws::extractproto::Status status = drawPart(pdf.get(), part, file, request.fileSize);
-            ::CloseHandle(file);
+            if (!member)
+                ::CloseHandle(file);
             if (!answer(status, nullptr, 0))
                 return 0;
             continue;
         }
-        if (request.magic == ws::extractproto::kFindMagic) { // where the words begin in it
+        if (magic == ws::extractproto::kFindMagic) { // where the words begin in it
             if (!pdf)
                 return 3;
             const ws::extractproto::Match match
@@ -224,86 +287,72 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
                 return 0;
             continue;
         }
-        if (request.magic == ws::extractproto::kTableMagic) { // structured spreadsheet cells
+        if (magic == ws::extractproto::kTableMagic) { // structured spreadsheet cells
             ws::extract::Options options;
             options.maxText = static_cast<std::size_t>(std::min<std::uint64_t>(request.maxText, ws::tableproto::kMaxTextBytes));
             options.codePage = request.codePage;
             ws::tableproto::Workbook workbook;
-            ws::extract::HandleSource source(file, request.fileSize);
             const ws::extractproto::Status status = ws::extract::extractTable(source, options, workbook);
-            ::CloseHandle(file);
+            if (!member)
+                ::CloseHandle(file);
             const std::string payload = status == ws::extractproto::Status::Ok
                 ? ws::tableproto::serialize(workbook)
                 : std::string();
-            if (!answer(status, payload.data(), payload.size()))
+            if (!answer(status, payload.data(), payload.size(), truncated))
                 return 0;
             continue;
         }
-        if (request.magic == ws::extractproto::kMailMagic) { // a mail's headers, body and attachments
+        if (magic == ws::extractproto::kMailMagic) { // a mail's headers, body and attachments
             ws::mailproto::Mail mail;
-            ws::extract::HandleSource source(file, request.fileSize);
             const ws::extractproto::Status status = ws::extract::parseMail(source, request.codePage, mail);
-            ::CloseHandle(file);
+            if (!member)
+                ::CloseHandle(file);
             const std::string payload = status == ws::extractproto::Status::Ok ? ws::mailproto::serialize(mail) : std::string();
-            if (!answer(status, payload.data(), payload.size()))
+            if (!answer(status, payload.data(), payload.size(), truncated))
                 return 0;
             continue;
         }
-        if (request.magic == ws::extractproto::kFontMagic) { // a font's specimen
+        if (magic == ws::extractproto::kFontMagic) { // a font's specimen
             ws::fontproto::Specimen specimen;
-            ws::extract::HandleSource source(file, request.fileSize);
             const ws::extractproto::Status status = ws::extract::renderFont(
                 source, static_cast<std::uint32_t>(request.maxText), specimen);
-            ::CloseHandle(file);
+            if (!member)
+                ::CloseHandle(file);
             const std::string payload
                 = status == ws::extractproto::Status::Ok ? ws::fontproto::serialize(specimen) : std::string();
-            if (!answer(status, payload.data(), payload.size()))
+            if (!answer(status, payload.data(), payload.size(), truncated))
                 return 0;
             continue;
         }
-        if (request.magic == ws::extractproto::kStructMagic) { // a document's structure
+        if (magic == ws::extractproto::kStructMagic) { // a document's structure
             ws::structproto::Document document;
-            ws::extract::HandleSource source(file, request.fileSize);
             const ws::extractproto::Status status = ws::extract::extractStruct(source, request.codePage, document);
-            ::CloseHandle(file);
+            if (!member)
+                ::CloseHandle(file);
             const std::string payload
                 = status == ws::extractproto::Status::Ok ? ws::structproto::serialize(document) : std::string();
-            if (!answer(status, payload.data(), payload.size()))
+            if (!answer(status, payload.data(), payload.size(), truncated))
                 return 0;
             continue;
         }
-        if (request.magic == ws::extractproto::kRowsMagic) { // a text file's rows (tree / subtitle timeline)
+        if (magic == ws::extractproto::kRowsMagic) { // a text file's rows (tree / subtitle timeline)
             ws::rowsproto::Rows rows;
-            ws::extract::HandleSource source(file, request.fileSize);
             const auto kind = static_cast<ws::rowsproto::Kind>(
                 std::min<std::uint64_t>(request.maxText, static_cast<std::uint64_t>(ws::rowsproto::Kind::Lrc)));
             const ws::extractproto::Status status = ws::extract::extractRows(source, kind, request.codePage, rows);
-            ::CloseHandle(file);
+            if (!member)
+                ::CloseHandle(file);
             const std::string payload
                 = status == ws::extractproto::Status::Ok ? ws::rowsproto::serialize(rows) : std::string();
-            if (!answer(status, payload.data(), payload.size()))
+            if (!answer(status, payload.data(), payload.size(), truncated))
                 return 0;
             continue;
         }
-        if (request.magic == ws::extractproto::kMemberMagic) { // one member of an archive, its bytes
-            ws::extractproto::MemberPath named;
-            if (!readExact(pipe, &named, sizeof named) || named.bytes > ws::extractproto::kMaxMemberPath)
-                return 3;
-            std::string path(named.bytes, '\0');
-            if (named.bytes > 0 && !readExact(pipe, path.data(), path.size()))
-                return 0;
-            std::string payload;
-            const ws::extractproto::Status status
-                = ws::extract::readMember(file, request.codePage, path, request.maxText, payload);
-            ::CloseHandle(file);
-            if (!answer(status, payload.data(), status == ws::extractproto::Status::Ok ? payload.size() : 0))
-                return 0;
-            continue;
-        }
-        if (request.magic == ws::extractproto::kListMagic) { // what is in the archive
+        if (magic == ws::extractproto::kListMagic) { // what is in the archive
             std::string payload;
             const ws::extractproto::Status status = ws::extract::listArchive(file, request.codePage, request.maxText, payload);
-            ::CloseHandle(file);
+            if (!member)
+                ::CloseHandle(file);
             ws::extractproto::ResponseHeader header;
             header.status = status;
             header.payloadBytes = payload.size();
@@ -311,28 +360,29 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
                 return 0;
             continue;
         }
-        if (request.magic == ws::extractproto::kRenderMagic) { // the file as a picture
+        if (magic == ws::extractproto::kRenderMagic) { // the file as a picture
             ws::extract::Picture picture;
-            ws::extract::HandleSource source(file, request.fileSize);
             const ws::extractproto::Status status
                 = ws::extract::render(source, static_cast<std::uint32_t>(std::min<std::uint64_t>(request.maxText, 8192)), picture);
-            ::CloseHandle(file);
+            if (!member)
+                ::CloseHandle(file);
             const ws::extractproto::PictureHeader size {picture.width, picture.height, picture.fullWidth, picture.fullHeight};
             const bool ok = status == ws::extractproto::Status::Ok;
             ws::extractproto::ResponseHeader header;
             header.status = status;
+            header.reserved[0] = truncated ? ws::extractproto::kResponseTruncated : 0;
             header.payloadBytes = ok ? sizeof size + picture.bgra.size() : 0;
             if (!writeExact(pipe, &header, sizeof header)
                 || (ok && (!writeExact(pipe, &size, sizeof size) || !writeExact(pipe, picture.bgra.data(), picture.bgra.size()))))
                 return 0;
             continue;
         }
-        if (request.magic == ws::extractproto::kSvgMagic) { // an .svg as a picture
+        if (magic == ws::extractproto::kSvgMagic) { // an .svg as a picture
             ws::extract::SvgPicture picture;
-            ws::extract::HandleSource source(file, request.fileSize);
             const ws::extractproto::Status status
                 = ws::extract::renderSvg(source, static_cast<std::uint32_t>(std::min<std::uint64_t>(request.maxText, 4096)), picture);
-            ::CloseHandle(file);
+            if (!member)
+                ::CloseHandle(file);
             // The header always goes back, drawn or not: it says why.
             const bool ok = status == ws::extractproto::Status::Ok;
             ws::extractproto::ResponseHeader header;
@@ -347,13 +397,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
         options.maxText = static_cast<std::size_t>(std::min<std::uint64_t>(request.maxText, 256u << 20));
         options.codePage = request.codePage;
         ws::doctext::DocText text;
-        ws::extract::HandleSource source(file, request.fileSize);
         const ws::extractproto::Status status = ws::extract::extract(source, options, text);
-        ::CloseHandle(file);
+        if (!member)
+            ::CloseHandle(file);
 
         const std::string payload = status == ws::extractproto::Status::Ok ? ws::doctext::serialize(text) : std::string();
         ws::extractproto::ResponseHeader header;
         header.status = status;
+        header.reserved[0] = truncated ? ws::extractproto::kResponseTruncated : 0;
         header.payloadBytes = payload.size();
         if (!writeExact(pipe, &header, sizeof header) || !writeExact(pipe, payload.data(), payload.size()))
             return 0;

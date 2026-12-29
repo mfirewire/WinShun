@@ -167,6 +167,8 @@ DocExtractor& previewReader()
 
 constexpr std::int64_t kDocumentBytes = 64ll << 20; // a larger document is not read for its text
 constexpr std::int64_t kFontBytes = 32ll << 20; // a larger font is not sent to the reader for its specimen
+static_assert(kDocumentBytes == static_cast<std::int64_t>(extractproto::kMaxMemberBytes));
+static_assert(kFontBytes == static_cast<std::int64_t>(extractproto::kFontMemberBytes));
 constexpr qsizetype kMailChars = 512 << 10; // a mail's body shown: 512K characters
 constexpr qsizetype kStructDisplayChars = 512 << 10; // a structured document shown: 512K characters
 constexpr std::size_t kStructDisplayBlocks = 20'000; // ... and 20,000 blocks, whichever comes first
@@ -289,7 +291,8 @@ QStringList chunkStructText(QString text, qsizetype most)
     return chunks;
 }
 
-StructPreview structPreview(structproto::Document&& source, const QString& imageScheme, quint64 generation)
+StructPreview structPreview(structproto::Document&& source, const QString& imageScheme, quint64 generation,
+    bool member = false)
 {
     using structproto::Kind;
     StructPreview made;
@@ -466,7 +469,9 @@ StructPreview structPreview(structproto::Document&& source, const QString& image
         }
     }
     if (overflow) {
-        const QString note = QCoreApplication::translate("ws::FilePreview", "（已截断，切换原样预览看全文）");
+        const QString note = member
+            ? QCoreApplication::translate("ws::FilePreview", "（已截断，解压后打开看全文）")
+            : QCoreApplication::translate("ws::FilePreview", "（已截断，切换原样预览看全文）");
         while (!made.document.blocks.empty()
             && (made.document.blocks.size() >= kStructDisplayBlocks || chars + note.size() > kStructDisplayChars)) {
             chars -= made.document.blocks.back().plain.size();
@@ -582,6 +587,78 @@ std::optional<rowsproto::Kind> rowsKindFor(const QString& suffix)
     if (suffix == u"lrc")
         return rowsproto::Kind::Lrc;
     return std::nullopt;
+}
+
+// Which built-in faces a suffix has, a file's and an archive member's
+// alike (a member is never cloudOnly, and has no handler: what is done
+// with these is the caller's). Only the booleans: the Loaded a face
+// leaves behind is set where the face is chosen.
+struct FaceFlags {
+    bool delimited = false;
+    bool sqlite = false;
+    bool spreadsheet = false;
+    bool document = false; // a text document: its text (or structure) by default
+    bool font = false;
+    bool audio = false;
+    bool mail = false;
+    bool outlook = false;
+    bool webPage = false;
+    bool savedPage = false;
+    bool openDocument = false;
+    bool ebook = false;
+    bool ebookPdf = false;
+    bool helpBook = false;
+    bool svgFile = false;
+    std::optional<rowsproto::Kind> rowsKind;
+    bool subtitle = false;
+    bool switchable = false; // a built-in face by default, the handler's one click away
+    bool builtinKind = false; // a kind already built in, never switchable for a handler's sake
+};
+
+FaceFlags faceFlags(const QString& suffix, const QStringList& textTypes, bool cloudOnly, bool isDir)
+{
+    FaceFlags flags;
+    flags.delimited = !cloudOnly && (suffix == u"csv" || suffix == u"tsv");
+    // A SQLite database takes the table face (its tables as sheets); the
+    // suffix alone decides here, the reader checks the bytes. It stays
+    // out of the content index: isSpreadsheetSuffix is not widened for it.
+    flags.sqlite = !cloudOnly && (suffix == u"db" || suffix == u"sqlite" || suffix == u"sqlite3" || suffix == u"db3");
+    flags.spreadsheet = !cloudOnly && (contenttable::isSpreadsheetSuffix(suffix) || flags.delimited || flags.sqlite);
+    flags.document = !cloudOnly && isTextDocumentExtension(suffix.toStdString());
+    flags.font = !cloudOnly && isFont(suffix);
+    flags.audio = !cloudOnly && isAudio(suffix);
+    flags.mail = !cloudOnly && suffix == u"eml";
+    flags.outlook = !cloudOnly && suffix == u"msg";
+    flags.webPage = !cloudOnly && (suffix == u"html" || suffix == u"htm");
+    // An .svg: drawn as a picture by default, its source a click away,
+    // never a handler's. A cloud file is not read at all.
+    flags.svgFile = !cloudOnly && suffix == u"svg";
+    flags.savedPage = !cloudOnly && (suffix == u"mhtml" || suffix == u"mht");
+    flags.openDocument = !cloudOnly && (suffix == u"odt" || suffix == u"ott" || suffix == u"odp" || suffix == u"otp");
+    // A Mobipocket e-book: its structure by default, a reader's laid-out
+    // face on 原样预览. Not in the content index.
+    flags.ebook = !cloudOnly && (suffix == u"mobi" || suffix == u"azw" || suffix == u"azw3");
+    // A print-replica book: the PDF inside it, drawn as a PDF's pages
+    // are -- never a handler's, and no text face.
+    flags.ebookPdf = !cloudOnly && suffix == u"azw4";
+    // A compiled HTML help file: its pages' structure by default, the
+    // help viewer's laid-out face on 原样预览. Not in the content index.
+    flags.helpBook = !cloudOnly && suffix == u"chm";
+    flags.rowsKind = cloudOnly ? std::nullopt : rowsKindFor(suffix);
+    flags.subtitle = flags.rowsKind && rowsproto::isSubtitle(*flags.rowsKind);
+    // Shown built-in by default, the handler's face on 原样预览: a
+    // document's text, a font's specimen, a sound file playing, a mail's
+    // body, an Outlook mail's facts. An OpenDocument text/presentation
+    // is switchable like a Word document's, and so are a Mobipocket
+    // e-book and a help file; a web page and a saved page are built in
+    // only, never a handler's.
+    flags.switchable = flags.document || flags.font || flags.audio || flags.mail || flags.outlook
+        || flags.openDocument || flags.ebook || flags.helpBook;
+    flags.builtinKind = isDir || cloudOnly || flags.spreadsheet || flags.document || suffix == u"pdf"
+        || isVideo(suffix) || isPicture(suffix) || isDrawn(suffix) || isArchive(suffix) || isText(suffix, textTypes)
+        || flags.font || flags.audio || flags.mail || flags.outlook || flags.webPage || flags.savedPage
+        || flags.openDocument || flags.ebook || flags.ebookPdf || flags.helpBook || isHexBinarySuffix(suffix);
+    return flags;
 }
 
 QString timeText(const FILETIME& time)
@@ -806,22 +883,27 @@ struct FilePreview::Loaded : HexSide {
     QString tableWhy; // delimited table failure, in words (explicit ask only)
 };
 
-static QString tableReadError(const DocExtractor::TableResult& result)
+static QString tableReadError(const DocExtractor::TableResult& result, bool member = false)
 {
     using extractproto::Status;
     qWarning("WinShun: spreadsheet preview could not read cells (status %d, large %d, retry %d)",
         int(result.status), int(result.large), int(result.retry));
     if (result.large)
-        return FilePreview::tr("文件超过 64 MB，请用 Excel 或 WPS 打开后复制");
+        return member ? FilePreview::tr("文件超过 64 MB，请解压后用 Excel 或 WPS 打开复制")
+                      : FilePreview::tr("文件超过 64 MB，请用 Excel 或 WPS 打开后复制");
     if (result.retry)
         return FilePreview::tr("后台读取程序未能启动，请稍后重试");
     if (result.status == Status::Encrypted)
-        return FilePreview::tr("表格已加密，请用 Excel 或 WPS 打开并输入密码");
+        return member ? FilePreview::tr("表格已加密，请解压后用 Excel 或 WPS 打开并输入密码")
+                      : FilePreview::tr("表格已加密，请用 Excel 或 WPS 打开并输入密码");
     if (result.status == Status::NoText || result.status == Status::Ok)
         return FilePreview::tr("没有可复制的单元格");
     if (result.status == Status::Failed)
         return FilePreview::tr("读取单元格时出错，文件可能被占用。请稍后重试，仍有问题请从设置导出 WinShun-diagnostics.zip");
-    return FilePreview::tr("表格格式不支持或文件已损坏，请用 Excel 或 WPS 打开后另存为 .xlsx");
+    if (member && result.status == Status::Broken)
+        return FilePreview::tr("没能读出这个文件：压缩包可能改动过或已损坏");
+    return member ? FilePreview::tr("表格格式不支持或文件已损坏，请解压后用 Excel 或 WPS 打开后另存为 .xlsx")
+                  : FilePreview::tr("表格格式不支持或文件已损坏，请用 Excel 或 WPS 打开后另存为 .xlsx");
 }
 
 // An .svg picture's summary: the size the file states (not the pixels it
@@ -878,7 +960,7 @@ static QString svgWhy(const DocExtractor::SvgRendered& drawn)
 
 // Why a SQLite database's tables could not be shown, among its facts (and
 // as the table face's message when the user asks for it anyway).
-static QString sqliteTableError(const DocExtractor::TableResult& result)
+static QString sqliteTableError(const DocExtractor::TableResult& result, bool member = false)
 {
     using extractproto::Status;
     qWarning("WinShun: sqlite preview could not read tables (status %d, large %d, retry %d)",
@@ -891,11 +973,415 @@ static QString sqliteTableError(const DocExtractor::TableResult& result)
         return FilePreview::tr("WAL 模式数据库，未 checkpoint 数据不在主文件内，预览已跳过");
     if (result.status == Status::NoText || result.status == Status::Ok)
         return FilePreview::tr("空数据库：没有可预览的表（视图不显示行）");
+    if (member && result.status == Status::Encrypted)
+        return FilePreview::tr("这个文件加了密码，解压时要输入密码才能看");
+    if (member && result.status == Status::Unsupported)
+        return FilePreview::tr("不是 SQLite 数据库文件");
     if (result.status == Status::Unsupported || result.status == Status::Encrypted)
         return FilePreview::tr("不是未加密的 SQLite 数据库（可能已加密或不是数据库文件）");
     if (result.status == Status::Failed)
         return FilePreview::tr("读取出错，请稍后重试");
+    if (member && result.status == Status::Broken)
+        return FilePreview::tr("没能读出这个文件：压缩包可能改动过或已损坏");
     return FilePreview::tr("数据库损坏或格式不支持，无法预览");
+}
+
+
+// The faces a file and an archive member share, assembled in one place
+// (the member faces of loadMember and the file faces of load): each takes
+// the Loaded being built (a template, for Loaded is FilePreview's own),
+// the reader's result and a split for its text lines, sets the face on
+// success and answers whether it showed; `notes` are the summary's words
+// for the face in their final order (the caller places them: a file's
+// after its type, a member's after its size and time), `why` why not.
+// `member` only chooses words: a member has no handler and nothing to
+// open, so a why that points at either points at unpacking it instead.
+template <typename LoadedT>
+bool applyDelimitedHead(LoadedT& loaded, const filetext::Head& head, bool tsv, bool member,
+    const std::function<bool()>& stale, QStringList& notes, QString& why)
+{
+    auto wb = contenttable::parseDelimited(head.text, tsv, head.cut, stale);
+    if (!wb) {
+        why = FilePreview::tr("没能按表格读出来");
+        return false;
+    }
+    if (wb->sheets.empty()) {
+        why = FilePreview::tr("没有可显示的行");
+        return false;
+    }
+    if (wb->sheets.front().maxCol < 2) {
+        why = FilePreview::tr("只识别出一列，未按表格显示");
+        return false;
+    }
+    loaded.tableMode = true;
+    loaded.kind = FilePreview::Table;
+    loaded.workbook = wb;
+    if (member) {
+        notes.append(QCoreApplication::translate("ws::FilePreview", "内置预览 · 表格"));
+        if (head.cut)
+            notes.append(QCoreApplication::translate("ws::FilePreview", "仅显示前 1 MB"));
+        else if (wb->truncated)
+            notes.append(QCoreApplication::translate("ws::FilePreview", "仅显示部分单元格"));
+    } else if (wb->truncated) {
+        notes.append(FilePreview::tr("仅显示部分单元格"));
+    }
+    return true;
+}
+
+template <typename LoadedT>
+bool applyTableResult(LoadedT& loaded, DocExtractor::TableResult&& result, bool sqlite, bool member, QStringList& notes,
+    QString& why)
+{
+    if (result.status != extractproto::Status::Ok || result.workbook.sheets.empty()) {
+        why = sqlite ? sqliteTableError(result, member) : tableReadError(result, member);
+        return false;
+    }
+    loaded.tableMode = true;
+    loaded.kind = FilePreview::Table;
+    if (result.workbook.truncated)
+        notes.append(FilePreview::tr("仅显示部分单元格"));
+    loaded.workbook = std::make_shared<const tableproto::Workbook>(std::move(result.workbook));
+    return true;
+}
+
+template <typename LoadedT>
+bool applyRenderResult(LoadedT& loaded, DocExtractor::Rendered&& drawn, const QString& suffix, bool member,
+    QStringList& notes, QString& why)
+{
+    if (drawn.status != extractproto::Status::Ok) {
+        why = drawn.large
+            ? QCoreApplication::translate("ws::FilePreview",
+                  "这个文件超过 64 MB，包内预览暂时读不了这么大的文件，解压后可以预览")
+            : drawn.retry
+            ? QCoreApplication::translate("ws::FilePreview", "绘制的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
+            : member && drawn.status == extractproto::Status::Encrypted
+            ? QCoreApplication::translate("ws::FilePreview", "这个文件加了密码，解压时要输入密码才能看")
+            : QCoreApplication::translate("ws::FilePreview", "没能绘制这个文件，文件可能已损坏");
+        return false;
+    }
+    // The picture keeps the bytes it came in (64 MB at the most: no second copy).
+    auto* pixels = new std::string(std::move(drawn.bgra));
+    QImage image(reinterpret_cast<const uchar*>(pixels->data()), static_cast<int>(drawn.size.width),
+        static_cast<int>(drawn.size.height), static_cast<qsizetype>(drawn.size.width) * 4, QImage::Format_RGB32,
+        [](void* bytes) { delete static_cast<std::string*>(bytes); }, pixels);
+    loaded.kind = FilePreview::Picture;
+    loaded.imageSize = image.size();
+    if (suffix != u"ai") // a picture's pixels; a drawing has no size in them
+        notes.append(u"%1 × %2"_s.arg(drawn.size.fullWidth).arg(drawn.size.fullHeight));
+    loaded.image = std::move(image);
+    return true;
+}
+
+template <typename LoadedT>
+bool applyFontResult(LoadedT& loaded, DocExtractor::FontResult&& read, const QString& suffix, bool member,
+    QStringList& notes, QString& why)
+{
+    if (read.status != extractproto::Status::Ok) {
+        why = read.large ? QCoreApplication::translate("ws::FilePreview", "超过 32 MB，没有绘制字体样张")
+            : read.status == extractproto::Status::Unsupported
+            ? (suffix == u"woff2" ? QCoreApplication::translate("ws::FilePreview", "WOFF2 字体暂不支持内置样张")
+                                  : QCoreApplication::translate("ws::FilePreview", "这个字体格式暂不支持内置样张"))
+            : read.retry
+            ? QCoreApplication::translate("ws::FilePreview",
+                  "读取字体的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
+            : member && read.status == extractproto::Status::Encrypted
+            ? QCoreApplication::translate("ws::FilePreview", "这个文件加了密码，解压时要输入密码才能看")
+            : QCoreApplication::translate("ws::FilePreview", "没能绘制字体样张，文件可能已损坏");
+        return false;
+    }
+    auto* pixels = new std::string(std::move(read.specimen.bgra));
+    QImage image(reinterpret_cast<const uchar*>(pixels->data()), static_cast<int>(read.specimen.width),
+        static_cast<int>(read.specimen.height), static_cast<qsizetype>(read.specimen.width) * 4, QImage::Format_RGB32,
+        [](void* bytes) { delete static_cast<std::string*>(bytes); }, pixels);
+    loaded.kind = FilePreview::Picture;
+    loaded.imageSize = image.size();
+    loaded.image = std::move(image);
+    loaded.fontFaceIndex = static_cast<int>(read.specimen.faceIndex);
+    for (const std::string& name : read.specimen.faceNames)
+        loaded.fontFaces.append(QString::fromUtf8(name));
+    notes.append(QCoreApplication::translate("ws::FilePreview", "内置预览 · 字体样张"));
+    if (read.specimen.faces > 1)
+        notes.append(QCoreApplication::translate("ws::FilePreview", "共 %1 个字体，显示第 %2 个")
+                .arg(read.specimen.faces)
+                .arg(read.specimen.faceIndex + 1));
+    return true;
+}
+
+template <typename LoadedT, typename SplitFn>
+bool applyMailResult(LoadedT& loaded, DocExtractor::MailResult&& read, bool member, const SplitFn& split,
+    QStringList& notes, QString& why)
+{
+    if (read.status != extractproto::Status::Ok) {
+        why = read.large ? QCoreApplication::translate("ws::FilePreview", "超过 64 MB，没有读取这封邮件")
+            : read.retry
+            ? QCoreApplication::translate("ws::FilePreview",
+                  "读取邮件的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
+            : member && read.status == extractproto::Status::Encrypted
+            ? QCoreApplication::translate("ws::FilePreview", "这个文件加了密码，解压时要输入密码才能看")
+            : QCoreApplication::translate("ws::FilePreview", "没能读出这封邮件，文件可能已损坏");
+        return false;
+    }
+    const auto tr = [](const char* text, int n = -1) {
+        return QCoreApplication::translate("ws::FilePreview", text, nullptr, n);
+    };
+    QStringList head;
+    const auto field = [&](const char* label, const std::string& value) {
+        if (!value.empty())
+            head.append(tr(label).arg(QString::fromUtf8(value)));
+    };
+    field("发件人：%1", read.mail.from);
+    field("收件人：%1", read.mail.to);
+    field("抄送：%1", read.mail.cc);
+    field("主题：%1", read.mail.subject);
+    field("日期：%1", read.mail.date);
+    QString text = head.join(u'\n');
+    QString body = QString::fromUtf8(read.mail.body);
+    const bool cut = read.mail.truncated || body.size() > kMailChars;
+    if (body.size() > kMailChars) {
+        body.truncate(kMailChars);
+        if (!body.isEmpty() && body.back().isHighSurrogate())
+            body.chop(1);
+    }
+    if (!body.isEmpty())
+        text += (text.isEmpty() ? QString() : u"\n\n"_s) + body;
+    if (!read.mail.attachments.empty()) {
+        text += (text.isEmpty() ? QString() : u"\n\n"_s) + u"—— "_s
+            + tr("附件（%n 个，只列出不打开）", static_cast<int>(read.mail.attachments.size())) + u" ——"_s;
+        int place = 0;
+        for (const mailproto::Attachment& attachment : read.mail.attachments) {
+            ++place;
+            const QString name = attachment.name.empty() ? tr("附件 %1").arg(place)
+                                                          : QString::fromUtf8(attachment.name);
+            text += u'\n' + name + u"（"_s + sizeText(attachment.size)
+                + (attachment.type.empty() ? QString() : u" · "_s + QString::fromUtf8(attachment.type)) + u"）"_s;
+        }
+    }
+    if (cut)
+        text += (text.isEmpty() ? QString() : u"\n\n"_s) + tr("（邮件太长或嵌套太深，只显示一部分）");
+    loaded.kind = FilePreview::Text;
+    split(text, loaded);
+    notes.append(tr("内置预览 · 邮件"));
+    return true;
+}
+
+// A structure that showed: its blocks on the Markdown face. False: nothing
+// to show (no blocks, or none with words), and the caller falls as its
+// kind falls (structFailureWhy, its source, or its text).
+template <typename LoadedT, typename SplitFn>
+bool applyStructResult(LoadedT& loaded, DocExtractor::StructResult&& read, const QString& suffix,
+    const FaceFlags& flags, const QString& imageScheme, quint64 generation, bool member, const SplitFn& split,
+    QStringList& notes)
+{
+    if (read.status != extractproto::Status::Ok || read.document.blocks.empty())
+        return false;
+    StructPreview shown = structPreview(std::move(read.document), imageScheme, generation, member);
+    if (shown.document.blocks.empty() || shown.plain.trimmed().isEmpty())
+        return false;
+    loaded.kind = FilePreview::Text;
+    loaded.structDocument = true;
+    loaded.markdownDoc = std::move(shown.document);
+    loaded.structImages = std::move(shown.images);
+    loaded.markdownBase = QUrl(); // nothing of the document's is loaded from disk
+    split(shown.plain, loaded);
+    notes.append(suffix == u"epub" || flags.ebook
+            ? QCoreApplication::translate("ws::FilePreview", "内置预览 · 电子书结构")
+        : flags.helpBook ? QCoreApplication::translate("ws::FilePreview", "内置预览 · 帮助文档结构")
+        : flags.webPage || flags.savedPage
+            ? QCoreApplication::translate("ws::FilePreview", "内置预览 · 网页结构")
+        : suffix == u"msg" ? QCoreApplication::translate("ws::FilePreview", "内置预览 · 邮件")
+        : isPresentationSuffix(suffix)
+            ? QCoreApplication::translate("ws::FilePreview", "内置预览 · 幻灯片结构")
+            : QCoreApplication::translate("ws::FilePreview", "内置预览 · 文档结构"));
+    return true;
+}
+
+// Why a structure did not show, for the kinds whose fall is their facts
+// (or, a web page, its source under this why). Empty for the kinds that
+// fall to their document text instead. A member's Encrypted may be the
+// archive's password or the file's own, which the answer does not tell
+// apart: the words for it are true of either.
+static QString structFailureWhy(const DocExtractor::StructResult& read, const QString& suffix, const FaceFlags& flags,
+    bool member)
+{
+    using extractproto::Status;
+    const auto tr = [](const char* text) { return QCoreApplication::translate("ws::FilePreview", text); };
+    const QString shut = tr("这个文件或压缩包加了密码，解压时或打开时要输入密码才能看");
+    if (suffix == u"msg") {
+        return read.large ? tr("超过 64 MB，没有读取这封邮件")
+            : read.retry  ? tr("读取邮件的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
+            : member && read.status == Status::Encrypted ? shut
+                                                          : tr("没能读出这封邮件的正文，文件可能已损坏");
+    }
+    if (flags.savedPage) {
+        return read.large ? tr("超过 64 MB，没有读取这个网页文件")
+            : read.retry  ? tr("读取网页的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
+            : member && read.status == Status::Encrypted ? shut
+                                                          : tr("没能读出这个网页文件，可能已损坏");
+    }
+    if (flags.ebook) {
+        // A DRM book is never decrypted, an unsupported compression or
+        // form says no more than that, and its container is never text.
+        return read.large ? tr("超过 64 MB，没有读取这本电子书")
+            : read.retry  ? tr("读取电子书的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
+            : read.status == Status::Encrypted
+            ? (member ? tr("此电子书受 DRM 保护或加了密码，无法预览内容，解压后可以打开查看")
+                      : tr("此电子书受 DRM 保护，无法预览内容，请打开查看"))
+            : read.status == Status::Unsupported ? tr("此电子书的格式暂不支持预览")
+            : read.status == Status::NoText || read.status == Status::Ok
+            ? tr("这本电子书里没有可显示的文字")
+            : tr("没能读出这本电子书，文件可能已损坏");
+    }
+    if (flags.helpBook) {
+        // An unsupported form or a decompressed stream past its cap says
+        // no more than that. No encrypted form of its own: a member's
+        // archive may still be shut.
+        return read.large ? tr("超过 64 MB，没有读取这个帮助文件")
+            : read.retry  ? tr("读取帮助文件的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
+            : member && read.status == Status::Encrypted ? shut
+            : read.status == Status::Unsupported        ? tr("这个帮助文件的格式暂不支持预览")
+            : read.status == Status::NoText || read.status == Status::Ok
+            ? tr("这个帮助文件里没有可显示的文字")
+            : tr("没能读出这个帮助文件，文件可能已损坏");
+    }
+    if (flags.openDocument) {
+        return read.large ? tr("超过 64 MB，没有读取这个文档")
+            : read.retry  ? tr("读取文档的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
+            : read.status == Status::Encrypted
+            ? (member ? tr("文档已加密，解压后打开并输入密码查看") : tr("文档已加密，请打开并输入密码查看"))
+            : read.status == Status::Unsupported ? tr("内容过大或不是支持的文档格式，无法预览")
+                                                  : tr("没能读出这个文档，可能已损坏");
+    }
+    if (flags.webPage) {
+        return read.large ? tr("超过 64 MB，没有读取这个网页")
+            : read.retry  ? tr("读取网页的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
+            : read.status == Status::NoText || read.status == Status::Ok
+            ? tr("没有可显示的静态正文（脚本生成的内容不会执行）")
+            : read.status == Status::Unsupported || read.status == Status::Encrypted
+            ? tr("这个文件不是可读的网页内容")
+            : tr("没能读出这个网页，可能已损坏");
+    }
+    return {};
+}
+
+// Its rows shown, or not: `rowsNote` then says why the text face is the
+// one (the caller reads the head for it). `bytes` is the file's or the
+// member's declared size, for the JSON past the head.
+template <typename LoadedT>
+bool applyRowsResult(LoadedT& loaded, const DocExtractor::RowsResult& read, rowsproto::Kind kind, qint64 bytes,
+    QStringList& notes, QString& rowsNote)
+{
+    if (read.status == extractproto::Status::Ok && read.rows.lowConfidence) {
+        rowsNote = QCoreApplication::translate("ws::FilePreview",
+            "YAML 结构复杂（锚点、多文档或流式集合等），以文本显示");
+        return false;
+    }
+    if (read.status != extractproto::Status::Ok || read.rows.rows.empty()) {
+        if (bytes > static_cast<qint64>(kTextBytes)
+            && (kind == rowsproto::Kind::Json || kind == rowsproto::Kind::Jsonc))
+            rowsNote = QCoreApplication::translate("ws::FilePreview", "文件超过 1 MB，以文本显示");
+        return false;
+    }
+    loaded.kind = FilePreview::Rows;
+    loaded.rowsMode = true;
+    loaded.previewOpenDepth = loaded.subtitle ? 1 : 2;
+    loaded.previewRows.reserve(static_cast<qsizetype>(read.rows.rows.size()));
+    int shown = 0; // rows at first, for the window's height
+    for (const rowsproto::Row& row : read.rows.rows) {
+        PreviewRows::Row made;
+        made.key = QString::fromUtf8(row.key);
+        made.text = QString::fromUtf8(row.text);
+        made.level = row.level;
+        made.children = static_cast<int>(row.children);
+        made.container = static_cast<int>(row.value);
+        loaded.previewRows.append(std::move(made));
+        if (row.level <= loaded.previewOpenDepth)
+            ++shown;
+    }
+    // Each container's end: the first row after it at its level or above
+    // (the rows are in tree order, their levels and child counts already
+    // checked there).
+    for (qsizetype i = 0; i < loaded.previewRows.size(); ++i) {
+        qsizetype end = i + 1;
+        while (end < loaded.previewRows.size() && loaded.previewRows[end].level > loaded.previewRows[i].level)
+            ++end;
+        loaded.previewRows[i].end = static_cast<int>(end);
+    }
+    loaded.rows = shown;
+    notes.append(loaded.subtitle ? QCoreApplication::translate("ws::FilePreview", "内置预览 · 字幕时间轴")
+                                  : QCoreApplication::translate("ws::FilePreview", "内置预览 · 树形"));
+    if (read.rows.inputCut)
+        notes.append(QCoreApplication::translate("ws::FilePreview", "仅显示前 1 MB"));
+    if (read.rows.truncated)
+        notes.append(QCoreApplication::translate("ws::FilePreview", "内容过长，只显示一部分"));
+    return true;
+}
+
+// A document's text alone shown. `documentWording` says the summary's
+// words (a document shown by its text by default, or one nothing else
+// here shows); the member face says it without carrying the flag.
+template <typename LoadedT, typename SplitFn>
+bool applyDocTextResult(LoadedT& loaded, const DocExtractor::Result& read, bool documentWording, bool presentation,
+    bool member, const SplitFn& split, const std::function<bool()>& stale, QStringList& notes, QString& why)
+{
+    using extractproto::Status;
+    const auto tr = [](const char* text) { return QCoreApplication::translate("ws::FilePreview", text); };
+    if (read.status == Status::Ok) {
+        const DocumentLines lines = documentLines(read.text, static_cast<qsizetype>(kTextBytes / 2));
+        if (!lines.text.trimmed().isEmpty() && !stale()) {
+            loaded.kind = FilePreview::Text;
+            loaded.handlerMode = false; // text shown, not its handler's face: retry stays reachable
+            split(lines.text, loaded);
+            for (int& number : loaded.numbers) {
+                if (number > 0)
+                    number = lines.numbers.value(number - 1);
+            }
+            notes.append(documentWording ? tr("内置预览 · 只显示文字") : tr("只显示文字"));
+            return true;
+        }
+    }
+    why = read.large
+        ? (member ? tr("超过 64 MB，没有读取里面的文字，解压后可以打开查看")
+                  : tr("超过 64 MB，没有读取里面的文字，请直接打开查看"))
+        : read.retry ? tr("读取文档的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
+        : read.status == Status::Encrypted
+        ? (member ? tr("文档已加密，解压后打开并输入密码查看") : tr("文档已加密，请打开并输入密码查看"))
+        : read.status == Status::NoText || read.status == Status::Ok
+        ? (presentation
+                  ? (member ? tr("没有可提取的文字（可能主要是图片），暂不支持内置幻灯片排版预览，解压后可以打开查看")
+                            : tr("没有可提取的文字（可能主要是图片），暂不支持内置幻灯片排版预览，请直接打开查看"))
+                  : (member ? tr("没有可提取的文字，解压后可以打开查看") : tr("没有可提取的文字，请直接打开查看")))
+        : (member ? tr("没能读出里面的文字（格式不支持、文件已损坏），解压后可以打开查看")
+                  : tr("没能读出里面的文字（格式不支持、文件被占用或已损坏），请直接打开查看"));
+    return false;
+}
+
+// A text head shown as its lines (Markdown laid out when it is one, its
+// pictures against `markdownBase`: a file's folder, a member's nowhere).
+// False: not text, or empty, for the caller to say as its face says.
+template <typename LoadedT, typename SplitFn>
+bool applyTextHead(LoadedT& loaded, const filetext::Head& head, syntax::Language language, const QUrl& markdownBase,
+    const SplitFn& split, QString& encoding, int& count)
+{
+    if (head.status != filetext::Status::Ok || head.text.isEmpty())
+        return false;
+    loaded.kind = FilePreview::Text;
+    count = split(head.text, loaded);
+    if (language == syntax::Language::Markdown && head.text.size() <= markdownpreview::kMostChars) {
+        loaded.markdownBase = markdownBase;
+        loaded.markdownDoc = markdownpreview::prepare(head.text, loaded.markdownBase);
+    }
+    switch (head.encoding) {
+    case filetext::HeadEncoding::Utf8: encoding = u"UTF-8"_s; break;
+    case filetext::HeadEncoding::Utf8Bom: encoding = u"UTF-8 BOM"_s; break;
+    case filetext::HeadEncoding::Utf16LE: encoding = u"UTF-16 LE"_s; break;
+    case filetext::HeadEncoding::Utf16BE: encoding = u"UTF-16 BE"_s; break;
+    case filetext::HeadEncoding::Ansi:
+        encoding = head.codePage == 936 ? u"GBK"_s
+            : head.codePage == 950      ? u"Big5"_s
+                                        : u"ANSI %1"_s.arg(head.codePage);
+        break;
+    }
+    return true;
 }
 
 // Why a binary file's bytes could not be read for its hex dump (#895).
@@ -1804,13 +2290,16 @@ void FilePreview::showFontFace(int face)
         || face == m_fontFaceIndex)
         return;
     // Another face of the same collection, drawn in the reader's process
-    // again; the pick is for this file only, not remembered past it.
-    m_fontFaceFor = m_item.path;
-    m_fontFaceIndex = face;
-    if (m_archiveMember >= 0)
-        loadMember(m_archiveMember);
-    else
+    // again; the pick is for this file only, not remembered past it. A
+    // member's face is asked for by number and comes back in its Loaded:
+    // the file's pick is not the member's.
+    if (m_archiveMember >= 0) {
+        loadMember(m_archiveMember, LoadMode::Default, face);
+    } else {
+        m_fontFaceFor = m_item.path;
+        m_fontFaceIndex = face;
         load(m_item);
+    }
     m_keepPlace = true;
 }
 
@@ -1995,17 +2484,19 @@ void FilePreview::closeArchiveMember()
     m_images->dropBefore();
 }
 
-// A file inside the archive shown, in the list's place: its bytes are taken
-// out in the document reader's process (readArchiveMember, into memory,
-// nothing on disk) and shown on the face its kind has here -- a picture
-// decoded as a picture file's is, a text file's head decoded as a text
-// file's is, a csv/tsv as its table (or its text, toggled). Every other
-// kind is its facts, saying so: a document's structure, a spreadsheet's
-// cells, a PDF's pages and the rest are read in the reader's process from
-// a file, and a member is not one yet; sound and video play from a path,
-// and a member has none; a handler and 打开 likewise. Nothing is unpacked
-// to disk for any of it.
-void FilePreview::loadMember(int member, LoadMode mode)
+// A file inside the archive shown, in the list's place: on the face its
+// kind has as a file -- a picture decoded here from its bytes, a text
+// file's head, a csv/tsv as its table, and every face the document
+// reader makes (a spreadsheet's cells, a document's structure or text, a
+// mail, a font's specimen, a drawing, a tree's rows) read there from the
+// member taken into memory, nothing unpacked to disk and nothing opened.
+// What has no such face (sound and video, which play from a path; a PDF's
+// pages and an archive inside it, for now; a program; a kind nothing
+// reads) is its facts, saying so, as is one past its face's cap. A
+// member has no handler face and no 打开: the switches it does have
+// (table and text, structure and source, rows and text, a font's faces)
+// reload the member, not the archive.
+void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
 {
     if (!m_open || m_external || member < 0 || member >= archiveMemberCount() || m_archivePath.isEmpty())
         return;
@@ -2021,10 +2512,12 @@ void FilePreview::loadMember(int member, LoadMode mode)
     const ArchiveMemberInfo info = m_archiveMembers[member];
     const QString archivePath = m_archivePath;
     const QStringList textTypes = m_textExtensions;
+    const QString imageScheme = m_imageScheme; // a structured member's pictures are served under it
     QPointer<FilePreview> self(this);
     const auto stale = [self, generation] { return !self || self->m_generation.load() != generation; };
     Lane* const lane = laneForNext();
-    lane->worker.post([self, lane, info, archivePath, textTypes, member, mode, generation, stale] {
+    lane->worker.post([self, lane, info, archivePath, textTypes, imageScheme, member, mode, fontFace, generation,
+                          stale] {
         if (stale())
             return;
         struct At {
@@ -2053,16 +2546,153 @@ void FilePreview::loadMember(int member, LoadMode mode)
             fact(QCoreApplication::translate("ws::FilePreview", "类型"), fileTypeName(info.name, false));
             fact(QCoreApplication::translate("ws::FilePreview", "预览"), why);
             fact(QCoreApplication::translate("ws::FilePreview", "大小"),
-                sizeText(info.size) + (info.size >= 1024 ? u" (%1 B)"_s.arg(QLocale().toString(static_cast<qint64>(info.size))) : QString()));
+                sizeText(info.size)
+                    + (info.size >= 1024 ? u" (%1 B)"_s.arg(QLocale().toString(static_cast<qint64>(info.size)))
+                                          : QString()));
             fact(QCoreApplication::translate("ws::FilePreview", "修改时间"), modified);
             const qsizetype slash = info.path.lastIndexOf(u'\\');
             const QString where = QFileInfo(archivePath).fileName()
                 + (slash > 0 ? u"\\" + info.path.left(slash) : QString());
             fact(QCoreApplication::translate("ws::FilePreview", "位置"), where);
         };
-        const bool delimited = suffix == u"csv" || suffix == u"tsv";
-        const bool picture = isPicture(suffix);
-        const bool text = delimited || suffix.isEmpty() || isText(suffix, textTypes);
+        const FaceFlags flags = faceFlags(suffix, textTypes, false, false);
+        // A mode this member's kind has no face for is no mode at all: a
+        // stale switch must not send it to a face it cannot take.
+        switch (mode) {
+        case LoadMode::Handler:
+        case LoadMode::Follow:
+        case LoadMode::Hex:
+        case LoadMode::LeaveHex:
+        case LoadMode::SvgPicture:
+            mode = LoadMode::Default;
+            break;
+        case LoadMode::LeaveTable:
+            if (!flags.delimited)
+                mode = LoadMode::Default;
+            break;
+        case LoadMode::Table:
+            if (!flags.spreadsheet)
+                mode = LoadMode::Default;
+            break;
+        case LoadMode::Source:
+            if (!flags.webPage && !flags.rowsKind)
+                mode = LoadMode::Default;
+            break;
+        case LoadMode::Rows:
+            if (!flags.rowsKind)
+                mode = LoadMode::Default;
+            break;
+        case LoadMode::Default:
+            break;
+        }
+        const syntax::Language language = syntax::languageFor(info.name);
+        const auto split = [language, info](const QString& text, Loaded& into) {
+            TextRows rows;
+            const int count = splitText(text, language, {}, info.name, rows);
+            into.lines = std::move(rows.lines);
+            into.numbers = std::move(rows.numbers);
+            into.spans = std::move(rows.spans);
+            into.marks = std::move(rows.marks);
+            into.roles = std::move(rows.roles);
+            into.codeSymbols = std::move(rows.codeSymbols);
+            into.lineCount = rows.lineCount;
+            into.rows = rows.rows;
+            return count;
+        };
+        const std::wstring native = QString(archivePath).replace(u'/', u'\\').toStdWString();
+        const DocExtractor::MemberRef ref {info.path.toStdString(), info.index};
+        const auto appendNotes = [&](const QStringList& notes) { summary.append(notes); };
+        // The head of a text member, taken partial: the first 1 MB, the
+        // rest said to be past it, however large the member is.
+        struct HeadRead {
+            bool fetched = false;
+            bool encrypted = false;
+            filetext::Head head;
+            QString why; // why there is no head, when there is none
+        };
+        const auto readHead = [&] {
+            HeadRead out;
+            const DocExtractor::Member read
+                = previewReader().readArchiveMember(native, ref.path, ref.index, kTextBytes, true, stale);
+            if (stale())
+                return out;
+            if (read.retry) {
+                out.why = QCoreApplication::translate("ws::FilePreview",
+                    "读压缩包的后台程序没能启动，返回清单再点一次试试");
+            } else if (read.status == extractproto::Status::Encrypted) {
+                out.encrypted = true;
+                out.why = QCoreApplication::translate("ws::FilePreview", "这个文件加了密码，解压时要输入密码才能看");
+            } else if (read.status != extractproto::Status::Ok) {
+                out.why = QCoreApplication::translate("ws::FilePreview", "没能读出这个文件：压缩包可能改动过或已损坏");
+            } else {
+                // Cut at the limit, the member goes on past the head
+                // whatever its declared size says.
+                const std::uint64_t total = read.truncated
+                    ? std::max<std::uint64_t>(info.size, read.bytes.size() + 1)
+                    : std::max<std::uint64_t>(info.size, read.bytes.size());
+                out.head = filetext::decodeHead(read.bytes, total);
+                if (out.head.status != filetext::Status::Ok)
+                    out.why = QCoreApplication::translate("ws::FilePreview",
+                        "这个文件不是文本，暂时没法在压缩包里预览");
+                else
+                    out.fetched = true;
+            }
+            return out;
+        };
+        // A head shown as its text, `before` the notes ahead of its
+        // encoding and lines (or of its lines alone). Its facts or its
+        // empty message when there is no head to show; the flags of the
+        // face are the caller's, set before, so the way back is there
+        // either way.
+        const auto showHead = [&](const HeadRead& read, const QStringList& before, bool withEncoding) {
+            if (stale())
+                return;
+            if (!read.fetched) {
+                facts(read.why);
+                return;
+            }
+            if (read.head.text.isEmpty()) {
+                loaded->kind = Message;
+                loaded->message = QCoreApplication::translate("ws::FilePreview", "空文件");
+                return;
+            }
+            QString encoding;
+            int count = 0;
+            // No folder to resolve a relative picture against: those are
+            // placeholders, as a structure's are.
+            if (!applyTextHead(*loaded, read.head, language, QUrl(), split, encoding, count)) {
+                facts(QCoreApplication::translate("ws::FilePreview", "这个文件不是文本，暂时没法在压缩包里预览"));
+                return;
+            }
+            appendNotes(before);
+            if (withEncoding)
+                summary.append(encoding);
+            summary.append(read.head.cut ? QCoreApplication::translate("ws::FilePreview", "前 %1 行").arg(count)
+                                         : QCoreApplication::translate("ws::FilePreview", "%1 行").arg(count));
+        };
+        // A document's text alone, the fall of a spreadsheet or structure
+        // that could not be read: declared past the cap, it is not asked
+        // for at all, and the why is the large one's.
+        const auto docFallback = [&] {
+            DocExtractor::Result read;
+            if (info.size > static_cast<std::uint64_t>(kDocumentBytes))
+                read.large = true;
+            else
+                read = previewReader().extractMemberFile(native, ref, stale);
+            if (stale())
+                return;
+            QStringList notes;
+            QString why;
+            if (applyDocTextResult(*loaded, read, flags.document, isPresentationSuffix(suffix), true, split, stale,
+                    notes, why))
+                appendNotes(notes);
+            else
+                facts(why);
+        };
+        const bool structKind = suffix == u"epub" || suffix == u"docx" || suffix == u"docm" || suffix == u"dotx"
+            || suffix == u"dotm" || suffix == u"wps" || suffix == u"wpt" || suffix == u"doc" || suffix == u"dot"
+            || suffix == u"rtf" || suffix == u"msg" || isPresentationSuffix(suffix) || flags.webPage
+            || flags.savedPage || flags.openDocument || flags.ebook || flags.helpBook;
         if (info.locked) {
             facts(QCoreApplication::translate("ws::FilePreview", "这个文件加了密码，解压时要输入密码才能看"));
         } else if (info.path.toUtf8().size() > static_cast<qsizetype>(extractproto::kMaxMemberPath)) {
@@ -2073,129 +2703,203 @@ void FilePreview::loadMember(int member, LoadMode mode)
             facts(QCoreApplication::translate("ws::FilePreview", "压缩包里的压缩包暂不支持预览，解压后可以看里面有什么"));
         } else if (isProgram(suffix)) {
             facts(QCoreApplication::translate("ws::FilePreview", "程序文件不在压缩包里预览"));
-        } else if (!picture && !text) {
-            facts(QCoreApplication::translate("ws::FilePreview", "这种格式暂不支持包内预览，解压后可以预览"));
-        } else if (info.size > extractproto::kMaxMemberBytes) {
-            // The whole member would have to come out to show any of it, and
-            // past 64 MB none of it does -- a text file's head included, for
-            // now: said as it is, not as a head that was shown.
-            facts(QCoreApplication::translate("ws::FilePreview",
-                "这个文件超过 64 MB，包内预览暂时读不了这么大的文件，解压后可以预览"));
-        } else {
-            const std::wstring native = QString(archivePath).replace(u'/', u'\\').toStdWString();
-            const DocExtractor::Member read
-                = previewReader().readArchiveMember(native, info.path.toStdString(), info.index, stale);
-            if (stale())
-                return;
-            if (read.retry) {
-                facts(QCoreApplication::translate("ws::FilePreview", "读压缩包的后台程序没能启动，返回清单再点一次试试"));
-            } else if (read.status == extractproto::Status::Encrypted) {
-                facts(QCoreApplication::translate("ws::FilePreview", "这个文件加了密码，解压时要输入密码才能看"));
-            } else if (read.status == extractproto::Status::Unsupported) {
-                facts(QCoreApplication::translate("ws::FilePreview",
-                    "这个文件超过 64 MB，包内预览暂时读不了这么大的文件，解压后可以预览"));
-            } else if (read.status != extractproto::Status::Ok) {
-                facts(QCoreApplication::translate("ws::FilePreview", "没能读出这个文件：压缩包可能改动过或已损坏"));
-            } else if (picture) {
-                QSize original;
-                QImage image = decodePictureData(
-                    QByteArray::fromRawData(read.bytes.data(), static_cast<qsizetype>(read.bytes.size())),
-                    kLargestPicture, &original, 0, nullptr, kArchiveMemberPixels);
-                if (image.isNull()) {
-                    facts(original.width() > 0
-                            && static_cast<qint64>(original.width()) * original.height() > kArchiveMemberPixels
-                            ? QCoreApplication::translate("ws::FilePreview", "这张图片像素太多（超过 2.5 亿），暂时没法预览")
-                            : QCoreApplication::translate("ws::FilePreview", "读不了这张图片的格式，或者它已经损坏"));
-                } else {
-                    loaded->kind = Picture;
-                    loaded->imageSize = image.size();
-                    summary.append(u"%1 × %2"_s.arg(original.width()).arg(original.height()));
-                    loaded->image = std::move(image);
-                }
+        } else if (suffix == u"pdf" || suffix == u"azw4") {
+            facts(QCoreApplication::translate("ws::FilePreview", "包内 PDF 暂不支持预览，解压后可以预览"));
+        } else if (flags.delimited) {
+            loaded->delimited = true;
+            loaded->spreadsheet = true;
+            if (mode == LoadMode::LeaveTable) {
+                showHead(readHead(), {}, true);
             } else {
-                // Its head, as a text file's: the first 1 MB decoded, the
-                // rest said to be past it.
-                const std::string_view headBytes(read.bytes.data(), std::min(read.bytes.size(), kTextBytes));
-                const filetext::Head head = filetext::decodeHead(headBytes, std::max<std::uint64_t>(info.size, read.bytes.size()));
-                if (head.status != filetext::Status::Ok) {
-                    facts(QCoreApplication::translate("ws::FilePreview", "这个文件不是文本，暂时没法在压缩包里预览"));
-                } else if (head.text.isEmpty()) {
-                    loaded->kind = Message;
-                    loaded->message = QCoreApplication::translate("ws::FilePreview", "空文件");
-                } else if (delimited && mode != LoadMode::LeaveTable) {
-                    loaded->delimited = true;
-                    loaded->spreadsheet = true;
-                    auto wb = contenttable::parseDelimited(head.text, suffix == u"tsv", head.cut, stale);
-                    if (stale())
-                        return;
-                    if (wb && !wb->sheets.empty() && wb->sheets.front().maxCol >= 2) {
-                        loaded->tableMode = true;
-                        loaded->kind = Table;
-                        loaded->workbook = wb;
-                        summary.append(QCoreApplication::translate("ws::FilePreview", "内置预览 · 表格"));
-                        if (head.cut)
-                            summary.append(QCoreApplication::translate("ws::FilePreview", "仅显示前 1 MB"));
-                        else if (wb->truncated)
-                            summary.append(QCoreApplication::translate("ws::FilePreview", "仅显示部分单元格"));
-                    } else {
-                        // Not a table it can read (one column, say): its text,
-                        // and why, as a csv file's face says.
-                        loaded->kind = Text;
-                        TextRows rows;
-                        const int count = splitText(head.text, syntax::languageFor(info.name), {}, info.name, rows);
-                        loaded->lines = std::move(rows.lines);
-                        loaded->numbers = std::move(rows.numbers);
-                        loaded->spans = std::move(rows.spans);
-                        loaded->marks = std::move(rows.marks);
-                        loaded->roles = std::move(rows.roles);
-                        loaded->codeSymbols = std::move(rows.codeSymbols);
-                        loaded->lineCount = rows.lineCount;
-                        loaded->rows = rows.rows;
-                        summary.append(QCoreApplication::translate("ws::FilePreview", "未能按表格预览"));
-                        summary.append(head.cut ? QCoreApplication::translate("ws::FilePreview", "前 %1 行").arg(count)
-                                                : QCoreApplication::translate("ws::FilePreview", "%1 行").arg(count));
-                    }
+                const HeadRead read = readHead();
+                if (!read.fetched || read.head.text.isEmpty()) {
+                    showHead(read, {}, true);
                 } else {
-                    loaded->delimited = delimited;
-                    loaded->spreadsheet = delimited;
-                    loaded->kind = Text;
-                    TextRows rows;
-                    const syntax::Language language = syntax::languageFor(info.name);
-                    const int count = splitText(head.text, language, {}, info.name, rows);
-                    loaded->lines = std::move(rows.lines);
-                    loaded->numbers = std::move(rows.numbers);
-                    loaded->spans = std::move(rows.spans);
-                    loaded->marks = std::move(rows.marks);
-                    loaded->roles = std::move(rows.roles);
-                    loaded->codeSymbols = std::move(rows.codeSymbols);
-                    loaded->lineCount = rows.lineCount;
-                    loaded->rows = rows.rows;
-                    if (language == syntax::Language::Markdown && head.text.size() <= markdownpreview::kMostChars) {
-                        // No folder to resolve a relative picture against:
-                        // those are placeholders, as a structure's are.
-                        loaded->markdownBase = QUrl();
-                        loaded->markdownDoc = markdownpreview::prepare(head.text, loaded->markdownBase);
-                    }
-                    if (suffix == u"html" || suffix == u"htm")
-                        summary.append(QCoreApplication::translate("ws::FilePreview", "网页源码"));
-                    QString encoding;
-                    switch (head.encoding) {
-                    case filetext::HeadEncoding::Utf8: encoding = u"UTF-8"_s; break;
-                    case filetext::HeadEncoding::Utf8Bom: encoding = u"UTF-8 BOM"_s; break;
-                    case filetext::HeadEncoding::Utf16LE: encoding = u"UTF-16 LE"_s; break;
-                    case filetext::HeadEncoding::Utf16BE: encoding = u"UTF-16 BE"_s; break;
-                    case filetext::HeadEncoding::Ansi:
-                        encoding = head.codePage == 936 ? u"GBK"_s
-                            : head.codePage == 950      ? u"Big5"_s
-                                                        : u"ANSI %1"_s.arg(head.codePage);
-                        break;
-                    }
-                    summary.append(encoding);
-                    summary.append(head.cut ? QCoreApplication::translate("ws::FilePreview", "前 %1 行").arg(count)
-                                            : QCoreApplication::translate("ws::FilePreview", "%1 行").arg(count));
+                    QStringList notes;
+                    QString why;
+                    if (applyDelimitedHead(*loaded, read.head, suffix == u"tsv", true, stale, notes, why))
+                        appendNotes(notes);
+                    else // not a table it can read (one column, say): its text, and why
+                        showHead(read, {QCoreApplication::translate("ws::FilePreview", "未能按表格预览")}, false);
                 }
             }
+        } else if (flags.spreadsheet) {
+            loaded->spreadsheet = true;
+            DocExtractor::TableResult read;
+            if (info.size > static_cast<std::uint64_t>(kDocumentBytes))
+                read.large = true;
+            else
+                read = previewReader().extractTableMemberFile(native, ref, stale);
+            if (!stale()) {
+                QStringList notes;
+                QString why;
+                if (applyTableResult(*loaded, std::move(read), flags.sqlite, true, notes, why))
+                    appendNotes(notes);
+                else if (flags.sqlite)
+                    facts(why); // no document text to fall to
+                else if (mode == LoadMode::Table) {
+                    loaded->kind = Message;
+                    loaded->message = why;
+                } else if (suffix == u"ods" || suffix == u"ots")
+                    facts(why); // no document text to fall to
+                else
+                    docFallback();
+            }
+        } else if (isPicture(suffix)) {
+            if (info.size > extractproto::kMaxMemberBytes) {
+                facts(QCoreApplication::translate("ws::FilePreview",
+                    "这个文件超过 64 MB，包内预览暂时读不了这么大的文件，解压后可以预览"));
+            } else {
+                const DocExtractor::Member read
+                    = previewReader().readArchiveMember(native, ref.path, ref.index, 0, false, stale);
+                if (!stale()) {
+                    if (read.retry) {
+                        facts(QCoreApplication::translate("ws::FilePreview",
+                            "读压缩包的后台程序没能启动，返回清单再点一次试试"));
+                    } else if (read.status == extractproto::Status::Encrypted) {
+                        facts(QCoreApplication::translate("ws::FilePreview",
+                            "这个文件加了密码，解压时要输入密码才能看"));
+                    } else if (read.status == extractproto::Status::TooLarge) {
+                        facts(QCoreApplication::translate("ws::FilePreview",
+                            "这个文件超过 64 MB，包内预览暂时读不了这么大的文件，解压后可以预览"));
+                    } else if (read.status != extractproto::Status::Ok) {
+                        facts(QCoreApplication::translate("ws::FilePreview",
+                            "没能读出这个文件：压缩包可能改动过或已损坏"));
+                    } else {
+                        QSize original;
+                        QImage image = decodePictureData(
+                            QByteArray::fromRawData(read.bytes.data(), static_cast<qsizetype>(read.bytes.size())),
+                            kLargestPicture, &original, 0, nullptr, kArchiveMemberPixels);
+                        if (image.isNull()) {
+                            facts(original.width() > 0
+                                    && static_cast<qint64>(original.width()) * original.height()
+                                        > kArchiveMemberPixels
+                                    ? QCoreApplication::translate("ws::FilePreview",
+                                          "这张图片像素太多（超过 2.5 亿），暂时没法预览")
+                                    : QCoreApplication::translate("ws::FilePreview",
+                                          "读不了这张图片的格式，或者它已经损坏"));
+                        } else {
+                            loaded->kind = Picture;
+                            loaded->imageSize = image.size();
+                            summary.append(u"%1 × %2"_s.arg(original.width()).arg(original.height()));
+                            loaded->image = std::move(image);
+                        }
+                    }
+                }
+            }
+        } else if (isDrawn(suffix)) {
+            DocExtractor::Rendered read;
+            if (info.size > extractproto::kMaxMemberBytes)
+                read.large = true;
+            else
+                read = previewReader().renderMemberFile(native, ref, static_cast<std::uint32_t>(kLargestPicture),
+                    stale);
+            if (!stale()) {
+                QStringList notes;
+                QString why;
+                if (applyRenderResult(*loaded, std::move(read), suffix, true, notes, why))
+                    appendNotes(notes);
+                else
+                    facts(why);
+            }
+        } else if (flags.font) {
+            DocExtractor::FontResult read;
+            if (info.size > static_cast<std::uint64_t>(kFontBytes))
+                read.large = true;
+            else
+                read = previewReader().fontMemberFile(native, ref, static_cast<std::uint32_t>(fontFace), stale);
+            if (!stale()) {
+                QStringList notes;
+                QString why;
+                if (applyFontResult(*loaded, std::move(read), suffix, true, notes, why))
+                    appendNotes(notes);
+                else
+                    facts(why);
+            }
+        } else if (flags.mail) {
+            DocExtractor::MailResult read;
+            if (info.size > static_cast<std::uint64_t>(kDocumentBytes))
+                read.large = true;
+            else
+                read = previewReader().mailMemberFile(native, ref, stale);
+            if (!stale()) {
+                QStringList notes;
+                QString why;
+                if (applyMailResult(*loaded, std::move(read), true, split, notes, why))
+                    appendNotes(notes);
+                else
+                    facts(why);
+            }
+        } else if (structKind) {
+            if (flags.webPage && mode == LoadMode::Source) {
+                loaded->html = true;
+                loaded->sourceMode = true;
+                showHead(readHead(), {QCoreApplication::translate("ws::FilePreview", "网页源码")}, true);
+            } else {
+                DocExtractor::StructResult read;
+                if (info.size > static_cast<std::uint64_t>(kDocumentBytes))
+                    read.large = true; // a large web page goes straight to its source's head, below
+                else
+                    read = previewReader().structMemberFile(native, ref, stale);
+                if (!stale()) {
+                    DocExtractor::StructResult failure;
+                    failure.status = read.status;
+                    failure.retry = read.retry;
+                    failure.large = read.large;
+                    QStringList notes;
+                    if (applyStructResult(*loaded, std::move(read), suffix, flags, imageScheme, generation, true,
+                            split, notes)) {
+                        if (flags.webPage)
+                            loaded->html = true; // its source a click away
+                        appendNotes(notes);
+                    } else if (suffix == u"msg" || flags.savedPage || flags.ebook || flags.helpBook
+                        || flags.openDocument) {
+                        facts(structFailureWhy(failure, suffix, flags, true));
+                    } else if (flags.webPage) {
+                        loaded->html = true;
+                        loaded->sourceMode = true;
+                        const QString why = structFailureWhy(failure, suffix, flags, true);
+                        const HeadRead head = readHead();
+                        if (head.fetched)
+                            showHead(head,
+                                {QCoreApplication::translate("ws::FilePreview", "未能按结构预览：%1").arg(why)},
+                                true);
+                        else if (head.encrypted)
+                            facts(head.why);
+                        else if (!stale())
+                            facts(QCoreApplication::translate("ws::FilePreview", "未能按结构预览：%1").arg(why));
+                    } else {
+                        docFallback();
+                    }
+                }
+            }
+        } else if (flags.rowsKind) {
+            loaded->rowsFile = true;
+            loaded->subtitle = flags.subtitle;
+            if (mode == LoadMode::Source) {
+                showHead(readHead(), {}, true);
+            } else {
+                const DocExtractor::RowsResult read = previewReader().rowsMemberFile(native, ref, *flags.rowsKind,
+                    stale);
+                if (!stale()) {
+                    QStringList notes;
+                    QString rowsNote;
+                    if (applyRowsResult(*loaded, read, *flags.rowsKind, static_cast<qint64>(info.size), notes,
+                            rowsNote))
+                        appendNotes(notes);
+                    else // its text, the way back to its rows still there
+                        showHead(readHead(), rowsNote.isEmpty() ? QStringList() : QStringList {rowsNote}, true);
+                }
+            }
+        } else if (isDocumentExtension(suffix.toStdString())) {
+            docFallback();
+        } else if (suffix.isEmpty() || isText(suffix, textTypes)) {
+            showHead(readHead(), {}, true);
+        } else {
+            facts(QCoreApplication::translate("ws::FilePreview", "这种格式暂不支持包内预览，解压后可以预览"));
         }
+        if (stale())
+            return;
         summary.removeAll(QString());
         loaded->summary = summary.join(u"  ·  "_s);
         QMetaObject::invokeMethod(self, [self, generation, loaded] {
@@ -2415,62 +3119,30 @@ void FilePreview::load(const Item& item, LoadMode mode)
             };
             constexpr DWORD kNotHere = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
             const bool cloudOnly = (data.dwFileAttributes & kNotHere) != 0;
-            loaded->delimited = !cloudOnly && (suffix == u"csv" || suffix == u"tsv");
-            // A SQLite database takes the table face (its tables as sheets);
-            // the suffix alone decides here, the reader checks the bytes.
-            // It stays out of the content index: isSpreadsheetSuffix is not
-            // widened for it.
-            const bool sqlite = !cloudOnly
-                && (suffix == u"db" || suffix == u"sqlite" || suffix == u"sqlite3" || suffix == u"db3");
-            loaded->spreadsheet = !cloudOnly
-                && (contenttable::isSpreadsheetSuffix(suffix) || loaded->delimited || sqlite);
-            loaded->document = !cloudOnly && isTextDocumentExtension(suffix.toStdString());
-            const bool font = !cloudOnly && isFont(suffix);
-            const bool audio = !cloudOnly && isAudio(suffix);
-            const bool mail = !cloudOnly && suffix == u"eml";
-            const bool outlook = !cloudOnly && suffix == u"msg";
-            const bool webPage = !cloudOnly && (suffix == u"html" || suffix == u"htm");
-            // An .svg: drawn as a picture by default, its source a click
-            // away, never a handler's. A cloud file is not read at all:
-            // its facts, and no button.
-            const bool svgFile = !cloudOnly && suffix == u"svg";
-            const bool savedPage = !cloudOnly && (suffix == u"mhtml" || suffix == u"mht");
-            const bool openDocument = !cloudOnly
-                && (suffix == u"odt" || suffix == u"ott" || suffix == u"odp" || suffix == u"otp");
-            // A Mobipocket e-book: its structure by default, a reader's
-            // laid-out face on 原样预览. Not in the content index (its
-            // suffixes are the preview's own, as a database's are).
-            const bool ebook = !cloudOnly && (suffix == u"mobi" || suffix == u"azw" || suffix == u"azw3");
-            // A print-replica book: the PDF inside it, drawn as a
-            // PDF's pages are -- never a handler's, and no text face.
-            const bool ebookPdf = !cloudOnly && suffix == u"azw4";
+            const FaceFlags flags = faceFlags(suffix, textTypes, cloudOnly, isDir);
+            loaded->delimited = flags.delimited;
+            const bool sqlite = flags.sqlite;
+            loaded->spreadsheet = flags.spreadsheet;
+            loaded->document = flags.document;
+            const bool font = flags.font;
+            const bool audio = flags.audio;
+            const bool mail = flags.mail;
+            const bool outlook = flags.outlook;
+            const bool webPage = flags.webPage;
+            const bool svgFile = flags.svgFile;
+            const bool savedPage = flags.savedPage;
+            const bool openDocument = flags.openDocument;
+            const bool ebook = flags.ebook;
+            const bool ebookPdf = flags.ebookPdf;
             loaded->ebookPdf = ebookPdf;
-            // A compiled HTML help file: its pages' structure by
-            // default, the help viewer's laid-out face on 原样预览.
-            // Not in the content index, as an e-book is not.
-            const bool helpBook = !cloudOnly && suffix == u"chm";
+            const bool helpBook = flags.helpBook;
             loaded->html = webPage;
             loaded->svg = svgFile;
-            const std::optional<rowsproto::Kind> rowsKind = cloudOnly ? std::nullopt : rowsKindFor(suffix);
+            const std::optional<rowsproto::Kind> rowsKind = flags.rowsKind;
             loaded->rowsFile = rowsKind.has_value();
-            loaded->subtitle = rowsKind && rowsproto::isSubtitle(*rowsKind);
-            // Shown built-in by default, the handler's face on 原样预览: a
-            // document's text, a font's specimen, a sound file playing, a
-            // mail's body, an Outlook mail's facts — and any other kind a
-            // handler is registered for, whose facts are the default. A kind
-            // already built in (a picture, a video, a text file, an archive,
-            // a PDF, a spreadsheet, a folder) is never switchable, and a
-            // cloud file is not read at all.
-            // An OpenDocument text/presentation is switchable like a Word
-            // document's (its handler's face one click away), and so are
-            // a Mobipocket e-book and a help file; a web page and a saved
-            // page are built in only, never a handler's.
-            loaded->switchable = loaded->document || font || audio || mail || outlook || openDocument || ebook
-                || helpBook;
-            const bool builtinKind = isDir || cloudOnly || loaded->spreadsheet || loaded->document || suffix == u"pdf"
-                || isVideo(suffix) || isPicture(suffix) || isDrawn(suffix) || isArchive(suffix)
-                || isText(suffix, textTypes) || font || audio || mail || outlook || webPage || savedPage
-                || openDocument || ebook || ebookPdf || helpBook || isHexBinarySuffix(suffix);
+            loaded->subtitle = flags.subtitle;
+            loaded->switchable = flags.switchable;
+            const bool builtinKind = flags.builtinKind;
             if ((loaded->spreadsheet && !loaded->delimited) || loaded->switchable || !builtinKind) {
                 loaded->hasHandler = PreviewHost::handlerFor(item.path).has_value();
                 if (!builtinKind && loaded->hasHandler)
@@ -2536,24 +3208,14 @@ void FilePreview::load(const Item& item, LoadMode mode)
                         loaded->tableWhy = FilePreview::tr("没能读出这个文件");
                         return false;
                     }
-                    auto wb = contenttable::parseDelimited(head.text, suffix == u"tsv", head.cut, stale);
-                    if (!wb) {
-                        loaded->tableWhy = FilePreview::tr("没能按表格读出来");
+                    QStringList notes;
+                    QString why;
+                    if (!applyDelimitedHead(*loaded, head, suffix == u"tsv", false, stale, notes, why)) {
+                        loaded->tableWhy = why;
                         return false;
                     }
-                    if (wb->sheets.empty()) {
-                        loaded->tableWhy = FilePreview::tr("没有可显示的行");
-                        return false;
-                    }
-                    if (wb->sheets.front().maxCol < 2) {
-                        loaded->tableWhy = FilePreview::tr("只识别出一列，未按表格显示");
-                        return false;
-                    }
-                    loaded->tableMode = true;
-                    loaded->kind = Table;
-                    if (wb->truncated)
-                        summary.prepend(FilePreview::tr("仅显示部分单元格"));
-                    loaded->workbook = wb;
+                    if (!notes.isEmpty())
+                        summary.prepend(notes.first()); // 仅显示部分单元格, before its type
                     return true;
                 }
                 step("reading spreadsheet cells (the document reader)");
@@ -2561,20 +3223,19 @@ void FilePreview::load(const Item& item, LoadMode mode)
                 if (stale()) {
                     return false;
                 }
-                if (result.status != extractproto::Status::Ok || result.workbook.sheets.empty()) {
+                QStringList notes;
+                QString why;
+                if (!applyTableResult(*loaded, std::move(result), sqlite, false, notes, why)) {
                     if (sqlite)
-                        builtInWhy = sqliteTableError(result); // its facts say why; no handler by default
+                        builtInWhy = why; // its facts say why; no handler by default
                     if (mode == LoadMode::Table) {
                         loaded->tableMode = true; // the user can switch back from the error
-                        loaded->message = sqlite ? builtInWhy : tableReadError(result);
+                        loaded->message = why;
                     }
                     return false;
                 }
-                loaded->tableMode = true;
-                loaded->kind = Table;
-                if (result.workbook.truncated)
-                    summary.prepend(FilePreview::tr("仅显示部分单元格"));
-                loaded->workbook = std::make_shared<const tableproto::Workbook>(std::move(result.workbook));
+                if (!notes.isEmpty())
+                    summary.prepend(notes.first());
                 return true;
             };
             // Its text face: a text kind's lines (a web page's source,
@@ -2589,23 +3250,12 @@ void FilePreview::load(const Item& item, LoadMode mode)
                 }
                 if (head.status != filetext::Status::Ok)
                     return false;
-                loaded->kind = Text;
                 step("its lines and their colours");
-                const int count = split(head.text, *loaded);
-                if (language == syntax::Language::Markdown && head.text.size() <= markdownpreview::kMostChars) {
-                    loaded->markdownBase = QUrl::fromLocalFile(QFileInfo(item.path).absolutePath() + u'/');
-                    loaded->markdownDoc = markdownpreview::prepare(head.text, loaded->markdownBase);
-                }
                 QString encoding;
-                switch (head.encoding) {
-                case filetext::HeadEncoding::Utf8: encoding = u"UTF-8"_s; break;
-                case filetext::HeadEncoding::Utf8Bom: encoding = u"UTF-8 BOM"_s; break;
-                case filetext::HeadEncoding::Utf16LE: encoding = u"UTF-16 LE"_s; break;
-                case filetext::HeadEncoding::Utf16BE: encoding = u"UTF-16 BE"_s; break;
-                case filetext::HeadEncoding::Ansi:
-                    encoding = head.codePage == 936 ? u"GBK"_s : head.codePage == 950 ? u"Big5"_s : u"ANSI %1"_s.arg(head.codePage);
-                    break;
-                }
+                int count = 0;
+                if (!applyTextHead(*loaded, head, language,
+                        QUrl::fromLocalFile(QFileInfo(item.path).absolutePath() + u'/'), split, encoding, count))
+                    return false;
                 summary.insert(1, encoding);
                 summary.insert(2, head.cut ? QCoreApplication::translate("ws::FilePreview", "前 %1 行").arg(count)
                                            : QCoreApplication::translate("ws::FilePreview", "%1 行").arg(count));
@@ -2744,17 +3394,11 @@ void FilePreview::load(const Item& item, LoadMode mode)
                 // 32-bit .psd) goes on to whatever handler it has.
                 step("drawing it (the document reader)");
                 DocExtractor::Rendered drawn = previewReader().renderFile(native, static_cast<std::uint32_t>(kLargestPicture), stale);
-                if (drawn.status == extractproto::Status::Ok) {
-                    // The picture keeps the bytes it came in (64 MB at the most: no second copy).
-                    auto* pixels = new std::string(std::move(drawn.bgra));
-                    QImage image(reinterpret_cast<const uchar*>(pixels->data()), static_cast<int>(drawn.size.width),
-                        static_cast<int>(drawn.size.height), static_cast<qsizetype>(drawn.size.width) * 4, QImage::Format_RGB32,
-                        [](void* bytes) { delete static_cast<std::string*>(bytes); }, pixels);
-                    loaded->kind = Picture;
-                    loaded->imageSize = image.size();
-                    if (suffix != u"ai") // a picture's pixels; a drawing has no size in them
-                        summary.insert(1, u"%1 × %2"_s.arg(drawn.size.fullWidth).arg(drawn.size.fullHeight));
-                    loaded->image = std::move(image);
+                QStringList notes;
+                QString why;
+                if (applyRenderResult(*loaded, std::move(drawn), suffix, false, notes, why)) {
+                    for (qsizetype i = 0; i < notes.size(); ++i)
+                        summary.insert(1 + i, notes[i]);
                     done = true;
                 }
             } else if (svgFile
@@ -2898,35 +3542,14 @@ void FilePreview::load(const Item& item, LoadMode mode)
                     native, kFontBytes, static_cast<std::uint32_t>(wantedFontFace), stale);
                 if (stale())
                     return;
-                if (read.status == extractproto::Status::Ok) {
-                    auto* pixels = new std::string(std::move(read.specimen.bgra));
-                    QImage image(reinterpret_cast<const uchar*>(pixels->data()),
-                        static_cast<int>(read.specimen.width), static_cast<int>(read.specimen.height),
-                        static_cast<qsizetype>(read.specimen.width) * 4, QImage::Format_RGB32,
-                        [](void* bytes) { delete static_cast<std::string*>(bytes); }, pixels);
-                    loaded->kind = Picture;
-                    loaded->imageSize = image.size();
-                    loaded->image = std::move(image);
-                    loaded->fontFaceIndex = static_cast<int>(read.specimen.faceIndex);
-                    for (const std::string& name : read.specimen.faceNames)
-                        loaded->fontFaces.append(QString::fromUtf8(name));
-                    if (read.specimen.faces > 1)
-                        summary.insert(1,
-                            QCoreApplication::translate("ws::FilePreview", "共 %1 个字体，显示第 %2 个")
-                                .arg(read.specimen.faces)
-                                .arg(read.specimen.faceIndex + 1));
-                    summary.insert(1, QCoreApplication::translate("ws::FilePreview", "内置预览 · 字体样张"));
+                QStringList notes;
+                QString why;
+                if (applyFontResult(*loaded, std::move(read), suffix, false, notes, why)) {
+                    for (qsizetype i = 0; i < notes.size(); ++i)
+                        summary.insert(1 + i, notes[i]);
                     done = true;
                 } else {
-                    builtInWhy = read.large
-                        ? QCoreApplication::translate("ws::FilePreview", "超过 32 MB，没有绘制字体样张")
-                        : read.status == extractproto::Status::Unsupported
-                        ? (suffix == u"woff2"
-                                  ? QCoreApplication::translate("ws::FilePreview", "WOFF2 字体暂不支持内置样张")
-                                  : QCoreApplication::translate("ws::FilePreview", "这个字体格式暂不支持内置样张"))
-                        : read.retry
-                        ? QCoreApplication::translate("ws::FilePreview", "读取字体的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
-                        : QCoreApplication::translate("ws::FilePreview", "没能绘制字体样张，文件可能已损坏");
+                    builtInWhy = why;
                 }
             } else if (audio && mode != LoadMode::Handler) {
                 // Played in the window (VideoView, audioOnly, from the path);
@@ -2960,57 +3583,15 @@ void FilePreview::load(const Item& item, LoadMode mode)
                 DocExtractor::MailResult read = previewReader().mailFile(native, kDocumentBytes, stale);
                 if (stale())
                     return;
-                if (read.status == extractproto::Status::Ok) {
-                    const auto tr = [](const char* text, int n = -1) {
-                        return QCoreApplication::translate("ws::FilePreview", text, nullptr, n);
-                    };
-                    QStringList head;
-                    const auto field = [&](const char* label, const std::string& value) {
-                        if (!value.empty())
-                            head.append(tr(label).arg(QString::fromUtf8(value)));
-                    };
-                    field("发件人：%1", read.mail.from);
-                    field("收件人：%1", read.mail.to);
-                    field("抄送：%1", read.mail.cc);
-                    field("主题：%1", read.mail.subject);
-                    field("日期：%1", read.mail.date);
-                    QString text = head.join(u'\n');
-                    QString body = QString::fromUtf8(read.mail.body);
-                    const bool cut = read.mail.truncated || body.size() > kMailChars;
-                    if (body.size() > kMailChars) {
-                        body.truncate(kMailChars);
-                        if (!body.isEmpty() && body.back().isHighSurrogate())
-                            body.chop(1);
-                    }
-                    if (!body.isEmpty())
-                        text += (text.isEmpty() ? QString() : u"\n\n"_s) + body;
-                    if (!read.mail.attachments.empty()) {
-                        text += (text.isEmpty() ? QString() : u"\n\n"_s) + u"—— "_s + tr("附件（%n 个，只列出不打开）", static_cast<int>(read.mail.attachments.size()))
-                            + u" ——"_s;
-                        int place = 0;
-                        for (const mailproto::Attachment& attachment : read.mail.attachments) {
-                            ++place;
-                            const QString name = attachment.name.empty()
-                                ? tr("附件 %1").arg(place)
-                                : QString::fromUtf8(attachment.name);
-                            text += u'\n' + name + u"（"_s + sizeText(attachment.size)
-                                + (attachment.type.empty() ? QString() : u" · "_s + QString::fromUtf8(attachment.type))
-                                + u"）"_s;
-                        }
-                    }
-                    if (cut)
-                        text += (text.isEmpty() ? QString() : u"\n\n"_s) + tr("（邮件太长或嵌套太深，只显示一部分）");
-                    loaded->kind = Text;
-                    step("its lines and their colours");
-                    split(text, *loaded);
-                    summary.insert(1, tr("内置预览 · 邮件"));
+                QStringList notes;
+                QString why;
+                step("its lines and their colours");
+                if (applyMailResult(*loaded, std::move(read), false, split, notes, why)) {
+                    for (qsizetype i = 0; i < notes.size(); ++i)
+                        summary.insert(1 + i, notes[i]);
                     done = true;
                 } else {
-                    builtInWhy = read.large
-                        ? QCoreApplication::translate("ws::FilePreview", "超过 64 MB，没有读取这封邮件")
-                        : read.retry
-                        ? QCoreApplication::translate("ws::FilePreview", "读取邮件的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
-                        : QCoreApplication::translate("ws::FilePreview", "没能读出这封邮件，文件可能已损坏");
+                    builtInWhy = why;
                 }
             } else if (!cloudOnly && mode != LoadMode::Handler && mode != LoadMode::Source
                 && (suffix == u"epub" || suffix == u"docx" || suffix == u"docm" || suffix == u"dotx"
@@ -3036,102 +3617,34 @@ void FilePreview::load(const Item& item, LoadMode mode)
                 DocExtractor::StructResult read = previewReader().structFile(native, kDocumentBytes, stale);
                 if (stale())
                     return;
-                if (read.status == extractproto::Status::Ok && !read.document.blocks.empty()) {
-                    StructPreview shown = structPreview(std::move(read.document), imageScheme, generation);
-                    if (!shown.document.blocks.empty() && !shown.plain.trimmed().isEmpty()) {
-                        loaded->kind = Text;
-                        loaded->structDocument = true;
-                        loaded->markdownDoc = std::move(shown.document);
-                        loaded->structImages = std::move(shown.images);
-                        loaded->markdownBase = QUrl(); // nothing of the document's is loaded from disk
-                        step("its lines and their colours");
-                        split(shown.plain, *loaded);
-                        summary.insert(1, suffix == u"epub" || ebook
-                                ? QCoreApplication::translate("ws::FilePreview", "内置预览 · 电子书结构")
-                            : helpBook
-                                ? QCoreApplication::translate("ws::FilePreview", "内置预览 · 帮助文档结构")
-                            : webPage || savedPage
-                                ? QCoreApplication::translate("ws::FilePreview", "内置预览 · 网页结构")
-                            : suffix == u"msg" ? QCoreApplication::translate("ws::FilePreview", "内置预览 · 邮件")
-                            : isPresentationSuffix(suffix)
-                                ? QCoreApplication::translate("ws::FilePreview", "内置预览 · 幻灯片结构")
-                                : QCoreApplication::translate("ws::FilePreview", "内置预览 · 文档结构"));
+                {
+                    QStringList notes;
+                    step("its lines and their colours");
+                    // The why is read after the attempt, which takes the
+                    // document: what it is read from is kept aside.
+                    DocExtractor::StructResult failure;
+                    failure.status = read.status;
+                    failure.retry = read.retry;
+                    failure.large = read.large;
+                    if (applyStructResult(*loaded, std::move(read), suffix, flags, imageScheme, generation, false,
+                            split, notes)) {
+                        for (qsizetype i = 0; i < notes.size(); ++i)
+                            summary.insert(1 + i, notes[i]);
                         done = true;
+                    } else if (webPage) {
+                        // Its source, as before structure -- with why the
+                        // structure is not what shows, so the button back
+                        // to it does not look dead when it fails the same way.
+                        const QString why = structFailureWhy(failure, suffix, flags, false);
+                        done = readText();
+                        if (done && bytes > 0)
+                            summary.insert(1,
+                                QCoreApplication::translate("ws::FilePreview", "未能按结构预览：%1").arg(why));
+                        else if (!done)
+                            builtInWhy = QCoreApplication::translate("ws::FilePreview", "未能按结构预览：%1").arg(why);
+                    } else {
+                        builtInWhy = structFailureWhy(failure, suffix, flags, false);
                     }
-                }
-                if (!done && suffix == u"msg") {
-                    builtInWhy = read.large
-                        ? QCoreApplication::translate("ws::FilePreview", "超过 64 MB，没有读取这封邮件")
-                        : read.retry
-                        ? QCoreApplication::translate("ws::FilePreview", "读取邮件的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
-                        : QCoreApplication::translate("ws::FilePreview", "没能读出这封邮件的正文，文件可能已损坏");
-                } else if (!done && savedPage) {
-                    builtInWhy = read.large
-                        ? QCoreApplication::translate("ws::FilePreview", "超过 64 MB，没有读取这个网页文件")
-                        : read.retry
-                        ? QCoreApplication::translate("ws::FilePreview", "读取网页的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
-                        : QCoreApplication::translate("ws::FilePreview", "没能读出这个网页文件，可能已损坏");
-                } else if (!done && ebook) {
-                    // Its facts, with why: a DRM book is never decrypted,
-                    // an unsupported compression or form says no more
-                    // than that, and its container is never shown as text.
-                    builtInWhy = read.large
-                        ? QCoreApplication::translate("ws::FilePreview", "超过 64 MB，没有读取这本电子书")
-                        : read.retry
-                        ? QCoreApplication::translate("ws::FilePreview", "读取电子书的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
-                        : read.status == extractproto::Status::Encrypted
-                        ? QCoreApplication::translate("ws::FilePreview", "此电子书受 DRM 保护，无法预览内容，请打开查看")
-                        : read.status == extractproto::Status::Unsupported
-                        ? QCoreApplication::translate("ws::FilePreview", "此电子书的格式暂不支持预览")
-                        : read.status == extractproto::Status::NoText
-                            || read.status == extractproto::Status::Ok
-                        ? QCoreApplication::translate("ws::FilePreview", "这本电子书里没有可显示的文字")
-                        : QCoreApplication::translate("ws::FilePreview", "没能读出这本电子书，文件可能已损坏");
-                } else if (!done && helpBook) {
-                    // Its facts, with why: an unsupported form or a
-                    // decompressed stream past its cap says no more
-                    // than that, and its container is never shown as
-                    // text. No encrypted form: a help file has none.
-                    builtInWhy = read.large
-                        ? QCoreApplication::translate("ws::FilePreview", "超过 64 MB，没有读取这个帮助文件")
-                        : read.retry
-                        ? QCoreApplication::translate("ws::FilePreview", "读取帮助文件的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
-                        : read.status == extractproto::Status::Unsupported
-                        ? QCoreApplication::translate("ws::FilePreview", "这个帮助文件的格式暂不支持预览")
-                        : read.status == extractproto::Status::NoText
-                            || read.status == extractproto::Status::Ok
-                        ? QCoreApplication::translate("ws::FilePreview", "这个帮助文件里没有可显示的文字")
-                        : QCoreApplication::translate("ws::FilePreview", "没能读出这个帮助文件，文件可能已损坏");
-                } else if (!done && openDocument) {
-                    builtInWhy = read.large
-                        ? QCoreApplication::translate("ws::FilePreview", "超过 64 MB，没有读取这个文档")
-                        : read.retry
-                        ? QCoreApplication::translate("ws::FilePreview", "读取文档的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
-                        : read.status == extractproto::Status::Encrypted
-                        ? QCoreApplication::translate("ws::FilePreview", "文档已加密，请打开并输入密码查看")
-                        : read.status == extractproto::Status::Unsupported
-                        ? QCoreApplication::translate("ws::FilePreview", "内容过大或不是支持的文档格式，无法预览")
-                        : QCoreApplication::translate("ws::FilePreview", "没能读出这个文档，可能已损坏");
-                } else if (!done && webPage) {
-                    // Its source, as before structure -- with why the
-                    // structure is not what shows, so the button back to
-                    // it does not look dead when it fails the same way.
-                    const QString why = read.large
-                        ? QCoreApplication::translate("ws::FilePreview", "超过 64 MB，没有读取这个网页")
-                        : read.retry
-                        ? QCoreApplication::translate("ws::FilePreview", "读取网页的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
-                        : read.status == extractproto::Status::NoText
-                            || read.status == extractproto::Status::Ok
-                        ? QCoreApplication::translate("ws::FilePreview", "没有可显示的静态正文（脚本生成的内容不会执行）")
-                        : read.status == extractproto::Status::Unsupported
-                            || read.status == extractproto::Status::Encrypted
-                        ? QCoreApplication::translate("ws::FilePreview", "这个文件不是可读的网页内容")
-                        : QCoreApplication::translate("ws::FilePreview", "没能读出这个网页，可能已损坏");
-                    done = readText();
-                    if (done && bytes > 0)
-                        summary.insert(1, QCoreApplication::translate("ws::FilePreview", "未能按结构预览：%1").arg(why));
-                    else if (!done)
-                        builtInWhy = QCoreApplication::translate("ws::FilePreview", "未能按结构预览：%1").arg(why);
                 }
             } else if (rowsKind && mode != LoadMode::Source && (mode == LoadMode::Rows || item.words.isEmpty())) {
                 // Its rows (a tree, a subtitle's timeline), parsed in the
@@ -3147,49 +3660,11 @@ void FilePreview::load(const Item& item, LoadMode mode)
                 if (stale())
                     return;
                 QString rowsNote; // why the text face, when that is what shows
-                if (read.status == extractproto::Status::Ok && read.rows.lowConfidence) {
-                    rowsNote = QCoreApplication::translate("ws::FilePreview",
-                        "YAML 结构复杂（锚点、多文档或流式集合等），以文本显示");
-                } else if (read.status == extractproto::Status::Ok && !read.rows.rows.empty()) {
-                    loaded->kind = Rows;
-                    loaded->rowsMode = true;
-                    loaded->previewOpenDepth = loaded->subtitle ? 1 : 2;
-                    loaded->previewRows.reserve(static_cast<qsizetype>(read.rows.rows.size()));
-                    int shown = 0; // rows at first, for the window's height
-                    for (const rowsproto::Row& row : read.rows.rows) {
-                        PreviewRows::Row made;
-                        made.key = QString::fromUtf8(row.key);
-                        made.text = QString::fromUtf8(row.text);
-                        made.level = row.level;
-                        made.children = static_cast<int>(row.children);
-                        made.container = static_cast<int>(row.value);
-                        loaded->previewRows.append(std::move(made));
-                        if (row.level <= loaded->previewOpenDepth)
-                            ++shown;
-                    }
-                    // Each container's end: the first row after it at its
-                    // level or above (the rows are in tree order, their
-                    // levels and child counts already checked there).
-                    for (qsizetype i = 0; i < loaded->previewRows.size(); ++i) {
-                        qsizetype end = i + 1;
-                        while (end < loaded->previewRows.size()
-                            && loaded->previewRows[end].level > loaded->previewRows[i].level)
-                            ++end;
-                        loaded->previewRows[i].end = static_cast<int>(end);
-                    }
-                    loaded->rows = shown;
-                    summary.insert(1, loaded->subtitle
-                            ? QCoreApplication::translate("ws::FilePreview", "内置预览 · 字幕时间轴")
-                            : QCoreApplication::translate("ws::FilePreview", "内置预览 · 树形"));
-                    if (read.rows.inputCut)
-                        summary.insert(2, QCoreApplication::translate("ws::FilePreview", "仅显示前 1 MB"));
-                    if (read.rows.truncated)
-                        summary.insert(read.rows.inputCut ? 3 : 2,
-                            QCoreApplication::translate("ws::FilePreview", "内容过长，只显示一部分"));
+                QStringList notes;
+                if (applyRowsResult(*loaded, read, *rowsKind, bytes, notes, rowsNote)) {
+                    for (qsizetype i = 0; i < notes.size(); ++i)
+                        summary.insert(1 + i, notes[i]);
                     done = true;
-                } else if (bytes > static_cast<qint64>(kTextBytes)
-                    && (*rowsKind == rowsproto::Kind::Json || *rowsKind == rowsproto::Kind::Jsonc)) {
-                    rowsNote = QCoreApplication::translate("ws::FilePreview", "文件超过 1 MB，以文本显示");
                 }
                 if (!done) {
                     done = readText();
@@ -3315,25 +3790,17 @@ void FilePreview::load(const Item& item, LoadMode mode)
             if (!done && !isDir && !cloudOnly && !stale() && isDocumentPath(native)) {
                 step("reading its text (the document reader)");
                 const DocExtractor::Result read = previewReader().extractFile(native, kDocumentBytes, stale);
-                if (read.status == extractproto::Status::Ok) {
-                    const DocumentLines lines = documentLines(read.text, static_cast<qsizetype>(kTextBytes / 2));
-                    if (!lines.text.trimmed().isEmpty() && !stale()) {
-                        step("its lines and their colours");
-                        loaded->kind = Text;
-                        loaded->handlerMode = false; // text shown, not its handler's face: retry stays reachable
-                        split(lines.text, *loaded);
-                        for (int& number : loaded->numbers) {
-                            if (number > 0)
-                                number = lines.numbers.value(number - 1);
-                        }
-                        summary.insert(1, loaded->document
-                                ? QCoreApplication::translate("ws::FilePreview", "内置预览 · 只显示文字")
-                                : QCoreApplication::translate("ws::FilePreview", "只显示文字"));
-                        // Where its pages were being looked at; one with no text has no heading.
-                        for (int page = pdfAsText ? pdf.at + 1 : 0; page > 1 && loaded->startRow < 0; --page)
-                            loaded->startRow = static_cast<int>(loaded->lines.indexOf(pageHeading(page)));
-                        done = true;
-                    }
+                QStringList notes;
+                QString why;
+                step("its lines and their colours");
+                if (applyDocTextResult(*loaded, read, loaded->document, isPresentationSuffix(suffix), false, split,
+                        stale, notes, why)) {
+                    for (qsizetype i = 0; i < notes.size(); ++i)
+                        summary.insert(1 + i, notes[i]);
+                    // Where its pages were being looked at; one with no text has no heading.
+                    for (int page = pdfAsText ? pdf.at + 1 : 0; page > 1 && loaded->startRow < 0; --page)
+                        loaded->startRow = static_cast<int>(loaded->lines.indexOf(pageHeading(page)));
+                    done = true;
                 }
                 loaded->pagesAsText = pdfAsText;
                 if (done && !pdfWhy.isEmpty()) { // its text only, for its pages could not be drawn: said under it
@@ -3349,18 +3816,7 @@ void FilePreview::load(const Item& item, LoadMode mode)
                         : QCoreApplication::translate("ws::FilePreview", "没能读出这份 PDF 里的文字");
                     done = true;
                 } else if (!done && !pdfAsText) {
-                    docWhy = read.large
-                        ? QCoreApplication::translate("ws::FilePreview", "超过 64 MB，没有读取里面的文字，请直接打开查看")
-                        : read.retry
-                        ? QCoreApplication::translate("ws::FilePreview", "读取文档的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
-                        : read.status == extractproto::Status::Encrypted
-                        ? QCoreApplication::translate("ws::FilePreview", "文档已加密，请打开并输入密码查看")
-                        : read.status == extractproto::Status::NoText || read.status == extractproto::Status::Ok
-                        ? (isPresentationSuffix(suffix)
-                                  ? QCoreApplication::translate("ws::FilePreview",
-                                      "没有可提取的文字（可能主要是图片），暂不支持内置幻灯片排版预览，请直接打开查看")
-                                  : QCoreApplication::translate("ws::FilePreview", "没有可提取的文字，请直接打开查看"))
-                        : QCoreApplication::translate("ws::FilePreview", "没能读出里面的文字（格式不支持、文件被占用或已损坏），请直接打开查看");
+                    docWhy = why;
                 }
             }
             if (!done) {
@@ -3420,7 +3876,8 @@ void FilePreview::apply(quint64 generation, std::shared_ptr<Loaded> loaded)
             loaded->tableMode = false;
         } else {
             loaded->kind = Message;
-            loaded->message = tr("表格没能读出来，请直接打开查看");
+            loaded->message = loaded->archiveMember >= 0 ? tr("表格没能读出来，解压后可以打开查看")
+                                                          : tr("表格没能读出来，请直接打开查看");
             loaded->tableMode = true; // the button still switches back
         }
     }

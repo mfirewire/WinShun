@@ -494,7 +494,7 @@ private:
     void load(const Item& item, LoadMode mode = LoadMode::Default);
     // A member of the archive shown, on its face (the toggles of a face with
     // two of them come back here, not to load: the archive is not re-listed).
-    void loadMember(int member, LoadMode mode = LoadMode::Default);
+    void loadMember(int member, LoadMode mode = LoadMode::Default, int fontFace = 0);
     void clearArchiveMembers(); // another file, or closed: no member, no list kept
     void clearTable();
     void showReading(); // nothing of the file yet: its name, and that it is being read

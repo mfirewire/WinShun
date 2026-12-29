@@ -413,7 +413,7 @@ struct Sink {
 // The member at `path` (`index` tells apart members of one name) from the
 // archive `open` starts a reader over, into `sink`.
 Taken unpack(const std::function<Opened(Reader& a, Input& in, std::string& why)>& open, const std::string& path, std::size_t index,
-    const TakeLimits& limits, const Sink& sink, std::string* problem)
+    const TakeLimits& limits, const Sink& sink, std::string* problem, bool partial = false, bool* truncated = nullptr)
 {
     std::string why;
     const auto fail = [&](Taken taken, std::string text) {
@@ -453,7 +453,8 @@ Taken unpack(const std::function<Opened(Reader& a, Input& in, std::string& why)>
                 continue;
             if (archive_entry_is_data_encrypted(entry) > 0)
                 return fail(Taken::Locked, "encrypted");
-            if (archive_entry_size_is_set(entry) && static_cast<std::uint64_t>(archive_entry_size(entry)) > limits.maxBytes)
+            if (!partial && archive_entry_size_is_set(entry)
+                && static_cast<std::uint64_t>(archive_entry_size(entry)) > limits.maxBytes)
                 return fail(Taken::TooLarge, "larger than the limit");
 
             if (!sink.start(why))
@@ -469,6 +470,20 @@ Taken unpack(const std::function<Opened(Reader& a, Input& in, std::string& why)>
                     const char* text = archive_error_string(a.get());
                     why = text ? text : "damaged";
                     taken = in.stopped ? Taken::TimedOut : aboutPassword(a.get()) ? Taken::Locked : Taken::Failed;
+                    break;
+                }
+                if (partial && written + static_cast<std::uint64_t>(got) > limits.maxBytes) {
+                    // The head up to the limit, and no more of it read:
+                    // the member went on past the head. (Exactly the
+                    // limit is not this: the next read then says so,
+                    // with a block of its own or with the end.)
+                    const std::size_t head = static_cast<std::size_t>(limits.maxBytes - written);
+                    if (head > 0 && !sink.put(block.data(), head, why)) {
+                        taken = Taken::Failed;
+                        break;
+                    }
+                    if (truncated)
+                        *truncated = true;
                     break;
                 }
                 written += static_cast<std::uint64_t>(got);
@@ -520,12 +535,16 @@ Taken take(const std::wstring& file, const std::string& path, std::size_t index,
             ::DeleteFileW(openable(partial).c_str());
         return taken;
     };
-    return unpack([&](Reader& a, Input& in, std::string& why) { return open(a, in, file, why); }, path, index, limits, sink, problem);
+    return unpack([&](Reader& a, Input& in, std::string& why) { return open(a, in, file, why); }, path, index, limits,
+        sink, problem, false, nullptr); // to a file: whole or nothing, never a head
 }
 
-Taken read(void* file, const std::string& path, std::size_t index, std::string& bytes, const TakeLimits& limits, std::string* problem)
+Taken read(void* file, const std::string& path, std::size_t index, std::string& bytes, const TakeLimits& limits,
+    std::string* problem, bool partial, bool* truncated)
 {
     bytes.clear();
+    if (truncated)
+        *truncated = false;
     Sink sink;
     sink.start = [&](std::string&) { return true; };
     sink.put = [&](const char* data, std::size_t size, std::string&) {
@@ -533,8 +552,11 @@ Taken read(void* file, const std::string& path, std::size_t index, std::string& 
         return true;
     };
     sink.finish = [&](Taken taken, std::string&) {
-        if (taken != Taken::Done)
+        if (taken != Taken::Done) {
             bytes.clear();
+            if (truncated)
+                *truncated = false; // a head that failed is no head
+        }
         return taken;
     };
     const auto rewound = [file](Reader& a, Input& in, std::string& why) {
@@ -546,7 +568,7 @@ Taken read(void* file, const std::string& path, std::size_t index, std::string& 
         }
         return begin(a, in, why);
     };
-    return unpack(rewound, path, index, limits, sink, problem);
+    return unpack(rewound, path, index, limits, sink, problem, partial, truncated);
 }
 
 } // namespace wsarchive
