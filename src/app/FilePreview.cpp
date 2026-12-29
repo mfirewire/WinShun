@@ -669,6 +669,10 @@ struct FilePreview::Loaded {
     QList<PreviewRows::Row> previewRows; // Rows: the tree/timeline rows
     int previewOpenDepth = 2; // ... containers above this level open
     std::shared_ptr<const tableproto::Workbook> workbook;
+    bool hexAvailable = false;
+    bool hexMode = false;
+    QByteArray hexBytes;
+    qint64 hexTotalBytes = 0;
     QImage image; // Picture; Facts: the thumbnail or icon
     QSize imageSize; // Picture: as decoded
     QString summary;
@@ -741,6 +745,17 @@ static QString sqliteTableError(const DocExtractor::TableResult& result)
     if (result.status == Status::Failed)
         return FilePreview::tr("读取出错，请稍后重试");
     return FilePreview::tr("数据库损坏或格式不支持，无法预览");
+}
+
+// Why a binary file's bytes could not be read for its hex dump (#895).
+static QString hexReadError(unsigned long error)
+{
+    if (error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION)
+        return FilePreview::tr("文件正被其他程序占用，暂时读不到字节内容。请关闭占用程序后重试");
+    if (error == ERROR_ACCESS_DENIED)
+        return FilePreview::tr("没有读取这个文件的权限");
+    return FilePreview::tr("读取二进制内容失败（错误 %1）。请稍后再试；若仍失败，请到「设置 › 常规 › 诊断日志」导出 WinShun-diagnostics.zip 发给开发者")
+        .arg(error);
 }
 
 // Opens a PDF for its pages and draws the one it opens at: `at`, or the first
@@ -919,6 +934,10 @@ FilePreview::FilePreview(QString imageScheme, bool embedded, QObject* parent)
 {
     s_instances.push_back(this);
     connect(m_host.get(), &PreviewHost::failed, this, &FilePreview::handlerFailed);
+    connect(&m_hex, &HexRows::layoutChanged, this, [this] {
+        if (m_kind == Hex)
+            setSelection(0, 0, 0, 0);
+    });
     m_slowTimer.setSingleShot(true);
     connect(&m_slowTimer, &QTimer::timeout, this, [this] {
         if (m_slow) {
@@ -1330,12 +1349,14 @@ QString FilePreview::selectedText() const
         return m_picked;
     if (m_selFromRow == m_selToRow && m_selFromPos == m_selToPos)
         return {};
-    const QStringList rows = m_lines.stringList();
     const bool forward = m_selFromRow < m_selToRow || (m_selFromRow == m_selToRow && m_selFromPos <= m_selToPos);
     const int firstRow = forward ? m_selFromRow : m_selToRow;
     const int firstPos = forward ? m_selFromPos : m_selToPos;
     const int lastRow = forward ? m_selToRow : m_selFromRow;
     const int lastPos = forward ? m_selToPos : m_selFromPos;
+    if (m_kind == Hex) // the dump's rows, picked as a text file's are (#895)
+        return m_hex.textRange(firstRow, firstPos, lastRow, lastPos);
+    const QStringList rows = m_lines.stringList();
     QString text;
     for (int row = std::max(firstRow, 0); row <= lastRow && row < rows.size(); ++row) {
         if (row > firstRow && lineNumberAt(row) > 0)
@@ -1373,6 +1394,9 @@ void FilePreview::follow(const std::optional<Item>& item)
         m_ebookPdf = false;
         m_images->clearStruct();
         clearTable();
+        m_hexAvailable = false;
+        m_hexMode = false;
+        m_hex.clear();
         setSelection(0, 0, 0, 0);
         closePages();
         m_plain = Formatted;
@@ -1421,6 +1445,9 @@ void FilePreview::close()
     m_reading = false;
     m_kind = Loading;
     clearTable();
+    m_hexAvailable = false;
+    m_hexMode = false;
+    m_hex.clear();
     closePages();
     m_pagesTextFor.clear();
     m_plain = Formatted;
@@ -1564,6 +1591,14 @@ void FilePreview::audioFailed()
         return;
     m_audioFailedFor = m_item.path;
     load(m_item); // its facts, with the way to its handler still there
+    m_keepPlace = true;
+}
+
+void FilePreview::toggleHex()
+{
+    if (!m_open || m_external || m_reading || !m_hexAvailable)
+        return;
+    load(m_item, m_hexMode ? LoadMode::LeaveHex : LoadMode::Hex);
     m_keepPlace = true;
 }
 
@@ -1737,7 +1772,7 @@ void FilePreview::load(const Item& item, LoadMode mode)
     // the rows look slow (GitHub #186). A document's own window is gone
     // already and a video must stop: those give way at once.
     if (asTable || m_tableMode
-        || (m_kind != Text && m_kind != Picture && m_kind != Facts && m_kind != Message && m_kind != Archive
+        || (m_kind != Text && m_kind != Hex && m_kind != Picture && m_kind != Facts && m_kind != Message && m_kind != Archive
             && m_kind != Pages && m_kind != Rows))
         showReading();
 
@@ -1952,7 +1987,7 @@ void FilePreview::load(const Item& item, LoadMode mode)
             const bool builtinKind = isDir || cloudOnly || loaded->spreadsheet || loaded->document || suffix == u"pdf"
                 || isVideo(suffix) || isPicture(suffix) || isDrawn(suffix) || isArchive(suffix)
                 || isText(suffix, textTypes) || font || audio || mail || outlook || webPage || savedPage
-                || openDocument || ebook || ebookPdf || helpBook;
+                || openDocument || ebook || ebookPdf || helpBook || isHexBinarySuffix(suffix);
             if ((loaded->spreadsheet && !loaded->delimited) || loaded->switchable || !builtinKind) {
                 loaded->hasHandler = PreviewHost::handlerFor(item.path).has_value();
                 if (!builtinKind && loaded->hasHandler)
@@ -1966,6 +2001,47 @@ void FilePreview::load(const Item& item, LoadMode mode)
             const bool isPdf = suffix == u"pdf";
             QString pdfWhy; // a PDF whose pages could not be shown: why, among its facts
             QString docWhy; // a document whose text could not be read: why, among its facts
+            QString hexWhy; // a binary file whose head bytes could not be read: why, among its facts
+            const auto readHex = [&] {
+                step("reading binary bytes");
+                if (bytes == 0) {
+                    loaded->kind = Message;
+                    loaded->message = FilePreview::tr("空文件");
+                    return true;
+                }
+                const HexReadResult hex = readHexHead(native, kHexPreviewBytes);
+                if (stale())
+                    return false;
+                if (!hex.ok()) {
+                    qWarning("WinShun: hex preview failed for .%s (error %lu)", qUtf8Printable(suffix), hex.error);
+                    diagnostics::record(u"preview-hex-read"_s,
+                        {{u"ext"_s, suffix}, {u"error"_s, static_cast<qint64>(hex.error)}});
+                    if (mode == LoadMode::Hex) {
+                        loaded->hexAvailable = true;
+                        loaded->hexMode = true; // allow switching back to Facts
+                        loaded->kind = Message;
+                        loaded->message = hexReadError(hex.error);
+                        return true;
+                    }
+                    hexWhy = hexReadError(hex.error);
+                    return false;
+                }
+                if (hex.bytes.isEmpty()) {
+                    loaded->kind = Message;
+                    loaded->message = FilePreview::tr("空文件");
+                    return true;
+                }
+                loaded->kind = Hex;
+                loaded->hexAvailable = true;
+                loaded->hexMode = true;
+                loaded->hexBytes = hex.bytes;
+                loaded->hexTotalBytes = hex.totalBytes;
+                const QString part = hex.truncated()
+                    ? FilePreview::tr("前 %1").arg(sizeText(static_cast<std::uint64_t>(hex.bytes.size())))
+                    : FilePreview::tr("十六进制");
+                summary.insert(1, part);
+                return true;
+            };
             const auto readTable = [&] {
                 if (loaded->delimited) {
                     step("reading its table");
@@ -2047,7 +2123,17 @@ void FilePreview::load(const Item& item, LoadMode mode)
                                            : QCoreApplication::translate("ws::FilePreview", "%1 行").arg(count));
                 return true;
             };
-            if (loaded->spreadsheet && mode != LoadMode::LeaveTable) {
+            // The hex dump asked for (#895): before every default face, and
+            // done even when the read fails (its message, the way back on
+            // the button). A spreadsheet's facts carry no hex button, so
+            // this never competes with the table face below.
+            if (mode == LoadMode::Hex && !isDir && !cloudOnly) {
+                readHex();
+                if (stale())
+                    return;
+                done = true;
+            }
+            if (!done && loaded->spreadsheet && mode != LoadMode::LeaveTable) {
                 // Built-in table by default; the button switches to the
                 // handler (or, for csv/tsv, to the text). A table that
                 // cannot be read falls through to that other face unless
@@ -2064,8 +2150,8 @@ void FilePreview::load(const Item& item, LoadMode mode)
                     loaded->tableMode = false;
             }
             if (done) {
-                // The table face stands: the chain below must not run
-                // over it (csv/tsv are text kinds too, and readText
+                // The table (or hex) face stands: the chain below must not
+                // run over it (csv/tsv are text kinds too, and readText
                 // would overwrite kind=Table).
             } else if (isDir) {
                 step("counting what the folder holds");
@@ -2568,7 +2654,14 @@ void FilePreview::load(const Item& item, LoadMode mode)
                     if (done && !rowsNote.isEmpty())
                         summary.insert(1, rowsNote);
                 }
+            } else if (!cloudOnly && mode != LoadMode::LeaveHex && mode != LoadMode::Handler
+                && isHexBinarySuffix(suffix) && !textTypes.contains(suffix)) {
+                // A raw binary kind (#895): its dump by default, unless the
+                // user named the kind a text kind. One that cannot be read
+                // goes on to its handler or facts, with why (hexWhy).
+                done = readHex();
             } else if (!cloudOnly && !isPdf && !ebookPdf && !savedPage && !ebook && !helpBook
+                && mode != LoadMode::LeaveHex
                 // A spreadsheet export can be HTML. Let the document reader try
                 // its cells and then its text, before treating markup as plain text.
                 && !(loaded->spreadsheet && !loaded->delimited && mode != LoadMode::LeaveTable)
@@ -2589,6 +2682,7 @@ void FilePreview::load(const Item& item, LoadMode mode)
             const bool fromInternet = !done && !isDir && !cloudOnly && (loaded->fromInternet || fromTheInternet(native));
             const bool pdfAsText = isPdf && pdf.asText;
             if (!done && !isDir && !cloudOnly && !isPdf && !ebookPdf && !noHandler && !fromInternet && !webPage && !savedPage
+                && mode != LoadMode::LeaveHex // back to its info card, not its handler (#895)
                 && !(ebook && mode != LoadMode::Handler) // its structure, or its facts: a handler only when asked
                 && !(helpBook && mode != LoadMode::Handler) // a help file likewise
                 && !(loaded->spreadsheet && mode != LoadMode::LeaveTable)
@@ -2623,8 +2717,11 @@ void FilePreview::load(const Item& item, LoadMode mode)
             // should: why, said under it. A switchable file's built-in face
             // is already up then (its text, specimen, body or facts): the
             // failure is still said, and the button retries the handler.
+            // Not on the hex faces (#895): the dump or the info card was
+            // asked for, and a FromInternet/HandlerFailed plain there
+            // would take the hex button (and the way back) away.
             if ((!done || (loaded->switchable && mode != LoadMode::Handler)) && !isDir && !cloudOnly && !isPdf && !ebookPdf
-                && !webPage && !savedPage) {
+                && !webPage && !savedPage && mode != LoadMode::Hex && mode != LoadMode::LeaveHex) {
                 if (noHandler || PreviewHost::gaveUpOn(item.path)) {
                     const bool skippedEarlier = !noHandler;
                     PreviewHost::Failure why;
@@ -2727,10 +2824,18 @@ void FilePreview::load(const Item& item, LoadMode mode)
                     builtInWhy = loaded->hasHandler
                         ? QCoreApplication::translate("ws::FilePreview", "没能读出这封邮件的正文，可点「原样预览」查看")
                         : QCoreApplication::translate("ws::FilePreview", "没能读出这封邮件的正文，请用 Outlook 打开查看");
+                // The hex toggle (#895) on an info card with nothing else
+                // to say why: not where a built-in face failed (builtInWhy,
+                // the outlook fill just above included) or a spreadsheet's
+                // card, which already carries its two switches.
+                if (!isDir && !cloudOnly && bytes > 0 && loaded->plain == Formatted
+                    && archiveWhy.isEmpty() && pdfWhy.isEmpty() && docWhy.isEmpty()
+                    && builtInWhy.isEmpty() && !loaded->spreadsheet)
+                    loaded->hexAvailable = true;
                 fact(QCoreApplication::translate("ws::FilePreview", "类型"), type);
                 fact(QCoreApplication::translate("ws::FilePreview", "里面的文件"), archiveWhy);
                 fact(QCoreApplication::translate("ws::FilePreview", "预览"),
-                    !pdfWhy.isEmpty() ? pdfWhy : !builtInWhy.isEmpty() ? builtInWhy : docWhy);
+                    !pdfWhy.isEmpty() ? pdfWhy : !builtInWhy.isEmpty() ? builtInWhy : !docWhy.isEmpty() ? docWhy : hexWhy);
                 if (!isDir)
                     fact(QCoreApplication::translate("ws::FilePreview", "大小"), sizeText(static_cast<std::uint64_t>(bytes)) + (bytes >= 1024 ? u" (%1 B)"_s.arg(QLocale().toString(bytes)) : QString()));
                 fact(QCoreApplication::translate("ws::FilePreview", "修改时间"), modified);
@@ -2801,6 +2906,12 @@ void FilePreview::apply(quint64 generation, std::shared_ptr<Loaded> loaded)
         m_previewRows.reset(std::move(loaded->previewRows), loaded->previewOpenDepth);
     else
         m_previewRows.clear();
+    m_hexAvailable = loaded->hexAvailable;
+    m_hexMode = loaded->hexMode;
+    if (loaded->kind == Hex)
+        m_hex.reset(std::move(loaded->hexBytes), loaded->hexTotalBytes);
+    else
+        m_hex.clear();
     m_plain = loaded->plain;
     m_plainNote = loaded->plainNote;
     m_summary = loaded->summary;
@@ -2873,6 +2984,9 @@ void FilePreview::apply(quint64 generation, std::shared_ptr<Loaded> loaded)
 void FilePreview::showReading()
 {
     clearTable();
+    m_hexAvailable = false;
+    m_hexMode = false;
+    m_hex.clear();
     setSelection(0, 0, 0, 0);
     m_shown = m_item;
     m_kind = Loading;
@@ -2983,6 +3097,15 @@ QRect FilePreview::placeBeside(QSize wanted)
         want = QSize(820, std::clamp(kHeader + kPad + m_textRows * line, 280, tallest * 85 / 100));
         break;
     }
+    case Hex: {
+        const int step = uisize::fontStep(uisize::parse(SystemTheme::uiSize()));
+        const int line = step == 0 ? 18 : step == 2 ? 22 : 20;
+        const int hexWidth = step == 0 ? 600 : step == 2 ? 760 : 680;
+        constexpr int kHexHead = 32;
+        const int rows = std::max(1, (m_hex.byteCount() + 15) / 16);
+        want = QSize(hexWidth, std::clamp(kHeader + kPad + kHexHead + rows * line, 280, tallest * 85 / 100));
+        break;
+    }
     case Archive: {
         // As tall as its rows at first (the ones the folders left open), and what is said above them.
         const int step = uisize::fontStep(uisize::parse(SystemTheme::uiSize()));
@@ -3083,6 +3206,15 @@ QRect FilePreview::placeCentred(QSize wanted)
         const int step = uisize::fontStep(uisize::parse(SystemTheme::uiSize()));
         const int line = step == 0 ? 18 : step == 2 ? 22 : 20;
         want = QSize(960, std::clamp(chrome + kPad + m_textRows * line, 360, most.height()));
+        break;
+    }
+    case Hex: {
+        const int step = uisize::fontStep(uisize::parse(SystemTheme::uiSize()));
+        const int line = step == 0 ? 18 : step == 2 ? 22 : 20;
+        const int hexWidth = step == 0 ? 620 : step == 2 ? 780 : 700;
+        constexpr int kHexHead = 32;
+        const int rows = std::max(1, (m_hex.byteCount() + 15) / 16);
+        want = QSize(hexWidth, std::clamp(chrome + kPad + kHexHead + rows * line, 360, most.height()));
         break;
     }
     case Archive: {

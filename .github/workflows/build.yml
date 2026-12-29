@@ -369,8 +369,13 @@ jobs:
           # #831/#875): its whole suite runs in the subset step below
           # (pure key logic, headless), not the gate; Totals pinned
           # exact 17/0/0 (15 functions + init/cleanup).
+          # tst_hexpreview is build-only too (HX1, upstream #895 hex
+          # preview): its whole suite runs in the subset step below
+          # (row formatting, selection, the head read, binary sniffing;
+          # headless), not the gate; Totals pinned exact 9/0/0
+          # (7 functions + init/cleanup).
           Write-Host "test step: build $(Get-Date -Format HH:mm:ss)"
-          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core tst_ocr tst_capture tst_archivepreview tst_archive tst_encoding tst_contentdetails tst_favorites tst_settingssync tst_pinkeep tst_clothesline tst_queryhistory tst_tools tst_localsend tst_plugin tst_displaygeometry tst_pluginui tst_foldermenu tst_keyrouter tst_inistore tst_searchaccel tst_qmlsignatures tst_paster tst_commandicons tst_pdfpreview tst_stitch tst_pinhistory tst_spacepreview
+          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core tst_ocr tst_capture tst_archivepreview tst_archive tst_encoding tst_contentdetails tst_favorites tst_settingssync tst_pinkeep tst_clothesline tst_queryhistory tst_tools tst_localsend tst_plugin tst_displaygeometry tst_pluginui tst_foldermenu tst_keyrouter tst_inistore tst_searchaccel tst_qmlsignatures tst_paster tst_commandicons tst_pdfpreview tst_stitch tst_pinhistory tst_spacepreview tst_hexpreview
           if ($LASTEXITCODE) { throw 'test build failed' }
           # The gate is exactly these 14 (incl. the settings-search probe,
           # Chinese and English, audit C P3-6): a renamed/removed add_test
@@ -1005,6 +1010,29 @@ jobs:
             throw "tst_spacepreview subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 17/0/0"
           }
           Write-Host 'space-preview subset SP2 (tst_spacepreview) ok: 17 passed, 0 failed, 0 skipped'
+
+      # Hex preview subset HX1 (tst_hexpreview, upstream #895): the whole
+      # suite runs here, not the gate (suffix table, 16/8-byte rows,
+      # spans, selection, the unlocked head read, binary sniffing).
+      # Totals are exactly 9 passed / 0 failed / 0 skipped: seven
+      # functions with no data rows, plus QtTest counting
+      # initTestCase/cleanupTestCase as PASS even when the file does not
+      # define them (7 + 2).
+      - name: Hex preview subset HX1 (tst_hexpreview)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:QTDIR\bin;$env:PATH"
+          & build/release/tst_hexpreview.exe -o hexpreview-subset.txt,txt
+          $code = $LASTEXITCODE
+          $body = Get-Content hexpreview-subset.txt -Raw
+          Write-Host $body
+          if ($code -ne 0) { throw "tst_hexpreview subset exited $code" }
+          if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_hexpreview subset output' }
+          if ([int]$Matches[1] -ne 9 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_hexpreview subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 9/0/0"
+          }
+          Write-Host 'hex preview subset HX1 (tst_hexpreview) ok: 9 passed, 0 failed, 0 skipped'
 
       # AVX2 containment (P2a): the _mm256 intrinsics live only in the four
       # __declspec(noinline) *Avx2 functions in TextUtil.cpp, dispatched after

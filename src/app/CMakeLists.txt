@@ -267,6 +267,7 @@ set(qml_files
     qml/PdfPreview.qml
     qml/PdfTextButton.qml
     qml/SpreadsheetButton.qml
+    qml/HexButton.qml
     qml/PdfThumbnailsButton.qml
     qml/VideoPreview.qml
     qml/AudioPreview.qml
@@ -414,6 +415,7 @@ qt_add_qml_module(WinShun
         FilePreview.cpp FilePreview.h
         ArchiveRows.cpp ArchiveRows.h # the tree in the preview of an archive (#739)
         PreviewRows.cpp PreviewRows.h # the tree / timeline rows of a text file's preview
+        HexRows.cpp HexRows.h # read-only hex dump rows for binary preview (#895)
         PdfPageModel.cpp PdfPageModel.h # a PDF's pages in the preview (#813): where they are
         PdfPageRenderer.cpp PdfPageRenderer.h # ... and their pictures
         MarkdownPreview.cpp MarkdownPreview.h

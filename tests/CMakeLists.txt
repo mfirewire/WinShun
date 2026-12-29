@@ -446,6 +446,18 @@ add_test(NAME tst_filetypename COMMAND tst_filetypename -o -,txt)
 set_tests_properties(tst_filetypename PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
+# The read-only hex dump's rows and the binary sniffing behind it
+# (GitHub #895): HexRows is a QML element, so QtQml's headers for the
+# macros, not the module (as tst_pdfpreview).
+qt_add_executable(tst_hexpreview tst_hexpreview.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/HexRows.cpp ${PROJECT_SOURCE_DIR}/src/app/HexRows.h)
+target_include_directories(tst_hexpreview PRIVATE ${PROJECT_SOURCE_DIR}/src/app ${PROJECT_SOURCE_DIR}/src/core)
+target_link_libraries(tst_hexpreview PRIVATE wscore Qt6::Qml Qt6::Test)
+set_target_properties(tst_hexpreview PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+add_test(NAME tst_hexpreview COMMAND tst_hexpreview -o -,txt)
+set_tests_properties(tst_hexpreview PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
 # A preview handler whose program has gone (Word closed behind Win顺's back) is
 # started again: a handler of the test's own, served by a second process.
 qt_add_executable(tst_previewhost tst_previewhost.cpp
