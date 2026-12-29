@@ -211,7 +211,7 @@ public:
     }
 
 private:
-    bool full() const { return m_bytes >= kMaxCollectedBytes; }
+    bool full() const { return m_bytes >= kMaxCollectedBytes || m_blocks >= structproto::kMaxBlocks; }
 
     void readList(std::string_view data, std::vector<std::vector<structproto::Block>>& groups, bool notes)
     {
@@ -285,9 +285,16 @@ private:
                     block.kind = structproto::Kind::Para;
                 }
                 block.text = utf16ToUtf8(std::u16string_view(para).substr(first, last - first));
-                m_bytes += block.text.size();
-                if (m_bytes > kMaxCollectedBytes)
+                // Count and bytes both, and stop: tiny paragraphs
+                // ("a\r" repeated) gather millions of blocks inside
+                // the byte cap alone.
+                if (m_blocks >= structproto::kMaxBlocks
+                    || m_bytes + block.text.size() > kMaxCollectedBytes) {
                     m_truncated = true;
+                    return;
+                }
+                ++m_blocks;
+                m_bytes += block.text.size();
                 group.push_back(std::move(block));
             }
             if (end == text.size())
@@ -299,6 +306,7 @@ private:
     std::vector<std::vector<structproto::Block>> m_slides;
     std::vector<std::vector<structproto::Block>> m_notes;
     std::size_t m_bytes = 0;
+    std::size_t m_blocks = 0;
     bool m_truncated = false;
     int m_pictures = 0; // blips in the drawing group, placeholders after the slides
 };

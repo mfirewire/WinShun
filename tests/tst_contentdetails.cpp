@@ -1138,6 +1138,38 @@ private slots:
         extract::MemorySource bookMem(book);
         structproto::Document bookDoc;
         QCOMPARE(extract::extractStruct(bookMem, 936, bookDoc), extract::Status::Unsupported);
+
+        // A row of empty cells past the count cap, and a paragraph of
+        // pictures with huge alt words: both gather capped (count and
+        // bytes), show what fits, and say the cut.
+        {
+            std::string cells = "<w:tr><w:tc><w:p><w:r><w:t>x</w:t></w:r></w:p></w:tc>";
+            for (int i = 0; i < 20'000; ++i)
+                cells += "<w:tc><w:p/></w:tc>";
+            cells += "</w:tr>";
+            std::string pics;
+            for (int i = 0; i < 2'000; ++i) {
+                pics += "<w:r><w:drawing><wp:docPr descr=\"" + std::string(10'000, 'a')
+                    + "\"/><a:blip r:link=\"rId9\"/></w:drawing></w:r>";
+            }
+            const std::string wide = makeZip({
+                {"_rels/.rels", relsHead
+                    + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>"
+                      "</Relationships>"},
+                {"word/document.xml", QByteArray("<?xml version=\"1.0\"?>"
+                    "<w:document xmlns:w=\"urn:w\" xmlns:wp=\"urn:wp\" xmlns:a=\"urn:a\" "
+                    "xmlns:r=\"urn:r\"><w:body><w:tbl>")
+                    + QByteArray::fromStdString(cells)
+                    + "</w:tbl><w:p>" + QByteArray::fromStdString(pics)
+                    + "</w:p></w:body></w:document>"},
+            });
+            extract::MemorySource mem(wide);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Ok);
+            QVERIFY(doc.truncated);
+            QVERIFY(doc.blocks.size() <= structproto::kMaxBlocks);
+            QCOMPARE(doc.blocks.at(0).kind, structproto::Kind::TableRow);
+        }
     }
     void rtfPptStructBlocks()
     {
@@ -1405,6 +1437,103 @@ private slots:
             QVERIFY(check(doc, 6, Kind::Para, 0, "第二页正文"));
             QVERIFY(check(doc, 7, Kind::Note, 0, "脚注文字"));
             QCOMPARE(doc.blocks.size(), 8u);
+        }
+
+        // One slide of tiny paragraphs past the block cap: gathering
+        // stops at the cap instead of piling up millions of blocks.
+        {
+            std::string paras;
+            for (int i = 0; i < 210'000; ++i)
+                paras += "<a:p><a:r><a:t>x</a:t></a:r></a:p>";
+            const std::string slideXml = "<?xml version=\"1.0\"?><p:sld xmlns:p=\"urn:p\" "
+                "xmlns:a=\"urn:a\"><p:cSld><p:spTree><p:sp><p:txBody>" + paras
+                + "</p:txBody></p:sp></p:spTree></p:cSld></p:sld>";
+            const std::string relsHead2 = "<?xml version=\"1.0\"?>"
+                "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">";
+            const std::string pptx = zipOf({
+                {"_rels/.rels", relsHead2
+                    + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"ppt/presentation.xml\"/></Relationships>"},
+                {"ppt/presentation.xml", "<?xml version=\"1.0\"?><p:presentation xmlns:p=\"urn:p\" "
+                    "xmlns:r=\"urn:r\"><p:sldIdLst><p:sldId r:id=\"rId2\"/></p:sldIdLst></p:presentation>"},
+                {"ppt/_rels/presentation.xml.rels", relsHead2
+                    + "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide1.xml\"/></Relationships>"},
+                {"ppt/slides/slide1.xml", slideXml},
+            });
+            extract::MemorySource mem(pptx);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Ok);
+            QVERIFY(doc.truncated);
+            QVERIFY(doc.blocks.size() <= structproto::kMaxBlocks);
+        }
+
+        // PowerPoint 97-2003, one record of "a\r" repeated past the
+        // block cap: same stop, said.
+        {
+            const auto record = [](std::uint16_t verInst, std::uint16_t type, const std::string& body) {
+                std::string out(8, '\0');
+                std::memcpy(&out[0], &verInst, 2);
+                std::memcpy(&out[2], &type, 2);
+                const std::uint32_t length = static_cast<std::uint32_t>(body.size());
+                std::memcpy(&out[4], &length, 4);
+                return out + body;
+            };
+            std::string text;
+            for (int i = 0; i < 210'000; ++i)
+                text += "a\r";
+            std::string headerBody(4, '\0');
+            const std::uint32_t bodyType = 1;
+            std::memcpy(&headerBody[0], &bodyType, 4);
+            const std::string slideList = record(0x000F, 0x0FF0,
+                record(0, 0x03F3, std::string(20, '\0')) + record(0, 0x0F9F, headerBody)
+                + record(0, 0x0FA8, text));
+            const std::string cfb = buildCfb(
+                {cfbStream(u"PowerPoint Document", record(0x000F, 0x03E8, slideList))});
+            extract::MemorySource mem(cfb);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Ok);
+            QVERIFY(doc.truncated);
+            QVERIFY(doc.blocks.size() <= structproto::kMaxBlocks);
+        }
+
+        // Word 97-2003 pieces aliasing one picture mark: feeding stops
+        // at its cap, placeholders at theirs, no counter runs away.
+        {
+            std::string word(0x100000, '\x01'); // every byte a picture mark
+            const auto w16 = [&](std::size_t at, std::uint16_t v) { std::memcpy(&word[at], &v, 2); };
+            const auto w32 = [&](std::size_t at, std::uint32_t v) { std::memcpy(&word[at], &v, 4); };
+            w16(0, 0xA5EC);
+            w16(2, 0x00D9);
+            w16(0x0A, 0x0200); // 1Table
+            w16(0x20, 14);
+            const std::size_t lwAt = 0x22 + 28;
+            w16(lwAt, 22);
+            const std::size_t fcLcbAt = lwAt + 2 + 88;
+            w16(fcLcbAt, 93);
+            const std::size_t blob = fcLcbAt + 2;
+            std::string table;
+            const auto t32 = [&](std::uint32_t v) { table.append(reinterpret_cast<const char*>(&v), 4); };
+            const auto t16 = [&](std::uint16_t v) { table.append(reinterpret_cast<const char*>(&v), 2); };
+            const int pieces = 40;
+            const std::uint32_t each = 1'000'000;
+            table.push_back(char(0x02));
+            t32(4 * (pieces + 1) + 8 * pieces); // PlcPcd bytes
+            for (int i = 0; i <= pieces; ++i)
+                t32(each * static_cast<std::uint32_t>(i));
+            for (int i = 0; i < pieces; ++i) {
+                t16(0);
+                t32(0x40000000u | (0x800u * 2)); // compressed, same bytes every piece
+                t16(0);
+            }
+            w32(blob + 33 * 8, 0);
+            w32(blob + 33 * 8 + 4, static_cast<std::uint32_t>(table.size()));
+            const std::string cfb = buildCfb({cfbStream(u"WordDocument", word), cfbStream(u"1Table", table)});
+            extract::MemorySource mem(cfb);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Ok);
+            QVERIFY(doc.truncated);
+            QVERIFY(doc.blocks.size() <= structproto::kMaxBlocks);
+            for (const auto& block : doc.blocks)
+                QCOMPARE(block.kind, Kind::Image);
         }
     }
     void msgStructBlocks()
@@ -1970,6 +2099,19 @@ private slots:
             for (const auto& block : doc.blocks)
                 QVERIFY(block.text.find("章节头标题") == std::string::npos);
         }
+
+        // A page of bare '&' with no ';' anywhere: the entity lookahead
+        // is windowed, so this returns at once with the '&'s as text;
+        // real entities still decode.
+        {
+            const std::string page = "<html><body><p>" + std::string(100'000, '&')
+                + "</p><p>&amp;&#x4E2D;</p></body></html>";
+            structproto::Document doc;
+            QCOMPARE(blocksOf(page, doc), extract::Status::Ok);
+            QCOMPARE(doc.blocks.size(), 2u);
+            QVERIFY(doc.blocks.at(0).text.find('&') != std::string::npos);
+            QCOMPARE(doc.blocks.at(1).text, std::string("&\xE4\xB8\xAD"));
+        }
     }
     void mhtmlStructBlocks()
     {
@@ -2251,6 +2393,30 @@ private slots:
             });
             extract::MemorySource hugeMem(huge);
             QCOMPARE(extract::extractStruct(hugeMem, 936, doc), extract::Status::Unsupported);
+        }
+
+        // A repeated huge cell: materialising every copy would gather
+        // gigabytes; the row's bytes cap first, the row still shows
+        // (cut by the block caps) and the cut is said.
+        {
+            const std::string content = contentOf(
+                "<office:body><office:text><table:table>"
+                "<table:table-row table:number-rows-repeated=\"2\">"
+                "<table:table-cell table:number-columns-repeated=\"10000\"><text:p>"
+                + std::string(200'000, 'x')
+                + "</text:p></table:table-cell></table:table-row>"
+                "</table:table></office:text></office:body>");
+            const std::string odt = zipOf({
+                {"mimetype", "application/vnd.oasis.opendocument.text"},
+                {"META-INF/manifest.xml", manifest},
+                {"content.xml", content},
+            });
+            extract::MemorySource mem(odt);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Ok);
+            QVERIFY(doc.truncated);
+            QVERIFY(!doc.blocks.empty());
+            QCOMPARE(doc.blocks.at(0).kind, Kind::TableRow);
         }
     }
     void odsTableBlocks()

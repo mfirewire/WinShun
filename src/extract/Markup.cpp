@@ -147,6 +147,16 @@ char32_t entity(std::u16string_view name)
     return 0;
 }
 
+// The ';' closing an entity at s[i] == '&', looked for only where the
+// callers accept one (semi - i <= 10): a page of bare '&' must not scan
+// to its end for every one of them.
+std::size_t entitySemi(std::u16string_view s, std::size_t i)
+{
+    const std::size_t window = std::min(s.size() - i, std::size_t {11});
+    const std::size_t at = s.substr(i, window).find(u';');
+    return at == std::u16string_view::npos ? std::u16string_view::npos : i + at;
+}
+
 } // namespace
 
 std::u16string decodeCodePage(std::string_view bytes, unsigned codePage)
@@ -218,7 +228,7 @@ void extractWordXml(std::u16string_view s, Writer& out)
         const char16_t c = s[i];
         if (c == '&') {
             if (inText) {
-                const std::size_t semi = s.find(u';', i);
+                const std::size_t semi = entitySemi(s, i);
                 if (semi != std::u16string_view::npos && semi - i <= 10) {
                     if (const char32_t e = entity(s.substr(i + 1, semi - i - 1))) {
                         out.put(e);
@@ -305,7 +315,7 @@ Status extractMarkup(std::string_view bytes, Writer& out, unsigned codePage)
     while (i < s.size() && !out.full()) {
         const char16_t c = s[i];
         if (c == '&') {
-            const std::size_t semi = s.find(u';', i);
+            const std::size_t semi = entitySemi(s, i);
             if (semi != std::u16string_view::npos && semi - i <= 10) {
                 if (const char32_t e = entity(s.substr(i + 1, semi - i - 1))) {
                     out.put(e);
@@ -528,7 +538,7 @@ void extractMarkupStruct(std::string_view bytes, unsigned codePage, structproto:
     while (i < s.size() && !made.full()) {
         const char16_t c = s[i];
         if (c == '&') {
-            const std::size_t semi = s.find(u';', i);
+            const std::size_t semi = entitySemi(s, i);
             if (semi != std::u16string_view::npos && semi - i <= 10) {
                 if (const char32_t e = entity(s.substr(i + 1, semi - i - 1))) {
                     appendText(e);
@@ -796,7 +806,7 @@ std::string decodeEntitiesUtf8(std::u16string_view raw)
     out.reserve(raw.size());
     for (std::size_t i = 0; i < raw.size();) {
         if (raw[i] == u'&') {
-            const std::size_t semi = raw.find(u';', i);
+            const std::size_t semi = entitySemi(raw, i);
             if (semi != std::u16string_view::npos && semi - i <= 10) {
                 if (const char32_t e = entity(raw.substr(i + 1, semi - i - 1))) {
                     if (e <= 0xFFFF) {
@@ -918,7 +928,7 @@ Status extractMarkupTable(std::string_view bytes, unsigned codePage, const Optio
         const char16_t c = s[i];
         if (c == '&') {
             if (inCell) {
-                const std::size_t semi = s.find(u';', i);
+                const std::size_t semi = entitySemi(s, i);
                 if (semi != std::u16string_view::npos && semi - i <= 10) {
                     if (const char32_t e = entity(s.substr(i + 1, semi - i - 1))) {
                         if (e <= 0xFFFF) {

@@ -261,6 +261,9 @@ public:
     std::uint64_t imagePixels() const { return m_imagePixels; }
     bool full() const { return m_document.blocks.size() >= kMaxBlocks || m_textBytes >= kMaxTextBytes; }
     std::size_t blocks() const { return m_document.blocks.size(); }
+    // For collectors that gather blocks before emitting them: what is
+    // already in, to cap the pending pile by the same totals.
+    std::size_t textBytes() const { return m_textBytes; }
     Document& document() { return m_document; }
     Document take() { return std::move(m_document); }
 

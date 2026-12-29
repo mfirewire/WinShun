@@ -169,6 +169,7 @@ private:
     };
     struct Table {
         std::vector<std::string> cells;
+        std::size_t rowBytes = 0; // of cells, tab included; capped before materialising
         TextBuf cell;
         bool inRow = false;
         bool inCell = false;
@@ -295,6 +296,7 @@ private:
             Table& table = m_tables.back();
             table.inRow = true;
             table.cells.clear();
+            table.rowBytes = 0;
             table.rowRepeat = std::max(1u, parseUnsigned(xml.attribute("number-rows-repeated"), kMaxRepeat));
             return;
         }
@@ -397,10 +399,12 @@ private:
             finishPara();
             const std::string words = table.cell.take();
             for (unsigned i = 0; i < table.cellRepeat; ++i) {
-                if (table.cells.size() >= kMaxCells) {
+                if (table.cells.size() >= kMaxCells
+                    || table.rowBytes + words.size() + 1 > structproto::kMaxTextBytes) {
                     m_made.document().truncated = true;
                     break;
                 }
+                table.rowBytes += words.size() + 1;
                 table.cells.push_back(words);
             }
             table.inCell = false;
@@ -408,6 +412,7 @@ private:
             Table& table = m_tables.back();
             finishPara();
             std::string row;
+            row.reserve(table.rowBytes);
             bool any = false;
             for (const std::string& cell : table.cells) {
                 if (!row.empty() || &cell != &table.cells.front())
@@ -422,6 +427,7 @@ private:
                     m_made.document().truncated = true;
             }
             table.cells.clear();
+            table.rowBytes = 0;
             table.inRow = false;
         } else if (!m_tables.empty() && name == "table") {
             finishPara();

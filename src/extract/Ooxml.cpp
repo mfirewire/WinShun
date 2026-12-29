@@ -559,11 +559,13 @@ private:
     };
     struct Table {
         std::vector<std::string> cells;
+        std::size_t rowBytes = 0; // of cells, tab included; capped before collecting
         std::string cell;
         std::vector<PendingImage> images; // a row's pictures, after its block
         bool inRow = false;
         bool inCell = false;
     };
+    static constexpr std::size_t kMaxCells = 16384; // of one table row, as in Odf.cpp
 
     void append(std::string& into, std::string_view text)
     {
@@ -640,10 +642,28 @@ private:
     // paragraph's words, in place), else shown where it stands.
     void picture(StructImageRef ref, std::string alt)
     {
-        if (!m_paras.empty())
-            m_paras.back().images.push_back({ref, std::move(alt)});
-        else
+        if (m_paras.empty()) {
             emitImage({ref, std::move(alt)});
+            return;
+        }
+        // Queued pictures are pending blocks: count and alt bytes share
+        // the builder's totals, across paragraph and table queues alike,
+        // or a sea of large alt words gathers unbounded before emit.
+        if (m_out.blocks() + m_pendingImages >= structproto::kMaxBlocks
+            || m_out.textBytes() + m_pendingAltBytes + alt.size() > structproto::kMaxTextBytes) {
+            m_out.document().truncated = true;
+            return;
+        }
+        ++m_pendingImages;
+        m_pendingAltBytes += alt.size();
+        m_paras.back().images.push_back({ref, std::move(alt)});
+    }
+
+    // A queued picture leaves the pending pile as it is emitted.
+    void unpend(const PendingImage& image)
+    {
+        --m_pendingImages;
+        m_pendingAltBytes -= image.alt.size();
     }
 
     void start(XmlReader& xml)
@@ -678,6 +698,7 @@ private:
         } else if (name == "tr" && !m_tables.empty()) {
             m_tables.back().inRow = true;
             m_tables.back().cells.clear();
+            m_tables.back().rowBytes = 0;
         } else if (name == "tc" && !m_tables.empty()) {
             m_tables.back().inCell = true;
             m_tables.back().cell.clear();
@@ -758,7 +779,7 @@ private:
                         append(m_tables.back().cell, text);
                     }
                     for (PendingImage& image : para.images)
-                        m_tables.back().images.push_back(std::move(image));
+                        m_tables.back().images.push_back(std::move(image)); // still pending, now the row's
                 }
                 return;
             }
@@ -776,22 +797,36 @@ private:
                     emit(structproto::Kind::Para, 0, text);
                 }
             }
-            for (const PendingImage& image : para.images)
+            for (const PendingImage& image : para.images) {
+                unpend(image);
                 emitImage(image);
+            }
             if (para.breakAfter || para.sectionBreak)
                 pageBreak();
         } else if (name == "tc" && !m_tables.empty()) {
-            m_tables.back().cells.push_back(trimmed(m_tables.back().cell));
+            // Count and bytes both: a sea of empty cells is bounded by
+            // the count, a few huge ones by the bytes.
+            const std::string cellText = trimmed(m_tables.back().cell);
+            if (m_tables.back().cells.size() >= kMaxCells
+                || m_tables.back().rowBytes + cellText.size() + 1 > structproto::kMaxTextBytes)
+                m_out.document().truncated = true;
+            else {
+                m_tables.back().rowBytes += cellText.size() + 1;
+                m_tables.back().cells.push_back(cellText);
+            }
             m_tables.back().cell.clear();
             m_tables.back().inCell = false;
         } else if (name == "tr" && !m_tables.empty() && m_tables.back().inRow) {
             const std::vector<std::string> cells = std::move(m_tables.back().cells);
+            const std::size_t rowBytes = m_tables.back().rowBytes;
             m_tables.back().cells.clear();
+            m_tables.back().rowBytes = 0;
             m_tables.back().inRow = false;
             const bool any = std::any_of(cells.begin(), cells.end(),
                 [](const std::string& c) { return !c.empty(); });
             if (any) {
                 std::string row;
+                row.reserve(rowBytes);
                 for (std::size_t i = 0; i < cells.size(); ++i) {
                     if (i > 0)
                         row += '\t';
@@ -799,8 +834,10 @@ private:
                 }
                 emit(structproto::Kind::TableRow, 0, row);
             }
-            for (const PendingImage& image : m_tables.back().images)
+            for (const PendingImage& image : m_tables.back().images) {
+                unpend(image);
                 emitImage(image);
+            }
             m_tables.back().images.clear();
         } else if (name == "tbl" && !m_tables.empty()) {
             m_tables.pop_back();
@@ -825,6 +862,8 @@ private:
     int m_breaks = 0;
     bool m_pendingBreak = false;
     bool m_textSinceBreak = false;
+    std::size_t m_pendingImages = 0; // queued in paragraphs/tables, not yet emitted
+    std::size_t m_pendingAltBytes = 0;
 };
 
 // ---- PowerPoint ----------------------------------------------------------------
@@ -896,6 +935,7 @@ public:
         int paraLevel = 0;
         std::string para;
         std::vector<std::string> cells;
+        std::size_t rowBytes = 0;
         std::string cell;
         bool inRow = false;
         bool inCell = false;
@@ -932,6 +972,7 @@ public:
                 } else if (name == "tr" && tables > 0) {
                     inRow = true;
                     cells.clear();
+                    rowBytes = 0;
                 } else if (name == "tc" && tables > 0) {
                     inCell = true;
                     cell.clear();
@@ -961,7 +1002,7 @@ public:
                     block.imageReason = ref.reason;
                     block.text = alt;
                     alt.clear();
-                    m_rest.push_back(std::move(block));
+                    collect(m_rest, std::move(block));
                 } else if (name == "imagedata") {
                     const std::string id = xml.prefixedAttribute("id");
                     const StructImageRef ref = id.empty()
@@ -972,7 +1013,7 @@ public:
                     block.imageIndex = ref.index;
                     block.imageReason = ref.reason;
                     block.text = xml.attribute("title");
-                    m_rest.push_back(std::move(block));
+                    collect(m_rest, std::move(block));
                 }
             } else if (t == Token::End) {
                 const std::string_view name = xml.name();
@@ -1001,22 +1042,29 @@ public:
                         if (kind == "dt" || kind == "ftr" || kind == "sldNum" || kind == "sldImg") {
                             // The master's furniture, not the slide's words.
                         } else if (m_notes) {
-                            m_rest.push_back({structproto::Kind::Note, 0, -1, text});
+                            collect(m_rest, {structproto::Kind::Note, 0, -1, text});
                         } else if (kind == "title" || kind == "ctrTitle") {
-                            m_titles.push_back({structproto::Kind::Heading, 1, -1, text});
+                            collect(m_titles, {structproto::Kind::Heading, 1, -1, text});
                         } else if (kind == "subTitle") {
-                            m_titles.push_back({structproto::Kind::Heading, 2, -1, text});
+                            collect(m_titles, {structproto::Kind::Heading, 2, -1, text});
                         } else if (kind == "body") {
-                            m_rest.push_back({structproto::Kind::ListItem,
+                            collect(m_rest, {structproto::Kind::ListItem,
                                 static_cast<std::uint8_t>(std::clamp(paraLevel + 1, 1,
                                     static_cast<int>(structproto::kMaxLevel))),
                                 -1, text});
                         } else {
-                            m_rest.push_back({structproto::Kind::Para, 0, -1, text});
+                            collect(m_rest, {structproto::Kind::Para, 0, -1, text});
                         }
                     }
                 } else if (name == "tc" && tables > 0) {
-                    cells.push_back(trimmed(cell));
+                    const std::string cellText = trimmed(cell);
+                    if (cells.size() >= 16384
+                        || rowBytes + cellText.size() + 1 > structproto::kMaxTextBytes)
+                        m_out.document().truncated = true;
+                    else {
+                        rowBytes += cellText.size() + 1;
+                        cells.push_back(cellText);
+                    }
                     cell.clear();
                     inCell = false;
                 } else if (name == "tr" && tables > 0 && inRow) {
@@ -1025,14 +1073,16 @@ public:
                         [](const std::string& c) { return !c.empty(); });
                     if (any) {
                         std::string row;
+                        row.reserve(rowBytes);
                         for (std::size_t k = 0; k < cells.size(); ++k) {
                             if (k > 0)
                                 row += '\t';
                             row += cells[k];
                         }
-                        m_rest.push_back({structproto::Kind::TableRow, 0, -1, row});
+                        collect(m_rest, {structproto::Kind::TableRow, 0, -1, row});
                     }
                     cells.clear();
+                    rowBytes = 0;
                 } else if (name == "tbl") {
                     tables = std::max(0, tables - 1);
                 } else if (name == "sp" || name == "pic" || name == "graphicFrame" || name == "cxnSp") {
@@ -1064,6 +1114,21 @@ public:
     }
 
 private:
+    // Titles and the rest gather before emit; cap the pile by the
+    // builder's own totals (what is in plus what is pending), or one
+    // slide of tiny paragraphs gathers without bound.
+    void collect(std::vector<structproto::Block>& into, structproto::Block block)
+    {
+        if (m_out.blocks() + m_pending >= structproto::kMaxBlocks
+            || m_out.textBytes() + m_pendingBytes + block.text.size() > structproto::kMaxTextBytes) {
+            m_out.document().truncated = true;
+            return;
+        }
+        ++m_pending;
+        m_pendingBytes += block.text.size();
+        into.push_back(std::move(block));
+    }
+
     structproto::Builder& m_out;
     Zip& m_zip;
     const std::vector<Relationship>& m_rels;
@@ -1071,6 +1136,8 @@ private:
     bool m_notes = false;
     std::vector<structproto::Block> m_titles;
     std::vector<structproto::Block> m_rest;
+    std::size_t m_pending = 0;
+    std::size_t m_pendingBytes = 0;
 };
 
 Status readPresentationStruct(Zip& zip, const std::string& main, structproto::Document& out)

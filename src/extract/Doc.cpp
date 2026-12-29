@@ -591,7 +591,10 @@ public:
             break;
         case 0x01: // a picture: not decoded from the binary form, a placeholder in place
         case 0x08: // a drawn object, likewise
-            ++m_pictures;
+            // Aliased pieces can feed marks without bound; past the block
+            // cap more placeholders show nothing.
+            if (m_pictures < static_cast<int>(structproto::kMaxBlocks))
+                ++m_pictures;
             break;
         case 0x02: // footnote mark
         case 0x03: // footnote separator
@@ -651,7 +654,8 @@ private:
         if (m_pendingBreak || (m_breaks > 0 && !m_textSinceBreak))
             return; // the same break twice
         ++m_page;
-        ++m_breaks;
+        if (m_breaks < static_cast<int>(structproto::kMaxBlocks))
+            ++m_breaks;
         m_pendingBreak = true;
         m_textSinceBreak = false;
     }
@@ -861,8 +865,13 @@ Status extractDocStruct(Cfb& cfb, structproto::Document& out)
     structproto::Builder made;
     DocStructChars text(made, styles, runs);
     bool boundaryDone = ccpText == 0;
+    // Pieces may alias the same bytes, so what is fed needs its own cap:
+    // twice the builder's text cap, which honest text reaches first --
+    // only marks and blanks can run into this one.
+    constexpr std::uint64_t kMaxFedChars = 32u << 20;
+    std::uint64_t fed = 0;
     const std::size_t pieces = (plcBytes - 4) / 12;
-    for (std::size_t i = 0; i < pieces && !made.full(); ++i) {
+    for (std::size_t i = 0; i < pieces && !made.full() && fed < kMaxFedChars; ++i) {
         const std::uint32_t cpStart = u32At(table, plcAt + 4 * i);
         const std::uint32_t cpEnd = u32At(table, plcAt + 4 * (i + 1));
         if (cpEnd <= cpStart)
@@ -885,20 +894,23 @@ Status extractDocStruct(Cfb& cfb, structproto::Document& out)
             }
             text.put(c, cp);
             ++cp;
+            ++fed;
         };
         if (compressed) {
-            for (std::uint64_t k = 0; k < available && !made.full(); ++k) {
+            for (std::uint64_t k = 0; k < available && !made.full() && fed < kMaxFedChars; ++k) {
                 const auto b = static_cast<unsigned char>(p[k]);
                 feed(b >= 0x80 && b < 0xA0 ? kCp1252High[b - 0x80] : static_cast<char16_t>(b));
             }
         } else {
-            for (std::uint64_t k = 0; k + 1 < available && !made.full(); k += 2) {
+            for (std::uint64_t k = 0; k + 1 < available && !made.full() && fed < kMaxFedChars; k += 2) {
                 char16_t c;
                 std::memcpy(&c, p + k, 2);
                 feed(c);
             }
         }
     }
+    if (fed >= kMaxFedChars)
+        made.document().truncated = true;
     text.finish();
     out = made.take();
     return out.blocks.empty() ? Status::NoText : Status::Ok;
