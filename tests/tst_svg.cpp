@@ -496,18 +496,25 @@ private slots:
                 out += piece;
             return out;
         };
-        const auto judged = [](const char* name, const std::string& svg, SvgReason reason) {
+        // Void, the prepared handed out by pointer where it is wanted:
+        // QCOMPARE/QVERIFY return from the function they sit in, so a
+        // lambda that also returned the Prepared would deduce void
+        // from them against Prepared from its own return.
+        const auto judged = [](const char* name, const std::string& svg, SvgReason reason,
+                               svgtext::Prepared* kept = nullptr) {
             QElapsedTimer timer;
             timer.start();
             const svgtext::Prepared prepared = svgtext::prepare(svg);
+            if (kept)
+                *kept = prepared;
             QCOMPARE(prepared.reason, reason);
             QVERIFY2(timer.elapsed() < 5000, name);
-            return prepared;
         };
         const std::string root = R"SVG(<svg viewBox="0 0 10 10">)SVG";
         judged("animate, no '>'", repeated("<animate ", 50000), SvgReason::NotSvg);
-        const svgtext::Prepared smil = judged("animate href, no close tag",
-            repeated(R"SVG(<animate attributeName="href">)SVG", 20000), SvgReason::NotSvg);
+        svgtext::Prepared smil;
+        judged("animate href, no close tag",
+            repeated(R"SVG(<animate attributeName="href">)SVG", 20000), SvgReason::NotSvg, &smil);
         QVERIFY(smil.flags & extractproto::kSvgExternalStripped);
         judged("DOCTYPE repeated", repeated("<!DOCTYPE svg>", 300000) + root + "</svg>", SvgReason::None);
         judged("xml-stylesheet, no close", root + "</svg>" + repeated("<?xml-stylesheet", 30000), SvgReason::None);
