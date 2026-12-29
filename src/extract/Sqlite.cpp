@@ -23,6 +23,7 @@ constexpr std::size_t kMaxCellChars = 512;
 constexpr std::size_t kMaxSheetNameBytes = 128;
 constexpr std::size_t kMaxSchemaEntries = 10'000;
 constexpr std::size_t kMaxSqlBytes = 64u << 10; // for the column-name reading
+constexpr std::size_t kMaxSchemaSqlBytes = 8u << 20; // every table's sql kept, together
 constexpr int kMaxDepth = 64;
 constexpr std::uint64_t kMaxPayloadBytes = 16ull << 20; // one record
 constexpr std::size_t kMaxSerialTypes = 4'096;
@@ -235,26 +236,85 @@ std::pair<std::string, std::size_t> firstWord(std::string_view in)
     return {lowerAscii(in.substr(0, end)), end};
 }
 
-// Whether `phrase` (lowercase words, single spaces) stands in `in` as whole
-// words outside quotes.
+// The end of a quoted run starting at `at` (single, double, backtick or
+// bracket), past its close; the run's end when it never closes.
+std::size_t quotedEnd(std::string_view in, std::size_t at)
+{
+    const char open = in[at];
+    const char close = open == '[' ? ']' : open;
+    std::size_t i = at + 1;
+    while (i < in.size()) {
+        if (in[i] == close) {
+            if (close != ']' && i + 1 < in.size() && in[i + 1] == close) {
+                i += 2; // a doubled quote inside
+                continue;
+            }
+            return i + 1;
+        }
+        ++i;
+    }
+    return in.size();
+}
+
+bool phraseWordChar(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+        || c == '$';
+}
+
+// `phrase` (lowercase words, single spaces) matched at `at` as whole
+// words, the words apart by any run of whitespace (the stored DDL is the
+// author's own spacing, newlines included): where the match ends, or
+// npos. The caller keeps `at` itself outside quotes.
+std::size_t phraseEndAt(std::string_view in, std::size_t at, std::string_view phrase)
+{
+    if (at > 0 && phraseWordChar(in[at - 1]))
+        return std::string_view::npos;
+    std::size_t i = at;
+    std::size_t word = 0;
+    while (word < phrase.size()) {
+        const std::size_t space = phrase.find(' ', word);
+        const std::string_view part = phrase.substr(word,
+            space == std::string_view::npos ? std::string_view::npos : space - word);
+        if (word > 0) {
+            const std::size_t run = i;
+            while (i < in.size() && (in[i] == ' ' || in[i] == '\t' || in[i] == '\r' || in[i] == '\n'
+                       || in[i] == '\f' || in[i] == '\v'))
+                ++i;
+            if (i == run)
+                return std::string_view::npos; // the words stand apart
+        }
+        if (i + part.size() > in.size() || lowerAscii(in.substr(i, part.size())) != part)
+            return std::string_view::npos;
+        i += part.size();
+        word = space == std::string_view::npos ? phrase.size() : space + 1;
+    }
+    if (i < in.size() && phraseWordChar(in[i]))
+        return std::string_view::npos;
+    return i;
+}
+
+// The first `phrase` standing in `in` as whole words outside quotes
+// (a literal 'primary key' or a quoted name is not the phrase): its
+// start and end, or npos.
+std::pair<std::size_t, std::size_t> findPhrase(std::string_view in, std::string_view phrase)
+{
+    for (std::size_t i = 0; i < in.size();) {
+        const char c = in[i];
+        if (c == '\'' || c == '"' || c == '`' || c == '[') {
+            i = quotedEnd(in, i);
+            continue;
+        }
+        if (const std::size_t end = phraseEndAt(in, i, phrase); end != std::string_view::npos)
+            return {i, end};
+        ++i;
+    }
+    return {std::string_view::npos, std::string_view::npos};
+}
+
 bool hasPhrase(std::string_view in, std::string_view phrase)
 {
-    const std::string flat = lowerAscii(in);
-    std::size_t at = 0;
-    while (true) {
-        at = flat.find(phrase, at);
-        if (at == std::string::npos)
-            return false;
-        const auto wordChar = [](char c) {
-            return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '$';
-        };
-        const bool before = at == 0 || !wordChar(flat[at - 1]);
-        const std::size_t after = at + phrase.size();
-        const bool behind = after >= flat.size() || !wordChar(flat[after]);
-        if (before && behind)
-            return true;
-        ++at;
-    }
+    return findPhrase(in, phrase).first != std::string_view::npos;
 }
 
 struct Value {
@@ -585,26 +645,6 @@ struct Ddl {
     bool read = false; // a parenthesised column list was found
 };
 
-// The end of a quoted run starting at `at` (single, double, backtick or
-// bracket), past its close; the run's end when it never closes.
-std::size_t quotedEnd(std::string_view in, std::size_t at)
-{
-    const char open = in[at];
-    const char close = open == '[' ? ']' : open;
-    std::size_t i = at + 1;
-    while (i < in.size()) {
-        if (in[i] == close) {
-            if (close != ']' && i + 1 < in.size() && in[i + 1] == close) {
-                i += 2; // a doubled quote inside
-                continue;
-            }
-            return i + 1;
-        }
-        ++i;
-    }
-    return in.size();
-}
-
 // Split at top-level commas (parentheses and quotes respected).
 std::vector<std::string_view> splitTop(std::string_view in)
 {
@@ -652,21 +692,12 @@ std::string unquote(std::string_view in)
 // expression is not evaluated).
 std::string literalDefault(std::string_view rest)
 {
-    const std::string flat = lowerAscii(rest);
-    std::size_t at = 0;
-    while (true) {
-        at = flat.find("default", at);
-        if (at == std::string::npos)
-            return {};
-        const auto wordChar = [](char c) {
-            return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
-        };
-        if ((at == 0 || !wordChar(flat[at - 1]))
-            && (at + 7 >= flat.size() || !wordChar(flat[at + 7])))
-            break;
-        at += 7;
-    }
-    std::string_view value = trimmed(rest.substr(at + 7));
+    // The DEFAULT keyword outside quotes: a CHECK literal naming it
+    // ('default 5') is not a default.
+    const auto [at, after] = findPhrase(rest, "default");
+    if (at == std::string_view::npos)
+        return {};
+    std::string_view value = trimmed(rest.substr(after));
     if (value.starts_with('(')) {
         int depth = 0;
         std::size_t i = 0;
@@ -724,7 +755,9 @@ Ddl readDdl(std::string_view sql)
 {
     Ddl ddl;
     const std::string_view head = trimmed(sql);
-    ddl.virtualTable = hasPhrase(head.substr(0, std::min<std::size_t>(head.size(), 64)), "create virtual table");
+    // Anchored at the statement's head: a table merely named
+    // "create virtual table" is a table, its rows shown.
+    ddl.virtualTable = phraseEndAt(head, 0, "create virtual table") != std::string_view::npos;
     if (sql.size() > kMaxSqlBytes)
         return ddl; // too long to read shallowly: colN names
     // The column list: the first '(' and its match.
@@ -763,7 +796,7 @@ Ddl readDdl(std::string_view sql)
         return ddl;
     ddl.read = true;
     ddl.withoutRowid = hasPhrase(sql.substr(close + 1), "without rowid");
-    ddl.generated = hasPhrase(sql, "generated");
+    ddl.generated = hasPhrase(sql, "generated always");
     bool tablePrimaryKey = false;
     std::vector<int> aliasCandidates;
     for (const std::string_view part : splitTop(sql.substr(open + 1, close - open - 1))) {
@@ -796,11 +829,10 @@ Ddl readDdl(std::string_view sql)
         // The alias: the type word exactly INTEGER (no length), PRIMARY KEY
         // in the definition, and no DESC right after it.
         const auto [type, typeEnd] = firstWord(rest);
+        const auto [keyAt, keyAfter] = findPhrase(rest, "primary key");
         if (type == "integer" && !trimmed(rest.substr(typeEnd)).starts_with('(')
-            && hasPhrase(rest, "primary key")) {
-            const std::string flat = lowerAscii(rest);
-            const std::size_t at = flat.find("primary key");
-            const std::string_view after = trimmed(rest.substr(at + 11));
+            && keyAt != std::string_view::npos) {
+            const std::string_view after = trimmed(rest.substr(keyAfter));
             if (firstWord(after).first != "desc")
                 aliasCandidates.push_back(column);
         }
@@ -841,6 +873,13 @@ struct SchemaEntry {
     std::int64_t rootpage = 0;
     bool rootpageIsInt = false;
     std::string sql;
+    // The DDL reading's verdicts, taken before the sql budget may clear
+    // the sql: a cleared entry still knows what it is, only its column
+    // names fall back to colN.
+    bool virtualTable = false;
+    bool withoutRowid = false;
+    bool generated = false;
+    int alias = -1;
 };
 
 // A sheet name within the byte cap: the base cut at a UTF-8 boundary with
@@ -926,6 +965,7 @@ Status extractSqliteTable(Source& source, tableproto::Workbook& out)
     db.textCap = kMaxSqlBytes + 4096; // the schema's sql, for its column names
     std::vector<SchemaEntry> entries;
     bool schemaTruncated = false;
+    std::size_t schemaSqlBytes = 0;
     const Walk schemaWalk = db.walk(1, [&](Row&& row) {
         if (entries.size() >= kMaxSchemaEntries) {
             schemaTruncated = true;
@@ -938,12 +978,28 @@ Status extractSqliteTable(Source& source, tableproto::Workbook& out)
                 : std::string();
         };
         entry.type = text(0).substr(0, 64);
-        entry.name = text(1).substr(0, 4096);
+        entry.name = text(1).substr(0, 512);
         if (row.values.size() > 3 && row.values[3].kind == Value::Kind::Int) {
             entry.rootpage = row.values[3].integer;
             entry.rootpageIsInt = true;
         }
-        entry.sql = text(4).substr(0, kMaxSqlBytes + 1);
+        if (entry.type == "table") {
+            entry.sql = text(4).substr(0, kMaxSqlBytes + 1);
+            const Ddl ddl = readDdl(entry.sql);
+            entry.virtualTable = ddl.virtualTable;
+            entry.withoutRowid = ddl.withoutRowid;
+            entry.generated = ddl.generated;
+            entry.alias = ddl.alias;
+            // The kept sql together is budgeted: past it an entry's sql
+            // is let go (its verdicts above stay, its columns read colN)
+            // rather than 10,000 entries holding 64KiB apiece.
+            if (schemaSqlBytes + entry.sql.size() > kMaxSchemaSqlBytes) {
+                std::string().swap(entry.sql);
+                schemaTruncated = true;
+            } else {
+                schemaSqlBytes += entry.sql.size();
+            }
+        }
         entries.push_back(std::move(entry));
         return true;
     });
@@ -956,7 +1012,7 @@ Status extractSqliteTable(Source& source, tableproto::Workbook& out)
     for (const SchemaEntry& entry : entries) {
         if (entry.type == "table") {
             tables.push_back(&entry);
-            if (readDdl(entry.sql).virtualTable)
+            if (entry.virtualTable)
                 virtualTables.insert(entry.name);
         } else if (entry.type == "view") {
             views.push_back(entry.name);
@@ -983,7 +1039,14 @@ Status extractSqliteTable(Source& source, tableproto::Workbook& out)
             workbook.truncated = true;
             break;
         }
-        const Ddl ddl = readDdl(table->sql);
+        Ddl ddl = readDdl(table->sql);
+        // The verdicts as read before the sql budget: with the sql let
+        // go, readDdl above sees nothing, and the table must still be
+        // known for what it is (only its names read colN).
+        ddl.virtualTable = table->virtualTable;
+        ddl.withoutRowid = table->withoutRowid;
+        ddl.generated = table->generated;
+        ddl.alias = table->alias;
         std::string suffix;
         if (startsWith(table->name, "sqlite_"))
             suffix = "\xEF\xBC\x88\xE5\x86\x85\xE9\x83\xA8\xE8\xA1\xA8\xEF\xBC\x89"; // （内部表）
@@ -1012,6 +1075,7 @@ Status extractSqliteTable(Source& source, tableproto::Workbook& out)
         const bool noRows = ddl.virtualTable || ddl.withoutRowid || indexRoot || !rootUsable;
         std::vector<Row> buffered;
         bool moreRows = false;
+        bool textCut = false;
         std::size_t widest = 0;
         if (!noRows) {
             const std::uint64_t rowRoom = tableproto::kMaxRows > totalRows + 2
@@ -1019,17 +1083,34 @@ Status extractSqliteTable(Source& source, tableproto::Workbook& out)
                 : 0;
             const std::size_t collect = static_cast<std::size_t>(std::min<std::uint64_t>(kMaxDataRows, rowRoom));
             db.textCap = 4096;
+            // The buffered rows' materialised text together is budgeted
+            // at the workbook's own text cap: overlapping cells can
+            // materialise far past the file's size, and the sheet could
+            // never show more than the cap anyway.
+            std::size_t bufferedText = 0;
             const Walk walk = db.walk(static_cast<std::uint32_t>(table->rootpage), [&](Row&& row) {
                 if (buffered.size() >= collect) {
                     moreRows = true;
                     return false;
                 }
+                std::size_t rowText = 0;
+                for (const Value& value : row.values)
+                    if (value.kind == Value::Kind::Text)
+                        rowText += value.text.size();
+                if (bufferedText + rowText > tableproto::kMaxTextBytes) {
+                    moreRows = true;
+                    textCut = true;
+                    return false;
+                }
+                bufferedText += rowText;
                 widest = std::max(widest, row.columns);
                 buffered.push_back(std::move(row));
                 return true;
             });
+            if (textCut)
+                workbook.truncated = true;
             if (moreRows)
-                notes.push_back(collect < kMaxDataRows
+                notes.push_back(textCut || collect < kMaxDataRows
                         ? "\xE4\xBB\x85\xE6\x98\xBE\xE7\xA4\xBA\xE9\x83\xA8\xE5\x88\x86\xE8\xA1\x8C" // 仅显示部分行
                         : "\xE4\xBB\x85\xE6\x98\xBE\xE7\xA4\xBA\xE5\x89\x8D 1,000 \xE8\xA1\x8C"); // 仅显示前 1,000 行
             if (walk.skippedRows > 0)

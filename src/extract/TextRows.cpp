@@ -955,21 +955,28 @@ bool parseYaml(std::string_view utf8, Rows& out)
 std::string subtitleText(std::string_view raw)
 {
     std::string made;
+    // Once no '>' (or '}') stands in the rest, none stands later
+    // either: remembering keeps a head of bare '<' from rescanning
+    // the tail at every one.
+    bool noAngle = false;
+    bool noBrace = false;
     for (std::size_t i = 0; i < raw.size();) {
         const char c = raw[i];
-        if (c == '<') {
+        if (c == '<' && !noAngle) {
             const std::size_t end = raw.find('>', i);
             if (end != std::string_view::npos) {
                 i = end + 1;
                 continue;
             }
+            noAngle = true;
         }
-        if (c == '{' && i + 1 < raw.size() && raw[i + 1] == '\\') {
+        if (c == '{' && i + 1 < raw.size() && raw[i + 1] == '\\' && !noBrace) {
             const std::size_t end = raw.find('}', i);
             if (end != std::string_view::npos) {
                 i = end + 1;
                 continue;
             }
+            noBrace = true;
         }
         if (c == '&') {
             const std::pair<std::string_view, char> entities[] = {
@@ -1207,15 +1214,19 @@ bool parseAss(std::string_view utf8, Rows& out)
         }
         if (!haveStart || !haveEnd || words.empty())
             continue;
-        std::string text(words);
-        // \N and \n are line breaks, \h a hard space.
-        for (std::size_t at = 0; at + 1 < text.size(); ++at) {
-            if (text[at] == '\\' && (text[at + 1] == 'N' || text[at + 1] == 'n')) {
-                text[at] = '\n';
-                text.erase(at + 1, 1);
-            } else if (text[at] == '\\' && text[at + 1] == 'h') {
-                text[at] = ' ';
-                text.erase(at + 1, 1);
+        // \N and \n are line breaks, \h a hard space. One pass
+        // rewriting (\\N keeps its first backslash, then the break):
+        // erasing one by one memmoves the tail every time.
+        std::string text;
+        text.reserve(words.size());
+        for (std::size_t at = 0; at < words.size();) {
+            if (words[at] == '\\' && at + 1 < words.size()
+                && (words[at + 1] == 'N' || words[at + 1] == 'n' || words[at + 1] == 'h')) {
+                text += words[at + 1] == 'h' ? ' ' : '\n';
+                at += 2;
+            } else {
+                text += words[at];
+                ++at;
             }
         }
         if (!addEntry(out, start + " \xE2\x86\x92 " + end, subtitleText(text)))

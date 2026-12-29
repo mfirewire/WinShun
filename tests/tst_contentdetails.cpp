@@ -2813,6 +2813,37 @@ private slots:
         }
         QCOMPARE(rowsOf(rowsproto::Kind::Yaml, utf16, rows), extract::Status::Ok);
         QCOMPARE(rows.rows[0].key, std::string("a"));
+        // Lone surrogates: each encodes as three bytes that are not
+        // UTF-8, and each such byte becomes one U+FFFD (the cleaning's
+        // byte-for-byte shape), consecutive ones included.
+        std::string lone = "\xFF\xFE";
+        const auto put16 = [&lone](std::uint16_t unit) {
+            lone += static_cast<char>(unit);
+            lone += static_cast<char>(unit >> 8);
+        };
+        for (const char c : std::string("a: "))
+            put16(static_cast<unsigned char>(c));
+        put16(0xD800);
+        put16(0xD800);
+        put16('x');
+        put16('\n');
+        QCOMPARE(rowsOf(rowsproto::Kind::Yaml, lone, rows), extract::Status::Ok);
+        QCOMPARE(rows.rows[0].text,
+            std::string("\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBDx"));
+        // A head full of lone surrogates is cleaned in one pass.
+        std::string manyLone = "\xFF\xFE";
+        const auto put16Many = [&manyLone](std::uint16_t unit) {
+            manyLone += static_cast<char>(unit);
+            manyLone += static_cast<char>(unit >> 8);
+        };
+        for (const char c : std::string("a: "))
+            put16Many(static_cast<unsigned char>(c));
+        for (int i = 0; i < 200'000; ++i)
+            put16Many(0xD800);
+        put16Many('\n');
+        QCOMPARE(rowsOf(rowsproto::Kind::Yaml, manyLone, rows), extract::Status::Ok);
+        QVERIFY(rows.rows[0].text.starts_with("\xEF\xBF\xBD"));
+        QVERIFY(rows.truncated);
     }
 
     void subtitleTimelineRows()
@@ -2880,6 +2911,39 @@ private slots:
         QCOMPARE(rows.rows.size(), 20'000u);
         QVERIFY(rows.truncated);
         QVERIFY(rowsproto::parse(rowsproto::serialize(rows)).has_value());
+
+        // Words with no tag close at all stay words, a head of them
+        // read in one pass (no tail rescan per '<' or '{\').
+        QCOMPARE(rowsOf(rowsproto::Kind::Srt,
+                     "1\n00:00:01,000 --> 00:00:02,000\n" + std::string(900'000, '<') + "\n", rows),
+            extract::Status::Ok);
+        QVERIFY(rows.rows[0].text.starts_with("<<<"));
+        QVERIFY(rows.truncated);
+        std::string braces;
+        for (int i = 0; i < 300'000; ++i)
+            braces += "{\\";
+        QCOMPARE(rowsOf(rowsproto::Kind::Srt,
+                     "1\n00:00:01,000 --> 00:00:02,000\n" + braces + "\n", rows),
+            extract::Status::Ok);
+        QVERIFY(rows.rows[0].text.starts_with("{\\{\\"));
+        QVERIFY(rows.truncated);
+        // ASS escapes in one pass, the overlap kept: \\N is a kept
+        // backslash then the break, \h a hard space.
+        QCOMPARE(rowsOf(rowsproto::Kind::Ass,
+                     "[Events]\nFormat: Start, End, Text\n"
+                     "Dialogue: 0:00:01.00,0:00:02.00,a\\\\Nb\\hc\n",
+                     rows),
+            extract::Status::Ok);
+        QCOMPARE(rows.rows[0].text, std::string("a\\\nb c"));
+        std::string breaks;
+        for (int i = 0; i < 200'000; ++i)
+            breaks += "x\\N";
+        QCOMPARE(rowsOf(rowsproto::Kind::Ass,
+                     "[Events]\nFormat: Start, End, Text\nDialogue: 0:00:01.00,0:00:02.00," + breaks + "\n",
+                     rows),
+            extract::Status::Ok);
+        QVERIFY(rows.rows[0].text.starts_with("x\nx\n"));
+        QVERIFY(rows.truncated);
     }
     void logDiffLineRoles()
     {
@@ -4134,6 +4198,98 @@ private slots:
             QVERIFY(cell(*ft, 1, 0).find("\xE8\x99\x9A\xE6\x8B\x9F\xE8\xA1\xA8") != std::string::npos);
             QVERIFY(sheetNamed(wb, "ft_content\xEF\xBC\x88\xE5\xBD\xB1\xE5\xAD\x90\xE8\xA1\xA8\xEF\xBC\x89"));
         }
+
+        // Quoted words are not keywords: a DEFAULT 'primary key' makes
+        // no alias, a table named "create virtual table" shows its
+        // rows, a column named generated keeps its name, and a CHECK
+        // literal naming a default pads nothing. The author's own
+        // spacing still reads: GENERATED and PRIMARY KEY across lines.
+        const std::string quoted = makeDb({
+            u"CREATE TABLE t1(id INTEGER, v TEXT DEFAULT 'primary key')"_s,
+            u"INSERT INTO t1 VALUES(NULL, 'x')"_s,
+            u"CREATE TABLE \"create virtual table\"(v TEXT)"_s,
+            u"INSERT INTO \"create virtual table\" VALUES('shown')"_s,
+            u"CREATE TABLE t3(generated TEXT, v TEXT)"_s,
+            u"INSERT INTO t3 VALUES('g', 'v')"_s,
+            u"CREATE TABLE t4(a INTEGER, b INTEGER GENERATED\n  ALWAYS AS (a + 1), c TEXT)"_s,
+            u"INSERT INTO t4(a, c) VALUES(1, 'x')"_s,
+            u"CREATE TABLE t5(id INTEGER PRIMARY\n KEY, v TEXT)"_s,
+            u"INSERT INTO t5 VALUES(NULL, 'x')"_s,
+            u"CREATE TABLE g(a TEXT)"_s,
+            u"INSERT INTO g VALUES('old')"_s,
+            u"ALTER TABLE g ADD COLUMN b TEXT CHECK(b IS NULL OR b = 'default 5')"_s,
+            u"INSERT INTO g VALUES('new', 'default 5')"_s,
+        });
+        QVERIFY(!quoted.empty());
+        QCOMPARE(tableOf(quoted, wb), extract::Status::Ok);
+        const tableproto::Sheet* t1 = sheetNamed(wb, "t1");
+        QVERIFY(t1);
+        QCOMPARE(cell(*t1, 0, 0), std::string("rowid")); // no alias from a literal
+        QCOMPARE(cell(*t1, 1, 1), std::string()); // the NULL id stays empty
+        const tableproto::Sheet* named = sheetNamed(wb, "create virtual table");
+        QVERIFY(named);
+        QCOMPARE(cell(*named, 1, 1), std::string("shown")); // rows, not the virtual note
+        const tableproto::Sheet* t3 = sheetNamed(wb, "t3");
+        QVERIFY(t3);
+        QCOMPARE(cell(*t3, 0, 1), std::string("generated"));
+        const tableproto::Sheet* t4 = sheetNamed(wb, "t4");
+        QVERIFY(t4);
+        QCOMPARE(t4->maxCol, std::uint16_t(3)); // rowid and the two stored columns
+        QCOMPARE(cell(*t4, 1, 2), std::string("x"));
+        const tableproto::Sheet* t5 = sheetNamed(wb, "t5");
+        QVERIFY(t5);
+        QCOMPARE(cell(*t5, 0, 0), std::string("id")); // the alias, across the line break
+        QCOMPARE(cell(*t5, 1, 0), std::string("1"));
+        const tableproto::Sheet* g = sheetNamed(wb, "g");
+        QVERIFY(g);
+        QCOMPARE(cell(*g, 1, 2), std::string()); // no pad from a CHECK literal
+        QCOMPARE(cell(*g, 2, 2), std::string("default 5"));
+
+        // The schema sql kept together is budgeted: past it a table's
+        // columns read colN and the workbook says truncated, while a
+        // virtual table past the budget still says virtual (its
+        // verdict was taken before its sql was let go).
+        const QString bigDefault = QString(60'000, u'x');
+        QStringList schemaMany;
+        for (int i = 0; i < 150; ++i)
+            schemaMany.append(u"CREATE TABLE t%1(a TEXT DEFAULT '%2')"_s.arg(i).arg(bigDefault));
+        QCOMPARE(tableOf(makeDb(schemaMany), wb), extract::Status::Ok);
+        QVERIFY(wb.truncated);
+        const tableproto::Sheet* first = sheetNamed(wb, "t0");
+        QVERIFY(first);
+        QCOMPARE(cell(*first, 0, 1), std::string("a"));
+        const tableproto::Sheet* last = sheetNamed(wb, "t149");
+        QVERIFY(last);
+        QCOMPARE(cell(*last, 0, 1), std::string("col1"));
+        QStringList schemaVirtual = schemaMany;
+        schemaVirtual.append(u"CREATE VIRTUAL TABLE ft USING fts5(body)"_s);
+        const std::string virtualPast = makeDb(schemaVirtual);
+        if (!virtualPast.empty() && tableOf(virtualPast, wb) == extract::Status::Ok) {
+            const tableproto::Sheet* ft = sheetNamed(wb, "ft");
+            QVERIFY(ft);
+            QVERIFY(cell(*ft, 1, 0).find("\xE8\x99\x9A\xE6\x8B\x9F\xE8\xA1\xA8") != std::string::npos);
+        }
+
+        // The buffered rows' text together is budgeted at the
+        // workbook's text cap: a wide table stops at part of its rows
+        // and says so, rather than materialising past the cap.
+        QStringList wideCols;
+        QStringList wideExprs;
+        for (int i = 0; i < 256; ++i) {
+            wideCols.append(u"c%1 TEXT"_s.arg(i));
+            wideExprs.append(u"printf('%.*c', 4000, 'x')"_s);
+        }
+        const std::string wide = makeDb({
+            u"CREATE TABLE wide(%1)"_s.arg(wideCols.join(u", "_s)),
+            u"WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < 30) "
+            u"INSERT INTO wide SELECT %1 FROM s"_s.arg(wideExprs.join(u", "_s)),
+        });
+        QVERIFY(!wide.empty());
+        QCOMPARE(tableOf(wide, wb), extract::Status::Ok);
+        QVERIFY(wb.truncated);
+        QCOMPARE(wb.sheets[0].rows.size(), 26u); // header, 24 rows within the cap, the note
+        QVERIFY(cell(wb.sheets[0], 25, 0).find("\xE9\x83\xA8\xE5\x88\x86\xE8\xA1\x8C")
+            != std::string::npos); // 部分行
 
         // The facts forms: WAL, no table, not a database, damaged.
         const std::string wal = makeDb({

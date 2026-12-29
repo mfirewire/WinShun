@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 namespace ws::extract {
 
@@ -180,14 +181,26 @@ Status extractRows(Source& source, rowsproto::Kind kind, unsigned codePage, rows
     std::string text = utf16ToUtf8(decodeText(bytes, page, false));
     // A lone surrogate in the file encodes as bytes that are not UTF-8:
     // they become U+FFFD here, so the rows the parser makes are UTF-8.
-    for (std::size_t i = 0; i < text.size();) {
-        const std::size_t length = rowsproto::detail::utf8CharBytes(text, i);
-        if (length == 0) {
-            text.replace(i, 1, "\xEF\xBF\xBD");
-            i += 3;
-        } else {
-            i += length;
+    // One pass rebuilding (a malformed byte one U+FFFD, as replacing in
+    // place did): replacing one by one memmoves the tail every time,
+    // and a head full of lone surrogates ran to the timeout.
+    {
+        std::string cleaned;
+        cleaned.reserve(text.size());
+        std::size_t run = 0;
+        for (std::size_t i = 0; i < text.size();) {
+            const std::size_t length = rowsproto::detail::utf8CharBytes(text, i);
+            if (length == 0) {
+                cleaned.append(text, run, i - run);
+                cleaned += "\xEF\xBF\xBD";
+                ++i;
+                run = i;
+            } else {
+                i += length;
+            }
         }
+        cleaned.append(text, run, text.size() - run);
+        text = std::move(cleaned);
     }
     return parseTextRows(kind, text, inputCut, out) ? Status::Ok : Status::Unsupported;
 }
