@@ -3907,6 +3907,20 @@ private slots:
             QVERIFY(texts(doc).contains(u"第一章"_s));
         }
 
+        // A TAGX offset near UINT32_MAX: the named-offset check must
+        // not wrap past the bounds into a throw; the index is refused
+        // and the raw order shown (header length 184 leaves no TAGX
+        // at the fallback place either).
+        {
+            std::vector<std::string> records = kf8Records(kf8Half());
+            putBe32(records[4], 4, 184);
+            putBe32(records[4], 180, 0xFFFFFFF8u);
+            structproto::Document doc;
+            QCOMPARE(read(assemble(records), doc), extract::Status::Ok);
+            QVERIFY(texts(doc).contains(u"结构重构失败，按原始顺序显示"_s));
+            QVERIFY(texts(doc).contains(u"第一章"_s));
+        }
+
         // Skeletons overlapping one 1 MiB flow, thirty-three of them:
         // the assembled total passes the 32 MiB cap (the newline after
         // each skeleton counted), so reconstruction fails whole and
@@ -4775,6 +4789,44 @@ private slots:
             stream += "HELLO";
             stream.push_back('\0'); // the odd block's pad byte
             compressedOk(stream, 5);
+        }
+        {
+            // An uncompressed block whose header ends exactly on a
+            // word boundary: one whole zero word of padding, then the
+            // recent offsets and raw bytes. The verbatim block before
+            // it (two one-bit A's) lands the header there; dropping
+            // two words instead of one would shift the raw bytes and
+            // break the stream.
+            Bits bits;
+            bits.write(0, 1); // no Intel translation
+            bits.write(1, 3);
+            bits.write(0, 16);
+            bits.write(2, 8);
+            std::vector<std::uint8_t> first(256, 0);
+            first['A'] = 1;
+            first['B'] = 2;
+            writeLengths(bits, first, pretreeFor({{15, 2}, {16, 2}, {17, 2}, {18, 2}}));
+            std::vector<std::uint8_t> second(256, 0);
+            second[3 * 8 + 5] = 2;
+            writeLengths(bits, second, pretreeFor({{15, 2}, {16, 2}, {17, 2}, {18, 2}}));
+            writeLengths(bits, std::vector<std::uint8_t>(249, 0),
+                pretreeFor({{17, 1}, {18, 1}}));
+            bits.write(0, 1); // A
+            bits.write(0, 1); // A
+            bits.write(3, 3); // uncompressed, header ends word-aligned
+            bits.write(0, 16);
+            bits.write(5, 8);
+            QCOMPARE(bits.filled, 0);
+            std::string stream = bits.bytes;
+            stream += std::string(2, '\0'); // the padding word
+            std::string recent(12, '\0');
+            put32(recent, 0, 1);
+            put32(recent, 4, 1);
+            put32(recent, 8, 1);
+            stream += recent;
+            stream += "HELLO";
+            stream.push_back('\0'); // the odd block's pad byte
+            compressedOk(stream, 7);
         }
         {
             // One frame a reset: the second frame reads the Intel

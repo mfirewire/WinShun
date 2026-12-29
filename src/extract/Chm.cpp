@@ -247,11 +247,6 @@ public:
     // bytes are read bytewise; bytePos() says where.
     bool alignUncompressed()
     {
-        if (m_bits == 0) {
-            std::uint32_t word = 0;
-            if (!read(16, word))
-                return false;
-        }
         const int rest = m_bits % 16;
         std::uint32_t dropped = 0;
         return read(rest == 0 ? 16 : rest, dropped);

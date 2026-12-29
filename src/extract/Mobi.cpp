@@ -530,9 +530,9 @@ bool parseIndx(std::uint32_t base, std::uint32_t indexRecord, std::uint32_t reco
         return false;
     std::size_t tagxAt = headerLength;
     if (headerLength >= 184) {
-        const std::uint32_t named = be32(m.substr(180));
+        const std::uint64_t named = be32(m.substr(180));
         if (named >= 56 && named + 12 <= meta.size()
-            && m.substr(named, 4) == "TAGX")
+            && m.substr(static_cast<std::size_t>(named), 4) == "TAGX")
             tagxAt = named;
     }
     if (tagxAt + 12 > meta.size() || m.substr(tagxAt, 4) != "TAGX")
