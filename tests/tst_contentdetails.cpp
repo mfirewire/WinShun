@@ -2153,6 +2153,56 @@ private slots:
             QVERIFY(doc.blocks.at(0).text.find('&') != std::string::npos);
             QCOMPARE(doc.blocks.at(1).text, std::string("&\xE4\xB8\xAD"));
         }
+        // Script/style are raw text: their '<'s and quotes are not markup.
+        // A head script whose comparisons and an unmatched quote used to
+        // pair up across the real close tag and swallow the whole page
+        // (a jQuery-carrying results page); the title and the static
+        // table after it still show, the script never does.
+        {
+            const auto hasText = [](const structproto::Document& doc, const std::string& want) {
+                for (const auto& block : doc.blocks)
+                    if (block.text.find(want) != std::string::npos)
+                        return true;
+                return false;
+            };
+            const auto noSecret = [&](const structproto::Document& doc) {
+                for (const auto& block : doc.blocks)
+                    QVERIFY(block.text.find("SECRET") == std::string::npos);
+            };
+            structproto::Document doc;
+            QCOMPARE(blocksOf(u"<html><head><style>th{}</style><script>var ok=0<t&&t-1 in e; /* don't */"
+                              "var re=/<script|<style|<link/i; SECRET</script>"
+                              "<title>结果标题</title></head><body>"
+                              "<table><tr><td>选手甲</td><td>满分</td></tr></table>"
+                              "</body></html>"_s.toUtf8().toStdString(), doc),
+                extract::Status::Ok);
+            QVERIFY(hasText(doc, "结果标题"));
+            QVERIFY(hasText(doc, "选手甲"));
+            noSecret(doc);
+            // A "<script>" string in a body script, a "<style>" string in
+            // a body style: the words after them are not swallowed.
+            QCOMPARE(blocksOf("<html><body><script>var s=\"<script>\"; SECRET</script>"
+                              "<p>after script</p>"
+                              "<style>a::before{content:\"<style>\"} SECRET</style>"
+                              "<p>after style</p></body></html>", doc),
+                extract::Status::Ok);
+            QVERIFY(hasText(doc, "after script"));
+            QVERIFY(hasText(doc, "after style"));
+            noSecret(doc);
+            // </scriptx> is not the close tag: what follows it inside the
+            // script stays unread, the words after the real close show.
+            QCOMPARE(blocksOf("<html><body><script></scriptx>SECRET</script>"
+                              "<p>after close</p></body></html>", doc),
+                extract::Status::Ok);
+            QVERIFY(hasText(doc, "after close"));
+            noSecret(doc);
+            // A prefixed script closes at its prefixed close tag.
+            QCOMPARE(blocksOf("<html><body><x:script>SECRET</x:script>"
+                              "<p>after prefixed</p></body></html>", doc),
+                extract::Status::Ok);
+            QVERIFY(hasText(doc, "after prefixed"));
+            noSecret(doc);
+        }
     }
     void mhtmlStructBlocks()
     {

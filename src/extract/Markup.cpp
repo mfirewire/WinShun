@@ -453,7 +453,7 @@ void extractMarkupStruct(std::string_view bytes, unsigned codePage, structproto:
     std::u16string title; // the first <title>, when it is to be the heading
     bool titleSeen = false;
     bool inTitle = false;
-    std::string skipping; // inside this element (head/script/style): nothing is read
+    std::string skipping; // inside this element (head, embedded content): nothing is read
     int skipDepth = 0;
 
     const auto isBlock = [](std::string_view name) {
@@ -590,6 +590,41 @@ void extractMarkupStruct(std::string_view bytes, unsigned codePage, structproto:
         const std::u16string_view tag = s.substr(i + 1, end - (i + 1));
         i = end < s.size() ? end + 1 : s.size();
 
+        if ((name == "script" || name == "style") && !closing && !selfClosing) {
+            // Raw text, as in extractMarkup: nothing inside is markup, so
+            // jump straight to the matching close tag (an optional
+            // namespace prefix tolerated) instead of scanning its '<'s as
+            // tags -- a script's comparisons and quotes otherwise pair up
+            // across the real close tag and swallow the page after it.
+            // This runs before the skipping handling, so a script inside
+            // the head is jumped over too and the head state stands.
+            if (skipping.empty())
+                flush();
+            std::size_t at = i;
+            for (;;) {
+                at = s.find(u"</", at);
+                if (at == std::u16string_view::npos) {
+                    i = s.size();
+                    break;
+                }
+                std::size_t tagPos = at + 2;
+                std::string tail;
+                while (tagPos < s.size() && !isSpace(s[tagPos]) && s[tagPos] != '/' && s[tagPos] != '>'
+                    && tail.size() < 32) {
+                    tail.push_back(s[tagPos] < 0x80 ? lower(static_cast<char>(s[tagPos])) : '?');
+                    ++tagPos;
+                }
+                if (const std::size_t colon = tail.find(':'); colon != std::string::npos)
+                    tail.erase(0, colon + 1);
+                if (tail == name) {
+                    const std::size_t gt = s.find(u'>', tagPos);
+                    i = gt == std::u16string_view::npos ? s.size() : gt + 1;
+                    break;
+                }
+                at += 2;
+            }
+            continue;
+        }
         if (titleAsHeading && name == "title" && (skipping.empty() || skipping == "head")) {
             // The page's title, read out of its head (or where it lies):
             // entities and spaces as a block's, set before the body below.
@@ -611,7 +646,7 @@ void extractMarkupStruct(std::string_view bytes, unsigned codePage, structproto:
             }
             continue;
         }
-        if ((name == "head" || name == "script" || name == "style") && !closing && !selfClosing) {
+        if (name == "head" && !closing && !selfClosing) {
             flush();
             skipping = name;
             skipDepth = 1;

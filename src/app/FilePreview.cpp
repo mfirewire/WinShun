@@ -2485,7 +2485,25 @@ void FilePreview::load(const Item& item, LoadMode mode)
                         ? QCoreApplication::translate("ws::FilePreview", "内容过大或不是支持的文档格式，无法预览")
                         : QCoreApplication::translate("ws::FilePreview", "没能读出这个文档，可能已损坏");
                 } else if (!done && webPage) {
-                    done = readText(); // its source, as before structure
+                    // Its source, as before structure -- with why the
+                    // structure is not what shows, so the button back to
+                    // it does not look dead when it fails the same way.
+                    const QString why = read.large
+                        ? QCoreApplication::translate("ws::FilePreview", "超过 64 MB，没有读取这个网页")
+                        : read.retry
+                        ? QCoreApplication::translate("ws::FilePreview", "读取网页的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
+                        : read.status == extractproto::Status::NoText
+                            || read.status == extractproto::Status::Ok
+                        ? QCoreApplication::translate("ws::FilePreview", "没有可显示的静态正文（脚本生成的内容不会执行）")
+                        : read.status == extractproto::Status::Unsupported
+                            || read.status == extractproto::Status::Encrypted
+                        ? QCoreApplication::translate("ws::FilePreview", "这个文件不是可读的网页内容")
+                        : QCoreApplication::translate("ws::FilePreview", "没能读出这个网页，可能已损坏");
+                    done = readText();
+                    if (done && bytes > 0)
+                        summary.insert(1, QCoreApplication::translate("ws::FilePreview", "未能按结构预览：%1").arg(why));
+                    else if (!done)
+                        builtInWhy = QCoreApplication::translate("ws::FilePreview", "未能按结构预览：%1").arg(why);
                 }
             } else if (rowsKind && mode != LoadMode::Source && (mode == LoadMode::Rows || item.words.isEmpty())) {
                 // Its rows (a tree, a subtitle's timeline), parsed in the
