@@ -2801,6 +2801,15 @@ private slots:
         int colItems = 0;
         QCOMPARE(model.formatColumnValues(1, &colItems), u"华东, 上海\n"_s);
         QCOMPARE(colItems, 1);
+
+        // The preview table-mode guard: a contradictory result is
+        // corrected, the table error face keeps its way back.
+        QCOMPARE(contenttable::tableModeGuard(false, false, true, false, false), 1); // text under 文本预览
+        QCOMPARE(contenttable::tableModeGuard(false, true, true, true, false), 0); // error face
+        QCOMPARE(contenttable::tableModeGuard(false, true, true, false, false), 1); // blank message
+        QCOMPARE(contenttable::tableModeGuard(true, false, true, false, false), 2); // table, no workbook
+        QCOMPARE(contenttable::tableModeGuard(true, false, true, false, true), 0); // normal table
+        QCOMPARE(contenttable::tableModeGuard(false, false, false, false, false), 0); // normal text
     }
     void jsonYamlTreeRows()
     {

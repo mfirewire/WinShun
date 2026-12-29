@@ -20,6 +20,21 @@ namespace ws::contenttable {
 
 bool isSpreadsheetSuffix(QStringView suffix);
 
+// Consistency guard for a preview result about to be shown (FilePreview
+// apply): 0 = consistent as-is; 1 = tableMode claimed but the face is not
+// the table (nor the table error message, which keeps tableMode so the
+// button can switch back) -- clear tableMode; 2 = the table face claimed
+// without a workbook to draw -- downgrade to the error message face.
+inline int tableModeGuard(bool kindIsTable, bool kindIsMessage, bool tableMode,
+    bool hasMessage, bool hasWorkbook)
+{
+    if (kindIsTable && !hasWorkbook)
+        return 2;
+    if (tableMode && !kindIsTable && !(kindIsMessage && hasMessage))
+        return 1;
+    return 0;
+}
+
 // 0 -> "A", 25 -> "Z", 26 -> "AA".
 QString excelColumnName(int col);
 
