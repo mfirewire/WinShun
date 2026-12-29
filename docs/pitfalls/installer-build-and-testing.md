@@ -68,6 +68,8 @@
 - **无 Qt 插件的空闲归还在 Win10 上从不触发（#478）**：Windows 11 22H2 之前 `GetProcessMemoryInfo` 收下 `PROCESS_MEMORY_COUNTERS_EX2` 却把 `PrivateWorkingSetSize` 留 0，按“超过 N MB 才归还”比较就永远不归还；固定门槛（压缩包 24 MB）还让小于它的常驻数据一直占着 → C++ 插件（压缩包、按意思找）统一用 `src/plugins-common/IdleTrim.h`：读不到私有工作集时用整个工作集代替，闲 20 秒、比上次归还后多出 4 MB 才归还；查询、动作和后台轮次各持一个 `wsplugin::Working`。复测：`wsbench --archive --plugins <dir> --idle 70 <词>`，30 秒内私有工作集应降到 1 MB 以下，内存占用率高低都一样。
 - **后台线程空醒与主线程卡顿探针盲区**：隐藏 D3D11 窗口的 `QDxgiVSyncThread` 按屏幕刷新率（240 Hz）空醒；常驻鼠标 Raw Input 被高回报率鼠标每秒唤醒上千次；`SendMessageTimeout(WM_NULL)` 探针会在主线程等 COM 或跨线程时被“插队”回答而漏测 → 建 `QGuiApplication` 前设 `QT_D3D_NO_VBLANK_THREAD=1`；鼠标监听仅在按下 Ctrl 时开启并自按下起计时兜底撤除（`KeyListener::listenToMouse`，防锁屏丢抬起）；重操作（如大 HTML/RTF 写库 `ClipStore::add`）离主线程；测命令端到端耗时比对二实例寿命差（`--settings` 减 `--background`）。
 
+- **十六进制与信息卡来回切换时重复读取，网络盘上校验也可能卡住界面**（#901）：双侧快照（`m_hexFacts` / `m_hexView`）在读取线程复用本次 `GetFileAttributesExW` 取得的路径、大小、创建和修改时间及属性校验，命中才复用已显示的一侧。不要在界面线程用 `QFileInfo` 补查，也不要在显示时给先前读到的内容补时间戳。重解析点不复用，换文件或关闭预览时释放两侧快照。复测靠设备清单切换项：独占打开时仍可切回、变长与等长改写后重新读取（等长改写且时间戳被人为回拨全同会命中旧快照，登记残余）。
+
 ### 闪退（`abort()` / WER）、卡死（`UiStallWatch`）与符号还原
 
 - **WER `c0000409`、工作线程异常与 `CrashRecord`**：`c0000409` 参数 7（`FAST_FAIL_FATAL_APP_EXIT`）若模块是 `ucrtbase.dll` 即 `abort()`（常见为 `std::thread`/`std::jthread` 未接异常引发 `std::terminate`，或 `std::bad_alloc`），绕过全部日志；`Qt6Core.dll` 则是先落日志再 `__fastfail` 的 `qFatal` → 线程内所有可能抛异常的库调用（ONNX Runtime、ZXing、Qt 容器，如 `TextRecognizer::work`）必包 `try/catch`；加 `reading-picture` 守卫两次失败后放弃（记 `clipboard-picture-not-read`）断死循环；`CrashRecord` 捕获 `SIGABRT`/未处理异常写 `crash.txt`（下次上报 `app-crash`），处理函数内禁堆分配、禁调 Qt，只用栈缓冲 + `CreateFileW`/`WriteFile` 与 `codeaddress::describe`；崩溃测试子进程须设 `_set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT)` 与 `SetErrorMode(SEM_NOGPFAULTERRORBOX)`。

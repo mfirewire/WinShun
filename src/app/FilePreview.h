@@ -525,6 +525,12 @@ private:
     HexRows m_hex;
     bool m_hexAvailable = false;
     bool m_hexMode = false;
+    // Both sides of the Hex toggle, as last loaded (GitHub #901): going
+    // back to a side of the same, unchanged file shows what was kept
+    // instead of reading it again. Released on a file change or close.
+    struct HexSide;
+    std::shared_ptr<const HexSide> m_hexFacts;
+    std::shared_ptr<const HexSide> m_hexView;
     bool m_keepPlace = false; // ... in the window as it is: the button stays under the pointer
     int m_startRow = -1;
 

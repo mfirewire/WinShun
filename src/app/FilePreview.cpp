@@ -649,13 +649,20 @@ std::pair<int, int> countFolder(const QString& path, bool* more, const std::func
 } // namespace
 
 // What the worker found out about a file.
-struct FilePreview::Loaded {
+// Only the two binary preview sides share snapshots (GitHub #901): a Hex
+// face and the Facts card it toggles with keep each other, so going back
+// to a side of the same, unchanged file shows what was kept instead of
+// reading it again. No PDF reader, archive or document model is retained
+// while looking at the other side, and the face switches a side carries
+// (switchable above all: a .dat's 原样预览 button) ride along, or a
+// restored card would lose them.
+struct FilePreview::HexSide {
+    WIN32_FILE_ATTRIBUTE_DATA attributes {}; // as the reader found them: the cache stamp
     Kind kind = Message;
     bool spreadsheet = false;
     bool delimited = false;
     bool hasHandler = false;
     bool fromInternet = false;
-    bool tableMode = false;
     bool document = false; // Word/slides/RTF/EPUB: text by default
     bool switchable = false; // a built-in face by default, the handler's on 原样预览
     bool handlerMode = false; // ... its handler's face asked for and shown
@@ -664,11 +671,8 @@ struct FilePreview::Loaded {
     bool rowsFile = false; // a tree/timeline file: rows and text, both built in
     bool rowsMode = false; // ... and its rows are the face shown
     bool subtitle = false; // ... a subtitle's timeline, not a tree
-    QStringList fontFaces; // a font's faces by name
-    int fontFaceIndex = 0; // ... the face its specimen draws
-    QList<PreviewRows::Row> previewRows; // Rows: the tree/timeline rows
-    int previewOpenDepth = 2; // ... containers above this level open
-    std::shared_ptr<const tableproto::Workbook> workbook;
+    bool structDocument = false; // markdownDoc is a document's structure (an EPUB's or a Word document's)
+    bool ebookPdf = false; // a print-replica book (.azw4): pages, no text face
     bool hexAvailable = false;
     bool hexMode = false;
     QByteArray hexBytes;
@@ -677,6 +681,19 @@ struct FilePreview::Loaded {
     QSize imageSize; // Picture: as decoded
     QString summary;
     QStringList facts;
+    QString message;
+    Plain plain = Formatted;
+    QString plainNote; // why it is plain, when plainer words than the kind's (a PDF's)
+    QString source; // what was read: the cache key
+};
+
+struct FilePreview::Loaded : HexSide {
+    bool tableMode = false;
+    QStringList fontFaces; // a font's faces by name
+    int fontFaceIndex = 0; // ... the face its specimen draws
+    QList<PreviewRows::Row> previewRows; // Rows: the tree/timeline rows
+    int previewOpenDepth = 2; // ... containers above this level open
+    std::shared_ptr<const tableproto::Workbook> workbook;
     QStringList lines;
     QVector<int> numbers;
     QVector<QList<int>> spans; // by row: start, length, kind …
@@ -689,8 +706,6 @@ struct FilePreview::Loaded {
     markdownpreview::Document markdownDoc; // virtualized Markdown blocks prepared off the GUI thread
     QVector<QImage> structImages; // a structured document's pictures, by image index
     QUrl markdownBase;
-    bool structDocument = false; // markdownDoc is a document's structure (an EPUB's or a Word document's)
-    QString message;
     QUuid handler; // Handler: the preview handler's CLSID
     QList<ArchiveRows::Row> archive; // Archive: the tree
     int archiveOpen = 0; // ... its folders open above this depth
@@ -700,10 +715,7 @@ struct FilePreview::Loaded {
     int page = 0; // ... that page
     double down = 0; // ... how far down it the words searched for are
     bool pagesAsText = false; // a PDF's text (togglePages)
-    bool ebookPdf = false; // a print-replica book (.azw4): pages, no text face
     int startRow = -1;
-    QString plainNote; // why it is plain, when plainer words than the kind's (a PDF's)
-    Plain plain = Formatted;
     QString tableWhy; // delimited table failure, in words (explicit ask only)
 };
 
@@ -1397,6 +1409,8 @@ void FilePreview::follow(const std::optional<Item>& item)
         m_hexAvailable = false;
         m_hexMode = false;
         m_hex.clear();
+        m_hexFacts.reset();
+        m_hexView.reset();
         setSelection(0, 0, 0, 0);
         closePages();
         m_plain = Formatted;
@@ -1448,6 +1462,8 @@ void FilePreview::close()
     m_hexAvailable = false;
     m_hexMode = false;
     m_hex.clear();
+    m_hexFacts.reset();
+    m_hexView.reset();
     closePages();
     m_pagesTextFor.clear();
     m_plain = Formatted;
@@ -1875,8 +1891,18 @@ void FilePreview::load(const Item& item, LoadMode mode)
         }
         return count;
     };
+    // The Hex toggle's kept sides belong to this file alone: any other
+    // load (a new file, another face's switch) drops them, and the side
+    // being asked for is carried into the reader, which alone may check
+    // the file against it -- even a metadata query may block on a
+    // network share, so the GUI thread never stats for the cache.
+    if (mode != LoadMode::Hex && mode != LoadMode::LeaveHex) {
+        m_hexFacts.reset();
+        m_hexView.reset();
+    }
+    const auto cached = mode == LoadMode::Hex ? m_hexView : m_hexFacts;
     Lane* const lane = laneForNext();
-    lane->worker.post([self, lane, item, textTypes, imageScheme, noHandler, audioFailed, wantedFontFace, failed, generation, stale, split, language, pdf, mode] {
+    lane->worker.post([self, lane, item, cached, textTypes, imageScheme, noHandler, audioFailed, wantedFontFace, failed, generation, stale, split, language, pdf, mode] {
         if (stale())
             return;
         // What the thread is at, until this file is done with (however it ends).
@@ -1899,6 +1925,13 @@ void FilePreview::load(const Item& item, LoadMode mode)
             }
         }
         auto loaded = std::make_shared<Loaded>();
+        loaded->source = item.path;
+        const auto deliver = [self, generation, loaded] {
+            QMetaObject::invokeMethod(self, [self, generation, loaded] {
+                if (self)
+                    self->apply(generation, loaded);
+            }, Qt::QueuedConnection);
+        };
         const std::wstring native = QString(item.path).replace(u'/', u'\\').toStdWString();
         WIN32_FILE_ATTRIBUTE_DATA data {};
         step("the file's attributes");
@@ -1921,6 +1954,22 @@ void FilePreview::load(const Item& item, LoadMode mode)
         } else if (!::GetFileAttributesExW(native.c_str(), GetFileExInfoStandard, &data)) {
             loaded->message = QCoreApplication::translate("ws::FilePreview", "找不到这个文件，可能已被移动或删除");
         } else {
+            // The reader's own stamp, taken before anything is read: a
+            // kept Hex side is reused only while the file still matches
+            // it whole -- same path, attributes, size and both times --
+            // and never through a reparse point, whose target may have
+            // been swapped under the same stamp. A miss reads as usual.
+            loaded->attributes = data;
+            if (cached && cached->source == item.path && !(data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+                const auto& old = cached->attributes;
+                if (old.dwFileAttributes == data.dwFileAttributes && old.nFileSizeHigh == data.nFileSizeHigh
+                    && old.nFileSizeLow == data.nFileSizeLow && !::CompareFileTime(&old.ftLastWriteTime, &data.ftLastWriteTime)
+                    && !::CompareFileTime(&old.ftCreationTime, &data.ftCreationTime)) {
+                    static_cast<HexSide&>(*loaded) = *cached;
+                    deliver();
+                    return;
+                }
+            }
             const bool isDir = (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
             const qint64 bytes = (static_cast<qint64>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
             const QString suffix = isDir ? QString() : QFileInfo(item.path).suffix().toLower();
@@ -2851,10 +2900,7 @@ void FilePreview::load(const Item& item, LoadMode mode)
             summary.removeAll(QString());
             loaded->summary = summary.join(u"  ·  "_s);
         }
-        QMetaObject::invokeMethod(self, [self, generation, loaded] {
-            if (self)
-                self->apply(generation, loaded);
-        }, Qt::QueuedConnection);
+        deliver();
     });
 }
 
@@ -2881,6 +2927,13 @@ void FilePreview::apply(quint64 generation, std::shared_ptr<Loaded> loaded)
             loaded->message = tr("表格没能读出来，请直接打开查看");
             loaded->tableMode = true; // the button still switches back
         }
+    }
+    // Kept before the fields below are moved out: the side the Hex
+    // toggle comes back to (GitHub #901). Only the two sides that can
+    // toggle -- a failed hex read's Message card is read again instead.
+    if (loaded->hexAvailable && (loaded->kind == Hex || loaded->kind == Facts)) {
+        auto& side = loaded->kind == Hex ? m_hexView : m_hexFacts;
+        side = std::make_shared<HexSide>(*loaded);
     }
     m_slowTimer.stop();
     setWaiting(false);
