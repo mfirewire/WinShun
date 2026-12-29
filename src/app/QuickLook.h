@@ -2,6 +2,7 @@
 
 #include "SpacePreview.h"
 
+#include <QElapsedTimer>
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
@@ -62,6 +63,11 @@ public:
     Q_INVOKABLE void dismissHint();
     Q_INVOKABLE void turnOff();
 
+    // Privacy-safe snapshot for WinShun-diagnostics.zip summary.json (#831).
+    QJsonObject diagnosticStatus() const;
+    // Records why a Space press over Explorer/Opus/Desktop was not taken (#831).
+    void recordIgnored(const QString& why, QJsonObject details = {});
+
 signals:
     void stateChanged(); // isShowing, hasTextPicked or holdsFile
     void hintChanged();
@@ -89,6 +95,8 @@ private:
     bool m_buttonWasDown = false; // watchOpus: a click, once the button is up
     bool m_hint = false;
     QStringList m_journaled; // journal(): the steps told by this object (a renew makes a new one)
+    QElapsedTimer m_openedAt; // since open() ran (for early closed-by-watch diagnostics)
+    QElapsedTimer m_closedAt; // since close() ran (for stale-showing recovery guard)
     // Used and let go on the worker's thread. The worker last: its thread is
     // joined before anything it reports to goes.
     std::shared_ptr<explorerselection::Reader> m_reader;

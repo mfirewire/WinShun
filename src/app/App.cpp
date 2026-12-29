@@ -177,6 +177,7 @@
 #include <tlhelp32.h>
 
 #include <cmath>
+#include <string_view>
 #include <thread>
 
 using namespace Qt::StringLiterals;
@@ -4282,6 +4283,29 @@ void App::applyTypeToSearch()
                 m_quickLook->key(act, root, tab, vk);
         }, Qt::QueuedConnection);
     };
+    callbacks.previewIgnored = [this](TypeToSearch::Callbacks::PreviewIgnored info) {
+        QMetaObject::invokeMethod(this, [this, info = std::move(info)] {
+            if (!m_quickLook)
+                return;
+            QJsonObject details {
+                {u"surface"_s, QString::fromLatin1(info.surface)},
+                {u"showing"_s, info.showing},
+            };
+            if (info.routed)
+                details[u"routed"_s] = static_cast<int>(info.routed);
+            if (info.modifiers)
+                details[u"modifiers"_s] = static_cast<int>(info.modifiers);
+            if (!info.focusClass.empty() || info.guiFlags || std::string_view(info.why) == "focus-not-items") {
+                details[u"same_root"_s] = info.sameRoot;
+                details[u"gui_flags"_s] = static_cast<int>(info.guiFlags);
+                if (!info.focusClass.empty())
+                    details[u"focus_class"_s] = QString::fromStdWString(info.focusClass);
+                if (!info.parentClass.empty())
+                    details[u"parent_class"_s] = QString::fromStdWString(info.parentClass);
+            }
+            m_quickLook->recordIgnored(QString::fromLatin1(info.why), std::move(details));
+        }, Qt::QueuedConnection);
+    };
     // The keys held for a launcher whose keys are routed to it (GitHub
     // #203): into it as the router's would go, ahead of those, which come
     // after them from the router's thread. Gone meanwhile: to no one.
@@ -5477,6 +5501,28 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
             }
             context[u"chosen_folders"_s] = chosen;
             context[u"display"_s] = diagnostics::display(m_renderer, SystemTheme::backdropAvailable()); // fonts: this thread's
+            // Space preview hook & QuickLook state (GitHub #831; no paths or titles).
+            {
+                QJsonObject spacePreview {
+                    {u"enabled"_s, m_settings.spacePreview},
+                    {u"typing_running"_s, m_typing != nullptr},
+                };
+                if (m_typing) {
+                    const TypeToSearch::DiagnosticStatus ts = m_typing->diagnosticStatus();
+                    spacePreview[u"hooked"_s] = ts.hooked;
+                    spacePreview[u"hook_events"_s] = static_cast<qint64>(ts.hookEvents);
+                    spacePreview[u"front_ours"_s] = ts.frontOurs;
+                    spacePreview[u"explorer_front"_s] = ts.explorerFront;
+                    spacePreview[u"opus_front"_s] = ts.opusFront;
+                    spacePreview[u"desktop_front"_s] = ts.desktopFront;
+                    spacePreview[u"waiting_behind"_s] = ts.waitingBehind;
+                    spacePreview[u"routed"_s] = static_cast<int>(ts.routed);
+                    spacePreview[u"preview_state"_s] = static_cast<int>(ts.previewState);
+                }
+                if (m_quickLook)
+                    spacePreview[u"quicklook"_s] = m_quickLook->diagnosticStatus();
+                context[u"space_preview"_s] = spacePreview;
+            }
             if (m_clipWatcher)
                 context[u"clipboard"_s] = m_clipWatcher->diagnosticStatus();
             // "Win顺 uses a lot of memory" (GitHub #459): what holds the memory
