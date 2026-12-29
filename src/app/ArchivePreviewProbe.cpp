@@ -287,9 +287,10 @@ bool checkArchivePreview(QQmlEngine* engine, const QDir& output, const QString& 
     check(writeZip(many, lots), u"made the zip of many files"_s);
     const QString empty = zips + u"/空的.zip"_s;
     check(writeZip(empty, {}), u"made the empty zip"_s);
-    // One of each face a member can take, a sound member, and a text
-    // member past the whole-member cap (its head shows). A system font
-    // joins them when there is one of a size the specimen takes.
+    // One of each face a member can take, a sound member, a text member
+    // past the whole-member cap (its head shows), a raw binary member
+    // past the hex head, and a kind nothing reads. A system font joins
+    // them when there is one of a size the specimen takes.
     QImage dot(16, 16, QImage::Format_RGB32);
     dot.fill(Qt::red);
     QByteArray png;
@@ -319,6 +320,8 @@ bool checkArchivePreview(QQmlEngine* engine, const QDir& output, const QString& 
         memberParts.append({u"11.ttf"_s, font});
     memberParts.append({u"12.mp3"_s, QByteArray(400, '\0')});
     memberParts.append({u"13-big.txt"_s, bigText});
+    memberParts.append({u"14.bin"_s, QByteArray(300 * 1024, '\x5a')});
+    memberParts.append({u"15.zzq"_s, QByteArrayLiteral("a kind nothing reads\n")});
     const int memberCount = static_cast<int>(memberParts.size());
     const QString members = zips + u"/成员.zip"_s;
     check(writeZipData(members, memberParts), u"made the members zip"_s);
@@ -478,8 +481,31 @@ bool checkArchivePreview(QQmlEngine* engine, const QDir& output, const QString& 
     }
     step(++at, FilePreview::Facts, u"a sound member is its facts"_s);
     check(look.facts().join(u' ').contains(u"音视频"_s), u"saying so: "_s + look.facts().join(u' '));
+    check(!look.hexAvailable(), u"and no hex button on it"_s);
     step(++at, FilePreview::Text, u"a text member past 64 MB shows its head"_s);
     check(look.summary().contains(u"前"_s), u"and says it is the head: "_s + look.summary());
+    step(++at, FilePreview::Hex, u"a raw binary member is its dump at once"_s);
+    check(look.hexAvailable() && look.hexMode(), u"with the way back to its facts"_s);
+    check(look.summary().contains(u"前 256 KB"_s), u"and says it is the head: "_s + look.summary());
+    grab(u"archive-member-hex.png"_s);
+    look.toggleHex();
+    waitMember();
+    check(look.kind() == FilePreview::Facts && look.archiveMember() == at && look.hexAvailable()
+            && !look.hexMode(),
+        u"the binary member toggles to its facts, still in the archive"_s);
+    look.toggleHex();
+    waitMember();
+    check(look.kind() == FilePreview::Hex && look.archiveMember() == at, u"and back to its dump"_s);
+    step(++at, FilePreview::Facts, u"a kind nothing reads is its facts first"_s);
+    check(look.hexAvailable() && !look.hexMode(), u"with the dump a click away"_s);
+    look.toggleHex();
+    waitMember();
+    check(look.kind() == FilePreview::Hex && look.archiveMember() == at && look.hexMode(),
+        u"and its dump on the click, still in the archive"_s);
+    look.toggleHex();
+    waitMember();
+    check(look.kind() == FilePreview::Facts && look.archiveMember() == at && !look.hexMode(),
+        u"and back to its facts"_s);
     check(at == memberCount - 1, u"every member was stepped to"_s);
     look.stepArchiveMember(1);
     waitMember();
@@ -487,6 +513,7 @@ bool checkArchivePreview(QQmlEngine* engine, const QDir& output, const QString& 
     look.closeArchiveMember();
     wait(100);
     check(look.kind() == FilePreview::Archive && look.archiveMember() == -1, u"back to the list"_s);
+    check(!look.hexAvailable() && !look.hexMode(), u"the member's hex button does not stay on the list"_s);
     grab(u"archive-members.png"_s);
 
     // A folder's tree is not an archive's: its file rows open nothing.

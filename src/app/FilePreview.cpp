@@ -2264,7 +2264,12 @@ void FilePreview::toggleHex()
 {
     if (!m_open || m_external || m_reading || !m_hexAvailable)
         return;
-    load(m_item, m_hexMode ? LoadMode::LeaveHex : LoadMode::Hex);
+    // A member's dump and its facts, in the archive: the member is read
+    // again each way (no kept sides, as its other switches have none).
+    if (m_archiveMember >= 0)
+        loadMember(m_archiveMember, m_hexMode ? LoadMode::LeaveHex : LoadMode::Hex);
+    else
+        load(m_item, m_hexMode ? LoadMode::LeaveHex : LoadMode::Hex);
     m_keepPlace = true;
 }
 
@@ -2459,6 +2464,9 @@ void FilePreview::closeArchiveMember()
     m_archiveMember = -1;
     m_kind = Archive;
     m_summary = m_archiveHeaderSummary;
+    m_hexAvailable = false; // the member's Hex toggle does not stay on the list
+    m_hexMode = false;
+    m_hex.clear();
     clearTable();
     closePages();
     m_plain = Formatted;
@@ -2491,11 +2499,13 @@ void FilePreview::closeArchiveMember()
 // mail, a font's specimen, a drawing, a tree's rows) read there from the
 // member taken into memory, nothing unpacked to disk and nothing opened.
 // What has no such face (sound and video, which play from a path; a PDF's
-// pages and an archive inside it, for now; a program; a kind nothing
-// reads) is its facts, saying so, as is one past its face's cap. A
-// member has no handler face and no 打开: the switches it does have
-// (table and text, structure and source, rows and text, a font's faces)
-// reload the member, not the archive.
+// pages and an archive inside it, for now; a program) is its facts, saying
+// so, as is one past its face's cap; a kind nothing reads is its facts
+// with the hex dump a click away, and a raw binary kind its dump at once,
+// as files of those kinds are. A member has no handler face and no 打开:
+// the switches it does have (table and text, structure and source, rows
+// and text, a font's faces, dump and facts) reload the member, not the
+// archive.
 void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
 {
     if (!m_open || m_external || member < 0 || member >= archiveMemberCount() || m_archivePath.isEmpty())
@@ -2522,8 +2532,6 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
     switch (mode) {
     case LoadMode::Handler:
     case LoadMode::Follow:
-    case LoadMode::Hex:
-    case LoadMode::LeaveHex:
     case LoadMode::SvgPicture:
         mode = LoadMode::Default;
         break;
@@ -2543,7 +2551,13 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
         if (!flags.rowsKind)
             mode = LoadMode::Default;
         break;
+    case LoadMode::Hex:
+    case LoadMode::LeaveHex:
     case LoadMode::Default:
+        // Hex and LeaveHex pass as they are: only the chain's tail (a kind
+        // nothing else reads) takes them up, so a program, a PDF, a nested
+        // archive or a sound member asked for either way still lands on
+        // its facts above, its bytes never taken.
         break;
     }
     QPointer<FilePreview> self(this);
@@ -2897,8 +2911,56 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
             docFallback();
         } else if (suffix.isEmpty() || isText(suffix, textTypes)) {
             showHead(readHead(), {}, true);
+        } else if (mode == LoadMode::LeaveHex
+            || (mode == LoadMode::Default && !isHexBinarySuffix(suffix))) {
+            // A kind nothing reads: its facts, the dump a click away and
+            // not taken until asked for, so stepping past such members
+            // reads none of them. A raw binary kind asked back to its
+            // facts lands here too. Nothing to say why: the button says it.
+            loaded->hexAvailable = true;
+            facts(QString());
         } else {
-            facts(QCoreApplication::translate("ws::FilePreview", "这种格式暂不支持包内预览，解压后可以预览"));
+            // Its dump, as a file of the kind has: a raw binary kind by
+            // default, any kind here on 十六进制. The head alone (256 KB),
+            // however large the member is, taken in the reader's process
+            // and only formatted here.
+            const DocExtractor::Member read = previewReader().readArchiveMember(native, ref.path, ref.index,
+                kHexPreviewBytes, true, stale);
+            if (!stale()) {
+                if (read.retry) {
+                    loaded->hexAvailable = true; // the button tries again
+                    facts(QCoreApplication::translate("ws::FilePreview",
+                        "读压缩包的后台程序没能启动，返回清单再点一次试试"));
+                } else if (read.status == extractproto::Status::Encrypted) {
+                    facts(QCoreApplication::translate("ws::FilePreview",
+                        "这个文件加了密码，解压时要输入密码才能看"));
+                } else if (read.status != extractproto::Status::Ok) {
+                    loaded->hexAvailable = true; // the button tries again
+                    facts(QCoreApplication::translate("ws::FilePreview",
+                        "没能读出这个文件：压缩包可能改动过或已损坏"));
+                } else if (read.bytes.empty()) {
+                    if (mode == LoadMode::Hex) {
+                        loaded->hexAvailable = true;
+                        loaded->hexMode = true; // allow switching back to Facts
+                    }
+                    loaded->kind = Message;
+                    loaded->message = QCoreApplication::translate("ws::FilePreview", "空文件");
+                } else {
+                    loaded->kind = Hex;
+                    loaded->hexAvailable = true;
+                    loaded->hexMode = true;
+                    loaded->hexBytes = QByteArray(read.bytes.data(),
+                        static_cast<qsizetype>(read.bytes.size()));
+                    // Cut at the head, the member goes on past it whatever
+                    // its declared size says.
+                    loaded->hexTotalBytes = static_cast<qint64>(std::max<std::uint64_t>(info.size,
+                        read.bytes.size() + (read.truncated ? 1 : 0)));
+                    summary.append(read.truncated
+                            ? QCoreApplication::translate("ws::FilePreview", "前 %1")
+                                  .arg(sizeText(static_cast<std::uint64_t>(read.bytes.size())))
+                            : QCoreApplication::translate("ws::FilePreview", "十六进制"));
+                }
+            }
         }
         if (stale())
             return;
@@ -3886,7 +3948,10 @@ void FilePreview::apply(quint64 generation, std::shared_ptr<Loaded> loaded)
     // Kept before the fields below are moved out: the side the Hex
     // toggle comes back to (GitHub #901). Only the two sides that can
     // toggle -- a failed hex read's Message card is read again instead.
-    if (loaded->hexAvailable && (loaded->kind == Hex || loaded->kind == Facts)) {
+    // A member's sides are never kept: they carry no source or stamp of
+    // their own, and would stand in for the archive file's.
+    if (loaded->archiveMember < 0 && loaded->hexAvailable
+        && (loaded->kind == Hex || loaded->kind == Facts)) {
         auto& side = loaded->kind == Hex ? m_hexView : m_hexFacts;
         side = std::make_shared<HexSide>(*loaded);
     }
