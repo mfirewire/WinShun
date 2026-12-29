@@ -89,10 +89,35 @@ target_link_libraries(wsarchivelist PUBLIC wsextract_api winshun_options wsarchi
 # (the headers of libarchive come with that); a program does.
 add_dependencies(wsarchivelist wsarchive_deps_dll)
 
+# An .svg drawn as a picture (Svg.h): QtSvg in the sandbox, so the XML of
+# anyone's file is parsed here and never in the app. A library of its own,
+# linked only into this program and its test, so wsextract stays Qt-free
+# and the tests that link it are untouched. QGuiApplication is made lazily
+# on the first .svg (offscreen platform); the Qt DLLs are the package's
+# own, already shipped for the app, and scripts/build.ps1 deploys and
+# checks platforms/qoffscreen.dll beside them.
+add_library(wssvg STATIC Svg.cpp Svg.h SvgText.cpp SvgText.h)
+target_link_libraries(wssvg PUBLIC wsextract_api winshun_options Qt6::Gui Qt6::Svg)
+
 # The manifest only adds the segment heap (merged with the linker's own).
 add_executable(WinShunExtract WIN32 main.cpp Thumbnails.cpp Thumbnails.h ThumbnailProtocol.h WinShunExtract.manifest
     ${PROJECT_SOURCE_DIR}/resources/WinShunExtract.rc)
-target_link_libraries(WinShunExtract PRIVATE wsextract wsarchivelist ole32 shell32)
+target_link_libraries(WinShunExtract PRIVATE wsextract wsarchivelist wssvg ole32 shell32)
+# The offscreen platform plugin beside the program, as the package has it
+# (build.ps1): the sandbox looks for it there and nowhere else, so a build
+# tree without it could not draw an .svg at all.
+if(TARGET Qt6::QOffscreenIntegrationPlugin)
+    add_custom_command(TARGET WinShunExtract POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:WinShunExtract>/platforms"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Qt6::QOffscreenIntegrationPlugin>"
+            "$<TARGET_FILE_DIR:WinShunExtract>/platforms/$<TARGET_FILE_NAME:Qt6::QOffscreenIntegrationPlugin>")
+else()
+    add_custom_command(TARGET WinShunExtract POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:WinShunExtract>/platforms"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE_DIR:Qt6::Core>/../plugins/platforms/qoffscreen$<$<CONFIG:Debug>:d>.dll"
+            "$<TARGET_FILE_DIR:WinShunExtract>/platforms/")
+endif()
 
 install(TARGETS WinShunExtract RUNTIME DESTINATION .)
 install(FILES "${PDFIUM_DIR}/bin/pdfium.dll" DESTINATION .)

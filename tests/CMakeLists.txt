@@ -479,6 +479,21 @@ add_test(NAME tst_spacepreview COMMAND tst_spacepreview -o -,txt)
 set_tests_properties(tst_spacepreview PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
+# An .svg drawn as a picture (src/extract/Svg.h): the stripping and
+# verification, the sizes, the pixels, and the real extractor drawing it
+# in the sandbox twenty times over. Offscreen, with the system's fonts
+# named for the text cases, as the extractor itself is told them.
+qt_add_executable(tst_svg tst_svg.cpp)
+target_include_directories(tst_svg PRIVATE ${PROJECT_SOURCE_DIR}/src/core ${PROJECT_SOURCE_DIR}/src/extract)
+target_link_libraries(tst_svg PRIVATE wscore wssvg Qt6::Test Qt6::Gui)
+target_compile_definitions(tst_svg PRIVATE WINSHUN_TEST_QML="${PROJECT_SOURCE_DIR}/src/app/qml")
+add_dependencies(tst_svg WinShunExtract) # its sandbox cases run the real extractor
+set_target_properties(tst_svg PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+add_test(NAME tst_svg COMMAND tst_svg -o -,txt)
+set_tests_properties(tst_svg PROPERTIES TIMEOUT 120
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_FONTDIR=$ENV{WINDIR}/Fonts"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
 qt_add_executable(tst_pinnedstacking tst_pinnedstacking.cpp)
 target_include_directories(tst_pinnedstacking PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
 target_link_libraries(tst_pinnedstacking PRIVATE Qt6::Core Qt6::Test)

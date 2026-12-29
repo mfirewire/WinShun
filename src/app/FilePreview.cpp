@@ -751,6 +751,7 @@ struct FilePreview::HexSide {
     bool switchable = false; // a built-in face by default, the handler's on 原样预览
     bool handlerMode = false; // ... its handler's face asked for and shown
     bool html = false; // a web page: structure and source, both built in
+    bool svg = false; // an .svg: picture and source, both built in
     bool sourceMode = false; // ... and its source is the face shown
     bool rowsFile = false; // a tree/timeline file: rows and text, both built in
     bool rowsMode = false; // ... and its rows are the face shown
@@ -821,6 +822,58 @@ static QString tableReadError(const DocExtractor::TableResult& result)
     if (result.status == Status::Failed)
         return FilePreview::tr("读取单元格时出错，文件可能被占用。请稍后重试，仍有问题请从设置导出 WinShun-diagnostics.zip");
     return FilePreview::tr("表格格式不支持或文件已损坏，请用 Excel 或 WPS 打开后另存为 .xlsx");
+}
+
+// An .svg picture's summary: the size the file states (not the pixels it
+// was drawn at, which are ours), and what was left out of the drawing.
+static QString svgSummary(const extractproto::SvgHeader& header)
+{
+    const auto number = [](float v) {
+        QString text = QString::number(static_cast<double>(v), 'f', 2);
+        while (text.contains(u'.') && (text.endsWith(u'0') || text.endsWith(u'.')))
+            text.chop(1);
+        return text;
+    };
+    QStringList parts {FilePreview::tr("内置预览 · SVG")};
+    if (header.logicalKind == extractproto::SvgLogicalKind::ViewBox)
+        parts << FilePreview::tr("viewBox %1 × %2").arg(number(header.logicalWidth), number(header.logicalHeight));
+    else if (header.logicalKind == extractproto::SvgLogicalKind::WidthHeight)
+        parts << u"%1 × %2"_s.arg(number(header.logicalWidth), number(header.logicalHeight));
+    else
+        parts << FilePreview::tr("无尺寸");
+    if (header.flags & extractproto::kSvgExternalStripped)
+        parts << FilePreview::tr("外部引用未加载");
+    if (header.flags & extractproto::kSvgEmbeddedImageDropped)
+        parts << FilePreview::tr("内嵌图片过大未加载");
+    if (header.flags & extractproto::kSvgExtremeAspect)
+        parts << FilePreview::tr("比例极端");
+    return parts.join(u" · "_s);
+}
+
+// Why an .svg's picture could not be made, over its source.
+static QString svgWhy(const DocExtractor::SvgRendered& drawn)
+{
+    using extractproto::SvgReason;
+    if (drawn.large || drawn.header.reason == SvgReason::TooLarge)
+        return FilePreview::tr("文件超过 8 MB，未按图片预览");
+    if (drawn.retry)
+        return FilePreview::tr("绘制图片的后台程序没能启动，稍后再试；一直这样，请重启 Win顺");
+    switch (drawn.header.reason) {
+    case SvgReason::ExternalRefused:
+        return FilePreview::tr("含外部引用，未能安全剥离，未渲染");
+    case SvgReason::EntityRefused:
+        return FilePreview::tr("含实体定义，未渲染");
+    case SvgReason::Empty:
+        return FilePreview::tr("没有可显示的图形");
+    case SvgReason::UnsupportedEncoding:
+        return FilePreview::tr("编码不支持（只支持 UTF-8/UTF-16），未渲染");
+    case SvgReason::NotSvg:
+        return FilePreview::tr("不是可读的 SVG 内容");
+    case SvgReason::NoRenderer:
+        return FilePreview::tr("内置绘制组件缺失，未能绘制");
+    default:
+        return FilePreview::tr("没能绘制这个 SVG，文件可能已损坏");
+    }
 }
 
 // Why a SQLite database's tables could not be shown, among its facts (and
@@ -1490,6 +1543,7 @@ void FilePreview::follow(const std::optional<Item>& item)
         m_markdownDoc = {};
         m_structDocument = false;
         m_html = false;
+        m_svg = false;
         m_sourceMode = false;
         m_ebookPdf = false;
         m_images->clearStruct();
@@ -1605,6 +1659,7 @@ void FilePreview::clearTable()
     m_switchable = false;
     m_handlerMode = false;
     m_html = false;
+    m_svg = false;
     m_sourceMode = false;
     m_rowsFile = false;
     m_rowsMode = false;
@@ -1680,15 +1735,19 @@ void FilePreview::toggleHandler()
 
 void FilePreview::toggleSource()
 {
-    if (!m_open || m_external || m_reading || !m_html)
+    if (!m_open || m_external || m_reading || (!m_html && !m_svg))
         return;
-    // Both faces are built in: the structure by default, the source on
-    // 源码预览, and back (retrying the structure when it could not be
-    // read and the source is what showed).
+    // Both faces are built in: the structure (or the picture) by default,
+    // the source on 源码预览, and back (retrying the other face when it
+    // could not be made and the source is what showed). An .svg's picture
+    // is asked for by name, so words searched for -- which put its source
+    // first by default -- do not put it straight back there. A member's
+    // faces reload the member, not the archive file.
+    const LoadMode mode = !m_sourceMode ? LoadMode::Source : m_svg ? LoadMode::SvgPicture : LoadMode::Default;
     if (m_archiveMember >= 0)
-        loadMember(m_archiveMember, m_sourceMode ? LoadMode::Default : LoadMode::Source);
+        loadMember(m_archiveMember, mode);
     else
-        load(m_item, m_sourceMode ? LoadMode::Default : LoadMode::Source);
+        load(m_item, mode);
     m_keepPlace = true;
 }
 
@@ -2156,6 +2215,13 @@ void FilePreview::load(const Item& item, LoadMode mode)
     if (mode == LoadMode::Follow && m_rowsFile && !m_rowsMode && m_kind == Text
         && m_item.path.compare(item.path, Qt::CaseInsensitive) == 0)
         mode = LoadMode::Source;
+    // The same .svg again on its picture keeps the picture (its source is
+    // kept by the source rule above, a failed drawing's source with it,
+    // the button retrying by hand); another file starts on its picture,
+    // unless words searched for mark its source instead.
+    if (mode == LoadMode::Follow && m_svg && !m_sourceMode && m_kind == Picture
+        && m_item.path.compare(item.path, Qt::CaseInsensitive) == 0)
+        mode = LoadMode::SvgPicture;
     const quint64 generation = ++m_generation;
     // Another file (or this one again, on a toggle): the member identity
     // goes now, not when the new face lands. While it loads, the old
@@ -2362,6 +2428,10 @@ void FilePreview::load(const Item& item, LoadMode mode)
             const bool mail = !cloudOnly && suffix == u"eml";
             const bool outlook = !cloudOnly && suffix == u"msg";
             const bool webPage = !cloudOnly && (suffix == u"html" || suffix == u"htm");
+            // An .svg: drawn as a picture by default, its source a click
+            // away, never a handler's. A cloud file is not read at all:
+            // its facts, and no button.
+            const bool svgFile = !cloudOnly && suffix == u"svg";
             const bool savedPage = !cloudOnly && (suffix == u"mhtml" || suffix == u"mht");
             const bool openDocument = !cloudOnly
                 && (suffix == u"odt" || suffix == u"ott" || suffix == u"odp" || suffix == u"otp");
@@ -2378,6 +2448,7 @@ void FilePreview::load(const Item& item, LoadMode mode)
             // Not in the content index, as an e-book is not.
             const bool helpBook = !cloudOnly && suffix == u"chm";
             loaded->html = webPage;
+            loaded->svg = svgFile;
             const std::optional<rowsproto::Kind> rowsKind = cloudOnly ? std::nullopt : rowsKindFor(suffix);
             loaded->rowsFile = rowsKind.has_value();
             loaded->subtitle = rowsKind && rowsproto::isSubtitle(*rowsKind);
@@ -2681,6 +2752,40 @@ void FilePreview::load(const Item& item, LoadMode mode)
                         summary.insert(1, u"%1 × %2"_s.arg(drawn.size.fullWidth).arg(drawn.size.fullHeight));
                     loaded->image = std::move(image);
                     done = true;
+                }
+            } else if (svgFile
+                && (mode == LoadMode::SvgPicture || (mode != LoadMode::Source && item.words.isEmpty()))) {
+                // Drawn in the document reader's process (QtSvg there,
+                // after its outside references are stripped and verified
+                // away), premultiplied so its transparent parts show the
+                // checkerboard PreviewBody lays under an .svg. Words
+                // searched for put its source first instead (the branch
+                // is not taken then, and the text face below marks them),
+                // as a tree file's rows give way to its text. One that
+                // cannot be drawn falls to its source here, with why over
+                // it and 图片预览 to try again -- never to a handler.
+                step("drawing the svg (the document reader)");
+                DocExtractor::SvgRendered drawn = previewReader().renderSvg(native, stale);
+                if (stale())
+                    return;
+                if (drawn.status == extractproto::Status::Ok) {
+                    // The picture keeps the bytes it came in (64 MB at the most: no second copy).
+                    auto* pixels = new std::string(std::move(drawn.bgra));
+                    QImage image(reinterpret_cast<const uchar*>(pixels->data()), static_cast<int>(drawn.header.width),
+                        static_cast<int>(drawn.header.height), static_cast<qsizetype>(drawn.header.width) * 4,
+                        QImage::Format_ARGB32_Premultiplied,
+                        [](void* bytes) { delete static_cast<std::string*>(bytes); }, pixels);
+                    loaded->kind = Picture;
+                    loaded->imageSize = image.size();
+                    summary.insert(1, svgSummary(drawn.header));
+                    loaded->image = std::move(image);
+                    done = true;
+                } else {
+                    done = readText();
+                    if (done && bytes > 0)
+                        summary.insert(1, FilePreview::tr("未能按图片预览：%1").arg(svgWhy(drawn)));
+                    else if (!done)
+                        builtInWhy = FilePreview::tr("未能按图片预览：%1").arg(svgWhy(drawn));
                 }
             } else if (!cloudOnly && isArchive(suffix)) {
                 // What is inside it (GitHub #739): listed in the document
@@ -3109,13 +3214,14 @@ void FilePreview::load(const Item& item, LoadMode mode)
             // preview pane does not hand such a file to its handler (a
             // document can make it fetch from a server, and so give away the
             // user's sign-in, KB5070960); nor does Win顺.
-            if (loaded->html && !loaded->structDocument)
+            if ((loaded->html && !loaded->structDocument) || (loaded->svg && loaded->kind != Picture))
                 loaded->sourceMode = true; // its source face (or its facts, the way back there)
             step("where it came from, and its preview handler");
             const bool fromInternet = !done && !isDir && !cloudOnly && (loaded->fromInternet || fromTheInternet(native));
             const bool pdfAsText = isPdf && pdf.asText;
             if (!done && !isDir && !cloudOnly && !isPdf && !ebookPdf && !noHandler && !fromInternet && !webPage && !savedPage
                 && mode != LoadMode::LeaveHex // back to its info card, not its handler (#895)
+                && !svgFile // nor an .svg, whose picture and source are both built in
                 && !(ebook && mode != LoadMode::Handler) // its structure, or its facts: a handler only when asked
                 && !(helpBook && mode != LoadMode::Handler) // a help file likewise
                 && !(loaded->spreadsheet && mode != LoadMode::LeaveTable)
@@ -3150,11 +3256,13 @@ void FilePreview::load(const Item& item, LoadMode mode)
             // should: why, said under it. A switchable file's built-in face
             // is already up then (its text, specimen, body or facts): the
             // failure is still said, and the button retries the handler.
-            // Not on the hex faces (#895): the dump or the info card was
-            // asked for, and a FromInternet/HandlerFailed plain there
-            // would take the hex button (and the way back) away.
+            // Not on the hex faces (#895) or an .svg's: the dump, the
+            // info card or the svg's own face was asked for, and a
+            // FromInternet/HandlerFailed plain there would take the hex
+            // button (and the way back) away.
             if ((!done || (loaded->switchable && mode != LoadMode::Handler)) && !isDir && !cloudOnly && !isPdf && !ebookPdf
-                && !webPage && !savedPage && mode != LoadMode::Hex && mode != LoadMode::LeaveHex) {
+                && !webPage && !savedPage && !svgFile
+                && mode != LoadMode::Hex && mode != LoadMode::LeaveHex) {
                 if (noHandler || PreviewHost::gaveUpOn(item.path)) {
                     const bool skippedEarlier = !noHandler;
                     PreviewHost::Failure why;
@@ -3332,6 +3440,7 @@ void FilePreview::apply(quint64 generation, std::shared_ptr<Loaded> loaded)
     m_switchable = loaded->switchable;
     m_handlerMode = loaded->handlerMode;
     m_html = loaded->html;
+    m_svg = loaded->svg;
     m_sourceMode = loaded->sourceMode;
     m_ebookPdf = loaded->ebookPdf;
     m_rowsFile = loaded->rowsFile;

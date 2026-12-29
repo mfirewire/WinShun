@@ -656,6 +656,73 @@ DocExtractor::Rendered DocExtractor::renderFile(
     return result;
 }
 
+DocExtractor::SvgRendered DocExtractor::renderSvg(std::wstring_view path, const std::function<bool()>& cancelled)
+{
+    SvgRendered result;
+    const win32::UniqueHandle file(::CreateFileW(win32::longPath(path).c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, nullptr));
+    FILE_BASIC_INFO basic {};
+    LARGE_INTEGER size {};
+    if (!file.valid() || !::GetFileInformationByHandleEx(file.get(), FileBasicInfo, &basic, sizeof basic)
+        || !::GetFileSizeEx(file.get(), &size))
+        return result;
+    constexpr DWORD kNotHere = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN
+        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+    if ((basic.FileAttributes & kNotHere) || size.QuadPart <= 0)
+        return result;
+    if (static_cast<std::uint64_t>(size.QuadPart) > extractproto::kSvgMaxBytes) {
+        result.large = true;
+        result.header.reason = extractproto::SvgReason::TooLarge;
+        return result;
+    }
+    std::string payload;
+    extractproto::Status status = extractproto::Status::Failed;
+    // The process is ended after it: it has Qt and a drawing's caches in
+    // it by then, and previews come one at a time (as renderFile).
+    if (!ask(file.get(), static_cast<std::uint64_t>(size.QuadPart), extractproto::kSvgMagic, kLargestPicture,
+            sizeof(extractproto::SvgHeader) + std::uint64_t {kLargestPicture} * kLargestPicture * 4, true, cancelled,
+            status, payload, result.retry))
+        return result;
+    result.status = status;
+    // The process reads anyone's files: what it says is looked at before
+    // it is laid out. The header always travels; pixels only with Ok.
+    if (payload.size() < sizeof result.header) {
+        result.status = extractproto::Status::Failed;
+        return result;
+    }
+    std::memcpy(&result.header, payload.data(), sizeof result.header);
+    const auto& header = result.header;
+    const std::uint32_t knownFlags = extractproto::kSvgExternalStripped | extractproto::kSvgEmbeddedImageDropped
+        | extractproto::kSvgNoIntrinsicSize | extractproto::kSvgAnimated | extractproto::kSvgExtremeAspect;
+    if ((header.flags & ~knownFlags) != 0 || header.reason > extractproto::SvgReason::NoRenderer
+        || header.logicalKind > extractproto::SvgLogicalKind::Percent) {
+        result.status = extractproto::Status::Failed;
+        return result;
+    }
+    // A logical size outside its bounds (a NaN among them) is no size at
+    // all in the summary, not a reason to drop the picture.
+    const auto usable = [](float v) { return v >= 0 && v <= 1'000'000; };
+    if (!usable(header.logicalWidth) || !usable(header.logicalHeight)) {
+        result.header.logicalWidth = 0;
+        result.header.logicalHeight = 0;
+        result.header.logicalKind = extractproto::SvgLogicalKind::None;
+    }
+    if (status != extractproto::Status::Ok) {
+        if (payload.size() != sizeof result.header)
+            result.status = extractproto::Status::Failed;
+        return result;
+    }
+    const std::uint64_t bytes = std::uint64_t {header.width} * header.height * 4;
+    if (header.width == 0 || header.height == 0 || header.width > kLargestPicture || header.height > kLargestPicture
+        || payload.size() != sizeof result.header + bytes) {
+        result.status = extractproto::Status::Failed;
+        return result;
+    }
+    payload.erase(0, sizeof result.header);
+    result.bgra = std::move(payload);
+    return result;
+}
+
 DocExtractor::Listed DocExtractor::listArchive(
     std::wstring_view path, std::chrono::milliseconds budget, const std::function<bool()>& cancelled)
 {

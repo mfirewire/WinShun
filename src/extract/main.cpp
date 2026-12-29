@@ -26,6 +26,7 @@
 #include "PdfPages.h"
 #include "Protocol.h"
 #include "Render.h"
+#include "Svg.h"
 #include "Thumbnails.h"
 
 #include <windows.h>
@@ -141,7 +142,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
             && request.magic != ws::extractproto::kDrawMagic && request.magic != ws::extractproto::kFindMagic
             && request.magic != ws::extractproto::kTableMagic && request.magic != ws::extractproto::kMailMagic
             && request.magic != ws::extractproto::kFontMagic && request.magic != ws::extractproto::kStructMagic
-            && request.magic != ws::extractproto::kRowsMagic && request.magic != ws::extractproto::kMemberMagic)
+            && request.magic != ws::extractproto::kRowsMagic && request.magic != ws::extractproto::kMemberMagic
+            && request.magic != ws::extractproto::kSvgMagic)
             return 3;
         const auto file = reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(request.file));
         const auto answer = [pipe](ws::extractproto::Status status, const void* payload, std::size_t bytes) {
@@ -322,6 +324,22 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
             header.payloadBytes = ok ? sizeof size + picture.bgra.size() : 0;
             if (!writeExact(pipe, &header, sizeof header)
                 || (ok && (!writeExact(pipe, &size, sizeof size) || !writeExact(pipe, picture.bgra.data(), picture.bgra.size()))))
+                return 0;
+            continue;
+        }
+        if (request.magic == ws::extractproto::kSvgMagic) { // an .svg as a picture
+            ws::extract::SvgPicture picture;
+            ws::extract::HandleSource source(file, request.fileSize);
+            const ws::extractproto::Status status
+                = ws::extract::renderSvg(source, static_cast<std::uint32_t>(std::min<std::uint64_t>(request.maxText, 4096)), picture);
+            ::CloseHandle(file);
+            // The header always goes back, drawn or not: it says why.
+            const bool ok = status == ws::extractproto::Status::Ok;
+            ws::extractproto::ResponseHeader header;
+            header.status = status;
+            header.payloadBytes = sizeof picture.header + (ok ? picture.bgra.size() : 0);
+            if (!writeExact(pipe, &header, sizeof header) || !writeExact(pipe, &picture.header, sizeof picture.header)
+                || (ok && !writeExact(pipe, picture.bgra.data(), picture.bgra.size())))
                 return 0;
             continue;
         }

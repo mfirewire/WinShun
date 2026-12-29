@@ -45,7 +45,12 @@
 // (RowsProtocol.h, the tree preview of a .json/.jsonc/.yaml/.yml and
 // the timeline preview of a subtitle): `maxText` is then the
 // rowsproto::Kind, and only the first 1 MiB of the file is read.
-// Qt-free.
+// A request with kSvgMagic asks for an .svg drawn as a picture (Svg.h,
+// the preview of an .svg): `maxText` is then the most pixels on its
+// longer side, and the payload is always an SvgHeader, followed by
+// width * height * 4 bytes of premultiplied BGRA (top row first) when
+// the status is Ok and by nothing otherwise, so the reason a drawing
+// could not be made travels with the answer. Qt-free.
 
 #include <cstdint>
 
@@ -69,6 +74,8 @@ inline constexpr std::uint32_t kRowsMagic = 0x57525857; // "WXRW": a Request for
 inline constexpr std::uint32_t kMemberMagic = 0x424D5857; // "WXMB": a Request for one member of an archive
 inline constexpr std::uint32_t kMaxMemberPath = 64 * 1024; // bytes of UTF-8
 inline constexpr std::uint64_t kMaxMemberBytes = std::uint64_t {64} << 20;
+inline constexpr std::uint32_t kSvgMagic = 0x47565357; // "WSVG": a Request for an .svg as a picture
+inline constexpr std::uint64_t kSvgMaxBytes = 8ull << 20; // a larger .svg is not drawn (its source is shown)
 
 struct MemberPath {
     std::uint32_t bytes = 0; // of the path that follows, at most kMaxMemberPath
@@ -112,6 +119,45 @@ struct PictureHeader {
     std::uint32_t fullHeight = 0;
 };
 
+// Why an .svg was not drawn, or None when it was (Svg.h). The app says
+// it in the preview's summary rather than guessing from the status.
+enum class SvgReason : std::uint8_t {
+    None,
+    TooLarge, // over kSvgMaxBytes
+    NotSvg, // the root element is not <svg>, or QtSvg cannot read it
+    ExternalRefused, // an outside reference could not be stripped safely: not drawn
+    EntityRefused, // an entity definition or a DOCTYPE internal subset: not drawn
+    Empty, // drawn, but nothing to see (no pixel with any alpha)
+    UnsupportedEncoding, // not UTF-8, nor UTF-16 with a BOM, or the declaration says otherwise
+    Broken, // damaged (bad UTF-16, a NUL, no closing declaration)
+    NoRenderer, // the offscreen platform plugin is not beside the extractor
+};
+
+// Where an .svg's logical size in its SvgHeader came from.
+enum class SvgLogicalKind : std::uint8_t {
+    None, // no size it states (shown as 无尺寸)
+    ViewBox, // its viewBox
+    WidthHeight, // its width/height, in CSS pixels
+    Percent, // only percentages: no size of its own
+};
+
+inline constexpr std::uint32_t kSvgExternalStripped = 1; // an outside reference was taken out before drawing
+inline constexpr std::uint32_t kSvgEmbeddedImageDropped = 2; // a data: picture over the caps was taken out
+inline constexpr std::uint32_t kSvgNoIntrinsicSize = 4; // no logical size: drawn on a square canvas
+inline constexpr std::uint32_t kSvgAnimated = 8; // it animates: a still frame is drawn
+inline constexpr std::uint32_t kSvgExtremeAspect = 16; // so wide or tall that the short side is a sliver
+
+struct SvgHeader {
+    std::uint32_t width = 0; // the picture's pixels (0 unless Ok)
+    std::uint32_t height = 0;
+    float logicalWidth = 0; // the size the file states, for the summary (not the pixels)
+    float logicalHeight = 0;
+    std::uint32_t flags = 0; // kSvg… above
+    SvgReason reason = SvgReason::Broken;
+    SvgLogicalKind logicalKind = SvgLogicalKind::None;
+    std::uint8_t reserved[2] = {};
+};
+
 struct WordsHeader {
     std::uint32_t bytes = 0; // that follow, at most kMaxWords
 };
@@ -142,6 +188,7 @@ static_assert(sizeof(PageSize) == 8);
 static_assert(sizeof(PagePart) == 28);
 static_assert(sizeof(Match) == 12);
 static_assert(sizeof(PictureHeader) == 16);
+static_assert(sizeof(SvgHeader) == 24);
 static_assert(sizeof(Ready) == 8);
 static_assert(sizeof(Request) == 32);
 static_assert(sizeof(ResponseHeader) == 16);

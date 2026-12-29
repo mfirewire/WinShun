@@ -82,6 +82,21 @@ public:
     };
     static constexpr std::uint32_t kLargestPicture = 4096;
     Rendered renderFile(std::wstring_view path, std::uint32_t largest, const std::function<bool()>& cancelled);
+    // An .svg drawn as a picture, for the preview: rasterised by QtSvg in
+    // WinShunExtract.exe after every reference outside itself is stripped
+    // and verified away (extract/Svg.h), never parsed here. The pixels are
+    // premultiplied BGRA -- a drawing's transparent parts stay transparent,
+    // unlike renderFile's opaque pictures -- and the header comes back
+    // drawn or not, saying why not. Over extractproto::kSvgMaxBytes the
+    // file is not sent at all (`large`). As renderFile otherwise.
+    struct SvgRendered {
+        extractproto::Status status = extractproto::Status::Failed;
+        extractproto::SvgHeader header;
+        std::string bgra; // header.width * header.height * 4, premultiplied, top row first (Ok only)
+        bool retry = false;
+        bool large = false;
+    };
+    SvgRendered renderSvg(std::wstring_view path, const std::function<bool()>& cancelled);
     // What is inside an archive (zip, 7z, rar, tar.gz...), for the preview
     // (GitHub #739): what the reader lists of it in `budget` at the most
     // (a .tar.gz is read from its start, so a large one comes back cut: its

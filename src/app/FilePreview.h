@@ -167,9 +167,14 @@ class FilePreview : public QObject {
     Q_PROPERTY(bool handlerMode READ handlerMode NOTIFY contentChanged FINAL)
     // A web page (html/htm): its structure by default, its source one
     // click away (toggleSource) -- both built in, never a handler's.
-    // sourceMode: the source face is the one shown (or the structure
-    // could not be read and the source is, the way back still there).
+    // An .svg likewise: drawn as a picture by default (in the document
+    // reader's process, over a checkerboard where it is transparent),
+    // its source one click away, and words searched for put the source
+    // first so their marks have somewhere to show.
+    // sourceMode: the source face is the one shown (or the other face
+    // could not be made and the source is, the way back still there).
     Q_PROPERTY(bool html READ html NOTIFY contentChanged FINAL)
+    Q_PROPERTY(bool svg READ svg NOTIFY contentChanged FINAL)
     Q_PROPERTY(bool sourceMode READ sourceMode NOTIFY contentChanged FINAL)
     // A text file with a second built-in face (toggleRows): a
     // .json/.jsonc/.yaml/.yml tree or a subtitle's timeline, parsed in
@@ -389,6 +394,7 @@ public:
     bool handlerMode() const { return m_handlerMode; }
     Q_INVOKABLE void toggleHandler();
     bool html() const { return m_html; }
+    bool svg() const { return m_svg; }
     bool sourceMode() const { return m_sourceMode; }
     Q_INVOKABLE void toggleSource();
     bool rowsFile() const { return m_rowsFile; }
@@ -477,12 +483,14 @@ private:
     QString textRange(int firstRow, int firstPos, int lastRow, int lastPos) const;
     // Follow: a handler waits until the row stayed. Table/LeaveTable: a
     // spreadsheet's faces. Handler: a switchable file's handler face, asked
-    // for. Source: a web page's source, or a tree/timeline file's text,
-    // asked for (the other face is the default). Rows: that file's rows,
+    // for. Source: a web page's or an .svg's source, or a tree/timeline
+    // file's text, asked for (the other face is the default). Rows: that
+    // file's rows, asked for (the default face, unless words searched for
+    // are marked in its text instead). SvgPicture: an .svg's picture,
     // asked for (the default face, unless words searched for are marked
-    // in its text instead). Hex/LeaveHex: a binary file's dump, asked for,
-    // or its info card again (GitHub #895).
-    enum class LoadMode { Default, Follow, Table, LeaveTable, Handler, Source, Rows, Hex, LeaveHex };
+    // in its source instead). Hex/LeaveHex: a binary file's dump, asked
+    // for, or its info card again (GitHub #895).
+    enum class LoadMode { Default, Follow, Table, LeaveTable, Handler, Source, Rows, SvgPicture, Hex, LeaveHex };
     void load(const Item& item, LoadMode mode = LoadMode::Default);
     // A member of the archive shown, on its face (the toggles of a face with
     // two of them come back here, not to load: the archive is not re-listed).
@@ -544,6 +552,7 @@ private:
     bool m_switchable = false; // the built-in face by default, the handler's on 原样预览 (toggleHandler)
     bool m_handlerMode = false; // ... and its handler's face is the one shown
     bool m_html = false; // a web page: structure and source, both built in (toggleSource)
+    bool m_svg = false; // an .svg: picture and source, both built in (toggleSource)
     bool m_sourceMode = false; // ... and its source is the face shown
     bool m_rowsFile = false; // a tree/timeline file: rows and text, both built in (toggleRows)
     bool m_rowsMode = false; // ... and its rows are the face shown

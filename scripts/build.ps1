@@ -160,12 +160,20 @@ try {
         # Qt6Quick.dll hard-imports it (checked in the B9 artifact's import
         # tables, lean B10), so windeployqt is right to bring it.
         # The library plugins share the host's Qt, including their QML imports.
+        # qoffscreen besides the windows platform: WinShunExtract.exe draws
+        # an .svg with QtSvg on it in the sandbox (src/extract/Svg.cpp),
+        # where no window may be made. Nothing deployed imports it, so the
+        # import check below cannot see it missing; it is asserted here.
         & "$QtDir\bin\windeployqt.exe" --qmldir "$root\src" --no-translations --no-system-d3d-compiler `
             --no-system-dxc-compiler --no-opengl-sw --no-compiler-runtime `
             --skip-plugin-types qmltooling,generic,networkinformation,tls,iconengines,imageformats `
             --exclude-plugins qsqlibase,qsqlmimer,qsqloci,qsqlodbc,qsqlpsql `
+            --include-plugins qoffscreen `
             "--$preset" "$dist\WinShun.exe"
         if ($LASTEXITCODE) { throw 'windeployqt failed' }
+        if (-not (Get-ChildItem "$dist\platforms" -Filter 'qoffscreen*.dll' -ErrorAction SilentlyContinue)) {
+            throw "platforms/qoffscreen.dll is not in the package: .svg previews would not draw"
+        }
         # Clipboard codecs and the inline vector logo; PNG/BMP are built into QtGui.
         $imageFormats = Join-Path $dist 'imageformats'
         New-Item -ItemType Directory -Force $imageFormats | Out-Null

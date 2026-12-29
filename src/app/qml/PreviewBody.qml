@@ -156,6 +156,43 @@ Item {
             function onContentChanged() { picture.zoom = 0; picture.contentX = 0; picture.contentY = 0 }
         }
 
+        // An .svg's transparent parts over a checkerboard, so a white
+        // drawing is not lost on a light window nor a black one on a dark
+        // window; other pictures keep the window's own ground. Only the
+        // part of the picture in view is painted, the squares a fixed
+        // 10 logical pixels on screen however far it is zoomed, anchored
+        // to the picture so they travel with it as it is panned.
+        Canvas {
+            id: checker
+            objectName: "previewSvgChecker"
+            visible: picture.shown && body.preview.svg
+            readonly property real cell: 10 / Math.max(picture.scale, 0.01)
+            x: Math.max(image.x, picture.contentX)
+            y: Math.max(image.y, picture.contentY)
+            width: Math.max(0, Math.min(image.x + image.width, picture.contentX + picture.width) - x)
+            height: Math.max(0, Math.min(image.y + image.height, picture.contentY + picture.height) - y)
+            onXChanged: requestPaint()
+            onYChanged: requestPaint()
+            onWidthChanged: requestPaint()
+            onHeightChanged: requestPaint()
+            onCellChanged: requestPaint()
+            onVisibleChanged: if (visible) requestPaint()
+            readonly property bool dark: Theme.dark
+            onDarkChanged: requestPaint()
+            onPaint: {
+                const ctx = getContext("2d")
+                ctx.fillStyle = dark ? "#3d3d3d" : "#ffffff"
+                ctx.fillRect(0, 0, width, height)
+                ctx.fillStyle = dark ? "#2b2b2b" : "#cfcfcf"
+                const dx = x - image.x
+                const dy = y - image.y
+                const col0 = Math.floor(dx / cell)
+                for (let rowY = -(dy % cell), row = Math.floor(dy / cell); rowY < height; rowY += cell, ++row)
+                    for (let colX = -(dx % cell) + ((row + col0) % 2 === 0 ? cell : 0); colX < width; colX += cell * 2)
+                        ctx.fillRect(colX, rowY, cell, cell)
+            }
+        }
+
         Image {
             id: image
             objectName: "previewPicture"
