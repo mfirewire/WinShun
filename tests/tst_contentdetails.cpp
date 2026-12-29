@@ -3115,6 +3115,33 @@ private slots:
         QCOMPARE(render("wOF2" + std::string(64, '\0'), 0), extract::Status::Unsupported);
         QCOMPARE(render("wOFF" + std::string(64, '\0'), 0), extract::Status::Broken);
         QCOMPARE(render(std::string(64, 'x'), 0), extract::Status::Unsupported);
+        // A real system font renders a specimen with ink, not a blank
+        // picture: NATURAL analysis with an ALIASED_1x1 texture used to
+        // succeed with zeroed bounds on every line and still return Ok.
+        const QString windir = qEnvironmentVariable("WINDIR");
+        QByteArray fontBytes;
+        for (const QString& name : {u"arial.ttf"_s, u"segoeui.ttf"_s, u"msyh.ttc"_s}) {
+            QFile font(windir + u"/Fonts/"_s + name);
+            if (font.open(QIODevice::ReadOnly)) {
+                fontBytes = font.readAll();
+                break;
+            }
+        }
+        QVERIFY(!fontBytes.isEmpty());
+        fontproto::Specimen specimen;
+        const std::string fontData = fontBytes.toStdString();
+        extract::MemorySource fontSource(fontData);
+        QCOMPARE(extract::renderFont(fontSource, 0, specimen), extract::Status::Ok);
+        QCOMPARE(specimen.width, 1280u);
+        QCOMPARE(specimen.height, 880u);
+        bool ink = false;
+        for (const char byte : specimen.bgra) {
+            if (static_cast<unsigned char>(byte) != 255) {
+                ink = true;
+                break;
+            }
+        }
+        QVERIFY(ink);
     }
     void mobiStructBlocks()
     {

@@ -4,6 +4,7 @@
 
 #include <windows.h>
 #include <dwrite.h>
+#include <dwrite_2.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -280,8 +281,8 @@ std::vector<char32_t> codepointsOf(std::string_view utf8)
 // One specimen line drawn into the picture (black on white) at `baseline`:
 // glyphs past the right margin are left off. False: DirectWrite would not
 // draw it (the other lines still show).
-bool drawLine(IDWriteFactory* factory, IDWriteFontFace* face, std::string_view utf8, float emSize, float baseline,
-    std::string& bgra)
+bool drawLine(IDWriteFactory* factory, IDWriteFactory2* factory2, IDWriteFontFace* face, std::string_view utf8,
+    float emSize, float baseline, std::string& bgra)
 {
     std::vector<char32_t> points = codepointsOf(utf8);
     if (points.empty())
@@ -319,9 +320,19 @@ bool drawLine(IDWriteFactory* factory, IDWriteFontFace* face, std::string_view u
     run.isSideways = FALSE;
     run.bidiLevel = 0;
     ComPtr<IDWriteGlyphRunAnalysis> analysis;
-    if (FAILED(factory->CreateGlyphRunAnalysis(&run, 1.0f, nullptr, DWRITE_RENDERING_MODE_NATURAL,
-            DWRITE_MEASURING_MODE_NATURAL, kMargin, baseline, &analysis)))
+    // ALIASED_1x1 below is a single-byte texture: it pairs only with the
+    // aliased mode or Factory2 grayscale antialiasing. NATURAL with it
+    // succeeds with zeroed bounds, which drew a blank specimen as Ok.
+    if (factory2) {
+        const DWRITE_MATRIX identity {1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+        if (FAILED(factory2->CreateGlyphRunAnalysis(&run, &identity, DWRITE_RENDERING_MODE_NATURAL,
+                DWRITE_MEASURING_MODE_NATURAL, DWRITE_GRID_FIT_MODE_ENABLED,
+                DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE, kMargin, baseline, &analysis)))
+            return false;
+    } else if (FAILED(factory->CreateGlyphRunAnalysis(&run, 1.0f, nullptr, DWRITE_RENDERING_MODE_ALIASED,
+                   DWRITE_MEASURING_MODE_NATURAL, kMargin, baseline, &analysis))) {
         return false;
+    }
     RECT bounds {};
     if (FAILED(analysis->GetAlphaTextureBounds(DWRITE_TEXTURE_ALIASED_1x1, &bounds)))
         return false;
@@ -474,6 +485,10 @@ Status renderFont(Source& source, std::uint32_t faceIndex, fontproto::Specimen& 
     if (FAILED(::DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, __uuidof(IDWriteFactory),
             reinterpret_cast<IUnknown**>(factory.GetAddressOf()))))
         return Status::Broken;
+    // Grayscale antialiasing when the system has it (Win8.1+); without it
+    // drawLine falls back to aliased rendering rather than failing.
+    ComPtr<IDWriteFactory2> factory2;
+    factory.As(&factory2);
     ComPtr<FontLoader> loader(new FontLoader());
     if (FAILED(factory->RegisterFontFileLoader(loader.Get())))
         return Status::Broken;
@@ -563,13 +578,28 @@ Status renderFont(Source& source, std::uint32_t faceIndex, fontproto::Specimen& 
         {"Pack my box with five dozen liquor jugs. 1234567890", 20.0f},
     };
     float top = kMargin * 0.75f;
+    int drawn = 0;
     for (const auto& [text, emSize] : lines) {
         const float ascent = metrics.ascent / upem * emSize;
         const float lineHeight = (metrics.ascent + metrics.descent) / upem * emSize * 1.3f;
         if (top + lineHeight > kCanvasHeight - kMargin * 0.5f)
             break;
-        drawLine(factory.Get(), face.Get(), text, emSize, top + ascent, out.bgra);
+        drawn += drawLine(factory.Get(), factory2.Get(), face.Get(), text, emSize, top + ascent, out.bgra) ? 1 : 0;
         top += std::max(lineHeight, emSize * 1.35f);
+    }
+    // A specimen with no ink is a failure, not a blank picture: lines can
+    // report success with an all-zero alpha texture (missing glyphs), and
+    // every line failing must land on Facts with its reason, not white.
+    bool ink = false;
+    for (const char byte : out.bgra) {
+        if (static_cast<unsigned char>(byte) != 255) {
+            ink = true;
+            break;
+        }
+    }
+    if (drawn == 0 || !ink) {
+        out.bgra.clear();
+        return Status::Broken;
     }
     return Status::Ok;
 }
