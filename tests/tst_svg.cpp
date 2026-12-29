@@ -214,6 +214,56 @@ void SvgTest::externalReferencesStripped()
         + R"SVG(" width="100" height="100"/></svg>)SVG";
     QCOMPARE(drawStatus(nested, out), Status::Ok);
     QVERIFY(!hasMagenta(out));
+
+    // A fragment on an <image> is a file name to QtSvg, not a
+    // reference within the drawing: "#sentinel.png" in the working
+    // directory may not be read, by image or by feImage alike.
+    QVERIFY(sentinel.save(dir.filePath(QStringLiteral("#sentinel.png"))));
+    struct CurrentDir {
+        QString was = QDir::currentPath();
+        ~CurrentDir() { QDir::setCurrent(was); }
+    } restore;
+    QVERIFY(QDir::setCurrent(dir.path()));
+    const std::string fragment = R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">)SVG"
+        R"SVG(<defs><filter id="f" x="0" y="0" width="100" height="100" filterUnits="userSpaceOnUse">)SVG"
+        R"SVG(<feMerge><feMergeNode in="SourceGraphic"/>)SVG"
+        R"SVG(<feImage href="#sentinel.png" width="100" height="100"/></feMerge></filter></defs>)SVG"
+        R"SVG(<rect width="100" height="100" fill="#00aa00" filter="url(#f)"/>)SVG"
+        R"SVG(<image href="#sentinel.png" width="100" height="100"/></svg>)SVG";
+    QCOMPARE(drawStatus(fragment, out), Status::Ok);
+    QVERIFY(hasGreen(out));
+    QVERIFY(!hasMagenta(out));
+    QVERIFY(svgtext::prepare(fragment).text.find("#sentinel.png") == std::string::npos);
+
+    // Which fragment references stay, by element and by shape, read
+    // off the prepared text: the whitelisted elements keep theirs,
+    // everything else -- and every misshapen fragment -- is stripped.
+    const auto kept = [](const std::string& body) {
+        const svgtext::Prepared prepared = svgtext::prepare(
+            "<svg viewBox=\"0 0 10 10\"><defs><rect id=\"shape\" width=\"1\" height=\"1\"/></defs>" + body + "</svg>");
+        return prepared.reason == SvgReason::None
+            && prepared.text.find("href=\"#") != std::string::npos;
+    };
+    for (const char* element : {"use", "a", "mpath", "textPath", "linearGradient", "radialGradient", "pattern"})
+        QVERIFY2(kept(std::string("<") + element + " href=\"#shape\"/>"), element);
+    QVERIFY(kept(R"SVG(<svg:use href="#shape"/>)SVG"));
+    QVERIFY(kept(R"SVG(<use title="a>b" href="#shape"/>)SVG"));
+    QVERIFY(kept(R"SVG(<use title="a'b" href="#shape"/>)SVG"));
+    QVERIFY(kept(R"SVG(<use href="#a.b:c-d_e"/>)SVG"));
+    QVERIFY(kept("<use href=\"#\xe5\xbd\xa2\"/>")); // a non-ASCII id
+    for (const char* body : {R"SVG(<image href="#shape"/>)SVG", R"SVG(<feImage href="#shape"/>)SVG",
+             R"SVG(<foo href="#shape"/>)SVG", R"SVG(<useX href="#shape"/>)SVG",
+             R"SVG(<svg:image href="#shape"/>)SVG", R"SVG(<!-- <use --> <image href="#shape"/>)SVG",
+             R"SVG(<!-- > <use title=" --> " <image href="#shape"/>)SVG",
+             R"SVG(<![CDATA[ > <use title="]]>" <image href="#shape"/>)SVG",
+             R"SVG(<?pi > <use title=" ?> " <image href="#shape"/>)SVG",
+             R"SVG(href="data:image/gif,GIF8%61%61%01%00%01%00<!--" <use title=" --> " <image href="#shape"/>)SVG",
+             R"SVG(href="data:image/gif,GIF8%61%61%01%00%01%00<![CDATA[" <use title=" ]]> " <image href="#shape"/>)SVG",
+             R"SVG(href="data:image/gif,GIF8%61%61%01%00%01%00<?pi x" <use title=" ?> " <image href="#shape"/>)SVG",
+             R"SVG(<image title="a>b" href="#shape"/>)SVG", R"SVG(<use href=" #shape"/>)SVG",
+             R"SVG(<use href="#a/b"/>)SVG", R"SVG(<use href="#"/>)SVG", R"SVG(<use href="#a b"/>)SVG",
+             R"SVG(<use href="#shape "/>)SVG", R"SVG(<use href="#a%20b"/>)SVG"})
+        QVERIFY2(!kept(body), body);
 }
 
 void SvgTest::obfuscatedReferencesRefused()
@@ -419,6 +469,84 @@ void SvgTest::preserveAspectRatioForms()
     QCOMPARE(form("xMidYMid slice"), Status::Ok);
     QVERIFY(pixel(out, 4, 4)[2] > 200);
     QVERIFY(pixel(out, 4, 4)[1] < 80);
+
+    // Alignment, not just meet/slice: xMin sticks the meet rectangle
+    // to the left, xMax to the right, align alone means meet.
+    QCOMPARE(form("xMinYMin meet"), Status::Ok);
+    QVERIFY(pixel(out, 4, 256)[2] > 200);
+    QCOMPARE(pixel(out, 1000, 256)[3], 0);
+    QCOMPARE(form("xMinYMin"), Status::Ok);
+    QVERIFY(pixel(out, 4, 256)[2] > 200);
+    QCOMPARE(pixel(out, 1000, 256)[3], 0);
+    QCOMPARE(form("xMaxYMax meet"), Status::Ok);
+    QCOMPARE(pixel(out, 4, 256)[3], 0);
+    QVERIFY(pixel(out, 1000, 256)[2] > 200);
+    // Slice alignment on three bands, so YMax is told from centred.
+    const auto bands = [&out](const char* ratio) {
+        const std::string svg = std::string(R"SVG(<svg width="200" height="100" viewBox="0 0 100 100" preserveAspectRatio=")SVG")
+            + ratio + "\"><rect width=\"100\" height=\"25\" fill=\"#00aa00\"/>"
+            "<rect y=\"25\" width=\"100\" height=\"50\" fill=\"#ff0000\"/>"
+            "<rect y=\"75\" width=\"100\" height=\"25\" fill=\"#0000ff\"/></svg>";
+        return drawStatus(svg, out);
+    };
+    QCOMPARE(bands("xMidYMin slice"), Status::Ok);
+    QVERIFY(pixel(out, 4, 4)[1] > 100); // green band kept at the top
+    QCOMPARE(bands("xMidYMax slice"), Status::Ok);
+    QVERIFY(pixel(out, 4, 4)[2] > 200); // red at the top...
+    QVERIFY(pixel(out, 4, 508)[0] > 200); // ...blue at the bottom
+    // Illegal values are the default, centred meet.
+    for (const char* ratio : {"none slice", "none meet", "garbage slice", "slice", "xmidymid meet"}) {
+        QCOMPARE(form(ratio), Status::Ok);
+        QCOMPARE(pixel(out, 4, 256)[3], 0);
+        QVERIFY(pixel(out, 512, 256)[2] > 200);
+    }
+    // The tall rectangle: meet alignment on Y, slice on X.
+    const auto tall = [&out](const char* ratio) {
+        const std::string svg = std::string(R"SVG(<svg width="100" height="200" viewBox="0 0 100 100" preserveAspectRatio=")SVG")
+            + ratio + "\"><rect width=\"25\" height=\"100\" fill=\"#00aa00\"/>"
+            "<rect x=\"25\" width=\"50\" height=\"100\" fill=\"#ff0000\"/>"
+            "<rect x=\"75\" width=\"25\" height=\"100\" fill=\"#0000ff\"/></svg>";
+        return drawStatus(svg, out);
+    };
+    QCOMPARE(tall("xMidYMin meet"), Status::Ok);
+    QCOMPARE(out.header.width, 512u);
+    QCOMPARE(out.header.height, 1024u);
+    QVERIFY(pixel(out, 256, 4)[2] > 200);
+    QCOMPARE(pixel(out, 256, 1000)[3], 0);
+    QCOMPARE(tall("xMidYMax meet"), Status::Ok);
+    QCOMPARE(pixel(out, 256, 4)[3], 0);
+    QVERIFY(pixel(out, 256, 1000)[2] > 200);
+    QCOMPARE(tall("xMinYMid slice"), Status::Ok);
+    QVERIFY(pixel(out, 4, 512)[1] > 100);
+    QVERIFY(pixel(out, 508, 512)[2] > 200);
+    QCOMPARE(tall("xMaxYMid slice"), Status::Ok);
+    QVERIFY(pixel(out, 4, 512)[2] > 200);
+    QVERIFY(pixel(out, 508, 512)[0] > 200);
+    // What lies outside the viewBox still shows in the letterbox.
+    QCOMPARE(drawStatus(R"SVG(<svg width="200" height="100" viewBox="0 0 100 100">)SVG"
+                            R"SVG(<rect x="-50" width="50" height="100" fill="#00aa00"/>)SVG"
+                            R"SVG(<rect width="100" height="100" fill="#ff0000"/></svg>)SVG",
+                 out),
+        Status::Ok);
+    QVERIFY(pixel(out, 4, 256)[1] > 100);
+    // No viewBox, an extreme ratio: the meet rectangle is placed by
+    // its alignment all the same.
+    QCOMPARE(drawStatus(R"SVG(<svg width="10000" height="10" preserveAspectRatio="xMaxYMid meet">)SVG"
+                            R"SVG(<rect width="10000" height="10" fill="#00aa00"/></svg>)SVG",
+                 out),
+        Status::Ok);
+    QCOMPARE(out.header.width, 4096u);
+    QCOMPARE(pixel(out, 4, 2)[3], 0);
+    QVERIFY(pixel(out, 4092, 2)[1] > 100);
+    // A viewBox too extreme to widen is left as written, its aspect
+    // and alignment handed to the drawing side.
+    const svgtext::Prepared extreme = svgtext::prepare(
+        R"SVG(<svg width="200" height="100" viewBox="0 0 1e308 1e308" preserveAspectRatio="xMinYMin meet"></svg>)SVG");
+    QCOMPARE(extreme.reason, SvgReason::None);
+    QCOMPARE(extreme.aspect, svgtext::Aspect::Meet);
+    QCOMPARE(extreme.alignX, 0.0);
+    QCOMPARE(extreme.alignY, 0.0);
+    QVERIFY(extreme.text.find("0 0 1e308 1e308") != std::string::npos);
 }
 
 void SvgTest::missingOffscreenPlugin()
@@ -559,6 +687,11 @@ void SvgTest::constructedInputsStayLinear()
     judged("url(#, blanks before the shared ')'",
         root + "<style>.a{fill:" + repeated("url(#", 100000) + std::string(500000, ' ') + ")}</style></svg>",
         SvgReason::None);
+    // The element a fragment sits on is tracked in the same forward
+    // pass, not found by scanning back to its tag from every hit.
+    judged("use, repeated href", root + "<use " + repeated(R"SVG(href="#a" )SVG", 50000) + "/></svg>",
+        SvgReason::None);
+    judged("no tag, repeated href", root + repeated(R"SVG(href="#a" )SVG", 50000) + "</svg>", SvgReason::None);
     judged("data:, no comma", root + "<!--" + repeated("data:", 100000) + "--></svg>", SvgReason::None);
     judged("&, no ';'", root + "<!--" + repeated("&", 500000) + "--></svg>", SvgReason::None);
 

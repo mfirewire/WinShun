@@ -138,24 +138,31 @@ Status renderSvg(Source& source, std::uint32_t largest, SvgPicture& out, std::st
         out.header.reason = SvgReason::NotSvg;
         return Status::Broken;
     }
-    // Meet is Qt's KeepAspectRatio (centred, as large as fits); none
-    // stretches. Slice Qt cannot be asked for: setAspectRatioMode
-    // accepts only those two (KeepAspectRatioByExpanding is silently
-    // ignored, and the drawing then stretches like none), so the
-    // cover rectangle is worked out here -- the viewBox scaled by
-    // the larger ratio, centred, clipped to the picture -- and the
-    // renderer stretches the viewBox onto a rectangle of its own
-    // ratio, which distorts nothing.
+    // None stretches the viewBox over the whole picture: the file's
+    // own none, or a meet/slice already settled into a widened
+    // viewBox of the raster's ratio (SvgText). Meet/slice still
+    // standing here had no usable viewBox to widen, or one too
+    // extreme to write: Qt cannot be asked for either with its
+    // alignment (KeepAspectRatio centres, KeepAspectRatioByExpanding
+    // is silently ignored), so the rectangle is worked out here --
+    // the viewBox scaled by the smaller (meet) or larger (slice)
+    // ratio, placed by the alignment, slice clipped to the picture --
+    // and the renderer stretches the viewBox onto a rectangle of
+    // its own ratio, which distorts nothing.
     const bool slice = prepared.aspect == svgtext::Aspect::Slice;
-    renderer.setAspectRatioMode(prepared.aspect == svgtext::Aspect::Meet ? Qt::KeepAspectRatio : Qt::IgnoreAspectRatio);
+    renderer.setAspectRatioMode(Qt::IgnoreAspectRatio);
     QRectF bounds(0, 0, width, height);
-    if (slice) {
+    if (prepared.aspect != svgtext::Aspect::None) {
         const QRectF viewBox = renderer.viewBoxF();
         if (viewBox.width() > 0 && viewBox.height() > 0) {
-            const double scale = std::max(width / viewBox.width(), height / viewBox.height());
-            const double coverWidth = viewBox.width() * scale;
-            const double coverHeight = viewBox.height() * scale;
-            bounds = QRectF((width - coverWidth) / 2, (height - coverHeight) / 2, coverWidth, coverHeight);
+            const double scale = slice ? std::max(width / viewBox.width(), height / viewBox.height())
+                                       : std::min(width / viewBox.width(), height / viewBox.height());
+            const double rectWidth = viewBox.width() * scale;
+            const double rectHeight = viewBox.height() * scale;
+            bounds = QRectF(prepared.alignX * (width - rectWidth), prepared.alignY * (height - rectHeight),
+                rectWidth, rectHeight);
+        } else if (!slice) {
+            renderer.setAspectRatioMode(Qt::KeepAspectRatio);
         }
     }
 

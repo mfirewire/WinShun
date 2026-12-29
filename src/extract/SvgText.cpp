@@ -302,10 +302,26 @@ enum class Ref { Internal, DataPicture, External };
 // a font, a script). The value is taken as written: one that hides behind
 // a character reference does not start with '#' or 'data:' and is
 // stripped, which is the safe side to err on.
+// Exactly "#id", no blanks around it: a renderer that does not know
+// the reference as a fragment (QtSvg's <image> above all) reads the
+// value as a file name, so anything that could name a path -- a
+// slash, a blank, a percent -- is not an internal reference here.
+bool fragmentId(std::string_view value)
+{
+    if (value.size() < 2 || value.front() != '#')
+        return false;
+    for (const char c : value.substr(1)) {
+        const auto byte = static_cast<unsigned char>(c);
+        if (!isNameChar(c) && c != '.' && c != ':' && byte < 0x80)
+            return false;
+    }
+    return true;
+}
+
 Ref classify(std::string_view value, std::string_view* pictureKind = nullptr)
 {
     const std::string_view v = trimmed(value);
-    if (v.starts_with('#'))
+    if (fragmentId(value))
         return Ref::Internal;
     if (v.size() > 11 && equalCI(v.substr(0, 5), "data:") && equalCI(v.substr(5, 6), "image/")) {
         std::size_t i = 11;
@@ -717,6 +733,108 @@ struct Stripper {
         text = std::move(out);
     }
 
+    // Which element a hit sits in, tracked in one forward pass: the
+    // cursor only advances, so a file of repeated hrefs is scanned
+    // once, not back to its tag from every hit. A fragment reference
+    // is kept only on the elements that resolve it within the drawing
+    // (use and its kin); on an <image> QtSvg reads "#id" as a file
+    // name, and every other element -- known or not -- is stripped
+    // the same way, so nothing outside the file can be named.
+    struct TagTracker {
+        std::size_t cursor = 0;
+        bool inTag = false;
+        bool known = false; // the tag's name was read
+        char quote = 0;
+        std::string tag; // local name, lower-case
+        std::string_view skipUntil; // comment/CDATA/PI terminator, while inside one
+        std::size_t skipMatched = 0;
+
+        void advance(std::string_view text, std::size_t upto)
+        {
+            std::size_t i = cursor;
+            while (i < upto) {
+                const char c = text[i];
+                if (!skipUntil.empty()) {
+                    // Inside a comment, CDATA section or processing
+                    // instruction: its content names no element, however
+                    // tag-like, and a quote in it shields nothing.
+                    std::size_t matched = skipMatched + 1;
+                    if (matched > skipUntil.size())
+                        matched = skipUntil.size();
+                    while (matched > 0
+                        && text.substr(i + 1 - matched, matched) != skipUntil.substr(0, matched))
+                        --matched;
+                    skipMatched = matched;
+                    if (skipMatched == skipUntil.size()) {
+                        skipUntil = {};
+                        skipMatched = 0;
+                    }
+                    ++i;
+                } else if (quote) {
+                    if (c == quote)
+                        quote = 0;
+                    ++i;
+                } else if (!inTag) {
+                    if (c != '<') {
+                        ++i;
+                        continue;
+                    }
+                    const std::string_view rest = text.substr(i);
+                    if (rest.starts_with("<!--") || rest.starts_with("<![CDATA[") || rest.starts_with("<?")) {
+                        skipUntil = rest.starts_with("<!--") ? "-->"
+                            : rest.starts_with("<![CDATA[") ? "]]>" : "?>";
+                        skipMatched = 0;
+                        i += rest.starts_with("<![CDATA[") ? 9 : rest.starts_with("<!--") ? 4 : 2;
+                        continue;
+                    }
+                    inTag = true;
+                    known = false;
+                    tag.clear();
+                    std::size_t j = i + 1;
+                    const auto nameStart = [](char ch) {
+                        return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'
+                            || static_cast<unsigned char>(ch) >= 0x80;
+                    };
+                    if (j < text.size() && nameStart(text[j])) {
+                        const std::size_t begin = j;
+                        while (j < text.size()
+                            && (isNameChar(text[j]) || text[j] == '.' || text[j] == ':'
+                                || static_cast<unsigned char>(text[j]) >= 0x80))
+                            ++j;
+                        std::string_view name = text.substr(begin, j - begin);
+                        if (const std::size_t colon = name.rfind(':'); colon != std::string_view::npos)
+                            name = name.substr(colon + 1);
+                        for (const char ch : name)
+                            tag += lower(ch);
+                        known = !tag.empty();
+                        i = j;
+                    } else {
+                        ++i; // </ and kin: no element to name
+                    }
+                } else if (c == '"' || c == '\'') {
+                    quote = c;
+                    ++i;
+                } else if (c == '>') {
+                    inTag = false;
+                    known = false;
+                    tag.clear();
+                    ++i;
+                } else {
+                    ++i;
+                }
+            }
+            cursor = upto;
+        }
+
+        bool keepsFragment() const
+        {
+            if (!inTag || !known || quote)
+                return false;
+            return tag == "use" || tag == "a" || tag == "mpath" || tag == "textpath"
+                || tag == "lineargradient" || tag == "radialgradient" || tag == "pattern";
+        }
+    };
+
     // href/src on any element, and xml:base: kept only within the drawing
     // or as a data: picture under the caps. An unquoted value is taken
     // out whatever it names (XML wants quotes; QtSvg is lenient).
@@ -726,15 +844,19 @@ struct Stripper {
         out.reserve(text.size());
         std::size_t at = 0;
         AttrHit hit;
+        TagTracker tracker;
         const std::vector<std::string_view> names {"xlink:href", "xml:base", "href", "srcset", "src"};
         while (nextAttr(text, at, names, hit)) {
+            tracker.advance(text, hit.nameBegin);
             const std::string_view value = std::string_view(text).substr(hit.valueBegin, hit.valueEnd - hit.valueBegin);
             bool keep = false;
             if (hit.quoted && hit.name != "xml:base" && hit.name != "srcset") {
                 std::string_view kind;
                 switch (classify(value, &kind)) {
                 case Ref::Internal:
-                    keep = true;
+                    keep = tracker.keepsFragment();
+                    if (!keep)
+                        flags |= extractproto::kSvgExternalStripped;
                     break;
                 case Ref::DataPicture: {
                     ++pictures;
@@ -761,6 +883,11 @@ struct Stripper {
             }
             out.append(text.substr(at, (keep ? hit.attrEnd : hit.nameBegin) - at));
             at = hit.attrEnd;
+            // The value is scanned like anything else: in a real tag
+            // its quotes make it inert, but a hit in text or a comment
+            // is no attribute at all, and an opener hidden in its
+            // value still opens what it opens.
+            tracker.advance(text, hit.attrEnd);
         }
         out.append(text.substr(at));
         text = std::move(out);
@@ -915,12 +1042,105 @@ bool verified(const std::string& text)
     // blind spot in what they allow.
     AttrHit hit;
     std::size_t at = 0;
+    // The element each hit sits in, tracked again here in one forward
+    // pass: a fragment is allowed only on the elements that resolve
+    // it within the drawing, the same list the stripper keeps.
+    std::size_t scanned = 0;
+    bool inTag = false;
+    bool knownTag = false;
+    char openQuote = 0;
+    std::string element;
+    std::string_view skipUntil;
+    std::size_t skipMatched = 0;
+    const auto scanTo = [&](std::size_t upto) {
+        std::size_t i = scanned;
+        while (i < upto) {
+            const char c = copy[i];
+            if (!skipUntil.empty()) {
+                std::size_t matched = skipMatched + 1;
+                if (matched > skipUntil.size())
+                    matched = skipUntil.size();
+                while (matched > 0
+                    && std::string_view(copy).substr(i + 1 - matched, matched) != skipUntil.substr(0, matched))
+                    --matched;
+                skipMatched = matched;
+                if (skipMatched == skipUntil.size()) {
+                    skipUntil = {};
+                    skipMatched = 0;
+                }
+                ++i;
+            } else if (openQuote) {
+                if (c == openQuote)
+                    openQuote = 0;
+                ++i;
+            } else if (!inTag) {
+                if (c != '<') {
+                    ++i;
+                    continue;
+                }
+                const std::string_view rest = std::string_view(copy).substr(i);
+                if (rest.starts_with("<!--") || rest.starts_with("<![CDATA[") || rest.starts_with("<?")) {
+                    skipUntil = rest.starts_with("<!--") ? "-->"
+                        : rest.starts_with("<![CDATA[") ? "]]>" : "?>";
+                    skipMatched = 0;
+                    i += rest.starts_with("<![CDATA[") ? 9 : rest.starts_with("<!--") ? 4 : 2;
+                    continue;
+                }
+                inTag = true;
+                knownTag = false;
+                element.clear();
+                std::size_t j = i + 1;
+                const auto startsName = [](char ch) {
+                    return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'
+                        || static_cast<unsigned char>(ch) >= 0x80;
+                };
+                if (j < copy.size() && startsName(copy[j])) {
+                    const std::size_t begin = j;
+                    while (j < copy.size()
+                        && (isNameChar(copy[j]) || copy[j] == '.' || copy[j] == ':'
+                            || static_cast<unsigned char>(copy[j]) >= 0x80))
+                        ++j;
+                    std::string_view name = std::string_view(copy).substr(begin, j - begin);
+                    if (const std::size_t colon = name.rfind(':'); colon != std::string_view::npos)
+                        name = name.substr(colon + 1);
+                    for (const char ch : name)
+                        element += lower(ch);
+                    knownTag = !element.empty();
+                    i = j;
+                } else {
+                    ++i;
+                }
+            } else if (c == '"' || c == '\'') {
+                openQuote = c;
+                ++i;
+            } else if (c == '>') {
+                inTag = false;
+                knownTag = false;
+                element.clear();
+                ++i;
+            } else {
+                ++i;
+            }
+        }
+        scanned = upto;
+    };
     const std::vector<std::string_view> names {"xlink:href", "xml:base", "href", "srcset", "src"};
     while (nextAttr(copy, at, names, hit)) {
+        scanTo(hit.nameBegin);
         if (hit.name == "xml:base" || hit.name == "srcset" || !hit.quoted)
             return false;
-        const std::string_view value = trimmed(std::string_view(copy).substr(hit.valueBegin, hit.valueEnd - hit.valueBegin));
-        bool allowed = value.starts_with('#');
+        const std::string_view raw = std::string_view(copy).substr(hit.valueBegin, hit.valueEnd - hit.valueBegin);
+        const std::string_view value = trimmed(raw);
+        bool fragment = raw.size() >= 2 && raw.front() == '#';
+        if (fragment) {
+            for (const char c : raw.substr(1)) {
+                if (!isNameChar(c) && c != '.' && c != ':' && static_cast<unsigned char>(c) < 0x80)
+                    fragment = false;
+            }
+        }
+        bool allowed = fragment && inTag && knownTag && !openQuote
+            && (element == "use" || element == "a" || element == "mpath" || element == "textpath"
+                || element == "lineargradient" || element == "radialgradient" || element == "pattern");
         if (!allowed && value.size() > 11 && equalCI(value.substr(0, 11), "data:image/")) {
             std::size_t i = 11;
             while (i < value.size() && isNameChar(value[i]))
@@ -932,6 +1152,7 @@ bool verified(const std::string& text)
         if (!allowed)
             return false;
         at = hit.attrEnd;
+        scanTo(hit.attrEnd); // as the stripper: the value is scanned too
     }
     // Every url(...) left names a fragment.
     NextChar singleQuote;
@@ -1197,6 +1418,8 @@ Prepared prepare(std::string_view bytes)
     // viewBox: four numbers, its width and height positive and finite. A
     // negative origin is the drawing's own business.
     bool viewBox = false;
+    double boxX = 0;
+    double boxY = 0;
     double boxWidth = 0;
     double boxHeight = 0;
     if (const RootAttr* attr = attrOf("viewBox")) {
@@ -1219,6 +1442,8 @@ Prepared prepare(std::string_view bytes)
         }
         if (numbers.size() == 4 && numbers[2] > 0 && numbers[3] > 0) {
             viewBox = true;
+            boxX = numbers[0];
+            boxY = numbers[1];
             boxWidth = numbers[2];
             boxHeight = numbers[3];
         }
@@ -1274,12 +1499,66 @@ Prepared prepare(std::string_view bytes)
         logicalWidth = logicalHeight = 1024;
     }
 
+    // preserveAspectRatio, by its grammar and case-sensitively:
+    // [defer] align [meet|slice], align alone meaning meet, none
+    // taking no meet/slice after it. Anything else is the default,
+    // centred meet, alignment and all -- not the loose reading
+    // (a "slice" anywhere) this used to give such values.
     if (const RootAttr* attr = attrOf("preserveAspectRatio")) {
-        const std::string_view value = trimmed(attr->value);
-        if (value.starts_with("none"))
-            out.aspect = Aspect::None;
-        else if (containsCI(value, "slice"))
-            out.aspect = Aspect::Slice;
+        std::vector<std::string_view> tokens;
+        std::string_view rest = attr->value;
+        while (!rest.empty()) {
+            rest = leftTrimmed(rest);
+            if (rest.empty())
+                break;
+            std::size_t end = 0;
+            while (end < rest.size() && !isSpace(rest[end]))
+                ++end;
+            tokens.push_back(rest.substr(0, end));
+            rest = rest.substr(end);
+        }
+        std::size_t at = 0;
+        if (at < tokens.size() && tokens[at] == "defer")
+            ++at;
+        bool valid = false;
+        if (at < tokens.size() && tokens[at] == "none") {
+            valid = at + 1 == tokens.size();
+            if (valid)
+                out.aspect = Aspect::None;
+        } else if (at < tokens.size()) {
+            const std::string_view align = tokens[at];
+            const auto axis = [](std::string_view part, double& value) {
+                if (part == "Min")
+                    value = 0;
+                else if (part == "Mid")
+                    value = 0.5;
+                else if (part == "Max")
+                    value = 1;
+                else
+                    return false;
+                return true;
+            };
+            double alignX = 0.5;
+            double alignY = 0.5;
+            if (align.size() == 8 && align[0] == 'x' && align[4] == 'Y'
+                && axis(align.substr(1, 3), alignX) && axis(align.substr(5, 3), alignY)) {
+                if (at + 1 == tokens.size()) {
+                    valid = true;
+                } else if (at + 2 == tokens.size() && (tokens[at + 1] == "meet" || tokens[at + 1] == "slice")) {
+                    valid = true;
+                    out.aspect = tokens[at + 1] == "slice" ? Aspect::Slice : Aspect::Meet;
+                }
+                if (valid) {
+                    out.alignX = alignX;
+                    out.alignY = alignY;
+                }
+            }
+        }
+        if (!valid) {
+            out.aspect = Aspect::Meet;
+            out.alignX = 0.5;
+            out.alignY = 0.5;
+        }
     }
     if (containsCI(text, "<animate") || containsCI(text, "<set") || containsCI(text, "@keyframes")
         || containsCI(text, "animation:") || containsCI(text, "animation-name:"))
@@ -1300,8 +1579,39 @@ Prepared prepare(std::string_view bytes)
     };
     setAttr("width", std::to_string(out.rasterWidth));
     setAttr("height", std::to_string(out.rasterHeight));
-    if (!viewBox)
+    if (!viewBox) {
         setAttr("viewBox", "0 0 " + numberText(clamped(logicalWidth)) + " " + numberText(clamped(logicalHeight)));
+    } else if (out.aspect != Aspect::None) {
+        // Meet/slice with its alignment, as a widened (or narrowed)
+        // viewBox: the visible user rectangle at the raster's ratio,
+        // placed by the alignment, so the renderer stretches it over
+        // the whole raster undistorted and what lies outside the
+        // viewBox still shows in the letterbox, as in a browser.
+        // QtSvg honours neither alignment nor slice on the root, so
+        // this is where both are settled. A visible rectangle that
+        // cannot be written (overflow, underflow to nothing) leaves
+        // the viewBox as written and the aspect for the drawing side
+        // to place by bounds instead.
+        const double rasterRatio = static_cast<double>(out.rasterWidth) / out.rasterHeight;
+        const bool slice = out.aspect == Aspect::Slice;
+        const double visibleWidth = slice ? std::min(boxWidth, boxHeight * rasterRatio)
+                                          : std::max(boxWidth, boxHeight * rasterRatio);
+        const double visibleHeight = slice ? std::min(boxHeight, boxWidth / rasterRatio)
+                                           : std::max(boxHeight, boxWidth / rasterRatio);
+        const double visibleX = boxX - out.alignX * (visibleWidth - boxWidth);
+        const double visibleY = boxY - out.alignY * (visibleHeight - boxHeight);
+        if (std::isfinite(visibleX) && std::isfinite(visibleY) && std::isfinite(visibleWidth)
+            && std::isfinite(visibleHeight) && visibleWidth > 0 && visibleHeight > 0) {
+            const auto exact = [](double v) {
+                char buffer[64];
+                std::snprintf(buffer, sizeof buffer, "%.17g", v);
+                return std::string(buffer);
+            };
+            setAttr("viewBox",
+                exact(visibleX) + " " + exact(visibleY) + " " + exact(visibleWidth) + " " + exact(visibleHeight));
+            out.aspect = Aspect::None; // settled here; stretch it whole
+        }
+    }
     std::ranges::sort(edits, [](const auto& a, const auto& b) { return a.first.first > b.first.first; });
     for (const auto& [range, replacement] : edits)
         text.replace(range.first, range.second - range.first, replacement);

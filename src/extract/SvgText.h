@@ -42,7 +42,10 @@ inline constexpr std::uint64_t kEmbeddedPixels = 33'554'432;
 inline constexpr int kEmbeddedPictures = 64;
 inline constexpr std::uint32_t kEmbeddedSide = 4096;
 
-// How the root's preserveAspectRatio meets the raster rectangle.
+// How the root's preserveAspectRatio meets the raster rectangle, as
+// the drawing side is to do it: Meet/Slice ask for a bounds rectangle
+// placed by the alignment below; None stretches the (possibly
+// widened, see prepare) viewBox over the whole raster.
 enum class Aspect { Meet, Slice, None };
 
 struct Prepared {
@@ -55,6 +58,8 @@ struct Prepared {
     std::uint32_t rasterWidth = 0; // pixels to draw: the longer side 1024..4096, the short by the ratio
     std::uint32_t rasterHeight = 0;
     Aspect aspect = Aspect::Meet;
+    double alignX = 0.5; // preserveAspectRatio alignment: 0, 0.5 or 1
+    double alignY = 0.5;
 };
 
 // `bytes` is the whole file (at most extractproto::kSvgMaxBytes, checked
