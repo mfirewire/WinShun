@@ -209,35 +209,40 @@ private slots:
     void obfuscatedReferencesRefused()
     {
         extract::SvgPicture out;
+        // Each status is taken first and compared after: moc's scan
+        // of a macro invocation loses its place in a raw string
+        // (missing ')' at the unquoted-href case below), so no raw
+        // string sits inside QCOMPARE/QVERIFY in this file.
+        Status status;
         // Spelled to slip past a plain scan: the normalised verification
         // reads them plainly and the drawing is not made at all.
-        QCOMPARE(drawStatus(R"SVG(<svg viewBox="0 0 10 10"><style>.a{fill:\75rl(http://example.invalid/x)}</style></svg>)SVG", out),
-            Status::Unsupported);
+        status = drawStatus(R"SVG(<svg viewBox="0 0 10 10"><style>.a{fill:\75rl(http://example.invalid/x)}</style></svg>)SVG", out);
+        QCOMPARE(status, Status::Unsupported);
         QCOMPARE(out.header.reason, SvgReason::ExternalRefused);
-        QCOMPARE(drawStatus(R"SVG(<svg viewBox="0 0 10 10"><style>.a{fill:u/**/rl(http://example.invalid/x)}</style></svg>)SVG", out),
-            Status::Unsupported);
+        status = drawStatus(R"SVG(<svg viewBox="0 0 10 10"><style>.a{fill:u/**/rl(http://example.invalid/x)}</style></svg>)SVG", out);
+        QCOMPARE(status, Status::Unsupported);
         QCOMPARE(out.header.reason, SvgReason::ExternalRefused);
         // Entities are not expanded or stripped: not drawn, and said so.
-        QCOMPARE(drawStatus(R"SVG(<!DOCTYPE svg [<!ENTITY x "y">]><svg viewBox="0 0 10 10"></svg>)SVG", out),
-            Status::Unsupported);
+        status = drawStatus(R"SVG(<!DOCTYPE svg [<!ENTITY x "y">]><svg viewBox="0 0 10 10"></svg>)SVG", out);
+        QCOMPARE(status, Status::Unsupported);
         QCOMPARE(out.header.reason, SvgReason::EntityRefused);
-        QCOMPARE(drawStatus(R"SVG(<!DOCTYPE svg [<!ENTITY % p "x"> %p;]><svg viewBox="0 0 10 10"></svg>)SVG", out),
-            Status::Unsupported);
+        status = drawStatus(R"SVG(<!DOCTYPE svg [<!ENTITY % p "x"> %p;]><svg viewBox="0 0 10 10"></svg>)SVG", out);
+        QCOMPARE(status, Status::Unsupported);
         QCOMPARE(out.header.reason, SvgReason::EntityRefused);
         // A plain DOCTYPE naming an external DTD is removed and drawn.
-        QCOMPARE(drawStatus(
+        status = drawStatus(
                      R"SVG(<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">)SVG"
                      R"SVG(<svg viewBox="0 0 10 10"><rect width="10" height="10" fill="#00aa00"/></svg>)SVG",
-                     out),
-            Status::Ok);
+                     out);
+        QCOMPARE(status, Status::Ok);
         QVERIFY(out.header.flags & extractproto::kSvgExternalStripped);
         // A character reference spelling http: stripped like the plain
         // thing, the rest of the drawing shown.
-        QCOMPARE(drawStatus(
+        status = drawStatus(
                      R"SVG(<svg viewBox="0 0 10 10"><rect width="10" height="10" fill="#00aa00"/>)SVG"
                      R"SVG(<image href="&#104;ttp://example.invalid/x.png" width="10" height="10"/></svg>)SVG",
-                     out),
-            Status::Ok);
+                     out);
+        QCOMPARE(status, Status::Ok);
         QVERIFY(hasGreen(out));
         // Shouting, leading blanks and a tab spelled as a reference: the same.
         QCOMPARE(drawStatus(
@@ -250,24 +255,24 @@ private slots:
         QVERIFY(hasGreen(out));
         // A commented-out reference is stripped like a live one (comments
         // are not parsed around), and the drawing is made.
-        QCOMPARE(drawStatus(
+        status = drawStatus(
                      R"SVG(<svg viewBox="0 0 10 10"><!-- href="http://example.invalid/x" -->)SVG"
                      R"SVG(<rect width="10" height="10" fill="#00aa00"/></svg>)SVG",
-                     out),
-            Status::Ok);
+                     out);
+        QCOMPARE(status, Status::Ok);
         // An unquoted href is taken out whatever it names.
-        QCOMPARE(drawStatus(
+        status = drawStatus(
                      R"SVG(<svg viewBox="0 0 10 10"><rect width="10" height="10" fill="#00aa00"/>)SVG"
                      R"SVG(<image href=sentinel.png width="10" height="10"/></svg>)SVG",
-                     out),
-            Status::Ok);
+                     out);
+        QCOMPARE(status, Status::Ok);
         // A @font-face is removed whole, a data: font with it: no font
         // but the system's is ever loaded for a drawing.
-        QCOMPARE(drawStatus(
+        status = drawStatus(
                      R"SVG(<svg viewBox="0 0 10 10"><style>@font-face{font-family:x;src:url(data:font/woff;base64,AAAA)}</style>)SVG"
                      R"SVG(<rect width="10" height="10" fill="#00aa00"/></svg>)SVG",
-                     out),
-            Status::Ok);
+                     out);
+        QCOMPARE(status, Status::Ok);
         // UTF-16 with a BOM is read -- and its references stripped like
         // any other's, which feeding the renderer the file's own bytes
         // would have let through unseen.
@@ -287,36 +292,37 @@ private slots:
     void embeddedPicturesCapped()
     {
         extract::SvgPicture out;
+        Status status; // taken first, as above
         // A data: picture under the caps is drawn.
-        QCOMPARE(drawStatus(std::string(R"SVG(<svg viewBox="0 0 10 10"><image width="10" height="10" href="data:image/png;base64,)SVG")
+        status = drawStatus(std::string(R"SVG(<svg viewBox="0 0 10 10"><image width="10" height="10" href="data:image/png;base64,)SVG")
                                  + kMagentaPng + R"SVG("/></svg>)SVG",
-                     out),
-            Status::Ok);
+                     out);
+        QCOMPARE(status, Status::Ok);
         QVERIFY(hasMagenta(out));
         // One whose header claims 20000 x 20000 is taken out before any
         // decoding, and the rest of the drawing is shown.
-        QCOMPARE(drawStatus(
+        status = drawStatus(
                      R"SVG(<svg viewBox="0 0 10 10"><rect width="10" height="10" fill="#00aa00"/>)SVG"
                      R"SVG(<image width="10" height="10" href="data:image/png,)SVG"
                      R"SVG(%89PNG%0D%0A%1A%0A%00%00%00%0DIHDR%00%00%4E%20%00%00%4E%20%08%06%00%00%00"/></svg>)SVG",
-                     out),
-            Status::Ok);
+                     out);
+        QCOMPARE(status, Status::Ok);
         QVERIFY(out.header.flags & extractproto::kSvgEmbeddedImageDropped);
         QVERIFY(hasGreen(out));
         // JPEG and GIF headers are read the same way.
         QByteArray jpeg("\xFF\xD8\xFF\xC0\x00\x11\x08\x4E\x20\x4E\x20\x03", 13);
-        QCOMPARE(drawStatus(std::string(R"SVG(<svg viewBox="0 0 10 10"><rect width="10" height="10" fill="#00aa00"/>)SVG"
+        status = drawStatus(std::string(R"SVG(<svg viewBox="0 0 10 10"><rect width="10" height="10" fill="#00aa00"/>)SVG"
                                         R"SVG(<image width="10" height="10" href="data:image/jpeg;base64,)SVG")
                                  + jpeg.toBase64().toStdString() + R"SVG("/></svg>)SVG",
-                     out),
-            Status::Ok);
+                     out);
+        QCOMPARE(status, Status::Ok);
         QVERIFY(out.header.flags & extractproto::kSvgEmbeddedImageDropped);
         QByteArray gif("GIF89a\x20\x4E\x20\x4E", 10);
-        QCOMPARE(drawStatus(std::string(R"SVG(<svg viewBox="0 0 10 10"><rect width="10" height="10" fill="#00aa00"/>)SVG"
+        status = drawStatus(std::string(R"SVG(<svg viewBox="0 0 10 10"><rect width="10" height="10" fill="#00aa00"/>)SVG"
                                         R"SVG(<image width="10" height="10" href="data:image/gif;base64,)SVG")
                                  + gif.toBase64().toStdString() + R"SVG("/></svg>)SVG",
-                     out),
-            Status::Ok);
+                     out);
+        QCOMPARE(status, Status::Ok);
         QVERIFY(out.header.flags & extractproto::kSvgEmbeddedImageDropped);
         // More pictures than the count cap: the rest are taken out.
         std::string many = R"SVG(<svg viewBox="0 0 10 10"><rect width="10" height="10" fill="#00aa00"/>)SVG";
@@ -338,34 +344,37 @@ private slots:
     void emptyBrokenAndStillFrame()
     {
         extract::SvgPicture out;
-        QCOMPARE(drawStatus(R"SVG(<svg viewBox="0 0 10 10"><rect width="10" height="10" fill="#ff0000" opacity="0"/></svg>)SVG", out),
-            Status::NoText);
+        Status status; // taken first, as above
+        status = drawStatus(R"SVG(<svg viewBox="0 0 10 10"><rect width="10" height="10" fill="#ff0000" opacity="0"/></svg>)SVG", out);
+        QCOMPARE(status, Status::NoText);
         QCOMPARE(out.header.reason, SvgReason::Empty);
         QVERIFY(out.bgra.empty());
-        QCOMPARE(drawStatus(R"SVG(<html><body>not a drawing</body></html>)SVG", out), Status::Broken);
+        status = drawStatus(R"SVG(<html><body>not a drawing</body></html>)SVG", out);
+        QCOMPARE(status, Status::Broken);
         QCOMPARE(out.header.reason, SvgReason::NotSvg);
-        QCOMPARE(drawStatus(R"SVG(<svg viewBox="0 0 10 10"><rect)SVG", out), Status::Broken);
+        status = drawStatus(R"SVG(<svg viewBox="0 0 10 10"><rect)SVG", out);
+        QCOMPARE(status, Status::Broken);
         // A script is inert in QtSvg and does not refuse the drawing.
-        QCOMPARE(drawStatus(
+        status = drawStatus(
                      R"SVG(<svg viewBox="0 0 10 10"><script>alert(1)</script>)SVG"
                      R"SVG(<rect width="10" height="10" fill="#00aa00"/></svg>)SVG",
-                     out),
-            Status::Ok);
+                     out);
+        QCOMPARE(status, Status::Ok);
         QVERIFY(hasGreen(out));
         // An animation is a still frame: its first colour, and the flag
         // says it animates (the summary does not).
-        QCOMPARE(drawStatus(
+        status = drawStatus(
                      R"SVG(<svg viewBox="0 0 10 10"><rect width="10" height="10" fill="#ff0000">)SVG"
                      R"SVG(<animate attributeName="fill" values="#ff0000;#0000ff" dur="1s" repeatCount="indefinite"/>)SVG"
                      R"SVG(</rect></svg>)SVG",
-                     out),
-            Status::Ok);
+                     out);
+        QCOMPARE(status, Status::Ok);
         QVERIFY(out.header.flags & extractproto::kSvgAnimated);
         const auto centre = pixel(out, 512, 512);
         QVERIFY(centre[2] > 200 && centre[0] < 80); // red, not the blue it would become
         // An encoding that is not read, however it is declared.
-        QCOMPARE(drawStatus(R"SVG(<?xml version="1.0" encoding="GBK"?><svg viewBox="0 0 10 10"></svg>)SVG", out),
-            Status::Unsupported);
+        status = drawStatus(R"SVG(<?xml version="1.0" encoding="GBK"?><svg viewBox="0 0 10 10"></svg>)SVG", out);
+        QCOMPARE(status, Status::Unsupported);
         QCOMPARE(out.header.reason, SvgReason::UnsupportedEncoding);
         // Over the cap: not drawn, its source shown instead.
         QCOMPARE(drawStatus(std::string(extractproto::kSvgMaxBytes + 1, 'x'), out), Status::Unsupported);
@@ -533,7 +542,8 @@ private slots:
             root + R"SVG(<rect width="10" height="10"><animate attributeName="fill">)SVG"
             R"SVG(<animate attributeName="href" values="x"/></animate></rect></svg>)SVG");
         QCOMPARE(nested.reason, SvgReason::None);
-        QVERIFY(nested.text.find(R"SVG(attributeName="href")SVG") == std::string::npos);
+        const bool hrefStripped = nested.text.find(R"SVG(attributeName="href")SVG") == std::string::npos;
+        QVERIFY(hrefStripped);
         QCOMPARE(svgtext::prepare("<!doc<!DOCTYPE svg>type svg>" + root + "</svg>").reason,
             SvgReason::ExternalRefused);
         QCOMPARE(svgtext::prepare(root + "<style>@font-face{font-family:\"x\\").reason, SvgReason::None);
