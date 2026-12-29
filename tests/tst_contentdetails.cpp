@@ -3120,22 +3120,22 @@ private slots:
         // succeed with zeroed bounds on every line and still return Ok.
         const QString windir = qEnvironmentVariable("WINDIR");
         QByteArray fontBytes;
-        for (const QString& name : {u"arial.ttf"_s, u"segoeui.ttf"_s, u"msyh.ttc"_s}) {
-            QFile font(windir + u"/Fonts/"_s + name);
+        for (const QString& fontName : {u"arial.ttf"_s, u"segoeui.ttf"_s, u"msyh.ttc"_s}) {
+            QFile font(windir + u"/Fonts/"_s + fontName);
             if (font.open(QIODevice::ReadOnly)) {
                 fontBytes = font.readAll();
                 break;
             }
         }
         QVERIFY(!fontBytes.isEmpty());
-        fontproto::Specimen specimen;
+        fontproto::Specimen rendered;
         const std::string fontData = fontBytes.toStdString();
         extract::MemorySource fontSource(fontData);
-        QCOMPARE(extract::renderFont(fontSource, 0, specimen), extract::Status::Ok);
-        QCOMPARE(specimen.width, 1280u);
-        QCOMPARE(specimen.height, 880u);
+        QCOMPARE(extract::renderFont(fontSource, 0, rendered), extract::Status::Ok);
+        QCOMPARE(rendered.width, 1280u);
+        QCOMPARE(rendered.height, 880u);
         bool ink = false;
-        for (const char byte : specimen.bgra) {
+        for (const char byte : rendered.bgra) {
             if (static_cast<unsigned char>(byte) != 255) {
                 ink = true;
                 break;
