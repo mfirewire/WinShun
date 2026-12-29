@@ -243,6 +243,9 @@ std::wstring DocExtractor::programPath()
 
 std::unique_ptr<DocExtractor::Process> DocExtractor::start()
 {
+    // Every way out says where it stopped: a start that fails in
+    // silence comes back as the same Failed as a reader that
+    // crashed answering, and the two want opposite fixes.
     static std::atomic<unsigned> counter {0};
     wchar_t name[96];
     std::swprintf(name, std::size(name), L"\\\\.\\pipe\\WinShun.extract.%lu.%u.%llu", ::GetCurrentProcessId(),
@@ -251,16 +254,21 @@ std::unique_ptr<DocExtractor::Process> DocExtractor::start()
     p->pipe.reset(::CreateNamedPipeW(name, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
         PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 64 * 1024, 64 * 1024, 0,
         nullptr));
-    if (!p->pipe.valid())
+    if (!p->pipe.valid()) {
+        qWarning("WinShun: the document reader was not started (pipe, error %lu)", ::GetLastError());
         return nullptr;
+    }
     SECURITY_ATTRIBUTES inheritable {sizeof inheritable, nullptr, TRUE};
     const win32::UniqueHandle client(
         ::CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, &inheritable, OPEN_EXISTING, 0, nullptr));
     p->event.reset(::CreateEventW(nullptr, TRUE, FALSE, nullptr));
     const win32::UniqueHandle token = restrictedToken();
     p->job = sandboxJob();
-    if (!client.valid() || !p->event.valid() || !token.valid() || !p->job.valid())
+    if (!client.valid() || !p->event.valid() || !token.valid() || !p->job.valid()) {
+        qWarning("WinShun: the document reader was not started (client %d, event %d, token %d, job %d)",
+            client.valid() ? 1 : 0, p->event.valid() ? 1 : 0, token.valid() ? 1 : 0, p->job.valid() ? 1 : 0);
         return nullptr;
+    }
 
     // Only the pipe is inherited; and mitigations no document reader needs
     // to be without (it generates no code, loads nothing from the network).
@@ -268,8 +276,10 @@ std::unique_ptr<DocExtractor::Process> DocExtractor::start()
     ::InitializeProcThreadAttributeList(nullptr, 2, 0, &size);
     std::vector<char> attributes(size);
     auto* list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.data());
-    if (!::InitializeProcThreadAttributeList(list, 2, 0, &size))
+    if (!::InitializeProcThreadAttributeList(list, 2, 0, &size)) {
+        qWarning("WinShun: the document reader was not started (attribute list, error %lu)", ::GetLastError());
         return nullptr;
+    }
     HANDLE inherited = client.get();
     DWORD64 mitigations[2] = {PROCESS_CREATION_MITIGATION_POLICY_HEAP_TERMINATE_ALWAYS_ON
             | PROCESS_CREATION_MITIGATION_POLICY_BOTTOM_UP_ASLR_ALWAYS_ON
@@ -283,6 +293,7 @@ std::unique_ptr<DocExtractor::Process> DocExtractor::start()
                             list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &inherited, sizeof inherited, nullptr, nullptr)
         && ::UpdateProcThreadAttribute(
             list, 0, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, mitigations, sizeof mitigations, nullptr, nullptr);
+    const DWORD listedError = listed ? 0 : ::GetLastError();
     STARTUPINFOEXW startup {};
     startup.StartupInfo.cb = sizeof startup;
     startup.lpAttributeList = list;
@@ -298,12 +309,17 @@ std::unique_ptr<DocExtractor::Process> DocExtractor::start()
         && ::CreateProcessAsUserW(token.get(), program.c_str(), commandLine.data(), nullptr, nullptr, TRUE,
             CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr, folder.c_str(),
             &startup.StartupInfo, &info);
+    const DWORD createError = created ? 0 : listed ? ::GetLastError() : listedError;
     ::DeleteProcThreadAttributeList(list);
-    if (!created)
+    if (!created) {
+        qWarning("WinShun: the document reader was not started (%s, error %lu)",
+            listed ? "CreateProcessAsUser" : "attribute list entry", createError);
         return nullptr;
+    }
     p->process.reset(info.hProcess);
     const win32::UniqueHandle thread(info.hThread);
     if (!::AssignProcessToJobObject(p->job.get(), info.hProcess)) {
+        qWarning("WinShun: the document reader was not started (job assignment, error %lu)", ::GetLastError());
         ::TerminateProcess(info.hProcess, 1);
         return nullptr;
     }
@@ -317,11 +333,18 @@ std::unique_ptr<DocExtractor::Process> DocExtractor::start()
 
     extractproto::Ready ready;
     ready.magic = 0;
-    if (transfer(false, p->pipe.get(), p->event.get(), &ready, sizeof ready, std::chrono::steady_clock::now() + kStartWait,
-            {})
-            != Io::Done
-        || ready.magic != extractproto::kReadyMagic)
+    const Io readyIo = transfer(false, p->pipe.get(), p->event.get(), &ready, sizeof ready,
+        std::chrono::steady_clock::now() + kStartWait, {});
+    if (readyIo != Io::Done || ready.magic != extractproto::kReadyMagic) {
+        // The exit code is the tell here: a reader that never said
+        // Ready died loading (a missing DLL is 0xC0000135) or hung.
+        DWORD exitCode = STILL_ACTIVE;
+        ::WaitForSingleObject(p->process.get(), 100);
+        ::GetExitCodeProcess(p->process.get(), &exitCode);
+        qWarning("WinShun: the document reader was not started (ready %d, magic 0x%08x, exit code 0x%08lx)",
+            static_cast<int>(readyIo), ready.magic, exitCode);
         return nullptr;
+    }
     return p;
 }
 
@@ -459,6 +482,7 @@ bool DocExtractor::ask(HANDLE file, std::uint64_t size, std::uint32_t magic, std
     }
     HANDLE remote = nullptr;
     if (!::DuplicateHandle(::GetCurrentProcess(), file, p->process.get(), &remote, FILE_GENERIC_READ, FALSE, 0)) {
+        qWarning("WinShun: the document reader was not asked (handle duplication, error %lu)", ::GetLastError());
         release(std::move(p));
         retry = true;
         return false;
@@ -687,6 +711,8 @@ DocExtractor::SvgRendered DocExtractor::renderSvg(std::wstring_view path, const 
     // The process reads anyone's files: what it says is looked at before
     // it is laid out. The header always travels; pixels only with Ok.
     if (payload.size() < sizeof result.header) {
+        qWarning("WinShun: the svg answer was refused (status %d, %llu bytes, no header)", static_cast<int>(status),
+            static_cast<unsigned long long>(payload.size()));
         result.status = extractproto::Status::Failed;
         return result;
     }
@@ -696,6 +722,9 @@ DocExtractor::SvgRendered DocExtractor::renderSvg(std::wstring_view path, const 
         | extractproto::kSvgNoIntrinsicSize | extractproto::kSvgAnimated | extractproto::kSvgExtremeAspect;
     if ((header.flags & ~knownFlags) != 0 || header.reason > extractproto::SvgReason::NoRenderer
         || header.logicalKind > extractproto::SvgLogicalKind::Percent) {
+        qWarning("WinShun: the svg answer was refused (status %d, flags 0x%x, reason %d, kind %d)",
+            static_cast<int>(status), header.flags, static_cast<int>(header.reason),
+            static_cast<int>(header.logicalKind));
         result.status = extractproto::Status::Failed;
         return result;
     }
@@ -708,13 +737,19 @@ DocExtractor::SvgRendered DocExtractor::renderSvg(std::wstring_view path, const 
         result.header.logicalKind = extractproto::SvgLogicalKind::None;
     }
     if (status != extractproto::Status::Ok) {
-        if (payload.size() != sizeof result.header)
+        if (payload.size() != sizeof result.header) {
+            qWarning("WinShun: the svg answer was refused (status %d, reason %d, %llu bytes beside the header)",
+                static_cast<int>(status), static_cast<int>(header.reason),
+                static_cast<unsigned long long>(payload.size()));
             result.status = extractproto::Status::Failed;
+        }
         return result;
     }
     const std::uint64_t bytes = std::uint64_t {header.width} * header.height * 4;
     if (header.width == 0 || header.height == 0 || header.width > kLargestPicture || header.height > kLargestPicture
         || payload.size() != sizeof result.header + bytes) {
+        qWarning("WinShun: the svg answer was refused (header %ux%u, %llu bytes)", header.width, header.height,
+            static_cast<unsigned long long>(payload.size()));
         result.status = extractproto::Status::Failed;
         return result;
     }

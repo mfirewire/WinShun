@@ -13,6 +13,7 @@
 
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QImage>
 #include <QRegularExpression>
 #include <QTemporaryDir>
@@ -72,7 +73,10 @@ bool hasGreen(const extract::SvgPicture& picture)
     return anyPixel(picture, [](int r, int g, int b, int a) { return r < 80 && g > 100 && b < 80 && a > 200; });
 }
 
-const char* kMagentaPng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==";
+// A 1x1 magenta PNG, generated and checked (every chunk's CRC, the
+// zlib stream decoding to filter 0 and RGBA 255,0,255,255): the
+// fixture before it had a bad IDAT CRC and never drew.
+const char* kMagentaPng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z/D/PwAG/gL+DHWJ3gAAAABJRU5ErkJggg==";
 
 } // namespace
 
@@ -451,6 +455,15 @@ void SvgTest::sandboxDrawsRepeatedly()
     // in a row: a process each (endAfter), none hanging, each answer
     // within its time. The times are the spike's to read: what a cold
     // start with Qt in it costs, printed for whoever judges the gate.
+    // Where the extractor and its offscreen plugin are, said before
+    // the first drawing: a sandbox failure is then told apart in
+    // the log -- not started (the start warnings, retry), stopped
+    // answering (the converse warning's exit code), or answered and
+    // refused (the reason printed below) -- instead of one Failed.
+    const QString program = QString::fromStdWString(DocExtractor::programPath());
+    const QString plugin = QFileInfo(program).absolutePath() + QStringLiteral("/platforms/qoffscreen.dll");
+    qInfo("svg sandbox: extractor %s (%s), qoffscreen %s (%s)", qPrintable(program),
+        QFile::exists(program) ? "there" : "missing", qPrintable(plugin), QFile::exists(plugin) ? "there" : "missing");
     DocExtractor extractor(1, DocExtractor::Priority::Normal);
     QElapsedTimer total;
     total.start();
@@ -460,6 +473,11 @@ void SvgTest::sandboxDrawsRepeatedly()
         one.start();
         const DocExtractor::SvgRendered drawn = extractor.renderSvg(path.toStdWString(), [] { return false; });
         slowest = std::max(slowest, one.elapsed());
+        if (drawn.status != Status::Ok)
+            qInfo("svg sandbox drawing %d: status %d, reason %d, retry %d, large %d, header %ux%u, %llu bytes", i,
+                static_cast<int>(drawn.status), static_cast<int>(drawn.header.reason), drawn.retry ? 1 : 0,
+                drawn.large ? 1 : 0, drawn.header.width, drawn.header.height,
+                static_cast<unsigned long long>(drawn.bgra.size()));
         QCOMPARE(drawn.status, Status::Ok);
         QCOMPARE(drawn.header.logicalWidth, 200.0f);
         QVERIFY(!drawn.bgra.empty());

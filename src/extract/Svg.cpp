@@ -9,6 +9,7 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QPainter>
+#include <QRectF>
 #include <QString>
 #include <QSvgRenderer>
 
@@ -137,9 +138,26 @@ Status renderSvg(Source& source, std::uint32_t largest, SvgPicture& out, std::st
         out.header.reason = SvgReason::NotSvg;
         return Status::Broken;
     }
-    renderer.setAspectRatioMode(prepared.aspect == svgtext::Aspect::None ? Qt::IgnoreAspectRatio
-            : prepared.aspect == svgtext::Aspect::Slice                  ? Qt::KeepAspectRatioByExpanding
-                                                                          : Qt::KeepAspectRatio);
+    // Meet is Qt's KeepAspectRatio (centred, as large as fits); none
+    // stretches. Slice Qt cannot be asked for: setAspectRatioMode
+    // accepts only those two (KeepAspectRatioByExpanding is silently
+    // ignored, and the drawing then stretches like none), so the
+    // cover rectangle is worked out here -- the viewBox scaled by
+    // the larger ratio, centred, clipped to the picture -- and the
+    // renderer stretches the viewBox onto a rectangle of its own
+    // ratio, which distorts nothing.
+    const bool slice = prepared.aspect == svgtext::Aspect::Slice;
+    renderer.setAspectRatioMode(prepared.aspect == svgtext::Aspect::Meet ? Qt::KeepAspectRatio : Qt::IgnoreAspectRatio);
+    QRectF bounds(0, 0, width, height);
+    if (slice) {
+        const QRectF viewBox = renderer.viewBoxF();
+        if (viewBox.width() > 0 && viewBox.height() > 0) {
+            const double scale = std::max(width / viewBox.width(), height / viewBox.height());
+            const double coverWidth = viewBox.width() * scale;
+            const double coverHeight = viewBox.height() * scale;
+            bounds = QRectF((width - coverWidth) / 2, (height - coverHeight) / 2, coverWidth, coverHeight);
+        }
+    }
 
     QImage image(static_cast<int>(width), static_cast<int>(height), QImage::Format_ARGB32_Premultiplied);
     if (image.isNull()) {
@@ -150,7 +168,9 @@ Status renderSvg(Source& source, std::uint32_t largest, SvgPicture& out, std::st
     {
         QPainter painter(&image);
         painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
-        renderer.render(&painter, QRectF(0, 0, width, height));
+        if (slice)
+            painter.setClipRect(QRectF(0, 0, width, height));
+        renderer.render(&painter, bounds);
     }
     // Nothing to see: a premultiplied transparent pixel is all zero, so a
     // word at a time settles it, and an empty drawing sends no pixels.
