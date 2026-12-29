@@ -2513,11 +2513,44 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
     const QString archivePath = m_archivePath;
     const QStringList textTypes = m_textExtensions;
     const QString imageScheme = m_imageScheme; // a structured member's pictures are served under it
+    const QString suffix = QFileInfo(info.name).suffix().toLower();
+    const FaceFlags flags = faceFlags(suffix, textTypes, false, false);
+    // A mode this member's kind has no face for is no mode at all: a
+    // stale switch must not send it to a face it cannot take. Settled
+    // here, as load settles its own, before the worker captures it by
+    // copy: in there the capture is const and cannot be normalised.
+    switch (mode) {
+    case LoadMode::Handler:
+    case LoadMode::Follow:
+    case LoadMode::Hex:
+    case LoadMode::LeaveHex:
+    case LoadMode::SvgPicture:
+        mode = LoadMode::Default;
+        break;
+    case LoadMode::LeaveTable:
+        if (!flags.delimited)
+            mode = LoadMode::Default;
+        break;
+    case LoadMode::Table:
+        if (!flags.spreadsheet)
+            mode = LoadMode::Default;
+        break;
+    case LoadMode::Source:
+        if (!flags.webPage && !flags.rowsKind)
+            mode = LoadMode::Default;
+        break;
+    case LoadMode::Rows:
+        if (!flags.rowsKind)
+            mode = LoadMode::Default;
+        break;
+    case LoadMode::Default:
+        break;
+    }
     QPointer<FilePreview> self(this);
     const auto stale = [self, generation] { return !self || self->m_generation.load() != generation; };
     Lane* const lane = laneForNext();
-    lane->worker.post([self, lane, info, archivePath, textTypes, imageScheme, member, mode, fontFace, generation,
-                          stale] {
+    lane->worker.post([self, lane, info, archivePath, textTypes, imageScheme, suffix, flags, member, mode, fontFace,
+                          generation, stale] {
         if (stale())
             return;
         struct At {
@@ -2532,7 +2565,6 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
         lane->since = steadyMs();
         auto loaded = std::make_shared<Loaded>();
         loaded->archiveMember = member;
-        const QString suffix = QFileInfo(info.name).suffix().toLower();
         const QString modified = memberTimeText(info.modified);
         QStringList summary {sizeText(info.size), modified};
         const auto fact = [&](const QString& label, const QString& value) {
@@ -2555,36 +2587,6 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
                 + (slash > 0 ? u"\\" + info.path.left(slash) : QString());
             fact(QCoreApplication::translate("ws::FilePreview", "位置"), where);
         };
-        const FaceFlags flags = faceFlags(suffix, textTypes, false, false);
-        // A mode this member's kind has no face for is no mode at all: a
-        // stale switch must not send it to a face it cannot take.
-        switch (mode) {
-        case LoadMode::Handler:
-        case LoadMode::Follow:
-        case LoadMode::Hex:
-        case LoadMode::LeaveHex:
-        case LoadMode::SvgPicture:
-            mode = LoadMode::Default;
-            break;
-        case LoadMode::LeaveTable:
-            if (!flags.delimited)
-                mode = LoadMode::Default;
-            break;
-        case LoadMode::Table:
-            if (!flags.spreadsheet)
-                mode = LoadMode::Default;
-            break;
-        case LoadMode::Source:
-            if (!flags.webPage && !flags.rowsKind)
-                mode = LoadMode::Default;
-            break;
-        case LoadMode::Rows:
-            if (!flags.rowsKind)
-                mode = LoadMode::Default;
-            break;
-        case LoadMode::Default:
-            break;
-        }
         const syntax::Language language = syntax::languageFor(info.name);
         const auto split = [language, info](const QString& text, Loaded& into) {
             TextRows rows;
