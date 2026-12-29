@@ -14,6 +14,7 @@
 
 #include "SearchTyping.h"
 
+#include <array>
 #include <bitset>
 #include <cstdint>
 
@@ -102,8 +103,8 @@ public:
             return {Act::None, true};
         }
         if (m_taken[vk]) {
-            if (ticks - m_downAt < kRepeatMs) {
-                m_downAt = ticks;
+            if (ticks - m_downAt[vk] < kRepeatMs) {
+                m_downAt[vk] = ticks;
                 if (vk == kVkSpace)
                     m_lastIgnore = IgnoreReason::AlreadyTaken;
                 return {Act::None, true}; // held down: once for one press
@@ -149,7 +150,7 @@ private:
     Decision took(unsigned vk, Act act, std::uint32_t ticks) noexcept
     {
         m_taken[vk] = true;
-        m_downAt = ticks;
+        m_downAt[vk] = ticks;
         return {act, true};
     }
 
@@ -183,7 +184,7 @@ private:
     bool m_openedBySpace = false;
     std::uint32_t m_typedAt = 0;
     std::uint32_t m_spaceAt = 0;
-    std::uint32_t m_downAt = 0; // the last press taken, or its last repeat
+    std::array<std::uint32_t, 256> m_downAt {}; // another key cannot renew a missed release (#875)
     IgnoreReason m_lastIgnore = IgnoreReason::None;
 };
 

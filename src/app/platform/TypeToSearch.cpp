@@ -42,6 +42,9 @@ constexpr UINT kGiveBackMessage = WM_APP + 2; // to the hook's thread (giveBack)
 constexpr UINT kPassedMessage = WM_APP + 3; // to the hook's thread: the keys typed again have gone by
 constexpr UINT kLookAgainMessage = WM_APP + 4; // to the hook's thread: the front changed while keys wait for it
 constexpr UINT kHandOverMessage = WM_APP + 5; // to the hook's thread (handOver)
+// WM_APP + 6/+7 stay reserved for upstream's kDialogMessage/kCheckFrontMessage,
+// not taken here (no dialog surface, no own-front watch), so numbers cannot collide.
+constexpr UINT kCheckSpaceMessage = WM_APP + 8;
 constexpr UINT kToUnicodeKeepState = 0x4; // ToUnicodeEx: leave the dead key state alone (Windows 10 1607)
 // Keys for the launcher wait while Win顺 is not in front (GitHub #66): how often
 // to look again, besides at each foreground event.
@@ -303,6 +306,8 @@ TypeToSearch::TypeToSearch(Surfaces surfaces, Callbacks callbacks)
                 apply(m_hold.passed(front(), ::GetTickCount()));
             else if (msg.hwnd == nullptr && msg.message == kHandOverMessage)
                 handOverHeld();
+            else if (msg.hwnd == nullptr && msg.message == kCheckSpaceMessage)
+                spacePassed(reinterpret_cast<HWND>(msg.wParam), static_cast<DWORD>(msg.lParam));
             else if (msg.hwnd == nullptr
                 && ((msg.message == WM_TIMER && m_frontTimer && msg.wParam == m_frontTimer)
                     || (msg.message == kLookAgainMessage && m_frontTimer)))
@@ -332,6 +337,38 @@ TypeToSearch::~TypeToSearch()
     ::PostThreadMessageW(m_threadId.load(), WM_QUIT, 0, 0); // ends the message loop
     if (m_thread.joinable())
         m_thread.join();
+}
+
+void TypeToSearch::checkSpace(HWND front, DWORD time) noexcept
+{
+    if (front && m_surfaces.preview)
+        ::PostThreadMessageW(m_threadId.load(), kCheckSpaceMessage, reinterpret_cast<WPARAM>(front), time);
+}
+
+// Raw Input follows the hook. A Space it saw but we didn't can mean a
+// silent foreground switch (#648) or a hook Windows silently dropped.
+// Never replay the key: Explorer may already have acted on it (#875).
+void TypeToSearch::spacePassed(HWND front, DWORD time)
+{
+    const DWORD now = ::GetTickCount();
+    const DWORD age = now - time;
+    // The two timestamps can differ slightly. Also leave a newer press
+    // alone if the GUI thread was busy when the older report went through.
+    if (m_hold.holding() || age > 500 || (m_lastSpace && now - *m_lastSpace <= age + 100)
+        || ::GetForegroundWindow() != front)
+        return;
+    const bool moved = m_front != front;
+    const bool installed = m_hook != nullptr;
+    lookAtFront();
+    if (m_front != front || m_frontOurs || !(m_explorer || m_opus || (m_desktop && !m_desktopAttached)))
+        return;
+    const bool ready = (!installed && m_hook) || installHook();
+    if (m_callbacks.previewIgnored) {
+        Callbacks::PreviewIgnored info;
+        info.why = !ready ? "hook-failed" : moved ? "front-refreshed" : "hook-refreshed";
+        info.surface = m_explorer ? "explorer" : m_opus ? "opus" : "desktop";
+        m_callbacks.previewIgnored(std::move(info));
+    }
 }
 
 void TypeToSearch::deliver(bool ready)
@@ -550,13 +587,28 @@ bool TypeToSearch::wantsHook() const
     return m_startInFront || m_explorer || m_opus || m_oneCommander || m_desktop || m_behind || m_hold.holding();
 }
 
+// Install first so that a failed replacement leaves the old hook intact.
+bool TypeToSearch::installHook()
+{
+    const HHOOK next = ::SetWindowsHookExW(WH_KEYBOARD_LL, &TypeToSearch::keyboardProc, ::GetModuleHandleW(nullptr), 0);
+    if (!next) {
+        logLine(true, std::format("could not install keyboard hook: error {}", ::GetLastError()));
+        return false;
+    }
+    if (const HHOOK old = std::exchange(m_hook, next)) {
+        ::UnhookWindowsHookEx(old);
+        m_capsLockHeld = false;
+    }
+    m_hooked.store(true, std::memory_order_release);
+    return true;
+}
+
 void TypeToSearch::setHooked(bool hooked)
 {
     if (hooked == (m_hook != nullptr))
         return;
     if (hooked) {
-        m_hook = ::SetWindowsHookExW(WH_KEYBOARD_LL, &TypeToSearch::keyboardProc, ::GetModuleHandleW(nullptr), 0);
-        m_hooked.store(m_hook != nullptr, std::memory_order_release);
+        installHook();
     } else {
         ::UnhookWindowsHookEx(m_hook);
         m_hook = nullptr;
@@ -758,6 +810,11 @@ bool TypeToSearch::handlePreviewKey(UINT vk, bool press)
             why = "already-taken";
             bit = 1u << 6;
         }
+        const DWORD nowMs = ::GetTickCount();
+        if (nowMs - m_ignoreSince >= 1000) {
+            m_ignoreSince = nowMs;
+            m_reportedIgnoreMask = 0;
+        }
         if ((m_reportedIgnoreMask & bit) == 0) {
             m_reportedIgnoreMask |= bit;
             Callbacks::PreviewIgnored info;
@@ -794,6 +851,8 @@ bool TypeToSearch::handleKey(WPARAM message, const KBDLLHOOKSTRUCT& event)
 {
     const UINT vk = event.vkCode;
     const bool press = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+    if (press && vk == VK_SPACE)
+        m_lastSpace = ::GetTickCount();
     if (press && !m_hold.holding())
         lookAtFront();
     // Ours too: the clipboard panel's paste, an entry picked with a folder in

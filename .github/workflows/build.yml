@@ -365,11 +365,10 @@ jobs:
           # tst_pinhistory is build-only too (C2, upstream #868 pin
           # history overview): only its two new functions run, in the
           # subset step below; the full suite stays on demand.
-          # tst_spacepreview is build-only too (SP1, upstream #831):
-          # its whole suite runs in the subset step below (pure key
-          # logic, headless), not the gate; Totals pinned exact
-          # 16/0/0 (14 functions + init/cleanup, to be confirmed on
-          # the first CI run).
+          # tst_spacepreview is build-only too (SP1/SP2, upstream
+          # #831/#875): its whole suite runs in the subset step below
+          # (pure key logic, headless), not the gate; Totals pinned
+          # exact 17/0/0 (15 functions + init/cleanup).
           Write-Host "test step: build $(Get-Date -Format HH:mm:ss)"
           cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core tst_ocr tst_capture tst_archivepreview tst_archive tst_encoding tst_contentdetails tst_favorites tst_settingssync tst_pinkeep tst_clothesline tst_queryhistory tst_tools tst_localsend tst_plugin tst_displaygeometry tst_pluginui tst_foldermenu tst_keyrouter tst_inistore tst_searchaccel tst_qmlsignatures tst_paster tst_commandicons tst_pdfpreview tst_stitch tst_pinhistory tst_spacepreview
           if ($LASTEXITCODE) { throw 'test build failed' }
@@ -985,13 +984,13 @@ jobs:
           }
           Write-Host 'pin-history subset C2 (tst_pinhistory) ok: 6 passed, 0 failed, 0 skipped'
 
-      # Space-preview subset SP1 (tst_spacepreview, upstream #831): the
-      # whole suite runs here, not the gate (pure key logic, headless).
-      # Totals are exactly 16 passed / 0 failed / 0 skipped: fourteen
-      # functions with no data rows, plus QtTest counting
+      # Space-preview subset SP2 (tst_spacepreview, upstream #831/#875):
+      # the whole suite runs here, not the gate (pure key logic,
+      # headless). Totals are exactly 17 passed / 0 failed / 0 skipped:
+      # fifteen functions with no data rows, plus QtTest counting
       # initTestCase/cleanupTestCase as PASS even when the file does not
-      # define them (14 + 2); pin to be confirmed on the first CI run.
-      - name: Space-preview subset SP1 (tst_spacepreview)
+      # define them (15 + 2).
+      - name: Space-preview subset SP2 (tst_spacepreview)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -1002,10 +1001,10 @@ jobs:
           Write-Host $body
           if ($code -ne 0) { throw "tst_spacepreview subset exited $code" }
           if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_spacepreview subset output' }
-          if ([int]$Matches[1] -ne 16 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
-            throw "tst_spacepreview subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 16/0/0"
+          if ([int]$Matches[1] -ne 17 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_spacepreview subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 17/0/0"
           }
-          Write-Host 'space-preview subset SP1 (tst_spacepreview) ok: 16 passed, 0 failed, 0 skipped'
+          Write-Host 'space-preview subset SP2 (tst_spacepreview) ok: 17 passed, 0 failed, 0 skipped'
 
       # AVX2 containment (P2a): the _mm256 intrinsics live only in the four
       # __declspec(noinline) *Avx2 functions in TextUtil.cpp, dispatched after
