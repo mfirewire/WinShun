@@ -111,7 +111,7 @@ Window {
                 dpr: window.dpr
                 id: openButton
                 objectName: "previewOpen"
-                visible: window.preview.path.length > 0
+                visible: window.preview.path.length > 0 && window.preview.archiveMember < 0
                 flat: true
                 height: 32
                 glyph: "" // OpenInNewWindow

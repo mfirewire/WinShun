@@ -506,6 +506,71 @@ private slots:
         QVERIFY(archivetree::build(listed.list.members, 100).anyLocked);
     }
 
+    // One member taken out into memory (the preview of a file inside an
+    // archive): its bytes by path and index, a locked one said so, one that
+    // is not there broken, one past 64 MB refused whole.
+    void readsOneMemberIntoMemory()
+    {
+        const DocExtractor::Listed listed = fixture(u"names-utf8.zip"_s);
+        QCOMPARE(listed.status, extractproto::Status::Ok);
+        // The tree's file rows name their member in the list.
+        const archivetree::Tree tree = archivetree::build(listed.list.members, 100);
+        int fileRows = 0;
+        for (const archivetree::Row& row : tree.rows) {
+            if (row.folder || row.more > 0)
+                continue;
+            ++fileRows;
+            QVERIFY(row.member < listed.list.members.size());
+            QVERIFY(!listed.list.members[row.member].folder);
+            QVERIFY(QString::fromUtf8(listed.list.members[row.member].path).endsWith(QString::fromUtf8(row.name)));
+        }
+        QCOMPARE(fileRows, 4);
+        const std::wstring path = QDir::toNativeSeparators(kFixtures + u"/names-utf8.zip").toStdWString();
+        std::uint32_t index = 0;
+        for (std::size_t i = 0; i < listed.list.members.size(); ++i) {
+            if (listed.list.members[i].path == "notes\\Read Me.TXT")
+                index = static_cast<std::uint32_t>(i);
+        }
+        const DocExtractor::Member read = m_reader->readArchiveMember(path, "notes\\Read Me.TXT", index, {});
+        QCOMPARE(read.status, extractproto::Status::Ok);
+        QCOMPARE(read.bytes.size(), static_cast<std::size_t>(listed.list.members[index].size));
+        QVERIFY(!read.bytes.empty());
+        // Not there any more (the archive changed under the list).
+        QCOMPARE(m_reader->readArchiveMember(path, "notes\\gone.txt", 999, {}).status, extractproto::Status::Broken);
+        // Behind a password.
+        const DocExtractor::Listed locked = fixture(u"locked-files.7z"_s);
+        QCOMPARE(locked.status, extractproto::Status::Ok);
+        for (std::size_t i = 0; i < locked.list.members.size(); ++i) {
+            if (locked.list.members[i].folder)
+                continue;
+            const DocExtractor::Member shut = m_reader->readArchiveMember(
+                QDir::toNativeSeparators(kFixtures + u"/locked-files.7z").toStdWString(), locked.list.members[i].path,
+                static_cast<std::uint32_t>(i), {});
+            QCOMPARE(shut.status, extractproto::Status::Encrypted);
+            QVERIFY(shut.bytes.empty());
+            break;
+        }
+        // Past the cap: refused whole, nothing of it kept.
+        QTemporaryDir dir;
+        mz_zip_archive zip {};
+        QVERIFY(mz_zip_writer_init_heap(&zip, 0, 0));
+        const QByteArray zeros(static_cast<qsizetype>(extractproto::kMaxMemberBytes) + 1, '\0');
+        QVERIFY(mz_zip_writer_add_mem(&zip, "big.txt", zeros.constData(), static_cast<size_t>(zeros.size()), MZ_BEST_SPEED));
+        void* buffer = nullptr;
+        size_t size = 0;
+        QVERIFY(mz_zip_writer_finalize_heap_archive(&zip, &buffer, &size));
+        QFile out(dir.filePath(u"big.zip"_s));
+        QVERIFY(out.open(QIODevice::WriteOnly)
+            && out.write(static_cast<const char*>(buffer), static_cast<qint64>(size)) == static_cast<qint64>(size));
+        out.close();
+        mz_zip_writer_end(&zip);
+        std::free(buffer);
+        const DocExtractor::Member big = m_reader->readArchiveMember(
+            QDir::toNativeSeparators(out.fileName()).toStdWString(), "big.txt", 0, {});
+        QCOMPARE(big.status, extractproto::Status::Unsupported);
+        QVERIFY(big.bytes.empty());
+    }
+
     void listsOldZipNamesInTheCodePageOfTheirPc()
     {
         // names-gbk.zip does not say its names are GBK: read as the code page of this PC.

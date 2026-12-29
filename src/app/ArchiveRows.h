@@ -15,7 +15,17 @@ class ArchiveRows : public QAbstractListModel {
     Q_OBJECT
 
 public:
-    enum Role { NameRole = Qt::UserRole + 1, DepthRole, FolderRole, OpenRole, SizeRole, ItemsRole, LockedRole, MoreRole };
+    enum Role {
+        NameRole = Qt::UserRole + 1,
+        DepthRole,
+        FolderRole,
+        OpenRole,
+        SizeRole,
+        ItemsRole,
+        LockedRole,
+        MoreRole,
+        MemberRole
+    };
 
     struct Row {
         QString name;
@@ -26,6 +36,7 @@ public:
         bool locked = false;
         bool more = false; // not a member: the row that says some are left out (its name)
         int end = 0; // a folder: the rows in it are the next ones, up to this index (exclusive)
+        int member = -1; // a file a click opens in the preview: which of the archive's members (FilePreview); -1: none
     };
 
     explicit ArchiveRows(QObject* parent = nullptr)

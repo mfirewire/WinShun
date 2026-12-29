@@ -154,6 +154,7 @@ constexpr std::chrono::milliseconds kArchiveTime {3000}; // an archive is read f
 constexpr std::size_t kArchiveRows = 5000; // rows of its tree that are made; the totals count all
 constexpr std::size_t kArchiveOpenRows = 200; // rows shown at first: folders open as deep as that lets
 constexpr int kArchiveHead = 56; // what is said above the rows (PreviewBody.qml), about, for the window's height
+constexpr qint64 kArchiveMemberPixels = 250'000'000; // a member picture past this is refused from its header, undecoded
 
 // The document reader for the preview (one process at a time, started
 // when first asked): drawings (isDrawn) and documents' text. As m_lanes:
@@ -616,6 +617,90 @@ bool fromTheInternet(const std::wstring& path)
     return zone == '3' || zone == '4';
 }
 
+
+// Text as rows: a line a row, long ones in pieces (never splitting a
+// surrogate pair), each row's colours by the kind of file it is and where
+// the words searched for are in it (GitHub #291). A file's text and an
+// archive member's alike.
+struct TextRows {
+    QStringList lines;
+    QVector<int> numbers;
+    QVector<QList<int>> spans;
+    QVector<QList<int>> marks;
+    QVector<int> roles;
+    QVariantList codeSymbols;
+    int firstMark = -1;
+    int lineCount = 0;
+    int rows = 0; // lines as shown, long ones wrapped (about)
+};
+
+int splitText(const QString& text, syntax::Language language, const QStringList& words, const QString& fileName,
+    TextRows& out)
+{
+    const QStringList lines = text.split(u'\n');
+    int count = static_cast<int>(lines.size());
+    if (count > 1 && lines.last().isEmpty())
+        --count; // the end of the last line, not a line
+    out.lineCount = count;
+    QVector<int> rowOfLine(count, -1);
+    syntax::State state;
+    for (int i = 0; i < count; ++i) {
+        const QString& line = lines[i];
+        qsizetype at = 0;
+        do {
+            qsizetype n = std::min(kPieceChars, line.size() - at);
+            if (at + n < line.size() && line[at + n - 1].isHighSurrogate())
+                --n;
+            const QStringView piece = QStringView(line).mid(at, n);
+            QList<int> spans;
+            for (const syntax::Span& span : syntax::highlight(language, piece, state))
+                spans << span.start << span.length << static_cast<int>(span.kind);
+            QList<int> marks;
+            for (const syntax::Found& found : syntax::findWords(piece, words))
+                marks << found.start << found.length;
+            if (!marks.isEmpty() && out.firstMark < 0)
+                out.firstMark = static_cast<int>(out.lines.size());
+            out.spans.append(std::move(spans));
+            out.marks.append(std::move(marks));
+            out.roles.append(static_cast<int>(syntax::lineRoleFor(fileName, line)));
+            if (at == 0)
+                rowOfLine[i] = static_cast<int>(out.lines.size());
+            out.lines.append(line.mid(at, n));
+            out.numbers.append(at == 0 ? i + 1 : 0);
+            out.rows += std::max<int>(1, static_cast<int>((n + 99) / 100));
+            at += n;
+        } while (at < line.size());
+    }
+    for (const syntax::Symbol& symbol : syntax::symbolsFor(fileName, lines.mid(0, count))) {
+        if (symbol.line < 0 || symbol.line >= count || rowOfLine[symbol.line] < 0)
+            continue;
+        out.codeSymbols.append(QVariantMap {
+            {u"title"_s, symbol.title},
+            {u"indent"_s, std::clamp(symbol.level, 0, 4)},
+            {u"row"_s, rowOfLine[symbol.line]},
+        });
+    }
+    return count;
+}
+
+// A member's modified time as the summary and its facts say it; empty: the
+// archive did not say.
+QString memberTimeText(std::int64_t modified)
+{
+    return modified > 0 ? QDateTime::fromSecsSinceEpoch(modified).toLocalTime().toString(u"yyyy-MM-dd HH:mm"_s)
+                        : QString();
+}
+
+// A program or a script Windows would run: never taken out of an archive
+// for a preview, and nothing of it shown but its facts. (A text script --
+// .bat, .ps1 -- is a text kind and shows as text, as a file's does.)
+bool isProgram(const QString& suffix)
+{
+    static const QStringList kTypes {u"exe"_s, u"dll"_s, u"com"_s, u"scr"_s, u"msi"_s, u"msp"_s, u"lnk"_s, u"hta"_s,
+        u"vbs"_s, u"vbe"_s, u"jse"_s, u"wsf"_s, u"wsh"_s, u"cpl"_s, u"ocx"_s, u"sys"_s, u"drv"_s};
+    return kTypes.contains(suffix);
+}
+
 // What a folder holds directly: its folders and its files, counted up to a
 // limit (a folder of a million files would take long).
 std::pair<int, int> countFolder(const QString& path, bool* more, const std::function<bool()>& stale)
@@ -711,6 +796,8 @@ struct FilePreview::Loaded : HexSide {
     int archiveOpen = 0; // ... its folders open above this depth
     QString archiveSummary;
     QString archiveNote;
+    QList<ArchiveMemberInfo> archiveMembers; // Archive: its file rows, for a click (empty: a folder's tree)
+    int archiveMember = -1; // a member's face: which member it is (-1: a file's own)
     PdfPageRenderer::Document pdf; // Pages: opened, its first page (the one it opens at) in `image`
     int page = 0; // ... that page
     double down = 0; // ... how far down it the words searched for are
@@ -1415,6 +1502,11 @@ void FilePreview::follow(const std::optional<Item>& item)
         closePages();
         m_plain = Formatted;
         m_plainNote.clear();
+        clearArchiveMembers();
+        emit archiveMemberChanged();
+        m_archive.clear();
+        m_archiveSummary.clear();
+        m_archiveNote.clear();
         m_message = tr("这一行没有可预览的文件");
         m_summary.clear();
         m_slowTimer.stop();
@@ -1472,6 +1564,8 @@ void FilePreview::close()
     m_facts.clear();
     m_message.clear();
     m_lines.setStringList({});
+    clearArchiveMembers();
+    emit archiveMemberChanged();
     m_archive.clear();
     m_archiveSummary.clear();
     m_archiveNote.clear();
@@ -1528,6 +1622,10 @@ void FilePreview::toggleTable()
 {
     if (!m_open || m_external || m_reading || !m_spreadsheet)
         return;
+    if (m_archiveMember >= 0) { // a csv/tsv member's table and text, in the archive
+        loadMember(m_archiveMember, m_tableMode ? LoadMode::LeaveTable : LoadMode::Table);
+        return;
+    }
     if (m_tableMode && m_fromInternet && !m_delimited) {
         // 解除锁定并原样预览: the mark goes only on this explicit click,
         // then the handler draws it (showFormatted's two steps).
@@ -1552,8 +1650,8 @@ void FilePreview::toggleTable()
 
 void FilePreview::toggleHandler()
 {
-    if (!m_open || m_external || m_reading || !m_switchable)
-        return;
+    if (!m_open || m_external || m_reading || !m_switchable || m_archiveMember >= 0)
+        return; // a member has no handler face: it is not a file
     if (m_handlerMode) {
         m_audioFailedFor.clear(); // a sound file is tried again on its own face
         load(m_item); // back to its built-in face; the host is hidden by load()
@@ -1586,7 +1684,10 @@ void FilePreview::toggleSource()
     // Both faces are built in: the structure by default, the source on
     // 源码预览, and back (retrying the structure when it could not be
     // read and the source is what showed).
-    load(m_item, m_sourceMode ? LoadMode::Default : LoadMode::Source);
+    if (m_archiveMember >= 0)
+        loadMember(m_archiveMember, m_sourceMode ? LoadMode::Default : LoadMode::Source);
+    else
+        load(m_item, m_sourceMode ? LoadMode::Default : LoadMode::Source);
     m_keepPlace = true;
 }
 
@@ -1597,13 +1698,16 @@ void FilePreview::toggleRows()
     // Both faces are built in: the rows by default, the text on 文本预览,
     // and back (retrying the rows when they could not be read and the
     // text is what showed).
-    load(m_item, m_rowsMode ? LoadMode::Source : LoadMode::Rows);
+    if (m_archiveMember >= 0)
+        loadMember(m_archiveMember, m_rowsMode ? LoadMode::Source : LoadMode::Rows);
+    else
+        load(m_item, m_rowsMode ? LoadMode::Source : LoadMode::Rows);
     m_keepPlace = true;
 }
 
 void FilePreview::audioFailed()
 {
-    if (!m_open || m_external || m_reading || m_kind != Audio)
+    if (!m_open || m_external || m_reading || m_kind != Audio || m_archiveMember >= 0)
         return;
     m_audioFailedFor = m_item.path;
     load(m_item); // its facts, with the way to its handler still there
@@ -1643,7 +1747,10 @@ void FilePreview::showFontFace(int face)
     // again; the pick is for this file only, not remembered past it.
     m_fontFaceFor = m_item.path;
     m_fontFaceIndex = face;
-    load(m_item);
+    if (m_archiveMember >= 0)
+        loadMember(m_archiveMember);
+    else
+        load(m_item);
     m_keepPlace = true;
 }
 
@@ -1665,8 +1772,8 @@ void FilePreview::copyTableColumn(int column) const
 
 void FilePreview::togglePages()
 {
-    if (!m_open || m_external || m_reading || !paged() || m_ebookPdf)
-        return; // a print-replica book has no text face to toggle to
+    if (!m_open || m_external || m_reading || !paged() || m_ebookPdf || m_archiveMember >= 0)
+        return; // a print-replica book has no text face to toggle to; a member no pages yet
     if (m_kind == Pages) {
         m_pagesTextFor = m_item.path;
         m_pagesAt = m_pages.currentPage() - 1;
@@ -1747,6 +1854,8 @@ void FilePreview::openFile() // the file in the header, which is the one drawn
     // A copy: who opens it closes the preview first (QuickLook), which empties
     // m_shown. By reference, the path was gone before it was used, and 打开 in
     // 空格预览 closed the window and opened nothing.
+    if (m_archiveMember >= 0)
+        return; // a member is not opened: unpacking it is the archive's own doing
     if (const QString path = m_shown.path; !path.isEmpty())
         emit openRequested(path);
 }
@@ -1758,6 +1867,280 @@ void FilePreview::setWaiting(bool slow, bool stalled)
     m_slow = slow;
     m_stalled = stalled;
     emit slowChanged();
+}
+
+void FilePreview::clearArchiveMembers()
+{
+    m_archiveMembers.clear();
+    m_archiveMember = -1;
+    m_archivePath.clear();
+    m_archiveHeaderSummary.clear();
+}
+
+void FilePreview::openArchiveMember(int member)
+{
+    if (!m_open || m_external || member < 0 || member >= archiveMemberCount())
+        return;
+    const ArchiveMemberInfo& info = m_archiveMembers[member];
+    // A locked row, and one whose path is past the reader's limit, are not
+    // clickable (the lock and the list say so); stepping onto one still
+    // lands on its facts, which say why.
+    if (info.locked || info.path.toUtf8().size() > static_cast<qsizetype>(extractproto::kMaxMemberPath))
+        return;
+    loadMember(member);
+}
+
+void FilePreview::stepArchiveMember(int step)
+{
+    if (!m_open || m_external || m_archiveMember < 0 || archiveMemberCount() == 0)
+        return;
+    const int next = std::clamp(m_archiveMember + step, 0, archiveMemberCount() - 1);
+    if (next != m_archiveMember)
+        loadMember(next);
+}
+
+void FilePreview::closeArchiveMember()
+{
+    if (m_archiveMember < 0)
+        return;
+    ++m_generation; // a member still being read is not shown after all
+    m_reading = false;
+    m_slowTimer.stop();
+    setWaiting(false);
+    m_archiveMember = -1;
+    m_kind = Archive;
+    m_summary = m_archiveHeaderSummary;
+    clearTable();
+    closePages();
+    m_plain = Formatted;
+    m_plainNote.clear();
+    m_facts.clear();
+    m_message.clear();
+    m_lines.setStringList({});
+    m_lineNumbers.clear();
+    m_spans.clear();
+    m_marks.clear();
+    m_roles.clear();
+    m_codeSymbols.clear();
+    m_firstMarkRow = -1;
+    m_markdownDoc = {};
+    m_structDocument = false;
+    setSelection(0, 0, 0, 0);
+    m_images->set({}, {});
+    m_images->clearStruct();
+    m_imageUrl.clear();
+    m_imageSize = {};
+    emit archiveMemberChanged();
+    emit contentChanged();
+    m_images->dropBefore();
+}
+
+// A file inside the archive shown, in the list's place: its bytes are taken
+// out in the document reader's process (readArchiveMember, into memory,
+// nothing on disk) and shown on the face its kind has here -- a picture
+// decoded as a picture file's is, a text file's head decoded as a text
+// file's is, a csv/tsv as its table (or its text, toggled). Every other
+// kind is its facts, saying so: a document's structure, a spreadsheet's
+// cells, a PDF's pages and the rest are read in the reader's process from
+// a file, and a member is not one yet; sound and video play from a path,
+// and a member has none; a handler and 打开 likewise. Nothing is unpacked
+// to disk for any of it.
+void FilePreview::loadMember(int member, LoadMode mode)
+{
+    if (!m_open || m_external || member < 0 || member >= archiveMemberCount() || m_archivePath.isEmpty())
+        return;
+    const quint64 generation = ++m_generation;
+    m_archiveMember = member;
+    emit archiveMemberChanged();
+    m_reading = true;
+    m_keepPlace = true; // the window stays as the list had it: no jump per member
+    setWaiting(false);
+    m_slowTimer.start(kSlow);
+    if (m_host)
+        m_host->hide();
+    const ArchiveMemberInfo info = m_archiveMembers[member];
+    const QString archivePath = m_archivePath;
+    const QStringList textTypes = m_textExtensions;
+    QPointer<FilePreview> self(this);
+    const auto stale = [self, generation] { return !self || self->m_generation.load() != generation; };
+    Lane* const lane = laneForNext();
+    lane->worker.post([self, lane, info, archivePath, textTypes, member, mode, generation, stale] {
+        if (stale())
+            return;
+        struct At {
+            Lane* lane;
+            ~At()
+            {
+                lane->since = 0;
+                lane->step = "";
+            }
+        } const at {lane};
+        lane->step = "a member of the archive";
+        lane->since = steadyMs();
+        auto loaded = std::make_shared<Loaded>();
+        loaded->archiveMember = member;
+        const QString suffix = QFileInfo(info.name).suffix().toLower();
+        const QString modified = memberTimeText(info.modified);
+        QStringList summary {sizeText(info.size), modified};
+        const auto fact = [&](const QString& label, const QString& value) {
+            if (!value.isEmpty())
+                loaded->facts << label << value;
+        };
+        // Its facts, with why there is no face for it: what is known of the
+        // member itself, and where in the archive it is.
+        const auto facts = [&](const QString& why) {
+            loaded->kind = Facts;
+            fact(QCoreApplication::translate("ws::FilePreview", "类型"), fileTypeName(info.name, false));
+            fact(QCoreApplication::translate("ws::FilePreview", "预览"), why);
+            fact(QCoreApplication::translate("ws::FilePreview", "大小"),
+                sizeText(info.size) + (info.size >= 1024 ? u" (%1 B)"_s.arg(QLocale().toString(static_cast<qint64>(info.size))) : QString()));
+            fact(QCoreApplication::translate("ws::FilePreview", "修改时间"), modified);
+            const qsizetype slash = info.path.lastIndexOf(u'\\');
+            const QString where = QFileInfo(archivePath).fileName()
+                + (slash > 0 ? u"\\" + info.path.left(slash) : QString());
+            fact(QCoreApplication::translate("ws::FilePreview", "位置"), where);
+        };
+        const bool delimited = suffix == u"csv" || suffix == u"tsv";
+        const bool picture = isPicture(suffix);
+        const bool text = delimited || suffix.isEmpty() || isText(suffix, textTypes);
+        if (info.locked) {
+            facts(QCoreApplication::translate("ws::FilePreview", "这个文件加了密码，解压时要输入密码才能看"));
+        } else if (info.path.toUtf8().size() > static_cast<qsizetype>(extractproto::kMaxMemberPath)) {
+            facts(QCoreApplication::translate("ws::FilePreview", "这个文件在压缩包里的路径太长，暂时没法预览"));
+        } else if (isVideo(suffix) || isAudio(suffix)) {
+            facts(QCoreApplication::translate("ws::FilePreview", "包内音视频暂不支持预览，解压后可以播放"));
+        } else if (isArchive(suffix)) {
+            facts(QCoreApplication::translate("ws::FilePreview", "压缩包里的压缩包暂不支持预览，解压后可以看里面有什么"));
+        } else if (isProgram(suffix)) {
+            facts(QCoreApplication::translate("ws::FilePreview", "程序文件不在压缩包里预览"));
+        } else if (!picture && !text) {
+            facts(QCoreApplication::translate("ws::FilePreview", "这种格式暂不支持包内预览，解压后可以预览"));
+        } else if (info.size > extractproto::kMaxMemberBytes) {
+            // The whole member would have to come out to show any of it, and
+            // past 64 MB none of it does -- a text file's head included, for
+            // now: said as it is, not as a head that was shown.
+            facts(QCoreApplication::translate("ws::FilePreview",
+                "这个文件超过 64 MB，包内预览暂时读不了这么大的文件，解压后可以预览"));
+        } else {
+            const std::wstring native = QString(archivePath).replace(u'/', u'\\').toStdWString();
+            const DocExtractor::Member read
+                = previewReader().readArchiveMember(native, info.path.toStdString(), info.index, stale);
+            if (stale())
+                return;
+            if (read.retry) {
+                facts(QCoreApplication::translate("ws::FilePreview", "读压缩包的后台程序没能启动，返回清单再点一次试试"));
+            } else if (read.status == extractproto::Status::Encrypted) {
+                facts(QCoreApplication::translate("ws::FilePreview", "这个文件加了密码，解压时要输入密码才能看"));
+            } else if (read.status == extractproto::Status::Unsupported) {
+                facts(QCoreApplication::translate("ws::FilePreview",
+                    "这个文件超过 64 MB，包内预览暂时读不了这么大的文件，解压后可以预览"));
+            } else if (read.status != extractproto::Status::Ok) {
+                facts(QCoreApplication::translate("ws::FilePreview", "没能读出这个文件：压缩包可能改动过或已损坏"));
+            } else if (picture) {
+                QSize original;
+                QImage image = decodePictureData(
+                    QByteArray::fromRawData(read.bytes.data(), static_cast<qsizetype>(read.bytes.size())),
+                    kLargestPicture, &original, 0, nullptr, kArchiveMemberPixels);
+                if (image.isNull()) {
+                    facts(original.width() > 0
+                            && static_cast<qint64>(original.width()) * original.height() > kArchiveMemberPixels
+                            ? QCoreApplication::translate("ws::FilePreview", "这张图片像素太多（超过 2.5 亿），暂时没法预览")
+                            : QCoreApplication::translate("ws::FilePreview", "读不了这张图片的格式，或者它已经损坏"));
+                } else {
+                    loaded->kind = Picture;
+                    loaded->imageSize = image.size();
+                    summary.append(u"%1 × %2"_s.arg(original.width()).arg(original.height()));
+                    loaded->image = std::move(image);
+                }
+            } else {
+                // Its head, as a text file's: the first 1 MB decoded, the
+                // rest said to be past it.
+                const std::string_view headBytes(read.bytes.data(), std::min(read.bytes.size(), kTextBytes));
+                const filetext::Head head = filetext::decodeHead(headBytes, info.size);
+                if (head.status != filetext::Status::Ok) {
+                    facts(QCoreApplication::translate("ws::FilePreview", "这个文件不是文本，暂时没法在压缩包里预览"));
+                } else if (head.text.isEmpty()) {
+                    loaded->kind = Message;
+                    loaded->message = QCoreApplication::translate("ws::FilePreview", "空文件");
+                } else if (delimited && mode != LoadMode::LeaveTable) {
+                    loaded->delimited = true;
+                    loaded->spreadsheet = true;
+                    auto wb = contenttable::parseDelimited(head.text, suffix == u"tsv", head.cut, stale);
+                    if (stale())
+                        return;
+                    if (wb && !wb->sheets.empty() && wb->sheets.front().maxCol >= 2) {
+                        loaded->tableMode = true;
+                        loaded->kind = Table;
+                        loaded->workbook = wb;
+                        summary.append(QCoreApplication::translate("ws::FilePreview", "内置预览 · 表格"));
+                        if (head.cut)
+                            summary.append(QCoreApplication::translate("ws::FilePreview", "仅显示前 1 MB"));
+                    } else {
+                        // Not a table it can read (one column, say): its text,
+                        // and why, as a csv file's face says.
+                        loaded->kind = Text;
+                        TextRows rows;
+                        const int count = splitText(head.text, syntax::languageFor(info.name), {}, info.name, rows);
+                        loaded->lines = std::move(rows.lines);
+                        loaded->numbers = std::move(rows.numbers);
+                        loaded->spans = std::move(rows.spans);
+                        loaded->marks = std::move(rows.marks);
+                        loaded->roles = std::move(rows.roles);
+                        loaded->codeSymbols = std::move(rows.codeSymbols);
+                        loaded->lineCount = rows.lineCount;
+                        loaded->rows = rows.rows;
+                        summary.append(QCoreApplication::translate("ws::FilePreview", "未能按表格预览"));
+                        summary.append(head.cut ? QCoreApplication::translate("ws::FilePreview", "前 %1 行").arg(count)
+                                                : QCoreApplication::translate("ws::FilePreview", "%1 行").arg(count));
+                    }
+                } else {
+                    loaded->delimited = delimited;
+                    loaded->spreadsheet = delimited;
+                    loaded->kind = Text;
+                    TextRows rows;
+                    const syntax::Language language = syntax::languageFor(info.name);
+                    const int count = splitText(head.text, language, {}, info.name, rows);
+                    loaded->lines = std::move(rows.lines);
+                    loaded->numbers = std::move(rows.numbers);
+                    loaded->spans = std::move(rows.spans);
+                    loaded->marks = std::move(rows.marks);
+                    loaded->roles = std::move(rows.roles);
+                    loaded->codeSymbols = std::move(rows.codeSymbols);
+                    loaded->lineCount = rows.lineCount;
+                    loaded->rows = rows.rows;
+                    if (language == syntax::Language::Markdown && head.text.size() <= markdownpreview::kMostChars) {
+                        // No folder to resolve a relative picture against:
+                        // those are placeholders, as a structure's are.
+                        loaded->markdownBase = QUrl();
+                        loaded->markdownDoc = markdownpreview::prepare(head.text, loaded->markdownBase);
+                    }
+                    if (suffix == u"html" || suffix == u"htm")
+                        summary.append(QCoreApplication::translate("ws::FilePreview", "网页源码"));
+                    QString encoding;
+                    switch (head.encoding) {
+                    case filetext::HeadEncoding::Utf8: encoding = u"UTF-8"_s; break;
+                    case filetext::HeadEncoding::Utf8Bom: encoding = u"UTF-8 BOM"_s; break;
+                    case filetext::HeadEncoding::Utf16LE: encoding = u"UTF-16 LE"_s; break;
+                    case filetext::HeadEncoding::Utf16BE: encoding = u"UTF-16 BE"_s; break;
+                    case filetext::HeadEncoding::Ansi:
+                        encoding = head.codePage == 936 ? u"GBK"_s
+                            : head.codePage == 950      ? u"Big5"_s
+                                                        : u"ANSI %1"_s.arg(head.codePage);
+                        break;
+                    }
+                    summary.append(encoding);
+                    summary.append(head.cut ? QCoreApplication::translate("ws::FilePreview", "前 %1 行").arg(count)
+                                            : QCoreApplication::translate("ws::FilePreview", "%1 行").arg(count));
+                }
+            }
+        }
+        summary.removeAll(QString());
+        loaded->summary = summary.join(u"  ·  "_s);
+        QMetaObject::invokeMethod(self, [self, generation, loaded] {
+            if (self)
+                self->apply(generation, loaded);
+        }, Qt::QueuedConnection);
+    });
 }
 
 void FilePreview::load(const Item& item, LoadMode mode)
@@ -1846,49 +2229,17 @@ void FilePreview::load(const Item& item, LoadMode mode)
     const syntax::Language language = syntax::languageFor(fileName);
     const QStringList words = item.words;
     const auto split = [language, words, fileName](const QString& text, Loaded& loaded) {
-        const QStringList lines = text.split(u'\n');
-        int count = static_cast<int>(lines.size());
-        if (count > 1 && lines.last().isEmpty())
-            --count; // the end of the last line, not a line
-        loaded.lineCount = count;
-        QVector<int> rowOfLine(count, -1);
-        syntax::State state;
-        for (int i = 0; i < count; ++i) {
-            const QString& line = lines[i];
-            qsizetype at = 0;
-            do {
-                qsizetype n = std::min(kPieceChars, line.size() - at);
-                if (at + n < line.size() && line[at + n - 1].isHighSurrogate())
-                    --n;
-                const QStringView piece = QStringView(line).mid(at, n);
-                QList<int> spans;
-                for (const syntax::Span& span : syntax::highlight(language, piece, state))
-                    spans << span.start << span.length << static_cast<int>(span.kind);
-                QList<int> marks;
-                for (const syntax::Found& found : syntax::findWords(piece, words))
-                    marks << found.start << found.length;
-                if (!marks.isEmpty() && loaded.firstMark < 0)
-                    loaded.firstMark = static_cast<int>(loaded.lines.size());
-                loaded.spans.append(std::move(spans));
-                loaded.marks.append(std::move(marks));
-                loaded.roles.append(static_cast<int>(syntax::lineRoleFor(fileName, line)));
-                if (at == 0)
-                    rowOfLine[i] = static_cast<int>(loaded.lines.size());
-                loaded.lines.append(line.mid(at, n));
-                loaded.numbers.append(at == 0 ? i + 1 : 0);
-                loaded.rows += std::max<int>(1, static_cast<int>((n + 99) / 100));
-                at += n;
-            } while (at < line.size());
-        }
-        for (const syntax::Symbol& symbol : syntax::symbolsFor(fileName, lines.mid(0, count))) {
-            if (symbol.line < 0 || symbol.line >= count || rowOfLine[symbol.line] < 0)
-                continue;
-            loaded.codeSymbols.append(QVariantMap {
-                {u"title"_s, symbol.title},
-                {u"indent"_s, std::clamp(symbol.level, 0, 4)},
-                {u"row"_s, rowOfLine[symbol.line]},
-            });
-        }
+        TextRows rows;
+        const int count = splitText(text, language, words, fileName, rows);
+        loaded.lines = std::move(rows.lines);
+        loaded.numbers = std::move(rows.numbers);
+        loaded.spans = std::move(rows.spans);
+        loaded.marks = std::move(rows.marks);
+        loaded.roles = std::move(rows.roles);
+        loaded.codeSymbols = std::move(rows.codeSymbols);
+        loaded.firstMark = rows.firstMark;
+        loaded.lineCount = rows.lineCount;
+        loaded.rows = rows.rows;
         return count;
     };
     // The Hex toggle's kept sides belong to this file alone: any other
@@ -2359,6 +2710,21 @@ void FilePreview::load(const Item& item, LoadMode mode)
                             made.size = sizeText(row.size);
                         if (row.folder)
                             made.items = tr("%n 项", static_cast<int>(row.items));
+                        if (!row.folder && row.member < listed.list.members.size()) {
+                            // A file row a click opens: its whole path and
+                            // place in the list, kept for the reader. Rows
+                            // past the tree's cap have no row and no member.
+                            const archiveproto::Member& member = listed.list.members[row.member];
+                            ArchiveMemberInfo info;
+                            info.path = QString::fromUtf8(member.path.data(), static_cast<qsizetype>(member.path.size()));
+                            info.name = made.name;
+                            info.index = row.member;
+                            info.size = member.size;
+                            info.modified = member.modified;
+                            info.locked = member.locked;
+                            made.member = static_cast<int>(loaded->archiveMembers.size());
+                            loaded->archiveMembers.append(std::move(info));
+                        }
                         loaded->archive.append(std::move(made));
                     }
                     loaded->archiveOpen = static_cast<int>(archivetree::openDepth(tree, kArchiveOpenRows));
@@ -2998,12 +3364,29 @@ void FilePreview::apply(quint64 generation, std::shared_ptr<Loaded> loaded)
     m_lineCount = loaded->lineCount;
     m_textRows = loaded->rows;
     m_lines.setStringList(loaded->lines);
-    m_archiveSummary = loaded->archiveSummary;
-    m_archiveNote = loaded->archiveNote;
-    if (loaded->kind == Archive)
+    if (loaded->archiveMember >= 0) {
+        // A member's face: the list and its members stay under it, scroll
+        // place and all, for the return.
+        m_archiveMember = loaded->archiveMember;
+        emit archiveMemberChanged();
+    } else if (loaded->kind == Archive) {
+        m_archiveMembers = std::move(loaded->archiveMembers);
+        m_archiveMember = -1;
+        m_archivePath = m_archiveMembers.isEmpty() ? QString() : m_item.path;
+        m_archiveHeaderSummary = loaded->summary;
+        m_archiveSummary = loaded->archiveSummary;
+        m_archiveNote = loaded->archiveNote;
         m_archive.reset(std::move(loaded->archive), loaded->archiveOpen);
-    else
+        ++m_archiveRevision;
+        emit archiveRevisionChanged();
+        emit archiveMemberChanged();
+    } else {
+        clearArchiveMembers();
+        m_archiveSummary.clear();
+        m_archiveNote.clear();
         m_archive.clear();
+        emit archiveMemberChanged();
+    }
     const QString id = QString::number(generation);
     m_imageUrl = loaded->image.isNull() ? QString() : u"image://%1/%2"_s.arg(m_imageScheme, id);
     const QSize firstPage = loaded->image.size();
@@ -3166,7 +3549,10 @@ QRect FilePreview::placeBeside(QSize wanted)
         // As tall as its rows at first (the ones the folders left open), and what is said above them.
         const int step = uisize::fontStep(uisize::parse(SystemTheme::uiSize()));
         const int row = step == 0 ? 26 : step == 2 ? 30 : 28;
-        want = QSize(760, std::clamp(kHeader + kPad + kArchiveHead + m_archive.rowCount() * row, 320, tallest * 85 / 100));
+        // With members to open, tall enough for one of them: clicking a row
+        // does not make the window jump.
+        const int least = std::min(m_archiveMembers.isEmpty() ? 320 : 560, tallest * 85 / 100);
+        want = QSize(760, std::clamp(kHeader + kPad + kArchiveHead + m_archive.rowCount() * row, least, tallest * 85 / 100));
         break;
     }
     case Video:
@@ -3276,7 +3662,8 @@ QRect FilePreview::placeCentred(QSize wanted)
     case Archive: {
         const int step = uisize::fontStep(uisize::parse(SystemTheme::uiSize()));
         const int row = step == 0 ? 26 : step == 2 ? 30 : 28;
-        want = QSize(820, std::clamp(chrome + kPad + kArchiveHead + m_archive.rowCount() * row, 360, most.height()));
+        const int least = std::min(m_archiveMembers.isEmpty() ? 360 : 600, most.height());
+        want = QSize(820, std::clamp(chrome + kPad + kArchiveHead + m_archive.rowCount() * row, least, most.height()));
         break;
     }
     case Table:
@@ -3378,7 +3765,7 @@ void FilePreview::startHandler(quint64 generation, const QUuid& handler)
 // in time: what is known of the file instead (a thumbnail, its facts).
 void FilePreview::handlerFailed(quint64 generation)
 {
-    if (generation != m_generation.load() || !m_open || m_external)
+    if (generation != m_generation.load() || !m_open || m_external || m_archiveMember >= 0)
         return;
     m_noHandlerFor = m_item.path;
     load(m_item);
@@ -3386,7 +3773,7 @@ void FilePreview::handlerFailed(quint64 generation)
 
 void FilePreview::showFormatted()
 {
-    if (!m_open || m_external || m_reading)
+    if (!m_open || m_external || m_reading || m_archiveMember >= 0)
         return;
     if (m_plain == FromInternet) {
         // As 解除锁定 in the file's properties does: its mark of the web goes.

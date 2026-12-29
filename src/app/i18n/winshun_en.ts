@@ -4094,6 +4094,22 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
 <context>
     <name>PreviewBody</name>
     <message>
+        <source>返回清单</source>
+        <translation>Back to the list</translation>
+    </message>
+    <message>
+        <source>第 %1 / %2 个</source>
+        <translation>%1 of %2</translation>
+    </message>
+    <message>
+        <source>上一个文件</source>
+        <translation>Previous file</translation>
+    </message>
+    <message>
+        <source>下一个文件</source>
+        <translation>Next file</translation>
+    </message>
+    <message>
         <source>字体 %1</source>
         <translation>Font %1</translation>
     </message>
@@ -13235,6 +13251,66 @@ Content index: %5</translation>
     <message>
         <source>十六进制</source>
         <translation>Hex</translation>
+    </message>
+    <message>
+        <source>这个文件加了密码，解压时要输入密码才能看</source>
+        <translation>This file is password-protected; unpacking it asks for the password</translation>
+    </message>
+    <message>
+        <source>这个文件在压缩包里的路径太长，暂时没法预览</source>
+        <translation>This file's path in the archive is too long to preview</translation>
+    </message>
+    <message>
+        <source>包内音视频暂不支持预览，解压后可以播放</source>
+        <translation>Sound and video inside an archive cannot be previewed yet; unpack it to play it</translation>
+    </message>
+    <message>
+        <source>压缩包里的压缩包暂不支持预览，解压后可以看里面有什么</source>
+        <translation>An archive inside an archive cannot be previewed yet; unpack it to see what is inside</translation>
+    </message>
+    <message>
+        <source>程序文件不在压缩包里预览</source>
+        <translation>Programs are not previewed inside an archive</translation>
+    </message>
+    <message>
+        <source>这种格式暂不支持包内预览，解压后可以预览</source>
+        <translation>This kind of file cannot be previewed inside an archive yet; unpack it to preview it</translation>
+    </message>
+    <message>
+        <source>这个文件超过 64 MB，包内预览暂时读不了这么大的文件，解压后可以预览</source>
+        <translation>This file is over 64 MB, too large to preview inside the archive; unpack it to preview it</translation>
+    </message>
+    <message>
+        <source>读压缩包的后台程序没能启动，返回清单再点一次试试</source>
+        <translation>The background program that reads archives did not start; go back to the list and click again</translation>
+    </message>
+    <message>
+        <source>没能读出这个文件：压缩包可能改动过或已损坏</source>
+        <translation>This file could not be read: the archive may have changed, or be damaged</translation>
+    </message>
+    <message>
+        <source>这张图片像素太多（超过 2.5 亿），暂时没法预览</source>
+        <translation>This picture has too many pixels (over 250 million) to preview</translation>
+    </message>
+    <message>
+        <source>读不了这张图片的格式，或者它已经损坏</source>
+        <translation>This picture's format cannot be read, or it is damaged</translation>
+    </message>
+    <message>
+        <source>这个文件不是文本，暂时没法在压缩包里预览</source>
+        <translation>This file is not text, so it cannot be previewed inside the archive</translation>
+    </message>
+    <message>
+        <source>内置预览 · 表格</source>
+        <translation>Built-in preview · Table</translation>
+    </message>
+    <message>
+        <source>未能按表格预览</source>
+        <translation>Could not be previewed as a table</translation>
+    </message>
+    <message>
+        <source>网页源码</source>
+        <translation>Web page source</translation>
     </message>
     <message>
         <source>%1 文件</source>

@@ -25,6 +25,13 @@ Item {
 
     clip: true
 
+    // The faces, under a member's bar when a file inside an archive shows
+    // in its list's place (memberBar below).
+    Item {
+        id: faces
+        anchors.fill: parent
+        anchors.topMargin: memberBar.visible ? memberBar.height : 0
+
     Loader {
         anchors.fill: parent
         anchors.margins: 8
@@ -1489,13 +1496,15 @@ Item {
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 6
             clip: true
-            model: archive.shown ? body.preview.archiveRows : null
+            model: body.preview.archiveRows
             boundsBehavior: Flickable.StopAtBounds
             reuseItems: true
 
             Connections {
                 target: body.preview
-                function onContentChanged() { archiveList.positionViewAtBeginning() }
+                // A new archive's list starts at its top; a member's return
+                // keeps the place the list was left at.
+                function onArchiveRevisionChanged() { archiveList.positionViewAtBeginning() }
             }
 
             delegate: Item {
@@ -1509,26 +1518,29 @@ Item {
                 required property string items
                 required property bool locked
                 required property bool more
+                required property int member
+                readonly property bool clickable: row.folder || (row.member >= 0 && !row.locked)
                 readonly property real indent: body.padding + Math.min(row.depth, 12) * 16
 
                 width: archiveList.width
                 height: archive.rowHeight
 
-                Rectangle { // a folder is a button: it answers the pointer
+                Rectangle { // a folder, and a file that opens: buttons, answering the pointer
                     anchors.fill: parent
                     anchors.leftMargin: 6
                     anchors.rightMargin: 6
                     radius: Theme.smallControlRadius
                     color: Theme.hover
-                    visible: row.folder && pointer.hovered
+                    visible: row.clickable && pointer.hovered
                 }
                 HoverHandler {
                     id: pointer
-                    cursorShape: row.folder ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    cursorShape: row.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor
                 }
                 TapHandler {
-                    enabled: row.folder
-                    onTapped: body.preview.toggleArchiveFolder(row.index)
+                    enabled: row.clickable
+                    onTapped: row.folder ? body.preview.toggleArchiveFolder(row.index)
+                                          : body.preview.openArchiveMember(row.member)
                 }
 
                 Glyph {
@@ -1881,4 +1893,95 @@ Item {
         color: Theme.faint
         font.pixelSize: Theme.uiBody
     }
+    } // faces
+
+    // A file inside the archive, in the list's place: back to the list, its
+    // name, which of them it is, and the one before and after (every file
+    // row of the tree, in its order; the ends do not wrap).
+    Item {
+        id: memberBar
+        objectName: "previewArchiveMemberBar"
+        visible: body.preview.archiveMember >= 0
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: visible ? 44 : 0
+
+        FlatButton {
+            id: memberBack
+            objectName: "previewArchiveMemberBack"
+            dpr: body.dpr
+            anchors.left: parent.left
+            anchors.leftMargin: 8
+            anchors.verticalCenter: parent.verticalCenter
+            flat: true
+            height: 32
+            glyph: "ph:arrow-left"
+            text: qsTr("返回清单")
+            Accessible.name: qsTr("返回清单")
+            onClicked: body.preview.closeArchiveMember()
+        }
+        Text {
+            anchors.left: memberBack.right
+            anchors.leftMargin: 8
+            anchors.right: memberCount.left
+            anchors.rightMargin: 12
+            anchors.verticalCenter: parent.verticalCenter
+            text: body.preview.archiveMemberName
+            textFormat: Text.PlainText
+            elide: Text.ElideMiddle
+            color: Theme.text
+            font.pixelSize: Theme.uiBody
+            font.contextFontMerging: true
+        }
+        Text {
+            id: memberCount
+            objectName: "previewArchiveMemberCount"
+            anchors.right: memberPrev.left
+            anchors.rightMargin: 8
+            anchors.verticalCenter: parent.verticalCenter
+            text: qsTr("第 %1 / %2 个").arg(body.preview.archiveMember + 1).arg(body.preview.archiveMemberCount)
+            textFormat: Text.PlainText
+            color: Theme.subtext
+            font.pixelSize: Theme.uiCaption
+        }
+        FlatButton {
+            id: memberPrev
+            objectName: "previewArchiveMemberPrev"
+            dpr: body.dpr
+            anchors.right: memberNext.left
+            anchors.rightMargin: 4
+            anchors.verticalCenter: parent.verticalCenter
+            flat: true
+            width: 32
+            height: 32
+            glyph: "ph:caret-left"
+            enabled: body.preview.archiveMember > 0
+            Accessible.name: qsTr("上一个文件")
+            onClicked: body.preview.stepArchiveMember(-1)
+        }
+        FlatButton {
+            id: memberNext
+            objectName: "previewArchiveMemberNext"
+            dpr: body.dpr
+            anchors.right: parent.right
+            anchors.rightMargin: 8
+            anchors.verticalCenter: parent.verticalCenter
+            flat: true
+            width: 32
+            height: 32
+            glyph: "ph:caret-right"
+            enabled: body.preview.archiveMember + 1 < body.preview.archiveMemberCount
+            Accessible.name: qsTr("下一个文件")
+            onClicked: body.preview.stepArchiveMember(1)
+        }
+        Hook {
+            anchors.bottom: parent.bottom
+            width: parent.width
+            height: Theme.edge(body.dpr)
+            part: Theme.separator
+            dpr: body.dpr
+        }
+    }
+
 }

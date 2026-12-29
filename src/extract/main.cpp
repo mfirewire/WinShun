@@ -141,7 +141,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
             && request.magic != ws::extractproto::kDrawMagic && request.magic != ws::extractproto::kFindMagic
             && request.magic != ws::extractproto::kTableMagic && request.magic != ws::extractproto::kMailMagic
             && request.magic != ws::extractproto::kFontMagic && request.magic != ws::extractproto::kStructMagic
-            && request.magic != ws::extractproto::kRowsMagic)
+            && request.magic != ws::extractproto::kRowsMagic && request.magic != ws::extractproto::kMemberMagic)
             return 3;
         const auto file = reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(request.file));
         const auto answer = [pipe](ws::extractproto::Status status, const void* payload, std::size_t bytes) {
@@ -280,6 +280,21 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
             const std::string payload
                 = status == ws::extractproto::Status::Ok ? ws::rowsproto::serialize(rows) : std::string();
             if (!answer(status, payload.data(), payload.size()))
+                return 0;
+            continue;
+        }
+        if (request.magic == ws::extractproto::kMemberMagic) { // one member of an archive, its bytes
+            ws::extractproto::MemberPath named;
+            if (!readExact(pipe, &named, sizeof named) || named.bytes > ws::extractproto::kMaxMemberPath)
+                return 3;
+            std::string path(named.bytes, '\0');
+            if (named.bytes > 0 && !readExact(pipe, path.data(), path.size()))
+                return 0;
+            std::string payload;
+            const ws::extractproto::Status status
+                = ws::extract::readMember(file, request.codePage, path, request.maxText, payload);
+            ::CloseHandle(file);
+            if (!answer(status, payload.data(), status == ws::extractproto::Status::Ok ? payload.size() : 0))
                 return 0;
             continue;
         }

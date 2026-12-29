@@ -450,7 +450,7 @@ DocExtractor::Result DocExtractor::extractFile(
 
 bool DocExtractor::ask(HANDLE file, std::uint64_t size, std::uint32_t magic, std::uint64_t argument,
     std::uint64_t maxPayload, bool endAfter, const std::function<bool()>& cancelled, extractproto::Status& status,
-    std::string& payload, bool& retry)
+    std::string& payload, bool& retry, std::string after)
 {
     auto p = acquire(cancelled);
     if (!p) {
@@ -469,7 +469,7 @@ bool DocExtractor::ask(HANDLE file, std::uint64_t size, std::uint32_t magic, std
     request.file = reinterpret_cast<std::uintptr_t>(remote);
     request.fileSize = size;
     request.maxText = argument;
-    const Io io = p->converse(request, {}, maxPayload, size, timeFor(size), cancelled, status, payload);
+    const Io io = p->converse(request, after, maxPayload, size, timeFor(size), cancelled, status, payload);
     if (io != Io::Done) {
         p.reset(); // in the middle of something: ended, and replaced when needed
         release(nullptr);
@@ -685,6 +685,39 @@ DocExtractor::Listed DocExtractor::listArchive(
         result.list = std::move(*list);
     else
         result.status = extractproto::Status::Failed;
+    return result;
+}
+
+DocExtractor::Member DocExtractor::readArchiveMember(
+    std::wstring_view path, const std::string& member, std::uint32_t index, const std::function<bool()>& cancelled)
+{
+    Member result;
+    if (member.empty() || member.size() > extractproto::kMaxMemberPath)
+        return result;
+    const win32::UniqueHandle file(::CreateFileW(win32::longPath(path).c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, nullptr));
+    FILE_BASIC_INFO basic {};
+    LARGE_INTEGER size {};
+    if (!file.valid() || !::GetFileInformationByHandleEx(file.get(), FileBasicInfo, &basic, sizeof basic)
+        || !::GetFileSizeEx(file.get(), &size))
+        return result;
+    constexpr DWORD kNotHere = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN
+        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+    if ((basic.FileAttributes & kNotHere) || size.QuadPart <= 0)
+        return result;
+    extractproto::MemberPath named;
+    named.bytes = static_cast<std::uint32_t>(member.size());
+    std::string after(reinterpret_cast<const char*>(&named), sizeof named);
+    after += member;
+    std::string payload;
+    extractproto::Status status = extractproto::Status::Failed;
+    // The process stays for the next one: a member is read into one string.
+    if (!ask(file.get(), static_cast<std::uint64_t>(size.QuadPart), extractproto::kMemberMagic, index,
+            extractproto::kMaxMemberBytes, false, cancelled, status, payload, result.retry, std::move(after)))
+        return result;
+    result.status = status;
+    if (status == extractproto::Status::Ok)
+        result.bytes = std::move(payload);
     return result;
 }
 

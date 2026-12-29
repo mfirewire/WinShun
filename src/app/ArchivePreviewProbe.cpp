@@ -4,11 +4,13 @@
 #include "FilePreview.h"
 #include "WindowFrame.h"
 
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
 #include <QGuiApplication>
+#include <QImage>
 #include <QMouseEvent>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -70,6 +72,28 @@ bool writeZip(const QString& path, const QList<QPair<QString, int>>& names)
     return ok;
 }
 
+bool writeZipData(const QString& path, const QList<QPair<QString, QByteArray>>& names)
+{
+    mz_zip_archive zip {};
+    if (!mz_zip_writer_init_heap(&zip, 0, 0))
+        return false;
+    bool ok = true;
+    for (const auto& [name, data] : names) {
+        const QByteArray utf8 = name.toUtf8();
+        ok = ok && mz_zip_writer_add_mem(&zip, utf8.constData(), data.constData(), static_cast<size_t>(data.size()), MZ_BEST_SPEED);
+    }
+    void* bytes = nullptr;
+    size_t size = 0;
+    ok = ok && mz_zip_writer_finalize_heap_archive(&zip, &bytes, &size);
+    if (ok) {
+        QFile out(path);
+        ok = out.open(QIODevice::WriteOnly) && out.write(static_cast<const char*>(bytes), static_cast<qint64>(size)) == static_cast<qint64>(size);
+    }
+    mz_free(bytes);
+    mz_zip_writer_end(&zip);
+    return ok;
+}
+
 } // namespace
 
 bool checkArchivePreview(QQmlEngine* engine, const QDir& output, const QString& fixtures, bool narrow)
@@ -108,6 +132,22 @@ bool checkArchivePreview(QQmlEngine* engine, const QDir& output, const QString& 
     check(writeZip(many, lots), u"made the zip of many files"_s);
     const QString empty = zips + u"/空的.zip"_s;
     check(writeZip(empty, {}), u"made the empty zip"_s);
+    // One of each face a member can take, and one too large to take out.
+    QImage dot(16, 16, QImage::Format_RGB32);
+    dot.fill(Qt::red);
+    QByteArray png;
+    QBuffer pngOut(&png);
+    pngOut.open(QIODevice::WriteOnly);
+    dot.save(&pngOut, "PNG");
+    const QString members = zips + u"/成员.zip"_s;
+    check(writeZipData(members,
+              {{u"01.png"_s, png},
+                  {u"02.txt"_s, QByteArray("hello member\nsecond line\n")},
+                  {u"03.csv"_s, QByteArray("name,score\nann,3\nbob,5\n")},
+                  {u"04.docx"_s, QByteArray(400, '\0')},
+                  {u"05.mp3"_s, QByteArray(400, '\0')},
+                  {u"06-big.txt"_s, QByteArray(65 * 1024 * 1024, '\0')}}),
+        u"made the members zip"_s);
 
     FilePreview look;
     look.setBuiltInOnly(true);
@@ -163,6 +203,96 @@ bool checkArchivePreview(QQmlEngine* engine, const QDir& output, const QString& 
     if (auto* list = named(window->contentItem(), u"previewArchiveRows"))
         check(list->height() > 100, u"the list has room: %1 px"_s.arg(list->height()));
 
+
+    // A member in the list's place: a picture by a click on its row, then
+    // every other file in tree order by stepping, and the list again.
+    showFile(members);
+    check(look.kind() == FilePreview::Archive && look.archiveMember() == -1, u"the members zip lists first"_s);
+    check(look.archiveMemberCount() == 6, u"six members to step through: %1"_s.arg(look.archiveMemberCount()));
+    const auto waitMember = [&] {
+        for (int i = 0; i < 400 && look.reading(); ++i)
+            wait(20);
+        wait(100);
+        window->grabWindow();
+    };
+    const auto clickRow = [&](int visible) {
+        QQuickItem* list = named(window->contentItem(), u"previewArchiveRows");
+        QQuickItem* item = nullptr;
+        if (list)
+            QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem*, item), Q_ARG(int, visible));
+        check(item, u"the member's row is made"_s);
+        if (!item)
+            return;
+        const QPointF at = item->mapToScene({item->width() / 2, item->height() / 2});
+        for (const auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+            QMouseEvent click(type, at, window->mapToGlobal(at), Qt::LeftButton,
+                type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, {});
+            QCoreApplication::sendEvent(window, &click);
+        }
+    };
+    int pictureRow = -1;
+    for (int i = 0; i < rows(); ++i) {
+        if (look.archiveRows()->index(i, 0).data(ArchiveRows::MemberRole).toInt() == 0)
+            pictureRow = i;
+    }
+    check(pictureRow >= 0, u"the picture's row names its member"_s);
+    if (pictureRow >= 0)
+        clickRow(pictureRow);
+    waitMember();
+    check(look.kind() == FilePreview::Picture && look.archiveMember() == 0,
+        u"a click shows the picture member: kind %1 member %2"_s.arg(look.kind()).arg(look.archiveMember()));
+    check(text(u"previewArchiveMemberCount").contains(u"1 / 6"_s),
+        u"the bar says which: "_s + text(u"previewArchiveMemberCount"));
+    grab(u"archive-member-picture.png"_s);
+    look.stepArchiveMember(1);
+    waitMember();
+    check(look.kind() == FilePreview::Text && look.archiveMember() == 1 && look.lineAt(0) == u"hello member"_s,
+        u"the next member is its text: "_s + look.lineAt(0));
+    look.stepArchiveMember(1);
+    waitMember();
+    check(look.kind() == FilePreview::Table && look.archiveMember() == 2, u"the csv member is its table"_s);
+    look.toggleTable();
+    waitMember();
+    check(look.kind() == FilePreview::Text && look.archiveMember() == 2,
+        u"the csv member toggles to its text, still in the archive"_s);
+    look.toggleTable();
+    waitMember();
+    check(look.kind() == FilePreview::Table && look.archiveMember() == 2, u"and back to its table"_s);
+    grab(u"archive-member-csv.png"_s);
+    look.stepArchiveMember(1);
+    waitMember();
+    check(look.kind() == FilePreview::Facts && look.facts().join(u' ').contains(u"暂不支持包内预览"_s),
+        u"a document member is its facts, saying so: "_s + look.facts().join(u' '));
+    look.stepArchiveMember(1);
+    waitMember();
+    check(look.kind() == FilePreview::Facts && look.facts().join(u' ').contains(u"音视频"_s),
+        u"a sound member is its facts: "_s + look.facts().join(u' '));
+    look.stepArchiveMember(1);
+    waitMember();
+    check(look.kind() == FilePreview::Facts && look.facts().join(u' ').contains(u"超过 64 MB"_s),
+        u"a text member past 64 MB is its facts, saying so: "_s + look.facts().join(u' '));
+    look.stepArchiveMember(1);
+    waitMember();
+    check(look.archiveMember() == 5, u"no step past the last member"_s);
+    look.closeArchiveMember();
+    wait(100);
+    check(look.kind() == FilePreview::Archive && look.archiveMember() == -1, u"back to the list"_s);
+    grab(u"archive-members.png"_s);
+
+    // A folder's tree is not an archive's: its file rows open nothing.
+    const QString folderPath = zips + u"/folder"_s;
+    QDir().mkpath(folderPath);
+    {
+        QFile note(folderPath + u"/note.txt"_s);
+        check(note.open(QIODevice::WriteOnly) && note.write("hi") == 2, u"made the folder's file"_s);
+    }
+    showFile(folderPath);
+    check(look.kind() == FilePreview::Archive && look.archiveMemberCount() == 0,
+        u"a folder tree has no members: %1"_s.arg(look.archiveMemberCount()));
+    look.openArchiveMember(0);
+    wait(100);
+    check(look.kind() == FilePreview::Archive && look.archiveMember() == -1, u"a folder's file row opens nothing"_s);
+
     // Thousands of files: the tree is cut, and says so.
     showFile(many);
     check(look.kind() == FilePreview::Archive, u"a zip of thousands is an archive too"_s);
@@ -214,6 +344,9 @@ bool checkArchivePreview(QQmlEngine* engine, const QDir& output, const QString& 
         const auto fixture = [&](const QString& name) { return QDir(fixtures).filePath(name); };
         showFile(fixture(u"locked-files.7z"_s));
         check(look.kind() == FilePreview::Archive && look.archiveNote().length() > 0, u"data behind a password: names shown, and said: "_s + look.archiveNote());
+        look.openArchiveMember(0);
+        wait(100);
+        check(look.kind() == FilePreview::Archive && look.archiveMember() == -1, u"a locked member's row opens nothing"_s);
         grab(u"archive-locked-files.png"_s);
         showFile(fixture(u"locked-names.7z"_s));
         check(look.kind() == FilePreview::Facts && look.facts().size() >= 4, u"names behind a password: the facts, with why"_s);

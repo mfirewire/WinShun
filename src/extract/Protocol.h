@@ -25,7 +25,13 @@
 // PagePart follows; no payload. kFindMagic looks for the words from page
 // `maxText` on, for `codePage` milliseconds at the most: the payload is a
 // Match. Qt-free.
-// request with kTableMagic asks for a spreadsheet's sparse cells in their real
+// A request with kMemberMagic asks for one member of an archive, its bytes as
+// they unpack (the preview of a file inside it): the Request is followed by a
+// MemberPath and that many bytes of the member's path as the list gave it;
+// `maxText` is its index in the list. Ok: the payload is its bytes, at most
+// kMaxMemberBytes; Encrypted: it needs a password; Unsupported: it is larger;
+// Broken: not there any more, damaged, or it took too long. A request with
+// kTableMagic asks for a spreadsheet's sparse cells in their real
 // columns (TableProtocol.h, for the content pane's table preview): `maxText` is
 // the text-byte cap. A request with kMailMagic asks for a mail's headers, body
 // and attachment list (MailProtocol.h, the preview of an .eml); one with
@@ -60,6 +66,13 @@ inline constexpr std::uint32_t kMailMagic = 0x4C4D5857; // "WXML": a Request for
 inline constexpr std::uint32_t kFontMagic = 0x54465857; // "WXFT": a Request for a font's specimen
 inline constexpr std::uint32_t kStructMagic = 0x54535857; // "WXST": a Request for a document's structure
 inline constexpr std::uint32_t kRowsMagic = 0x57525857; // "WXRW": a Request for a text file's rows
+inline constexpr std::uint32_t kMemberMagic = 0x424D5857; // "WXMB": a Request for one member of an archive
+inline constexpr std::uint32_t kMaxMemberPath = 64 * 1024; // bytes of UTF-8
+inline constexpr std::uint64_t kMaxMemberBytes = std::uint64_t {64} << 20;
+
+struct MemberPath {
+    std::uint32_t bytes = 0; // of the path that follows, at most kMaxMemberPath
+};
 
 enum class Status : std::uint8_t {
     Ok, // text found

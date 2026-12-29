@@ -173,7 +173,7 @@ Rectangle {
                 flat: true
                 text: qsTr("打开")
                 visible: root.previewOnly || (root.pane.tab > 0 && root.pane.tab < 4)
-                enabled: root.previewOnly ? root.pane.filePreview.path.length > 0 : root.pane.title.length > 0 && !root.pane.busy
+                enabled: root.previewOnly ? root.pane.filePreview.path.length > 0 && root.pane.filePreview.archiveMember < 0 : root.pane.title.length > 0 && !root.pane.busy
                 onClicked: {
                     if (root.previewOnly)
                         root.pane.filePreview.openFile()

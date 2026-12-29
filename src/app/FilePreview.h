@@ -29,6 +29,7 @@
 #include "PreviewPlacement.h"
 
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -134,6 +135,17 @@ class FilePreview : public QObject {
     Q_PROPERTY(QAbstractItemModel* archiveRows READ archiveRows CONSTANT FINAL)
     Q_PROPERTY(QString archiveSummary READ archiveSummary NOTIFY contentChanged FINAL)
     Q_PROPERTY(QString archiveNote READ archiveNote NOTIFY contentChanged FINAL)
+    // A file inside the archive, shown in the list's place (openArchiveMember):
+    // which of its members (-1: the list), how many there are to step through
+    // (every file row of the tree, in its order), and its name. The face is
+    // the kind's own (a picture, text, a table, its facts); the list is kept
+    // under it, its scroll place too, for closeArchiveMember.
+    Q_PROPERTY(int archiveMember READ archiveMember NOTIFY archiveMemberChanged FINAL)
+    Q_PROPERTY(int archiveMemberCount READ archiveMemberCount NOTIFY archiveMemberChanged FINAL)
+    Q_PROPERTY(QString archiveMemberName READ archiveMemberName NOTIFY archiveMemberChanged FINAL)
+    // Changes when a new archive's list is shown (not on a member's return):
+    // the list's scroll place is reset then, and only then.
+    Q_PROPERTY(int archiveRevision READ archiveRevision NOTIFY archiveRevisionChanged FINAL)
     // Pages (GitHub #813): a PDF's, laid out for PdfPreview.qml. `paged`: it is
     // one shown so, or its text in place of them (togglePages).
     Q_PROPERTY(ws::PdfPageModel* pages READ pages CONSTANT FINAL)
@@ -275,7 +287,7 @@ public:
     QQuickWindow* window() const { return m_window; }
 
     Kind kind() const { return m_kind; }
-    QString name() const { return m_shown.name; }
+    QString name() const { return m_archiveMember >= 0 ? archiveMemberName() : m_shown.name; }
     QString path() const { return m_shown.path; }
     QString iconUrl() const;
     QString summary() const { return m_summary; }
@@ -341,6 +353,20 @@ public:
     QString archiveSummary() const { return m_archiveSummary; }
     QString archiveNote() const { return m_archiveNote; }
     Q_INVOKABLE void toggleArchiveFolder(int row) { m_archive.toggle(row); }
+    int archiveMember() const { return m_archiveMember; }
+    int archiveMemberCount() const { return static_cast<int>(m_archiveMembers.size()); }
+    QString archiveMemberName() const
+    {
+        return m_archiveMember >= 0 && m_archiveMember < archiveMemberCount() ? m_archiveMembers[m_archiveMember].name
+                                                                               : QString();
+    }
+    // The member `member` of the archive shown (ArchiveRows::Row::member), in
+    // the list's place; closeArchiveMember: the list again; stepArchiveMember:
+    // the one before or after it (clamped, never round).
+    Q_INVOKABLE void openArchiveMember(int member);
+    Q_INVOKABLE void closeArchiveMember();
+    Q_INVOKABLE void stepArchiveMember(int step);
+    int archiveRevision() const { return m_archiveRevision; }
     PdfPageModel* pages() { return &m_pages; }
     bool paged() const { return m_kind == Pages || m_pagesAsText; }
     bool ebookPdf() const { return m_ebookPdf; }
@@ -433,6 +459,8 @@ public:
 
 signals:
     void contentChanged();
+    void archiveMemberChanged();
+    void archiveRevisionChanged();
     void pdfThumbnailsChanged();
     void markdownOutlineChanged();
     void slowChanged();
@@ -456,6 +484,10 @@ private:
     // or its info card again (GitHub #895).
     enum class LoadMode { Default, Follow, Table, LeaveTable, Handler, Source, Rows, Hex, LeaveHex };
     void load(const Item& item, LoadMode mode = LoadMode::Default);
+    // A member of the archive shown, on its face (the toggles of a face with
+    // two of them come back here, not to load: the archive is not re-listed).
+    void loadMember(int member, LoadMode mode = LoadMode::Default);
+    void clearArchiveMembers(); // another file, or closed: no member, no list kept
     void clearTable();
     void showReading(); // nothing of the file yet: its name, and that it is being read
     void apply(quint64 generation, std::shared_ptr<Loaded> loaded);
@@ -577,6 +609,24 @@ private:
     ArchiveRows m_archive;
     QString m_archiveSummary;
     QString m_archiveNote;
+    // The archive's file rows, in the tree's order (a folder tree fills none:
+    // its rows are not members of anything): what a click opens and the
+    // arrows step through. `path` is the member's whole path in the archive
+    // (UTF-8, as listed), `index` its place in that list: the two together
+    // name it to the reader. Kept while a member shows, with the list.
+    struct ArchiveMemberInfo {
+        QString path;
+        QString name;
+        std::uint32_t index = 0;
+        std::uint64_t size = 0;
+        std::int64_t modified = 0; // seconds since 1970, UTC; 0: not known
+        bool locked = false;
+    };
+    QList<ArchiveMemberInfo> m_archiveMembers;
+    int m_archiveMember = -1; // -1: the list; else which of m_archiveMembers shows
+    QString m_archivePath; // the archive the members are of (m_item's, while it is shown)
+    QString m_archiveHeaderSummary; // the archive's own summary, for the list's return
+    int m_archiveRevision = 0;
     bool m_slow = false;
     bool m_stalled = false;
     QTimer m_slowTimer; // Loading: slow after a moment, stalled after seconds
