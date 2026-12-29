@@ -2053,11 +2053,17 @@ void FilePreview::load(const Item& item, LoadMode mode)
             QString hexWhy; // a binary file whose head bytes could not be read: why, among its facts
             const auto readHex = [&] {
                 step("reading binary bytes");
-                if (bytes == 0) {
+                const auto emptyFile = [&] {
+                    if (mode == LoadMode::Hex) {
+                        loaded->hexAvailable = true;
+                        loaded->hexMode = true; // allow switching back to Facts
+                    }
                     loaded->kind = Message;
                     loaded->message = FilePreview::tr("空文件");
                     return true;
-                }
+                };
+                if (bytes == 0)
+                    return emptyFile();
                 const HexReadResult hex = readHexHead(native, kHexPreviewBytes);
                 if (stale())
                     return false;
@@ -2075,11 +2081,8 @@ void FilePreview::load(const Item& item, LoadMode mode)
                     hexWhy = hexReadError(hex.error);
                     return false;
                 }
-                if (hex.bytes.isEmpty()) {
-                    loaded->kind = Message;
-                    loaded->message = FilePreview::tr("空文件");
-                    return true;
-                }
+                if (hex.bytes.isEmpty())
+                    return emptyFile();
                 loaded->kind = Hex;
                 loaded->hexAvailable = true;
                 loaded->hexMode = true;
