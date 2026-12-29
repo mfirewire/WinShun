@@ -102,6 +102,13 @@ add_test(NAME tst_contentdetails COMMAND tst_contentdetails -o -,txt)
 set_tests_properties(tst_contentdetails PROPERTIES TIMEOUT 90
     ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1"
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
+qt_add_executable(tst_contentmerge tst_contentmerge.cpp)
+target_link_libraries(tst_contentmerge PRIVATE wscore Qt6::Test)
+set_target_properties(tst_contentmerge PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+add_test(NAME tst_contentmerge COMMAND tst_contentmerge -o -,txt)
+set_tests_properties(tst_contentmerge PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 add_test(NAME tst_contentpane COMMAND $<TARGET_FILE:WinShun>
     --preview-results "${CMAKE_CURRENT_BINARY_DIR}/content-pane" --content-pane --renderer d3d11)
 set_tests_properties(tst_contentpane PROPERTIES RUN_SERIAL TRUE TIMEOUT 120
