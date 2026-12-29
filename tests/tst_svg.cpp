@@ -514,6 +514,13 @@ private slots:
             root + "<style>.a{fill:" + repeated("url(\"", 100000) + "\"</style></svg>", SvgReason::ExternalRefused);
         judged("url(\"#, close only at the end",
             root + "<style>.a{fill:" + repeated("url(\"#", 100000) + "\"}</style></svg>", SvgReason::None);
+        // Unquoted, the nested url(# all share the one ')' and the
+        // blanks before it: judging each by a value trimmed at both
+        // ends rescans those blanks per nesting (quadratic); the
+        // first non-blank character is all the judgement needs.
+        judged("url(#, blanks before the shared ')'",
+            root + "<style>.a{fill:" + repeated("url(#", 100000) + std::string(500000, ' ') + ")}</style></svg>",
+            SvgReason::None);
         judged("data:, no comma", root + "<!--" + repeated("data:", 100000) + "--></svg>", SvgReason::None);
         judged("&, no ';'", root + "<!--" + repeated("&", 500000) + "--></svg>", SvgReason::None);
 
@@ -531,6 +538,14 @@ private slots:
             SvgReason::ExternalRefused);
         QCOMPARE(svgtext::prepare(root + "<style>@font-face{font-family:\"x\\").reason, SvgReason::None);
         QCOMPARE(svgtext::prepare(root + "<style>@import \"x\\").reason, SvgReason::None);
+        // A fragment url is judged by its first non-blank character
+        // without skipping the rest of it: an external url nested in
+        // one is still refused, and blanks around a fragment are
+        // still a fragment.
+        QCOMPARE(svgtext::prepare(root + "<style>.a{fill:url(# url(file:///x))}</style></svg>").reason,
+            SvgReason::ExternalRefused);
+        QCOMPARE(svgtext::prepare(root + "<style>.a{fill:url(  #x  )}</style></svg>").reason, SvgReason::None);
+        QCOMPARE(svgtext::prepare(root + "<style>.a{fill:url(\"  #x  \")}</style></svg>").reason, SvgReason::None);
     }
 
     void qmlFacesWired()

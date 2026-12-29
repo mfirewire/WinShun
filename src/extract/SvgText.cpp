@@ -52,10 +52,20 @@ bool containsCI(std::string_view text, std::string_view needle)
 {
     return findCI(text, needle) != std::string_view::npos;
 }
-std::string_view trimmed(std::string_view v)
+// Leading blanks off, the tail left alone: where only the first
+// non-blank character is of use (a url(...) naming a fragment),
+// trimming the tail too rescans it per judgement, and nested
+// unquoted url(# sharing one closing ')' and a long run of blanks
+// before it would be judged in time quadratic in the file.
+std::string_view leftTrimmed(std::string_view v)
 {
     while (!v.empty() && (isSpace(v.front()) || static_cast<unsigned char>(v.front()) < 0x20))
         v.remove_prefix(1);
+    return v;
+}
+std::string_view trimmed(std::string_view v)
+{
+    v = leftTrimmed(v);
     while (!v.empty() && (isSpace(v.back()) || static_cast<unsigned char>(v.back()) < 0x20))
         v.remove_suffix(1);
     return v;
@@ -695,7 +705,7 @@ struct Stripper {
                 continue; // verification refuses what cannot be read here
             }
             out.append(text.substr(at, found - at));
-            if (trimmed(std::string_view(text).substr(valueBegin, valueEnd - valueBegin)).starts_with('#')) {
+            if (leftTrimmed(std::string_view(text).substr(valueBegin, valueEnd - valueBegin)).starts_with('#')) {
                 out.append(text.substr(found, whole - found));
             } else {
                 out += "none";
@@ -952,7 +962,7 @@ bool verified(const std::string& text)
             valueBegin = j;
             valueEnd = close;
         }
-        if (!trimmed(std::string_view(copy).substr(valueBegin, valueEnd - valueBegin)).starts_with('#'))
+        if (!leftTrimmed(std::string_view(copy).substr(valueBegin, valueEnd - valueBegin)).starts_with('#'))
             return false;
     }
     return true;
