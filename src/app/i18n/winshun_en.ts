@@ -303,6 +303,10 @@
         <translation>Start with Windows</translation>
     </message>
     <message>
+        <source>启动时不显示搜索框</source>
+        <translation>Start without showing the search box</translation>
+    </message>
+    <message>
         <source>记住搜索和打开过的项目</source>
         <translation>Remember searches and opened items</translation>
     </message>
@@ -5868,6 +5872,18 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>autostart;startup;boot;sign in</translation>
     </message>
     <message>
+        <source>启动时不显示搜索框</source>
+        <translation>Start without showing the search box</translation>
+    </message>
+    <message>
+        <source>静默;后台;托盘;启动;不显示;搜索框;background;tray;silent;startup</source>
+        <translation>silent;background;tray;startup;hidden;search box</translation>
+    </message>
+    <message>
+        <source>双击启动时只进托盘，用热键、托盘或再双击打开；开机自启始终后台启动，不受此开关影响</source>
+        <translation>Double-clicking starts in the tray only; open it with the hotkey, the tray, or a second double-click. Starting with Windows always runs in the background, whatever this switch says</translation>
+    </message>
+    <message>
         <source>历史;最近;记录;history;recent</source>
         <translation>history;recent;remember</translation>
     </message>
@@ -8961,7 +8977,7 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>File dialog integration</translation>
     </message>
     <message>
-        <source>开机启动</source>
+        <source>启动</source>
         <translation>Startup</translation>
     </message>
     <message>

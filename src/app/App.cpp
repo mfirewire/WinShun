@@ -66,6 +66,7 @@
 #include "ShortcutAgain.h"
 #include "SettingsCommand.h"
 #include "SettingsEditor.h"
+#include "StartDecision.h"
 #include "Switches.h"
 #include "SystemCatalog.h"
 #include "SystemTheme.h"
@@ -898,7 +899,11 @@ bool App::startRuntime(const StartOptions& options, bool firstRun)
     connect(m_launcher.get(), &Launcher::pluginSettingsRequested, this, &App::showPluginSettings);
     connect(m_launcher.get(), &Launcher::settingsPlaceRequested, this,
         [this](const QString& command) { showSettingsAt(winshunuri::parse(command)); });
-    connect(m_launcher.get(), &Launcher::elevatedRestartRequested, this, [this] { restart({}, Elevation::Elevated); });
+    // --toggle, not bare: the restart is asked from the launcher, so the
+    // elevated copy shows it again even when plain starts stay in the tray
+    // (StartDecision.h; a declined UAC keeps the argument too).
+    connect(m_launcher.get(), &Launcher::elevatedRestartRequested, this,
+        [this] { restart({u"--toggle"_s}, Elevation::Elevated); });
     // 剪贴板历史 picked in the search box. The front goes back to the window
     // the box was opened over first: the clipboard pastes into what has it.
     connect(m_launcher.get(), &Launcher::clipboardRequested, this, [this] {
@@ -1417,13 +1422,25 @@ bool App::startRuntime(const StartOptions& options, bool firstRun)
     }
     if (!m_indexFolderProblem.isEmpty())
         queueNotice(u"index-folder-problem"_s, tr("索引位置"), m_indexFolderProblem);
-    if (options.settings) {
+    // What this cold start shows (StartDecision.h). The setting only counts
+    // when it was actually read: a held settings file leaves the defaults
+    // in m_settings, and an unknown preference must not swallow a plain
+    // double-click (--background stays silent either way).
+    switch (startdecision::decide(options.background,
+        m_settings.startInBackground && !m_settings.unread, options.toggle,
+        options.query.has_value(), options.settings)) {
+    case startdecision::Show::Settings:
         showSettings([settingsAt = options.settingsAt](QQuickWindow* window) {
             if (!settingsAt.isEmpty())
                 QMetaObject::invokeMethod(window, "showPlace", Q_ARG(QVariant, QVariant(settingsAt)));
         });
-    } else if (!options.background || !options.query.isEmpty())
-        showLauncher(options.query);
+        break;
+    case startdecision::Show::Launcher:
+        showLauncher(options.query.value_or(QString()));
+        break;
+    case startdecision::Show::Nothing:
+        break; // in the tray; hotkey, tray and a second start still open it
+    }
     QTimer::singleShot(1s, this, &App::prewarmLauncher);
     QTimer::singleShot(1500ms, this, &App::prewarmClipboard);
     return true;

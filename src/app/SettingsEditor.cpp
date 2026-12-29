@@ -1688,6 +1688,14 @@ void SettingsEditor::setUiStyle(const QString&)
 {
 }
 
+void SettingsEditor::setStartInBackground(bool on)
+{
+    if (m_settings.startInBackground == on)
+        return;
+    m_settings.startInBackground = on;
+    commit(); // no live face: it decides the next cold start
+}
+
 void SettingsEditor::setRecordHistory(bool on)
 {
     if (m_settings.recordHistory == on)

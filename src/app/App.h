@@ -152,7 +152,8 @@ class App : public QObject {
 public:
     struct StartOptions {
         bool background = false; // start in the tray without showing the window
-        QString query;
+        bool toggle = false; // --toggle on a cold start: show the launcher (StartDecision.h)
+        std::optional<QString> query; // --query given at all, empty text included
         bool settings = false; // open the settings window
         QString settingsAt; // there (SettingsWindow.showPlace), after a restart from the settings
         bool clipboardDisplayProbe = false; // isolated runtime QA only; never claims UIAccess

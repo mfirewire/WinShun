@@ -173,6 +173,11 @@ struct Settings {
     QString proxyAddress;
     bool recordHistory = true; // remember what was opened: listed with nothing typed, first among matches
     bool rememberAdmin = false; // Enter runs as administrator what was last run so from here (GitHub #313)
+    // A plain start (double-click, no arguments) goes to the tray without
+    // showing the launcher; on by default, existing installs too (the key
+    // is written on first load). --background is always silent either way,
+    // and starting again while running still brings the launcher up.
+    bool startInBackground = true;
     bool dialogJump = true; // Ctrl+G in an Open or Save dialog goes to the folder open in a file manager (filemanager::)
     // A search bar under Open and Save dialogs (DialogBar), as Listary has
     // one: on for new installs (GitHub #372), turned off on the 插件 page's

@@ -2165,7 +2165,7 @@ Window {
             SettingsSection {
                 page: window.generalPage
                 width: parent.width
-                title: qsTr("开机启动")
+                title: qsTr("启动")
                 glyph: "\uE7E8"
 
                 SettingRow {
@@ -2177,6 +2177,18 @@ Window {
                         dpr: window.dpr
                         checked: window.editor.autostart
                         onToggled: (on) => window.editor.autostart = on
+                    }
+                }
+
+                SettingRow {
+                    title: qsTr("启动时不显示搜索框")
+                    keywords: qsTr("静默;后台;托盘;启动;不显示;搜索框;background;tray;silent;startup").split(";")
+                    description: qsTr("双击启动时只进托盘，用热键、托盘或再双击打开；开机自启始终后台启动，不受此开关影响")
+
+                    ToggleSwitch {
+                        dpr: window.dpr
+                        checked: window.editor.startInBackground
+                        onToggled: (on) => window.editor.startInBackground = on
                     }
                 }
             }

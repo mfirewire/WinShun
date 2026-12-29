@@ -175,11 +175,12 @@ std::vector<Entry> buildCatalog()
     add(entry({"Launcher/DialogAutoJumpWhen", QT_TRANSLATE_NOOP("AiSettings", "什么时候转"), "files_and_dialogs", 2}, &Settings::dialogAutoJumpWhen));
     add(entry({"Launcher/DialogBarExcludedApps", QT_TRANSLATE_NOOP("AiSettings", "在这些程序的对话框里停用"), "files_and_dialogs", 2}, &Settings::dialogBarExcludedApps));
 
-    // ---- 常规: 开机启动; 结果列表: 使用记录 ----
+    // ---- 常规: 启动; 结果列表: 使用记录 ----
     {
         Entry e = entry({"Launcher/Autostart", QT_TRANSLATE_NOOP("AiSettings", "开机时自动启动"), "general", -1});
         add(std::move(e));
     }
+    add(entry({"Launcher/StartInBackground", QT_TRANSLATE_NOOP("AiSettings", "启动时不显示搜索框"), "general", -1}, &Settings::startInBackground));
     add(entry({"Launcher/History", QT_TRANSLATE_NOOP("AiSettings", "记住搜索和打开过的项目"), "results", 2}, &Settings::recordHistory));
     add(entry({"Launcher/RememberAdmin", QT_TRANSLATE_NOOP("AiSettings", "记住以管理员身份运行"), "results", 2}, &Settings::rememberAdmin));
 

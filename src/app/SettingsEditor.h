@@ -59,6 +59,7 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(QString hotkeyError READ hotkeyError NOTIFY hotkeyErrorChanged FINAL)
     Q_PROPERTY(bool recordingHotkey READ recordingHotkey WRITE setRecordingHotkey NOTIFY recordingHotkeyChanged FINAL)
     Q_PROPERTY(bool autostart READ autostart WRITE setAutostart NOTIFY autostartChanged FINAL)
+    Q_PROPERTY(bool startInBackground READ startInBackground WRITE setStartInBackground NOTIFY changed FINAL)
     Q_PROPERTY(bool recordHistory READ recordHistory WRITE setRecordHistory NOTIFY changed FINAL)
     Q_PROPERTY(bool rememberAdmin READ rememberAdmin WRITE setRememberAdmin NOTIFY changed FINAL)
     Q_PROPERTY(int historyCount READ historyCount NOTIFY historyCountChanged FINAL)
@@ -501,6 +502,8 @@ public:
     bool autostart() const { return m_autostart; } // as last read (autostart::isEnabled), never asked of Task Scheduler here
     void setAutostart(bool on);
     void refreshAutostart(); // changed or read again elsewhere (the tray menu, the task itself)
+    bool startInBackground() const { return m_settings.startInBackground; }
+    void setStartInBackground(bool on);
     bool recordHistory() const { return m_settings.recordHistory; }
     // One style now: taken for old callers' sake (Preview, probes), ignored.
     void setUiStyle(const QString& style);

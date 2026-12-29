@@ -7,6 +7,7 @@
 #include "PreviewShortcut.h"
 #include "Query.h"
 #include "SettingsCommand.h"
+#include "StartDecision.h"
 #include "StartupAccess.h"
 #include "UiSize.h"
 #include "Win32Util.h"
@@ -1496,6 +1497,71 @@ private slots:
         ws::Settings read;
         read.load();
         QVERIFY(!read.uriProtocol);
+    }
+
+    // 启动时不显示搜索框: on by default, an existing install without the
+    // key included (first load writes it), off stays off.
+    void startInBackgroundPreference()
+    {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        ws::Settings::useProfile(profile.path());
+        ws::Settings settings;
+        settings.load();
+        QVERIFY(settings.startInBackground);
+        settings.startInBackground = false;
+        settings.save();
+        ws::Settings read;
+        read.load();
+        QVERIFY(!read.startInBackground);
+
+        // The upgrade shape: a settings file from before the switch, other
+        // keys in it and not this one, loads on and gains the key.
+        QTemporaryDir oldProfile;
+        QVERIFY(oldProfile.isValid());
+        ws::Settings::useProfile(oldProfile.path());
+        {
+            QSettings ini(ws::Settings::filePath(), QSettings::IniFormat);
+            ini.setValue(u"Launcher/History"_s, false);
+        }
+        ws::Settings upgraded;
+        upgraded.load();
+        QVERIFY(upgraded.startInBackground);
+        QVERIFY(!upgraded.recordHistory); // what was there is still read
+        QFile file(settled(ws::Settings::filePath()));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QVERIFY(file.readAll().contains("StartInBackground=true"));
+        file.close();
+
+        // Written by hand off, it is respected.
+        {
+            QSettings ini(ws::Settings::filePath(), QSettings::IniFormat);
+            ini.setValue(u"Launcher/StartInBackground"_s, false);
+        }
+        ws::Settings off;
+        off.load();
+        QVERIFY(!off.startInBackground);
+    }
+
+    // What a cold start shows (StartDecision.h): explicit asks over the
+    // tray, --background over --toggle and the switch, the switch over a
+    // plain start. (--settings-at alone and --dump never reach decide().)
+    void startDecisionTruthTable()
+    {
+        namespace sd = ws::startdecision;
+        using sd::Show;
+        // decide(background, startInBackground, toggle, hasQuery, settings)
+        QCOMPARE(sd::decide(false, true, false, false, false), Show::Nothing); // plain, switch on (the default)
+        QCOMPARE(sd::decide(false, false, false, false, false), Show::Launcher); // plain, switch off
+        QCOMPARE(sd::decide(true, true, false, false, false), Show::Nothing); // --background
+        QCOMPARE(sd::decide(true, false, false, false, false), Show::Nothing); // --background, switch off too
+        QCOMPARE(sd::decide(false, true, false, true, false), Show::Launcher); // --query, empty text included
+        QCOMPARE(sd::decide(true, true, false, true, false), Show::Launcher); // --background --query
+        QCOMPARE(sd::decide(false, true, false, false, true), Show::Settings); // --settings
+        QCOMPARE(sd::decide(true, true, true, true, true), Show::Settings); // --settings over everything
+        QCOMPARE(sd::decide(false, true, true, false, false), Show::Launcher); // --toggle, switch on: the elevated restart
+        QCOMPARE(sd::decide(false, false, true, false, false), Show::Launcher); // --toggle, switch off
+        QCOMPARE(sd::decide(true, false, true, false, false), Show::Nothing); // --toggle --background stays silent
     }
 
     // GitHub #655: a restart or an elevated start names the data folder with

@@ -490,7 +490,9 @@ int main(int argc, char* argv[])
         ws::App application;
         ws::App::StartOptions options;
         options.background = parser.isSet(background);
-        options.query = parser.value(query);
+        options.toggle = parser.isSet(toggle);
+        if (parser.isSet(query))
+            options.query = parser.value(query);
         options.settings = parser.isSet(settings);
         options.settingsAt = parser.value(settingsAt);
         options.elevateAfterUpdate = elevateAfterUpdate;
