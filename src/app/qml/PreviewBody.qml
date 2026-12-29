@@ -23,6 +23,17 @@ Item {
 
     function onPixel(v) { return Math.round(v * dpr) / dpr }
 
+    // Left heading-outline sidebar for Markdown documents with >= 2 headings
+    // (GitHub #843), and the same rail for a code file with >= 2 symbols
+    // (heuristic, FilePreview.codeSymbols): a click brings its line into
+    // sight. Declared on body, not inside faces below: the rails and the
+    // text faces read them as body.showMarkdownOutline / body.showCodeOutline.
+    readonly property bool showMarkdownOutline: markdown.shown && body.preview.markdownOutline
+        && body.preview.markdownHeadings.length >= 2 && body.width >= 560
+    readonly property bool showCodeOutline: lines.shown && body.preview.codeSymbols.length >= 2
+        && body.width >= 560
+    readonly property int markdownOutlineWidth: 192 // multiple of 4: whole device pixels at 100/125/150/175 %
+
     clip: true
 
     // The faces, under a member's bar when a file inside an archive shows
@@ -755,11 +766,6 @@ Item {
         }
     }
 
-    // Left heading-outline sidebar for Markdown documents with >= 2 headings (GitHub #843).
-    readonly property bool showMarkdownOutline: markdown.shown && body.preview.markdownOutline
-        && body.preview.markdownHeadings.length >= 2 && body.width >= 560
-    readonly property int markdownOutlineWidth: 192 // multiple of 4: whole device pixels at 100/125/150/175 %
-
     Item {
         id: mdOutlineRail
         objectName: "previewMarkdownOutline"
@@ -889,12 +895,6 @@ Item {
         }
     }
 
-
-    // Left symbol-outline sidebar for a code file with >= 2 symbols
-    // (heuristic, FilePreview.codeSymbols): a click brings its line
-    // into sight. Same rail shape as the Markdown headings'.
-    readonly property bool showCodeOutline: lines.shown && body.preview.codeSymbols.length >= 2
-        && body.width >= 560
 
     Item {
         id: codeOutlineRail
