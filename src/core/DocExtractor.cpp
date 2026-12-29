@@ -91,7 +91,7 @@ std::chrono::milliseconds memberTime(std::uint64_t archiveSize, const DocExtract
     std::uint64_t singleCap)
 {
     if (member.count == 2)
-        return std::min(timeFor(archiveSize + 2 * extractproto::kMaxMemberBytes) + 8s, 180s);
+        return std::min<std::chrono::milliseconds>(timeFor(archiveSize + 2 * extractproto::kMaxMemberBytes) + 8s, 180s);
     return timeFor(archiveSize + singleCap);
 }
 
