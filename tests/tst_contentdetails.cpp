@@ -4314,6 +4314,9 @@ private slots:
         // rows, a column named generated keeps its name, and a CHECK
         // literal naming a default pads nothing. The author's own
         // spacing still reads: GENERATED and PRIMARY KEY across lines.
+        // Comments in the column list itself (t11-t16) split and hide
+        // nothing: no phantom column, no dropped or unaliased id, and
+        // a parenthesised literal default pads past a comment.
         const std::string quoted = makeDb({
             u"CREATE TABLE t1(id INTEGER DEFAULT 'primary key', v TEXT)"_s,
             u"INSERT INTO t1 VALUES(NULL, 'x')"_s,
@@ -4335,6 +4338,20 @@ private slots:
             u"INSERT INTO t9 VALUES(NULL, 'x')"_s,
             u"CREATE TABLE t10(id INTEGER PRIMARY KEY /*x*/ DESC, v TEXT)"_s,
             u"INSERT INTO t10 VALUES(NULL, 'x')"_s,
+            u"CREATE TABLE t11(id INTEGER /* primary key, see docs */, v TEXT)"_s,
+            u"INSERT INTO t11 VALUES(7, 'x')"_s,
+            u"CREATE TABLE t12(/*c*/ id INTEGER PRIMARY KEY, v TEXT)"_s,
+            u"INSERT INTO t12 VALUES(NULL, 'x')"_s,
+            u"CREATE TABLE t13(id /*c*/ INTEGER PRIMARY KEY, v TEXT)"_s,
+            u"INSERT INTO t13 VALUES(NULL, 'x')"_s,
+            u"CREATE TABLE t14 /* ( */ (id INTEGER PRIMARY KEY, v TEXT)"_s,
+            u"INSERT INTO t14 VALUES(NULL, 'x')"_s,
+            u"CREATE TABLE t15(a TEXT)"_s,
+            u"INSERT INTO t15 VALUES('old')"_s,
+            u"ALTER TABLE t15 ADD COLUMN b TEXT DEFAULT (/* ) */ 'pad')"_s,
+            u"INSERT INTO t15 VALUES('new', 'p2')"_s,
+            u"CREATE TABLE t16(id INTEGER -- a, b\n, v TEXT)"_s,
+            u"INSERT INTO t16 VALUES(7, 'x')"_s,
             u"CREATE TABLE g(a TEXT)"_s,
             u"INSERT INTO g VALUES('old')"_s,
             u"ALTER TABLE g ADD COLUMN b TEXT CHECK(b IS NULL OR b = 'default 5')"_s,
@@ -4379,6 +4396,44 @@ private slots:
         const tableproto::Sheet* t10 = sheetNamed(wb, "t10");
         QVERIFY(t10);
         QCOMPARE(cell(*t10, 0, 0), std::string("rowid")); // DESC across a comment
+        const tableproto::Sheet* t11 = sheetNamed(wb, "t11");
+        QVERIFY(t11);
+        QCOMPARE(t11->maxCol, std::uint16_t(3)); // no phantom column from the comment
+        QCOMPARE(cell(*t11, 0, 0), std::string("rowid"));
+        QCOMPARE(cell(*t11, 0, 1), std::string("id"));
+        QCOMPARE(cell(*t11, 0, 2), std::string("v"));
+        QCOMPARE(cell(*t11, 1, 0), std::string("1"));
+        QCOMPARE(cell(*t11, 1, 1), std::string("7"));
+        QCOMPARE(cell(*t11, 1, 2), std::string("x"));
+        const tableproto::Sheet* t12 = sheetNamed(wb, "t12");
+        QVERIFY(t12);
+        QCOMPARE(cell(*t12, 0, 0), std::string("id")); // a head comment hides no column
+        QCOMPARE(cell(*t12, 0, 1), std::string("v"));
+        QCOMPARE(cell(*t12, 1, 0), std::string("1"));
+        QCOMPARE(cell(*t12, 1, 1), std::string("x"));
+        const tableproto::Sheet* t13 = sheetNamed(wb, "t13");
+        QVERIFY(t13);
+        QCOMPARE(cell(*t13, 0, 0), std::string("id")); // the alias, past a name comment
+        QCOMPARE(cell(*t13, 0, 1), std::string("v"));
+        QCOMPARE(cell(*t13, 1, 0), std::string("1"));
+        QCOMPARE(cell(*t13, 1, 1), std::string("x"));
+        const tableproto::Sheet* t14 = sheetNamed(wb, "t14");
+        QVERIFY(t14);
+        QCOMPARE(cell(*t14, 0, 0), std::string("id")); // a '(' in a comment opens nothing
+        QCOMPARE(cell(*t14, 0, 1), std::string("v"));
+        QCOMPARE(cell(*t14, 1, 0), std::string("1"));
+        QCOMPARE(cell(*t14, 1, 1), std::string("x"));
+        const tableproto::Sheet* t15 = sheetNamed(wb, "t15");
+        QVERIFY(t15);
+        QCOMPARE(cell(*t15, 1, 2), std::string("pad")); // a ')' in a comment closes nothing
+        QCOMPARE(cell(*t15, 2, 2), std::string("p2"));
+        const tableproto::Sheet* t16 = sheetNamed(wb, "t16");
+        QVERIFY(t16);
+        QCOMPARE(t16->maxCol, std::uint16_t(3)); // a line comment's comma splits nothing
+        QCOMPARE(cell(*t16, 0, 1), std::string("id"));
+        QCOMPARE(cell(*t16, 0, 2), std::string("v"));
+        QCOMPARE(cell(*t16, 1, 1), std::string("7"));
+        QCOMPARE(cell(*t16, 1, 2), std::string("x"));
         const tableproto::Sheet* g = sheetNamed(wb, "g");
         QVERIFY(g);
         QCOMPARE(cell(*g, 1, 2), std::string()); // no pad from a CHECK literal

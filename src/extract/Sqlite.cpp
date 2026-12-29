@@ -174,7 +174,7 @@ std::string utf16ToUtf8(std::string_view in, bool bigEndian)
 
 // A cell's text as shown: valid UTF-8 on one line (controls become spaces),
 // a leading BOM dropped, cut at the character cap with an ellipsis.
-std::string cleanCell(std::string utf8, bool cut = true)
+std::string cleanCell(std::string utf8, bool cut = true, bool keepNewlines = false)
 {
     utf8 = sanitizeUtf8(utf8);
     if (utf8.starts_with("\xEF\xBB\xBF"))
@@ -191,7 +191,7 @@ std::string cleanCell(std::string utf8, bool cut = true)
             out += "\xE2\x80\xA6"; // …
             return out;
         }
-        if (cp < 0x20 || (cp >= 0x7F && cp <= 0x9F))
+        if ((cp < 0x20 && !(keepNewlines && cp == '\n')) || (cp >= 0x7F && cp <= 0x9F))
             out += ' ';
         else
             out.append(utf8.substr(i, length));
@@ -680,7 +680,8 @@ struct Ddl {
     bool read = false; // a parenthesised column list was found
 };
 
-// Split at top-level commas (parentheses and quotes respected).
+// Split at top-level commas (parentheses, quotes and comments
+// respected: a comma inside a comment separates nothing).
 std::vector<std::string_view> splitTop(std::string_view in)
 {
     std::vector<std::string_view> parts;
@@ -690,6 +691,10 @@ std::vector<std::string_view> splitTop(std::string_view in)
         const char c = in[i];
         if (c == '\'' || c == '"' || c == '`' || c == '[') {
             i = quotedEnd(in, i);
+            continue;
+        }
+        if (const std::size_t end = commentEnd(in, i); end != std::string_view::npos) {
+            i = end;
             continue;
         }
         if (c == '(')
@@ -742,6 +747,10 @@ std::string literalDefault(std::string_view rest)
                 i = quotedEnd(value, i) - 1;
                 continue;
             }
+            if (const std::size_t end = commentEnd(value, i); end != std::string_view::npos) {
+                i = end - 1; // the loop's ++i lands past the comment
+                continue;
+            }
             if (c == '(')
                 ++depth;
             else if (c == ')' && --depth == 0)
@@ -749,7 +758,8 @@ std::string literalDefault(std::string_view rest)
         }
         if (depth != 0)
             return {};
-        value = trimmed(value.substr(1, i - 1));
+        const std::size_t inner = skipSpaceAndComments(value, 1);
+        value = trimmed(value.substr(inner, i - inner));
     }
     if (value.starts_with('\'')) {
         const std::size_t end = quotedEnd(value, 0);
@@ -795,12 +805,17 @@ Ddl readDdl(std::string_view sql)
     ddl.virtualTable = phraseEndAt(head, 0, "create virtual table") != std::string_view::npos;
     if (sql.size() > kMaxSqlBytes)
         return ddl; // too long to read shallowly: colN names
-    // The column list: the first '(' and its match.
+    // The column list: the first '(' and its match, comments skipped
+    // (a '(' inside one opens nothing).
     std::size_t open = std::string_view::npos;
     for (std::size_t i = 0; i < sql.size();) {
         const char c = sql[i];
         if (c == '\'' || c == '"' || c == '`' || c == '[') {
             i = quotedEnd(sql, i);
+            continue;
+        }
+        if (const std::size_t end = commentEnd(sql, i); end != std::string_view::npos) {
+            i = end;
             continue;
         }
         if (c == '(') {
@@ -819,6 +834,10 @@ Ddl readDdl(std::string_view sql)
             i = quotedEnd(sql, i);
             continue;
         }
+        if (const std::size_t end = commentEnd(sql, i); end != std::string_view::npos) {
+            i = end;
+            continue;
+        }
         if (c == '(')
             ++depth;
         else if (c == ')' && --depth == 0) {
@@ -835,7 +854,7 @@ Ddl readDdl(std::string_view sql)
     bool tablePrimaryKey = false;
     std::vector<int> aliasCandidates;
     for (const std::string_view part : splitTop(sql.substr(open + 1, close - open - 1))) {
-        const std::string_view segment = trimmed(part);
+        const std::string_view segment = trimmed(part.substr(skipSpaceAndComments(part, 0)));
         if (segment.empty())
             continue;
         const auto [word, wordEnd] = firstWord(segment);
@@ -851,10 +870,10 @@ Ddl readDdl(std::string_view sql)
         if (lead == '"' || lead == '`' || lead == '[' || lead == '\'') {
             const std::size_t end = quotedEnd(segment, 0);
             name = unquote(segment.substr(0, end));
-            rest = trimmed(segment.substr(end));
+            rest = trimmed(segment.substr(skipSpaceAndComments(segment, end)));
         } else if (wordEnd > 0) {
             name = std::string(segment.substr(0, wordEnd));
-            rest = trimmed(segment.substr(wordEnd));
+            rest = trimmed(segment.substr(skipSpaceAndComments(segment, wordEnd)));
         } else {
             continue;
         }
@@ -865,7 +884,8 @@ Ddl readDdl(std::string_view sql)
         // in the definition, and no DESC right after it.
         const auto [type, typeEnd] = firstWord(rest);
         const auto [keyAt, keyAfter] = findPhrase(rest, "primary key");
-        if (type == "integer" && !trimmed(rest.substr(typeEnd)).starts_with('(')
+        if (type == "integer"
+            && !rest.substr(skipSpaceAndComments(rest, typeEnd)).starts_with('(')
             && keyAt != std::string_view::npos) {
             const std::string_view after = trimmed(rest.substr(skipSpaceAndComments(rest, keyAfter)));
             if (firstWord(after).first != "desc")
@@ -1019,7 +1039,12 @@ Status extractSqliteTable(Source& source, tableproto::Workbook& out)
             entry.rootpageIsInt = true;
         }
         if (entry.type == "table") {
-            entry.sql = text(4).substr(0, kMaxSqlBytes + 1);
+            // Newlines stay: a -- comment in the DDL ends at one, and
+            // readDdl's comment skipping needs the line ends intact.
+            entry.sql = (row.values.size() > 4 && row.values[4].kind == Value::Kind::Text
+                             ? cleanCell(row.values[4].text, false, true)
+                             : std::string())
+                            .substr(0, kMaxSqlBytes + 1);
             const Ddl ddl = readDdl(entry.sql);
             entry.virtualTable = ddl.virtualTable;
             entry.withoutRowid = ddl.withoutRowid;
