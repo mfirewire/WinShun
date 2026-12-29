@@ -483,7 +483,7 @@ set_tests_properties(tst_spacepreview PROPERTIES
 # verification, the sizes, the pixels, and the real extractor drawing it
 # in the sandbox twenty times over. Offscreen, with the system's fonts
 # named for the text cases, as the extractor itself is told them.
-qt_add_executable(tst_svg tst_svg.cpp)
+qt_add_executable(tst_svg tst_svg.cpp tst_svg.h)
 target_include_directories(tst_svg PRIVATE ${PROJECT_SOURCE_DIR}/src/core ${PROJECT_SOURCE_DIR}/src/extract)
 target_link_libraries(tst_svg PRIVATE wscore wssvg Qt6::Test Qt6::Gui)
 target_compile_definitions(tst_svg PRIVATE WINSHUN_TEST_QML="${PROJECT_SOURCE_DIR}/src/app/qml")
