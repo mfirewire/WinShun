@@ -162,14 +162,13 @@ void writeLargeTarGz(const QString& path, qint64 bytes)
 
 // A zip of `parts` in memory (a document's own container, or the archive
 // a member is read from), and one written to `path`.
-QByteArray zipBytes(const QList<QPair<QByteArray, QByteArray>>& parts)
+QByteArray zipBytesAt(const QList<QPair<QByteArray, QByteArray>>& parts, mz_uint level)
 {
     mz_zip_archive zip {};
     if (!mz_zip_writer_init_heap(&zip, 0, 0))
         return {};
     for (const auto& [name, bytes] : parts)
-        mz_zip_writer_add_mem(&zip, name.constData(), bytes.constData(), static_cast<size_t>(bytes.size()),
-            MZ_BEST_SPEED);
+        mz_zip_writer_add_mem(&zip, name.constData(), bytes.constData(), static_cast<size_t>(bytes.size()), level);
     void* raw = nullptr;
     size_t len = 0;
     mz_zip_writer_finalize_heap_archive(&zip, &raw, &len);
@@ -177,6 +176,11 @@ QByteArray zipBytes(const QList<QPair<QByteArray, QByteArray>>& parts)
     mz_free(raw);
     mz_zip_writer_end(&zip);
     return out;
+}
+
+QByteArray zipBytes(const QList<QPair<QByteArray, QByteArray>>& parts)
+{
+    return zipBytesAt(parts, MZ_BEST_SPEED);
 }
 
 bool writeZipFile(const QString& path, const QList<QPair<QByteArray, QByteArray>>& parts)
@@ -769,7 +773,12 @@ private slots:
                 {"p.azw4", azw4Bytes(QByteArrayLiteral("<html>words</html>"), false)}})); // 15: no PDF in it
         const std::wstring native = QDir::toNativeSeparators(path).toStdWString();
         const auto ref = [](const char* name, std::uint32_t index) {
-            return DocExtractor::MemberRef {name, index};
+            DocExtractor::MemberChain chain;
+            chain.refs[0] = {name, index};
+            return chain;
+        };
+        const auto pageRef = [](const char* name, std::uint32_t index) {
+            return DocExtractor::MemberRef {name, index}; // pages take a single ref
         };
         const auto blocksHold = [](const DocExtractor::StructResult& read, const QString& word) {
             for (const structproto::Block& block : read.document.blocks) {
@@ -839,7 +848,7 @@ private slots:
             }
             return false;
         };
-        DocExtractor::Opened pages = m_reader->openPagesMemberFile(native, ref("i.pdf", 8), {u"contract"}, {});
+        DocExtractor::Opened pages = m_reader->openPagesMemberFile(native, pageRef("i.pdf", 8), {u"contract"}, {});
         QCOMPARE(pages.status, extractproto::Status::Ok);
         QVERIFY(pages.reader);
         QCOMPARE(pages.reader->sizes().size(), std::size_t {3});
@@ -855,7 +864,7 @@ private slots:
         // A print-replica book's pages, both shapes of its PDF: read
         // where it lies in the member's bytes, and spliced out of them.
         for (const auto& [name, index] : {std::pair {"j.azw4", 9u}, std::pair {"k.azw4", 10u}}) {
-            DocExtractor::Opened book = m_reader->openPagesMemberFile(native, ref(name, index), {}, {});
+            DocExtractor::Opened book = m_reader->openPagesMemberFile(native, pageRef(name, index), {}, {});
             QCOMPARE(book.status, extractproto::Status::Ok);
             QVERIFY(book.reader);
             QCOMPARE(book.reader->sizes().size(), std::size_t {2});
@@ -865,26 +874,182 @@ private slots:
         // Past the cap: TooLarge and large, and the good member after it
         // opens and draws -- the words behind the tail of the one that
         // could not be taken were dropped, and its process let go.
-        const DocExtractor::Opened bigPdf = m_reader->openPagesMemberFile(native, ref("l.pdf", 11), {u"contract"}, {});
+        const DocExtractor::Opened bigPdf = m_reader->openPagesMemberFile(native, pageRef("l.pdf", 11), {u"contract"}, {});
         QCOMPARE(bigPdf.status, extractproto::Status::TooLarge);
         QVERIFY(bigPdf.large);
         QVERIFY(!bigPdf.reader);
-        DocExtractor::Opened again = m_reader->openPagesMemberFile(native, ref("i.pdf", 8), {}, {});
+        DocExtractor::Opened again = m_reader->openPagesMemberFile(native, pageRef("i.pdf", 8), {}, {});
         QCOMPARE(again.status, extractproto::Status::Ok);
         QVERIFY(again.reader && drawDark(*again.reader, 0));
         again.reader.reset();
         // What cannot be opened says why, as a file's does.
-        QCOMPARE(m_reader->openPagesMemberFile(native, ref("m.pdf", 12), {}, {}).status,
+        QCOMPARE(m_reader->openPagesMemberFile(native, pageRef("m.pdf", 12), {}, {}).status,
             extractproto::Status::Encrypted);
-        QCOMPARE(m_reader->openPagesMemberFile(native, ref("n.pdf", 13), {}, {}).status, extractproto::Status::Broken);
-        QCOMPARE(m_reader->openPagesMemberFile(native, ref("o.azw4", 14), {}, {}).status,
+        QCOMPARE(m_reader->openPagesMemberFile(native, pageRef("n.pdf", 13), {}, {}).status, extractproto::Status::Broken);
+        QCOMPARE(m_reader->openPagesMemberFile(native, pageRef("o.azw4", 14), {}, {}).status,
             extractproto::Status::Encrypted);
-        QCOMPARE(m_reader->openPagesMemberFile(native, ref("p.azw4", 15), {}, {}).status,
+        QCOMPARE(m_reader->openPagesMemberFile(native, pageRef("p.azw4", 15), {}, {}).status,
             extractproto::Status::Unsupported);
         // And the same member opened once more, a process of its own again.
-        DocExtractor::Opened reopened = m_reader->openPagesMemberFile(native, ref("i.pdf", 8), {}, {});
+        DocExtractor::Opened reopened = m_reader->openPagesMemberFile(native, pageRef("i.pdf", 8), {}, {});
         QCOMPARE(reopened.status, extractproto::Status::Ok);
         QVERIFY(reopened.reader && drawDark(*reopened.reader, 1));
+    }
+
+
+    // An archive inside an archive, listed in the reader's process from
+    // the member's bytes: a zip, a tar.gz and a 7z by their bytes (the
+    // memory reader seeking in each), locked rows said so, names behind
+    // a password, an empty one, a fake one, and one past the cap.
+    void listsNestedMember()
+    {
+        const auto fixtureBytes = [](const QString& name) {
+            QFile in(kFixtures + u'/' + name);
+            return in.open(QIODevice::ReadOnly) ? in.readAll() : QByteArray();
+        };
+        const QByteArray inner = zipBytes(
+            {{"dir/a.txt", QByteArrayLiteral("inner a")}, {"dir/b.txt", QByteArrayLiteral("inner b")},
+                {"c.txt", QByteArrayLiteral("inner c")}});
+        QTemporaryDir dir;
+        const QString path = dir.filePath(u"outer.zip"_s);
+        QVERIFY(writeZipFile(path,
+            {{"inner.zip", inner}, // 0
+                {"plain.txt", QByteArrayLiteral("plain")}, // 1
+                {"locked.7z", fixtureBytes(u"locked-files.7z"_s)}, // 2
+                {"files.tar.gz", fixtureBytes(u"files.tar.gz"_s)}, // 3
+                {"files.7z", fixtureBytes(u"files.7z"_s)}, // 4
+                {"locked-names.7z", fixtureBytes(u"locked-names.7z"_s)}, // 5
+                {"empty.zip", zipBytes({})}, // 6
+                {"fake.zip", QByteArrayLiteral("not an archive at all, just words")}, // 7
+                {"big.zip", QByteArray(static_cast<qsizetype>(extractproto::kMaxMemberBytes) + 1, '\0')}})); // 8
+        const std::wstring native = QDir::toNativeSeparators(path).toStdWString();
+        const auto listMember = [&](const char* name, std::uint32_t index) {
+            return m_reader->listArchiveMember(native, {name, index}, std::chrono::seconds(3), {});
+        };
+        const DocExtractor::Listed listed = listMember("inner.zip", 0);
+        QCOMPARE(listed.status, extractproto::Status::Ok);
+        QCOMPARE(listed.list.cut, archiveproto::Cut::None);
+        QCOMPARE(filesOf(listed), (QStringList {u"c.txt"_s, u"dir\\a.txt"_s, u"dir\\b.txt"_s}));
+        // The streamed and the seeked shapes, by their bytes in memory.
+        const QStringList sample {u"notes\\Read Me.TXT"_s, u"notes\\会议纪要.md"_s,
+            u"合同\\2026 年度采购合同.docx"_s, u"合同\\附件\\报价单.xlsx"_s};
+        for (const auto& [name, index] : {std::pair {"files.tar.gz", 3u}, std::pair {"files.7z", 4u}}) {
+            const DocExtractor::Listed shape = listMember(name, index);
+            QCOMPARE(shape.status, extractproto::Status::Ok);
+            QStringList sorted = sample;
+            sorted.sort();
+            QCOMPARE(filesOf(shape), sorted);
+        }
+        // Names in the clear, data behind a password.
+        const DocExtractor::Listed locked = listMember("locked.7z", 2);
+        QCOMPARE(locked.status, extractproto::Status::Ok);
+        QVERIFY(!locked.list.members.empty());
+        for (const archiveproto::Member& m : locked.list.members)
+            QVERIFY2(m.locked || m.folder, m.path.c_str());
+        QCOMPARE(listMember("locked-names.7z", 5).status, extractproto::Status::Encrypted);
+        const DocExtractor::Listed empty = listMember("empty.zip", 6);
+        QCOMPARE(empty.status, extractproto::Status::Ok);
+        QVERIFY(empty.list.members.empty());
+        QCOMPARE(empty.list.cut, archiveproto::Cut::None);
+        QCOMPARE(listMember("fake.zip", 7).status, extractproto::Status::Unsupported);
+        const DocExtractor::Listed big = listMember("big.zip", 8);
+        QCOMPARE(big.status, extractproto::Status::TooLarge);
+        QVERIFY(big.large);
+    }
+
+    // A member of an archive inside an archive, on the faces a member
+    // takes: the inner archive is taken whole first, under its own cap,
+    // and the member read from it under the face's -- a rows head and a
+    // font of a large inner archive are the member's, not the archive's.
+    void nestedMemberFaces()
+    {
+        // Stored, so the inner archive really is past a font's cap and a
+        // rows head: deflated, its zeros would pack to nothing and the
+        // caps would never be told apart.
+        const QByteArray inner = zipBytesAt(
+            {{"a.txt", QByteArrayLiteral("inner text\nsecond line\n")}, // 0
+                {"b.docx", docxBytes()}, // 1
+                {"c.xlsx", xlsxBytes()}, // 2
+                {"d.json", QByteArrayLiteral("{\"outer\": {\"inner\": [1, 2, 3]}}")}, // 3
+                {"e.psd", psdBytes()}, // 4
+                {"pad.bin", QByteArray(33 * 1024 * 1024, '\0')}, // 5
+                {"f.ttf", QByteArrayLiteral("not a font at all")}}, // 6
+            MZ_NO_COMPRESSION);
+        QVERIFY(inner.size() > 32 * 1024 * 1024);
+        QVERIFY(inner.size() < static_cast<qsizetype>(extractproto::kMaxMemberBytes));
+        const QByteArray bigInner = zipBytes(
+            {{"big.docx", QByteArray(static_cast<qsizetype>(extractproto::kMaxMemberBytes) + 1, '\0')}});
+        QTemporaryDir dir;
+        const QString path = dir.filePath(u"outer.zip"_s);
+        QVERIFY(writeZipFile(path, {{"inner.zip", inner}, {"big-inner.zip", bigInner}}));
+        const std::wstring native = QDir::toNativeSeparators(path).toStdWString();
+        const auto chain = [](const char* outer, std::uint32_t outerIndex, const char* name, std::uint32_t index) {
+            DocExtractor::MemberChain made;
+            made.refs[0] = {outer, outerIndex};
+            made.refs[1] = {name, index};
+            made.count = 2;
+            return made;
+        };
+        const auto innerChain = [&](const char* name, std::uint32_t index) {
+            return chain("inner.zip", 0, name, index);
+        };
+        // Its bytes, and a head of them.
+        const DocExtractor::Member text = m_reader->readArchiveMember(native, innerChain("a.txt", 0), 0, false, {});
+        QCOMPARE(text.status, extractproto::Status::Ok);
+        QCOMPARE(text.bytes, std::string("inner text\nsecond line\n"));
+        const DocExtractor::Member head = m_reader->readArchiveMember(native, innerChain("a.txt", 0), 5, true, {});
+        QCOMPARE(head.status, extractproto::Status::Ok);
+        QCOMPARE(head.bytes, std::string("inner"));
+        QVERIFY(head.truncated);
+        // A document's structure and text, a spreadsheet's cells, a drawing.
+        const DocExtractor::StructResult doc = m_reader->structMemberFile(native, innerChain("b.docx", 1), {});
+        QCOMPARE(doc.status, extractproto::Status::Ok);
+        bool titled = false;
+        for (const structproto::Block& block : doc.document.blocks)
+            titled = titled || QString::fromUtf8(block.text).contains(u"成员标题"_s);
+        QVERIFY(titled);
+        const DocExtractor::Result words = m_reader->extractMemberFile(native, innerChain("b.docx", 1), {});
+        QCOMPARE(words.status, extractproto::Status::Ok);
+        QVERIFY(QString::fromUtf8(words.text.text).contains(u"成员标题"_s));
+        const DocExtractor::TableResult table = m_reader->extractTableMemberFile(native, innerChain("c.xlsx", 2), {});
+        QCOMPARE(table.status, extractproto::Status::Ok);
+        QVERIFY(!table.workbook.sheets.empty());
+        const DocExtractor::Rendered drawn = m_reader->renderMemberFile(native, innerChain("e.psd", 4), 4096, {});
+        QCOMPARE(drawn.status, extractproto::Status::Ok);
+        QCOMPARE(drawn.size.width, 2u);
+        // Rows whole, though the archive they are in is past their head.
+        const DocExtractor::RowsResult rows
+            = m_reader->rowsMemberFile(native, innerChain("d.json", 3), rowsproto::Kind::Json, {});
+        QCOMPARE(rows.status, extractproto::Status::Ok);
+        QVERIFY(!rows.rows.rows.empty());
+        QVERIFY(!rows.rows.inputCut && !rows.truncated);
+        // A font that is not one, in an archive past a font's cap: refused
+        // for what it is, not for the archive's size (large would say the
+        // first level was clamped to the face's cap).
+        const DocExtractor::FontResult font = m_reader->fontMemberFile(native, innerChain("f.ttf", 6), 0, {});
+        QVERIFY(font.status != extractproto::Status::Ok);
+        QVERIFY(font.status != extractproto::Status::TooLarge);
+        QVERIFY(!font.large);
+        // Past the face's cap at the second level.
+        const DocExtractor::StructResult big
+            = m_reader->structMemberFile(native, chain("big-inner.zip", 1, "big.docx", 0), {});
+        QCOMPARE(big.status, extractproto::Status::TooLarge);
+        QVERIFY(big.large);
+        // Not there, and addressing that is wrong in itself: Broken, and
+        // no request sent for it.
+        QCOMPARE(m_reader->readArchiveMember(native, innerChain("gone.txt", 99), 0, false, {}).status,
+            extractproto::Status::Broken);
+        DocExtractor::MemberChain bad;
+        bad.count = 0;
+        QCOMPARE(m_reader->extractMemberFile(native, bad, {}).status, extractproto::Status::Broken);
+        bad = innerChain("a.txt", 0);
+        bad.count = 3;
+        QCOMPARE(m_reader->extractMemberFile(native, bad, {}).status, extractproto::Status::Broken);
+        bad = innerChain("a.txt", 0);
+        bad.refs[0].path.clear();
+        QCOMPARE(m_reader->extractMemberFile(native, bad, {}).status, extractproto::Status::Broken);
+        bad = innerChain(std::string(extractproto::kMaxMemberPath + 1, 'a').c_str(), 0);
+        QCOMPARE(m_reader->extractMemberFile(native, bad, {}).status, extractproto::Status::Broken);
     }
 
     // A head taken partial: exactly the limit is whole and says so, past
@@ -934,7 +1099,9 @@ private slots:
         QCOMPARE(exact.bytes.size(), static_cast<std::size_t>(kMiB));
         QVERIFY(!exact.truncated);
         const auto rowsOf = [&](const char* name, std::uint32_t index) {
-            return m_reader->rowsMemberFile(native, DocExtractor::MemberRef {name, index}, rowsproto::Kind::Yaml, {});
+            DocExtractor::MemberChain chain;
+            chain.refs[0] = {name, index};
+            return m_reader->rowsMemberFile(native, chain, rowsproto::Kind::Yaml, {});
         };
         const DocExtractor::RowsResult whole = rowsOf("exact.yaml", 2);
         QCOMPARE(whole.status, extractproto::Status::Ok);

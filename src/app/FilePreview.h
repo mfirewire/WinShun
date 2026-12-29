@@ -131,21 +131,33 @@ class FilePreview : public QObject {
     // Archive (GitHub #739): the tree of what is inside it, a folder a click
     // opens or closes (toggleArchiveFolder); what the archive holds in all
     // ("3 个文件夹，12 个文件 · 解压后 4.1 MB"); and what is not all there is
-    // to say of it (cut short, names hidden, a password).
+    // to say of it (cut short, names hidden, a password). An archive inside
+    // it is listed in its place, one level in, and its members shown the
+    // same way; the summary and note are the list shown's (the inner
+    // archive's while its list or a member of it shows).
     Q_PROPERTY(QAbstractItemModel* archiveRows READ archiveRows CONSTANT FINAL)
     Q_PROPERTY(QString archiveSummary READ archiveSummary NOTIFY contentChanged FINAL)
     Q_PROPERTY(QString archiveNote READ archiveNote NOTIFY contentChanged FINAL)
     // A file inside the archive, shown in the list's place (openArchiveMember):
-    // which of its members (-1: the list), how many there are to step through
-    // (every file row of the tree, in its order), and its name. The face is
-    // the kind's own (a picture, text, a table, its facts); the list is kept
-    // under it, its scroll place too, for closeArchiveMember.
+    // which of its members (-1: the outer list, or a folder's tree), how
+    // many there are to step through (every file row of the tree, in its
+    // order), and its name. The inner archive's list itself counts as its
+    // member shown -- the bar steps the outer archive's members from it,
+    // and there is no 打开 for it -- so these read the member the bar is
+    // about, at either level. The face is the kind's own (a picture,
+    // text, a table, its facts); the list is kept under it, its scroll
+    // place too, for closeArchiveMember.
     Q_PROPERTY(int archiveMember READ archiveMember NOTIFY archiveMemberChanged FINAL)
     Q_PROPERTY(int archiveMemberCount READ archiveMemberCount NOTIFY archiveMemberChanged FINAL)
     Q_PROPERTY(QString archiveMemberName READ archiveMemberName NOTIFY archiveMemberChanged FINAL)
     // Changes when a new archive's list is shown (not on a member's return):
     // the list's scroll place is reset then, and only then.
     Q_PROPERTY(int archiveRevision READ archiveRevision NOTIFY archiveRevisionChanged FINAL)
+    // The outer list's scroll place, given back when the inner archive's
+    // list is left for it: archiveScrollSerial changes then, and only
+    // then, and the list is put at archiveScrollY.
+    Q_PROPERTY(qreal archiveScrollY READ archiveScrollY NOTIFY archiveScrollSerialChanged FINAL)
+    Q_PROPERTY(int archiveScrollSerial READ archiveScrollSerial NOTIFY archiveScrollSerialChanged FINAL)
     // Pages (GitHub #813): a PDF's, laid out for PdfPreview.qml. `paged`: it is
     // one shown so, or its text in place of them (togglePages).
     Q_PROPERTY(ws::PdfPageModel* pages READ pages CONSTANT FINAL)
@@ -292,7 +304,7 @@ public:
     QQuickWindow* window() const { return m_window; }
 
     Kind kind() const { return m_kind; }
-    QString name() const { return m_archiveMember >= 0 ? archiveMemberName() : m_shown.name; }
+    QString name() const { return archiveMember() >= 0 ? archiveMemberName() : m_shown.name; }
     QString path() const { return m_shown.path; }
     QString iconUrl() const;
     QString summary() const { return m_summary; }
@@ -355,23 +367,43 @@ public:
     // A link clicked in it: a web or mail address is opened, nothing else.
     Q_INVOKABLE void openLink(const QString& link) const;
     QAbstractItemModel* archiveRows() { return &m_archive; }
-    QString archiveSummary() const { return m_archiveSummary; }
-    QString archiveNote() const { return m_archiveNote; }
+    QString archiveSummary() const { return m_archiveFrames.isEmpty() ? QString() : m_archiveFrames.last().summary; }
+    QString archiveNote() const { return m_archiveFrames.isEmpty() ? QString() : m_archiveFrames.last().note; }
     Q_INVOKABLE void toggleArchiveFolder(int row) { m_archive.toggle(row); }
-    int archiveMember() const { return m_archiveMember; }
-    int archiveMemberCount() const { return static_cast<int>(m_archiveMembers.size()); }
+    int archiveMember() const
+    {
+        const ArchiveFrame* frame = archiveContext();
+        return frame ? frame->member : -1;
+    }
+    int archiveMemberCount() const
+    {
+        if (!m_archiveLive || m_archiveFrames.isEmpty())
+            return 0;
+        const ArchiveFrame& top = m_archiveFrames.last();
+        const ArchiveFrame& frame = top.member >= 0 || m_archiveFrames.size() == 1 ? top : m_archiveFrames.first();
+        return static_cast<int>(frame.members.size());
+    }
     QString archiveMemberName() const
     {
-        return m_archiveMember >= 0 && m_archiveMember < archiveMemberCount() ? m_archiveMembers[m_archiveMember].name
-                                                                               : QString();
+        const ArchiveFrame* frame = archiveContext();
+        return frame && frame->member >= 0 && frame->member < frame->members.size()
+            ? frame->members[frame->member].name
+            : QString();
     }
-    // The member `member` of the archive shown (ArchiveRows::Row::member), in
-    // the list's place; closeArchiveMember: the list again; stepArchiveMember:
-    // the one before or after it (clamped, never round).
+    // The member `member` of the list shown (ArchiveRows::Row::member), in
+    // the list's place -- an archive member's own list, one level in;
+    // closeArchiveMember: back a level (a member to its list, the inner
+    // list to the outer); stepArchiveMember: the one before or after the
+    // member the bar is about (clamped, never round; from the inner list,
+    // the outer archive's next member).
     Q_INVOKABLE void openArchiveMember(int member);
     Q_INVOKABLE void closeArchiveMember();
     Q_INVOKABLE void stepArchiveMember(int step);
     int archiveRevision() const { return m_archiveRevision; }
+    qreal archiveScrollY() const { return m_archiveScrollY; }
+    int archiveScrollSerial() const { return m_archiveScrollSerial; }
+    // The list shown was scrolled to `y`: kept for the return to it.
+    Q_INVOKABLE void noteArchiveScroll(qreal y);
     PdfPageModel* pages() { return &m_pages; }
     bool paged() const { return m_kind == Pages || m_pagesAsText; }
     bool ebookPdf() const { return m_ebookPdf; }
@@ -467,6 +499,7 @@ signals:
     void contentChanged();
     void archiveMemberChanged();
     void archiveRevisionChanged();
+    void archiveScrollSerialChanged();
     void pdfThumbnailsChanged();
     void markdownOutlineChanged();
     void slowChanged();
@@ -510,7 +543,14 @@ private:
     // A member of the archive shown, on its face (the toggles of a face with
     // two of them come back here, not to load: the archive is not re-listed).
     void loadMember(int member, LoadMode mode = LoadMode::Default, int fontFace = 0);
-    void clearArchiveMembers(); // another file, or closed: no member, no list kept
+    void clearArchiveStack(); // closed, or a face with no archive in it: no frames, no list kept
+    void detachArchive(); // another file loading: the bar goes now, the list stays until its face lands
+    // What listing an archive came to, for the face: the tree when it was
+    // listed (an empty one its message, unless the list was cut), else
+    // why not, in the words of the level it was listed at. The caller
+    // puts the summary and the frame around it.
+    struct ArchiveListFace;
+    static ArchiveListFace buildArchiveLoaded(const DocExtractor::Listed& listed, bool inner, bool singleFileKind);
     void clearTable();
     void showReading(); // nothing of the file yet: its name, and that it is being read
     void apply(quint64 generation, std::shared_ptr<Loaded> loaded);
@@ -647,14 +687,12 @@ private:
     QSize m_userSize; // setUserSize; empty: none
     QStringList m_facts;
     QString m_message;
-    ArchiveRows m_archive;
-    QString m_archiveSummary;
-    QString m_archiveNote;
-    // The archive's file rows, in the tree's order (a folder tree fills none:
-    // its rows are not members of anything): what a click opens and the
-    // arrows step through. `path` is the member's whole path in the archive
-    // (UTF-8, as listed), `index` its place in that list: the two together
-    // name it to the reader. Kept while a member shows, with the list.
+    ArchiveRows m_archive; // the list shown: the top frame's tree
+    // An archive's file rows, in the tree's order (a folder tree fills
+    // none: its rows are not members of anything): what a click opens and
+    // the arrows step through. `path` is the member's whole path in the
+    // archive (as listed), `index` its place in that list: the two
+    // together name it to the reader.
     struct ArchiveMemberInfo {
         QString path;
         QString name;
@@ -663,11 +701,54 @@ private:
         std::int64_t modified = 0; // seconds since 1970, UTC; 0: not known
         bool locked = false;
     };
-    QList<ArchiveMemberInfo> m_archiveMembers;
-    int m_archiveMember = -1; // -1: the list; else which of m_archiveMembers shows
-    QString m_archivePath; // the archive the members are of (m_item's, while it is shown)
-    QString m_archiveHeaderSummary; // the archive's own summary, for the list's return
+    // One level of archive listing: the outer archive's, and under it an
+    // archive member's own (never a third). A member's face is a state of
+    // its frame, not a frame of its own. The model holds the top frame's
+    // tree; the frame under it keeps its tree as a snapshot, folders as
+    // they were left, with its scroll place, for the return. A folder's
+    // tree is a frame of its own kind (folder, no members, no archive
+    // path): it shows as a list does and opens nothing.
+    struct ArchiveFrame {
+        QList<ArchiveMemberInfo> members;
+        int member = -1; // -1: this level's list; else which member's face shows
+        QString headerSummary; // the summary the list returns to
+        QString summary; // what it holds (archiveSummary)
+        QString note; // what is not all there is to say of it (archiveNote)
+        ArchiveRows::Snapshot tree; // the frame under the top: its rows as left
+        qreal contentY = 0; // its scroll place
+        bool folder = false;
+        // The inner frame's archive, as the outer list named it: the
+        // addressing of everything in it, and where its facts say it is.
+        QString parentPath;
+        std::uint32_t parentIndex = 0;
+    };
+    QList<ArchiveFrame> m_archiveFrames; // at most two; empty: no archive face
+    // The frames are the face shown's (not the last one's, kept while
+    // another file loads): the bar and its stepping read them only then.
+    bool m_archiveLive = false;
+    QString m_archivePath; // the outer archive (m_item's, while it is shown)
     int m_archiveRevision = 0;
+    qreal m_archiveScrollY = 0;
+    int m_archiveScrollSerial = 0;
+    // The frame the member bar is about, when there is one: the top
+    // frame's member face, or the outer frame while the inner list shows
+    // (its member is the inner archive). Null on the outer list, a
+    // folder's tree, and while another file loads.
+    const ArchiveFrame* archiveContext() const
+    {
+        if (!m_archiveLive || m_archiveFrames.isEmpty())
+            return nullptr;
+        const ArchiveFrame& top = m_archiveFrames.last();
+        if (top.member >= 0)
+            return &top;
+        return m_archiveFrames.size() == 2 ? &m_archiveFrames.first() : nullptr;
+    }
+    // The member whose face shows, in the top frame (-1: a list): what
+    // the face switches reload. The inner list is not one.
+    int archiveFaceMember() const
+    {
+        return m_archiveLive && !m_archiveFrames.isEmpty() ? m_archiveFrames.last().member : -1;
+    }
     bool m_slow = false;
     bool m_stalled = false;
     QTimer m_slowTimer; // Loading: slow after a moment, stalled after seconds

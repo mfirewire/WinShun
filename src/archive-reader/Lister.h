@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <string_view>
 #include <string>
 
 namespace wsarchive {
@@ -69,6 +70,13 @@ Listing list(const std::wstring& file, const Limits& limits, const std::function
 // not closed, nor its position put back.
 Listing list(void* file, const Limits& limits, const std::function<void(Member&&)>& member);
 
+// ... of an archive already in memory (a member of another archive, taken
+// into the reader's process: the preview of an archive inside one). The
+// bytes are only looked at, never kept: they must stay as they are until
+// this returns. Read through the same callbacks as a file, so the time
+// limit and stopping from outside hold in the middle of unpacking too.
+Listing list(std::string_view bytes, const Limits& limits, const std::function<void(Member&&)>& member);
+
 enum class Taken : std::uint8_t {
     Done,
     NotFound, // the archive changed, or is no longer there
@@ -100,6 +108,11 @@ Taken take(const std::wstring& file, const std::string& path, std::size_t index,
 // alone, never TakeLimits', so take() to a file cannot be cut short by it.
 Taken read(void* file, const std::string& path, std::size_t index, std::string& bytes, const TakeLimits& limits,
     std::string* problem = nullptr, bool partial = false, bool* truncated = nullptr);
+
+// ... of an archive already in memory (as list's bytes, which must stay
+// as they are until this returns, both passes of it included).
+Taken read(std::string_view archive, const std::string& path, std::size_t index, std::string& bytes,
+    const TakeLimits& limits, std::string* problem = nullptr, bool partial = false, bool* truncated = nullptr);
 
 // A member's path as shown and searched: '/' and '\' both become '\',
 // "./" and separators at the start are dropped, as one at the end is

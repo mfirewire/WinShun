@@ -13281,8 +13281,32 @@ Content index: %5</translation>
         <translation>Sound and video inside an archive cannot be previewed yet; unpack it to play it</translation>
     </message>
     <message>
-        <source>压缩包里的压缩包暂不支持预览，解压后可以看里面有什么</source>
-        <translation>An archive inside an archive cannot be previewed yet; unpack it to see what is inside</translation>
+        <source>包中包中包暂不支持预览，解压后可以看里面有什么</source>
+        <translation>An archive inside an archive inside an archive cannot be previewed yet; unpack it to see what is inside</translation>
+    </message>
+    <message>
+        <source>这个压缩包超过 64 MB，解压后可以预览</source>
+        <translation>This archive is over 64 MB; unpack it to preview it</translation>
+    </message>
+    <message>
+        <source>没能打开这个压缩包，返回外层清单再点一次</source>
+        <translation>This archive could not be opened; go back to the outer list and click it again</translation>
+    </message>
+    <message>
+        <source>这个压缩包的文件名加密了，解压后可以看</source>
+        <translation>This archive's file names are password-protected; unpack it to see inside</translation>
+    </message>
+    <message>
+        <source>这种压缩包格式暂不支持包内预览，解压后可以预览</source>
+        <translation>This kind of archive cannot be previewed inside an archive yet; unpack it to preview it</translation>
+    </message>
+    <message>
+        <source>没能读出这个压缩包，解压后可以再试</source>
+        <translation>This archive could not be read; unpack it and try again</translation>
+    </message>
+    <message>
+        <source>包中包里的 PDF 暂不支持预览，解压后可以预览</source>
+        <translation>A PDF inside an archive inside an archive cannot be previewed yet; unpack it to preview it</translation>
     </message>
     <message>
         <source>程序文件不在压缩包里预览</source>

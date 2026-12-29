@@ -875,6 +875,13 @@ struct FilePreview::Loaded : HexSide {
     QString archiveNote;
     QList<ArchiveMemberInfo> archiveMembers; // Archive: its file rows, for a click (empty: a folder's tree)
     int archiveMember = -1; // a member's face: which member it is (-1: a file's own)
+    // An archive member's own list, to be put over the outer list as a
+    // frame of its own (archiveMember: the member it is, in the outer
+    // list); archiveDepth: the level this face belongs to (0: no archive,
+    // a folder's tree among them; 1: the outer archive and its members;
+    // 2: the inner archive and its members).
+    bool archivePush = false;
+    int archiveDepth = 0;
     PdfPageRenderer::Document pdf; // Pages: opened, its first page (the one it opens at) in `image`
     int page = 0; // ... that page
     double down = 0; // ... how far down it the words searched for are
@@ -882,6 +889,138 @@ struct FilePreview::Loaded : HexSide {
     int startRow = -1;
     QString tableWhy; // delimited table failure, in words (explicit ask only)
 };
+
+
+struct FilePreview::ArchiveListFace {
+    bool okFace = false; // listed: loaded is its tree (or its empty message)
+    Loaded loaded;
+    QString why; // not listed: why, for the caller's facts; may be empty
+};
+
+// The tree of a listed archive, the outer one's or an inner one's: the
+// same rows, holds and notes either way. Not listed, only why -- the
+// facts around it are the caller's (a file's, with its type and place,
+// or a member's, with where in the archive it is), and the words differ
+// by level: the outer archive's why is a line among its facts, an inner
+// one's is why there is no face for that member.
+FilePreview::ArchiveListFace FilePreview::buildArchiveLoaded(const DocExtractor::Listed& listed, bool inner,
+    bool singleFileKind)
+{
+    ArchiveListFace face;
+    const auto tr = [](const char* text, int n = -1) {
+        return QCoreApplication::translate("ws::FilePreview", text, nullptr, n);
+    };
+    if (listed.status != extractproto::Status::Ok) {
+        if (inner) {
+            // Not tried first, whatever else it says: the way back is the
+            // outer list, and clicking it again there -- not the inner
+            // list a member's own retry returns to.
+            if (listed.retry)
+                face.why = tr("没能打开这个压缩包，返回外层清单再点一次");
+            else if (listed.large || listed.status == extractproto::Status::TooLarge)
+                face.why = tr("这个压缩包超过 64 MB，解压后可以预览");
+            else if (listed.status == extractproto::Status::Encrypted)
+                face.why = tr("这个压缩包的文件名加密了，解压后可以看");
+            else if ((listed.status == extractproto::Status::Unsupported
+                         || listed.status == extractproto::Status::Broken)
+                && singleFileKind)
+                face.why.clear(); // a compressed single file is not an archive: nothing to say
+            else if (listed.status == extractproto::Status::Unsupported)
+                face.why = tr("这种压缩包格式暂不支持包内预览，解压后可以预览");
+            else if (listed.status == extractproto::Status::Broken)
+                face.why = tr("没能读出这个文件：压缩包可能改动过或已损坏");
+            else
+                face.why = tr("没能读出这个压缩包，解压后可以再试");
+        } else {
+            switch (listed.status) {
+            case extractproto::Status::Encrypted:
+                face.why = tr("文件名也加了密码，要输入密码才看得到");
+                break;
+            case extractproto::Status::Unsupported:
+            case extractproto::Status::Broken:
+                if (!singleFileKind)
+                    face.why = tr("读不出来：文件已损坏，或是不支持的格式");
+                break;
+            default:
+                if (!listed.retry)
+                    face.why = tr("没能读出来");
+                break;
+            }
+        }
+        return face;
+    }
+    face.okFace = true;
+    Loaded& loaded = face.loaded;
+    const archivetree::Tree tree = archivetree::build(listed.list.members, kArchiveRows);
+    if (tree.files + tree.folders == 0 && listed.list.cut == archiveproto::Cut::None) {
+        loaded.kind = Message;
+        loaded.message = tr("压缩包里没有文件");
+        return face;
+    }
+    loaded.kind = Archive;
+    loaded.archive.reserve(static_cast<qsizetype>(tree.rows.size()));
+    for (const archivetree::Row& row : tree.rows) {
+        ArchiveRows::Row made;
+        made.name = QString::fromUtf8(row.name.data(), static_cast<qsizetype>(row.name.size()));
+        made.depth = static_cast<int>(row.depth);
+        made.folder = row.folder;
+        made.locked = row.locked;
+        made.end = static_cast<int>(row.end);
+        if (row.more > 0) {
+            made.more = true;
+            made.name = tr("还有 %n 项没有显示", static_cast<int>(row.more));
+            loaded.archive.append(std::move(made));
+            continue;
+        }
+        if (!row.folder || row.size > 0)
+            made.size = sizeText(row.size);
+        if (row.folder)
+            made.items = tr("%n 项", static_cast<int>(row.items));
+        if (!row.folder && row.member < listed.list.members.size()) {
+            // A file row a click opens: its whole path and place in the
+            // list, kept for the reader. Rows past the tree's cap have
+            // no row and no member.
+            const archiveproto::Member& member = listed.list.members[row.member];
+            ArchiveMemberInfo info;
+            info.path = QString::fromUtf8(member.path.data(), static_cast<qsizetype>(member.path.size()));
+            info.name = made.name;
+            info.index = row.member;
+            info.size = member.size;
+            info.modified = member.modified;
+            info.locked = member.locked;
+            // A path past the reader's limit: the member is kept for
+            // stepping onto (its facts say why), but its row opens
+            // nothing and does not look as if it does -- no hand, no
+            // hover, as a locked row.
+            if (member.path.size() <= extractproto::kMaxMemberPath)
+                made.member = static_cast<int>(loaded.archiveMembers.size());
+            loaded.archiveMembers.append(std::move(info));
+        }
+        loaded.archive.append(std::move(made));
+    }
+    loaded.archiveOpen = static_cast<int>(archivetree::openDepth(tree, kArchiveOpenRows));
+    const int files = static_cast<int>(tree.files);
+    const int folders = static_cast<int>(tree.folders);
+    QString holds = folders == 0 ? tr("%n 个文件", files)
+        : files == 0 ? tr("%n 个文件夹", folders)
+                     : tr("%1，%2").arg(tr("%n 个文件夹", folders)).arg(tr("%n 个文件", files));
+    if (tree.bytes > 0)
+        holds += u"  ·  "_s + tr("解压后 %1").arg(sizeText(tree.bytes));
+    loaded.archiveSummary = holds;
+    QStringList notes;
+    switch (listed.list.cut) {
+    case archiveproto::Cut::Time: notes << tr("压缩包很大，一时读不完，下面只是已经读到的部分"); break;
+    case archiveproto::Cut::Count: notes << tr("里面的文件太多，下面只是读到的部分"); break;
+    case archiveproto::Cut::Damaged: notes << tr("压缩包不完整或已损坏，下面只是读到的部分"); break;
+    case archiveproto::Cut::None: break;
+    }
+    if (tree.hidden > 0)
+        notes << tr("还有 %n 项没有显示", static_cast<int>(tree.hidden));
+    if (tree.anyLocked)
+        notes << tr("文件内容加了密码，解压时要输入");
+    loaded.archiveNote = notes.join(u"  ·  "_s);
+    return face;
+}
 
 static QString tableReadError(const DocExtractor::TableResult& result, bool member = false)
 {
@@ -1758,7 +1897,7 @@ void FilePreview::setTextExtensions(QStringList extensions)
 
 QString FilePreview::iconUrl() const
 {
-    if (m_archiveMember >= 0) // a member has no file to take an icon from: its type's
+    if (archiveMember() >= 0) // a member has no file to take an icon from: its type's
         return FileIconProvider::typeIconUrl(QFileInfo(archiveMemberName()).suffix());
     return m_shown.path.isEmpty() || m_shown.inPlace() ? QString() : FileIconProvider::iconUrl(m_shown.path, m_shown.isDir);
 }
@@ -2102,11 +2241,8 @@ void FilePreview::follow(const std::optional<Item>& item)
         closePages();
         m_plain = Formatted;
         m_plainNote.clear();
-        clearArchiveMembers();
+        clearArchiveStack();
         emit archiveMemberChanged();
-        m_archive.clear();
-        m_archiveSummary.clear();
-        m_archiveNote.clear();
         m_message = tr("这一行没有可预览的文件");
         m_summary.clear();
         m_slowTimer.stop();
@@ -2164,11 +2300,8 @@ void FilePreview::close()
     m_facts.clear();
     m_message.clear();
     m_lines.setStringList({});
-    clearArchiveMembers();
+    clearArchiveStack();
     emit archiveMemberChanged();
-    m_archive.clear();
-    m_archiveSummary.clear();
-    m_archiveNote.clear();
     m_lineNumbers.clear();
     m_spans.clear();
     m_marks.clear();
@@ -2223,8 +2356,8 @@ void FilePreview::toggleTable()
 {
     if (!m_open || m_external || m_reading || !m_spreadsheet)
         return;
-    if (m_archiveMember >= 0) { // a csv/tsv member's table and text, in the archive
-        loadMember(m_archiveMember, m_tableMode ? LoadMode::LeaveTable : LoadMode::Table);
+    if (archiveFaceMember() >= 0) { // a csv/tsv member's table and text, in the archive
+        loadMember(archiveFaceMember(), m_tableMode ? LoadMode::LeaveTable : LoadMode::Table);
         return;
     }
     if (m_tableMode && m_fromInternet && !m_delimited) {
@@ -2251,7 +2384,7 @@ void FilePreview::toggleTable()
 
 void FilePreview::toggleHandler()
 {
-    if (!m_open || m_external || m_reading || !m_switchable || m_archiveMember >= 0)
+    if (!m_open || m_external || m_reading || !m_switchable || archiveMember() >= 0)
         return; // a member has no handler face: it is not a file
     if (m_handlerMode) {
         m_audioFailedFor.clear(); // a sound file is tried again on its own face
@@ -2289,8 +2422,8 @@ void FilePreview::toggleSource()
     // first by default -- do not put it straight back there. A member's
     // faces reload the member, not the archive file.
     const LoadMode mode = !m_sourceMode ? LoadMode::Source : m_svg ? LoadMode::SvgPicture : LoadMode::Default;
-    if (m_archiveMember >= 0)
-        loadMember(m_archiveMember, mode);
+    if (archiveFaceMember() >= 0)
+        loadMember(archiveFaceMember(), mode);
     else
         load(m_item, mode);
     m_keepPlace = true;
@@ -2303,8 +2436,8 @@ void FilePreview::toggleRows()
     // Both faces are built in: the rows by default, the text on 文本预览,
     // and back (retrying the rows when they could not be read and the
     // text is what showed).
-    if (m_archiveMember >= 0)
-        loadMember(m_archiveMember, m_rowsMode ? LoadMode::Source : LoadMode::Rows);
+    if (archiveFaceMember() >= 0)
+        loadMember(archiveFaceMember(), m_rowsMode ? LoadMode::Source : LoadMode::Rows);
     else
         load(m_item, m_rowsMode ? LoadMode::Source : LoadMode::Rows);
     m_keepPlace = true;
@@ -2312,7 +2445,7 @@ void FilePreview::toggleRows()
 
 void FilePreview::audioFailed()
 {
-    if (!m_open || m_external || m_reading || m_kind != Audio || m_archiveMember >= 0)
+    if (!m_open || m_external || m_reading || m_kind != Audio || archiveMember() >= 0)
         return;
     m_audioFailedFor = m_item.path;
     load(m_item); // its facts, with the way to its handler still there
@@ -2325,8 +2458,8 @@ void FilePreview::toggleHex()
         return;
     // A member's dump and its facts, in the archive: the member is read
     // again each way (no kept sides, as its other switches have none).
-    if (m_archiveMember >= 0)
-        loadMember(m_archiveMember, m_hexMode ? LoadMode::LeaveHex : LoadMode::Hex);
+    if (archiveFaceMember() >= 0)
+        loadMember(archiveFaceMember(), m_hexMode ? LoadMode::LeaveHex : LoadMode::Hex);
     else
         load(m_item, m_hexMode ? LoadMode::LeaveHex : LoadMode::Hex);
     m_keepPlace = true;
@@ -2357,8 +2490,8 @@ void FilePreview::showFontFace(int face)
     // again; the pick is for this file only, not remembered past it. A
     // member's face is asked for by number and comes back in its Loaded:
     // the file's pick is not the member's.
-    if (m_archiveMember >= 0) {
-        loadMember(m_archiveMember, LoadMode::Default, face);
+    if (archiveFaceMember() >= 0) {
+        loadMember(archiveFaceMember(), LoadMode::Default, face);
     } else {
         m_fontFaceFor = m_item.path;
         m_fontFaceIndex = face;
@@ -2387,16 +2520,16 @@ void FilePreview::togglePages()
 {
     if (!m_open || m_external || m_reading || !paged() || m_ebookPdf)
         return; // a print-replica book has no text face to toggle to
-    if (m_archiveMember >= 0) { // a PDF member's pages and text, in the archive
+    if (archiveFaceMember() >= 0) { // a PDF member's pages and text, in the archive
         if (m_kind == Pages) {
             m_memberPagesFor = m_archivePath;
-            m_memberPagesIndex = m_archiveMember;
+            m_memberPagesIndex = archiveFaceMember();
             m_memberPagesAt = std::max(0, m_pages.currentPage() - 1);
-            loadMember(m_archiveMember, LoadMode::PagesText);
+            loadMember(archiveFaceMember(), LoadMode::PagesText);
         } else {
             // Its text, its facts or its message, each with the pages a
             // click away: asking for them again is the retry.
-            loadMember(m_archiveMember, LoadMode::LeavePagesText);
+            loadMember(archiveFaceMember(), LoadMode::LeavePagesText);
         }
         return;
     }
@@ -2480,7 +2613,7 @@ void FilePreview::openFile() // the file in the header, which is the one drawn
     // A copy: who opens it closes the preview first (QuickLook), which empties
     // m_shown. By reference, the path was gone before it was used, and 打开 in
     // 空格预览 closed the window and opened nothing.
-    if (m_archiveMember >= 0)
+    if (archiveMember() >= 0)
         return; // a member is not opened: unpacking it is the archive's own doing
     if (const QString path = m_shown.path; !path.isEmpty())
         emit openRequested(path);
@@ -2495,22 +2628,51 @@ void FilePreview::setWaiting(bool slow, bool stalled)
     emit slowChanged();
 }
 
-void FilePreview::clearArchiveMembers()
+void FilePreview::clearArchiveStack()
 {
-    m_archiveMembers.clear();
-    m_archiveMember = -1;
+    m_archiveFrames.clear();
+    m_archiveLive = false;
     m_archivePath.clear();
-    m_archiveHeaderSummary.clear();
+    m_archive.clear();
     m_memberPagesFor.clear();
     m_memberPagesIndex = -1;
     m_memberPagesAt = 0;
 }
 
+void FilePreview::detachArchive()
+{
+    // The member bar goes now, not when the new face lands: while it
+    // loads, the old archive's bar must not stay up with its arrows still
+    // stepping the old members over the file now shown. The old list and
+    // what it holds stay on the screen meanwhile (the old face does, as
+    // ever), until apply puts the new face's frames -- or none -- there.
+    m_archiveLive = false;
+    m_archivePath.clear();
+    m_memberPagesFor.clear();
+    m_memberPagesIndex = -1;
+    m_memberPagesAt = 0;
+}
+
+void FilePreview::noteArchiveScroll(qreal y)
+{
+    if (!m_archiveLive || m_kind != Archive || m_archiveFrames.isEmpty())
+        return;
+    ArchiveFrame& top = m_archiveFrames.last();
+    if (top.folder || top.member >= 0)
+        return; // a folder's tree keeps no place; a member's face is not the list
+    top.contentY = y;
+}
+
 void FilePreview::openArchiveMember(int member)
 {
-    if (!m_open || m_external || member < 0 || member >= archiveMemberCount())
+    if (!m_open || m_external || !m_archiveLive || m_archiveFrames.isEmpty())
         return;
-    const ArchiveMemberInfo& info = m_archiveMembers[member];
+    const ArchiveFrame& top = m_archiveFrames.last();
+    // Only the list shown opens a row: a member's face, and a folder's
+    // tree (no members, no archive path), open nothing.
+    if (top.folder || top.member >= 0 || member < 0 || member >= top.members.size() || m_archivePath.isEmpty())
+        return;
+    const ArchiveMemberInfo& info = top.members[member];
     // A locked row, and one whose path is past the reader's limit, are not
     // clickable (the lock and the list say so); stepping onto one still
     // lands on its facts, which say why.
@@ -2521,24 +2683,44 @@ void FilePreview::openArchiveMember(int member)
 
 void FilePreview::stepArchiveMember(int step)
 {
-    if (!m_open || m_external || m_archiveMember < 0 || archiveMemberCount() == 0)
+    if (!m_open || m_external || !m_archiveLive || m_archiveFrames.isEmpty())
         return;
-    const int next = std::clamp(m_archiveMember + step, 0, archiveMemberCount() - 1);
-    if (next != m_archiveMember)
-        loadMember(next);
+    const ArchiveFrame* context = archiveContext();
+    if (!context || context->members.isEmpty())
+        return; // the outer list, a folder's tree: nothing to step from
+    const int next = std::clamp(context->member + step, 0, static_cast<int>(context->members.size()) - 1);
+    if (next == context->member)
+        return; // clamped: the inner list is not left for a step that goes nowhere
+    if (m_archiveFrames.size() == 2 && m_archiveFrames.last().member < 0) {
+        // The inner list: the bar is the outer archive's, so the step
+        // leaves the inner list for the outer member it lands on (which
+        // may be an archive again, listed in its turn). The outer list
+        // comes back under it first, tree and summary as they were left,
+        // without a word said of the step between.
+        m_archiveFrames.removeLast();
+        ArchiveFrame& outer = m_archiveFrames.last();
+        outer.member = -1;
+        m_archive.restore(outer.tree);
+        m_summary = outer.headerSummary;
+        loadMember(next); // says the member changed, of the outer frame now
+        emit contentChanged(); // what the list holds is the outer archive's again
+        return;
+    }
+    loadMember(next);
 }
 
 void FilePreview::closeArchiveMember()
 {
-    if (m_archiveMember < 0)
+    if (!m_archiveLive || m_archiveFrames.isEmpty())
         return;
+    ArchiveFrame& top = m_archiveFrames.last();
+    const bool pop = top.member < 0 && m_archiveFrames.size() == 2;
+    if (top.member < 0 && !pop)
+        return; // the outer list, a folder's tree: nowhere back to
     ++m_generation; // a member still being read is not shown after all
     m_reading = false;
     m_slowTimer.stop();
     setWaiting(false);
-    m_archiveMember = -1;
-    m_kind = Archive;
-    m_summary = m_archiveHeaderSummary;
     m_hexAvailable = false; // the member's Hex toggle does not stay on the list
     m_hexMode = false;
     m_hex.clear();
@@ -2565,8 +2747,29 @@ void FilePreview::closeArchiveMember()
     m_images->clearStruct();
     m_imageUrl.clear();
     m_imageSize = {};
-    emit archiveMemberChanged();
-    emit contentChanged();
+    m_kind = Archive;
+    if (pop) {
+        // The inner list back to the outer: its tree as it was left,
+        // folders open or closed as they were, and its scroll place
+        // given back last, once the rows are the outer archive's again.
+        m_archiveFrames.removeLast();
+        ArchiveFrame& outer = m_archiveFrames.last();
+        outer.member = -1;
+        m_archive.restore(outer.tree);
+        m_summary = outer.headerSummary;
+        emit archiveMemberChanged();
+        emit contentChanged();
+        m_archiveScrollY = outer.contentY;
+        ++m_archiveScrollSerial;
+        emit archiveScrollSerialChanged();
+    } else {
+        // A member back to its list: the model was never taken away, so
+        // the list is where it was left, scroll place and all.
+        top.member = -1;
+        m_summary = top.headerSummary;
+        emit archiveMemberChanged();
+        emit contentChanged();
+    }
     m_images->dropBefore();
 }
 
@@ -2577,21 +2780,28 @@ void FilePreview::closeArchiveMember()
 // mail, a font's specimen, a drawing, a tree's rows, a PDF's pages and a
 // print-replica book's) read there from the member taken into memory --
 // a PDF member's bytes kept there while its pages are looked at --
-// nothing unpacked to disk and nothing opened. What has no such face
-// (sound and video, which play from a path; an archive inside it, for
-// now; a program) is its facts, saying so, as is one past its face's
-// cap; a kind nothing reads is its facts with the hex dump a click away,
-// and a raw binary kind its dump at once, as files of those kinds are.
+// nothing unpacked to disk and nothing opened. An archive member is
+// listed in the list's place, one level in, and its members shown the
+// same way, read in the reader's process out of the inner archive taken
+// whole there; an archive in that one, and a PDF in it, are their facts.
+// What else has no such face (sound and video, which play from a path; a
+// program) is its facts, saying so, as is one past its face's cap; a
+// kind nothing reads is its facts with the hex dump a click away, and a
+// raw binary kind its dump at once, as files of those kinds are.
 // A member has no handler face and no 打开: the switches it does have
 // (table and text, structure and source, rows and text, a font's faces,
 // dump and facts, a PDF's pages and text) reload the member, not the
 // archive.
 void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
 {
-    if (!m_open || m_external || member < 0 || member >= archiveMemberCount() || m_archivePath.isEmpty())
+    if (!m_open || m_external || !m_archiveLive || m_archiveFrames.isEmpty() || m_archivePath.isEmpty())
         return;
+    ArchiveFrame& frame = m_archiveFrames.last();
+    if (frame.folder || member < 0 || member >= frame.members.size())
+        return;
+    const int depth = static_cast<int>(m_archiveFrames.size()) - 1; // 0: the outer archive's member
     const quint64 generation = ++m_generation;
-    m_archiveMember = member;
+    frame.member = member;
     emit archiveMemberChanged();
     m_reading = true;
     m_keepPlace = true; // the window stays as the list had it: no jump per member
@@ -2599,8 +2809,10 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
     m_slowTimer.start(kSlow);
     if (m_host)
         m_host->hide();
-    const ArchiveMemberInfo info = m_archiveMembers[member];
+    const ArchiveMemberInfo info = frame.members[member];
     const QString archivePath = m_archivePath;
+    const QString parentPath = frame.parentPath; // the inner archive's, at depth 1
+    const std::uint32_t parentIndex = frame.parentIndex;
     const QStringList textTypes = m_textExtensions;
     const QString imageScheme = m_imageScheme; // a structured member's pictures are served under it
     const QString suffix = QFileInfo(info.name).suffix().toLower();
@@ -2633,14 +2845,14 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
         break;
     case LoadMode::PagesText:
     case LoadMode::LeavePagesText:
-        if (suffix != u"pdf") // a print-replica book has no text face
+        if (suffix != u"pdf" || depth > 0) // a book has no text face; an inner PDF no pages
             mode = LoadMode::Default;
         break;
     case LoadMode::Hex:
     case LoadMode::LeaveHex:
     case LoadMode::Default:
         // Hex and LeaveHex pass as they are: only the chain's tail (a kind
-        // nothing else reads) takes them up, so a program, a PDF, a nested
+        // nothing else reads) takes them up, so a program, a PDF, an
         // archive or a sound member asked for either way still lands on
         // the face above it, a program's and a sound member's bytes never
         // taken.
@@ -2656,7 +2868,7 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
         qreal dpr;
         bool widthIsWindow;
         bool showThumbs;
-    } pdfView {m_memberPagesFor == archivePath && m_memberPagesIndex == member ? m_memberPagesAt : 0,
+    } pdfView {depth == 0 && m_memberPagesFor == archivePath && m_memberPagesIndex == member ? m_memberPagesAt : 0,
         m_pages.viewWidth(), m_pages.viewScale(), false, s_pdfThumbnails};
     if (pdfView.width <= 0) { // the first
         const QScreen* screen = m_standalone && m_screen ? m_screen.data() : m_launcher ? m_launcher->screen() : nullptr;
@@ -2669,8 +2881,8 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
     QPointer<FilePreview> self(this);
     const auto stale = [self, generation] { return !self || self->m_generation.load() != generation; };
     Lane* const lane = laneForNext();
-    lane->worker.post([self, lane, info, archivePath, textTypes, imageScheme, suffix, flags, member, mode, fontFace,
-                          pdfView, generation, stale] {
+    lane->worker.post([self, lane, info, archivePath, parentPath, parentIndex, depth, textTypes, imageScheme, suffix,
+                          flags, member, mode, fontFace, pdfView, generation, stale] {
         if (stale())
             return;
         struct At {
@@ -2685,6 +2897,7 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
         lane->since = steadyMs();
         auto loaded = std::make_shared<Loaded>();
         loaded->archiveMember = member;
+        loaded->archiveDepth = depth + 1;
         const QString modified = memberTimeText(info.modified);
         QStringList summary {sizeText(info.size), modified};
         const auto fact = [&](const QString& label, const QString& value) {
@@ -2703,8 +2916,11 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
                                           : QString()));
             fact(QCoreApplication::translate("ws::FilePreview", "修改时间"), modified);
             const qsizetype slash = info.path.lastIndexOf(u'\\');
-            const QString where = QFileInfo(archivePath).fileName()
-                + (slash > 0 ? u"\\" + info.path.left(slash) : QString());
+            QString where = QFileInfo(archivePath).fileName();
+            if (depth > 0)
+                where += u"\\" + parentPath; // the inner archive, as the outer list named it
+            if (slash > 0)
+                where += u"\\" + info.path.left(slash);
             fact(QCoreApplication::translate("ws::FilePreview", "位置"), where);
         };
         const syntax::Language language = syntax::languageFor(info.name);
@@ -2723,6 +2939,17 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
         };
         const std::wstring native = QString(archivePath).replace(u'/', u'\\').toStdWString();
         const DocExtractor::MemberRef ref {info.path.toStdString(), info.index};
+        // How the reader is asked for it: the member alone, or the inner
+        // archive and then its member. The pages face takes the single
+        // ref, and only at depth 0.
+        DocExtractor::MemberChain chain;
+        if (depth == 0) {
+            chain.refs[0] = ref;
+        } else {
+            chain.refs[0] = {parentPath.toStdString(), parentIndex};
+            chain.refs[1] = ref;
+            chain.count = 2;
+        }
         const auto appendNotes = [&](const QStringList& notes) { summary.append(notes); };
         // The head of a text member, taken partial: the first 1 MB, the
         // rest said to be past it, however large the member is.
@@ -2735,7 +2962,7 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
         const auto readHead = [&] {
             HeadRead out;
             const DocExtractor::Member read
-                = previewReader().readArchiveMember(native, ref.path, ref.index, kTextBytes, true, stale);
+                = previewReader().readArchiveMember(native, chain, kTextBytes, true, stale);
             if (stale())
                 return out;
             if (read.retry) {
@@ -2800,7 +3027,7 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
             if (info.size > static_cast<std::uint64_t>(kDocumentBytes))
                 read.large = true;
             else
-                read = previewReader().extractMemberFile(native, ref, stale);
+                read = previewReader().extractMemberFile(native, chain, stale);
             if (stale())
                 return;
             QStringList notes;
@@ -2821,10 +3048,50 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
             facts(QCoreApplication::translate("ws::FilePreview", "这个文件在压缩包里的路径太长，暂时没法预览"));
         } else if (isVideo(suffix) || isAudio(suffix)) {
             facts(QCoreApplication::translate("ws::FilePreview", "包内音视频暂不支持预览，解压后可以播放"));
+        } else if (isArchive(suffix) && depth > 0) {
+            facts(QCoreApplication::translate("ws::FilePreview",
+                "包中包中包暂不支持预览，解压后可以看里面有什么"));
         } else if (isArchive(suffix)) {
-            facts(QCoreApplication::translate("ws::FilePreview", "压缩包里的压缩包暂不支持预览，解压后可以看里面有什么"));
+            // An archive in the archive: listed in the list's place, its
+            // members then shown as the outer archive's are. Declared
+            // past the cap it is not asked for at all; the reader clamps
+            // a declared size that lied. One that cannot be listed is
+            // its facts, and the outer list is still under it.
+            if (info.size > extractproto::kMaxMemberBytes) {
+                facts(QCoreApplication::translate("ws::FilePreview",
+                    "这个压缩包超过 64 MB，解压后可以预览"));
+            } else {
+                const DocExtractor::Listed listed
+                    = previewReader().listArchiveMember(native, ref, kArchiveTime, stale);
+                if (!stale()) {
+                    ArchiveListFace face = buildArchiveLoaded(listed, true, isSingleFileKind(suffix));
+                    if (!face.okFace) {
+                        facts(face.why);
+                    } else if (face.loaded.kind == Message) {
+                        // Empty, and the list whole: its message, no frame
+                        // pushed, the outer list still under it.
+                        loaded->kind = Message;
+                        loaded->message = face.loaded.message;
+                    } else {
+                        // Its list over the outer one (apply pushes the
+                        // frame; a list cut to no rows is a frame too, its
+                        // note saying why it is empty).
+                        loaded->kind = Archive;
+                        loaded->archive = std::move(face.loaded.archive);
+                        loaded->archiveOpen = face.loaded.archiveOpen;
+                        loaded->archiveSummary = std::move(face.loaded.archiveSummary);
+                        loaded->archiveNote = std::move(face.loaded.archiveNote);
+                        loaded->archiveMembers = std::move(face.loaded.archiveMembers);
+                        loaded->archivePush = true;
+                        loaded->archiveDepth = 2;
+                    }
+                }
+            }
         } else if (isProgram(suffix)) {
             facts(QCoreApplication::translate("ws::FilePreview", "程序文件不在压缩包里预览"));
+        } else if (depth > 0 && (suffix == u"pdf" || suffix == u"azw4")) {
+            facts(QCoreApplication::translate("ws::FilePreview",
+                "包中包里的 PDF 暂不支持预览，解压后可以预览"));
         } else if (suffix == u"pdf" || suffix == u"azw4") {
             // Its pages, as a file's are, and a PDF's text a click away
             // and back to the page it was at. No words searched for are
@@ -2843,7 +3110,7 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
                 if (info.size > static_cast<std::uint64_t>(kDocumentBytes))
                     read.large = true;
                 else
-                    read = previewReader().extractMemberFile(native, ref, stale);
+                    read = previewReader().extractMemberFile(native, chain, stale);
                 if (!stale()) {
                     QStringList notes;
                     QString why;
@@ -2878,7 +3145,7 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
                     // click away to try again; the text failing too, its
                     // facts with both whys, the pages still a click away.
                     loaded->pagesAsText = true;
-                    const DocExtractor::Result read = previewReader().extractMemberFile(native, ref, stale);
+                    const DocExtractor::Result read = previewReader().extractMemberFile(native, chain, stale);
                     if (!stale()) {
                         QStringList notes;
                         QString why;
@@ -2921,7 +3188,7 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
             if (info.size > static_cast<std::uint64_t>(kDocumentBytes))
                 read.large = true;
             else
-                read = previewReader().extractTableMemberFile(native, ref, stale);
+                read = previewReader().extractTableMemberFile(native, chain, stale);
             if (!stale()) {
                 QStringList notes;
                 QString why;
@@ -2943,7 +3210,7 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
                     "这个文件超过 64 MB，包内预览暂时读不了这么大的文件，解压后可以预览"));
             } else {
                 const DocExtractor::Member read
-                    = previewReader().readArchiveMember(native, ref.path, ref.index, 0, false, stale);
+                    = previewReader().readArchiveMember(native, chain, 0, false, stale);
                 if (!stale()) {
                     if (read.retry) {
                         facts(QCoreApplication::translate("ws::FilePreview",
@@ -2984,7 +3251,7 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
             if (info.size > extractproto::kMaxMemberBytes)
                 read.large = true;
             else
-                read = previewReader().renderMemberFile(native, ref, static_cast<std::uint32_t>(kLargestPicture),
+                read = previewReader().renderMemberFile(native, chain, static_cast<std::uint32_t>(kLargestPicture),
                     stale);
             if (!stale()) {
                 QStringList notes;
@@ -2999,7 +3266,7 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
             if (info.size > static_cast<std::uint64_t>(kFontBytes))
                 read.large = true;
             else
-                read = previewReader().fontMemberFile(native, ref, static_cast<std::uint32_t>(fontFace), stale);
+                read = previewReader().fontMemberFile(native, chain, static_cast<std::uint32_t>(fontFace), stale);
             if (!stale()) {
                 QStringList notes;
                 QString why;
@@ -3013,7 +3280,7 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
             if (info.size > static_cast<std::uint64_t>(kDocumentBytes))
                 read.large = true;
             else
-                read = previewReader().mailMemberFile(native, ref, stale);
+                read = previewReader().mailMemberFile(native, chain, stale);
             if (!stale()) {
                 QStringList notes;
                 QString why;
@@ -3032,7 +3299,7 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
                 if (info.size > static_cast<std::uint64_t>(kDocumentBytes))
                     read.large = true; // a large web page goes straight to its source's head, below
                 else
-                    read = previewReader().structMemberFile(native, ref, stale);
+                    read = previewReader().structMemberFile(native, chain, stale);
                 if (!stale()) {
                     DocExtractor::StructResult failure;
                     failure.status = read.status;
@@ -3071,7 +3338,7 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
             if (mode == LoadMode::Source) {
                 showHead(readHead(), {}, true);
             } else {
-                const DocExtractor::RowsResult read = previewReader().rowsMemberFile(native, ref, *flags.rowsKind,
+                const DocExtractor::RowsResult read = previewReader().rowsMemberFile(native, chain, *flags.rowsKind,
                     stale);
                 if (!stale()) {
                     QStringList notes;
@@ -3100,7 +3367,7 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
             // default, any kind here on 十六进制. The head alone (256 KB),
             // however large the member is, taken in the reader's process
             // and only formatted here.
-            const DocExtractor::Member read = previewReader().readArchiveMember(native, ref.path, ref.index,
+            const DocExtractor::Member read = previewReader().readArchiveMember(native, chain,
                 kHexPreviewBytes, true, stale);
             if (!stale()) {
                 if (read.retry) {
@@ -3173,14 +3440,12 @@ void FilePreview::load(const Item& item, LoadMode mode)
     if (mode == LoadMode::PagesText || mode == LoadMode::LeavePagesText)
         mode = LoadMode::Default;
     const quint64 generation = ++m_generation;
-    // Another file (or this one again, on a toggle): the member identity
-    // goes now, not when the new face lands. While it loads, the old
-    // archive's bar must not stay up with its arrows still stepping the
-    // old member table over the file now shown. The old face's pixels
-    // stay until the new ones are ready (#186); only the member goes.
-    // A member's own toggles go through loadMember, not here, and a
-    // re-listed archive refills the table in apply().
-    clearArchiveMembers();
+    // Another file (or this one again, on a toggle): the member bar goes
+    // now, not when the new face lands (detachArchive). The old face's
+    // pixels stay until the new ones are ready (#186). A member's own
+    // toggles go through loadMember, not here, and a re-listed archive
+    // refills the frames in apply().
+    detachArchive();
     emit archiveMemberChanged();
     const bool asTable = mode == LoadMode::Table;
     m_handlerNotBefore = mode == LoadMode::Follow ? QDeadlineTimer(kFollowedHandlerWait) : QDeadlineTimer();
@@ -3685,96 +3950,22 @@ void FilePreview::load(const Item& item, LoadMode mode)
                 // cannot be listed goes on to its facts, with the reason.
                 step("listing what is inside it (the document reader)");
                 const DocExtractor::Listed listed = previewReader().listArchive(native, kArchiveTime, stale);
-                const auto tr = [](const char* text, int n = -1) { return QCoreApplication::translate("ws::FilePreview", text, nullptr, n); };
-                switch (listed.status) {
-                case extractproto::Status::Ok: {
-                    if (stale())
-                        break;
+                if (!stale()) {
                     step("the tree of what is inside it");
-                    const archivetree::Tree tree = archivetree::build(listed.list.members, kArchiveRows);
-                    if (tree.files + tree.folders == 0 && listed.list.cut == archiveproto::Cut::None) {
-                        loaded->kind = Message;
-                        loaded->message = tr("压缩包里没有文件");
+                    ArchiveListFace face = buildArchiveLoaded(listed, false, isSingleFileKind(suffix));
+                    if (face.okFace) {
+                        loaded->kind = face.loaded.kind;
+                        loaded->message = std::move(face.loaded.message);
+                        loaded->archive = std::move(face.loaded.archive);
+                        loaded->archiveOpen = face.loaded.archiveOpen;
+                        loaded->archiveSummary = std::move(face.loaded.archiveSummary);
+                        loaded->archiveNote = std::move(face.loaded.archiveNote);
+                        loaded->archiveMembers = std::move(face.loaded.archiveMembers);
+                        loaded->archiveDepth = 1;
                         done = true;
-                        break;
+                    } else {
+                        archiveWhy = std::move(face.why);
                     }
-                    loaded->kind = Archive;
-                    loaded->archive.reserve(static_cast<qsizetype>(tree.rows.size()));
-                    for (const archivetree::Row& row : tree.rows) {
-                        ArchiveRows::Row made;
-                        made.name = QString::fromUtf8(row.name.data(), static_cast<qsizetype>(row.name.size()));
-                        made.depth = static_cast<int>(row.depth);
-                        made.folder = row.folder;
-                        made.locked = row.locked;
-                        made.end = static_cast<int>(row.end);
-                        if (row.more > 0) {
-                            made.more = true;
-                            made.name = tr("还有 %n 项没有显示", static_cast<int>(row.more));
-                            loaded->archive.append(std::move(made));
-                            continue;
-                        }
-                        if (!row.folder || row.size > 0)
-                            made.size = sizeText(row.size);
-                        if (row.folder)
-                            made.items = tr("%n 项", static_cast<int>(row.items));
-                        if (!row.folder && row.member < listed.list.members.size()) {
-                            // A file row a click opens: its whole path and
-                            // place in the list, kept for the reader. Rows
-                            // past the tree's cap have no row and no member.
-                            const archiveproto::Member& member = listed.list.members[row.member];
-                            ArchiveMemberInfo info;
-                            info.path = QString::fromUtf8(member.path.data(), static_cast<qsizetype>(member.path.size()));
-                            info.name = made.name;
-                            info.index = row.member;
-                            info.size = member.size;
-                            info.modified = member.modified;
-                            info.locked = member.locked;
-                            // A path past the reader's limit: the member is
-                            // kept for stepping onto (its facts say why), but
-                            // its row opens nothing and does not look as if
-                            // it does -- no hand, no hover, as a locked row.
-                            if (member.path.size() <= extractproto::kMaxMemberPath)
-                                made.member = static_cast<int>(loaded->archiveMembers.size());
-                            loaded->archiveMembers.append(std::move(info));
-                        }
-                        loaded->archive.append(std::move(made));
-                    }
-                    loaded->archiveOpen = static_cast<int>(archivetree::openDepth(tree, kArchiveOpenRows));
-                    const int files = static_cast<int>(tree.files);
-                    const int folders = static_cast<int>(tree.folders);
-                    QString holds = folders == 0 ? tr("%n 个文件", files)
-                        : files == 0 ? tr("%n 个文件夹", folders)
-                                     : tr("%1，%2").arg(tr("%n 个文件夹", folders)).arg(tr("%n 个文件", files));
-                    if (tree.bytes > 0)
-                        holds += u"  ·  "_s + tr("解压后 %1").arg(sizeText(tree.bytes));
-                    loaded->archiveSummary = holds;
-                    QStringList notes;
-                    switch (listed.list.cut) {
-                    case archiveproto::Cut::Time: notes << tr("压缩包很大，一时读不完，下面只是已经读到的部分"); break;
-                    case archiveproto::Cut::Count: notes << tr("里面的文件太多，下面只是读到的部分"); break;
-                    case archiveproto::Cut::Damaged: notes << tr("压缩包不完整或已损坏，下面只是读到的部分"); break;
-                    case archiveproto::Cut::None: break;
-                    }
-                    if (tree.hidden > 0)
-                        notes << tr("还有 %n 项没有显示", static_cast<int>(tree.hidden));
-                    if (tree.anyLocked)
-                        notes << tr("文件内容加了密码，解压时要输入");
-                    loaded->archiveNote = notes.join(u"  ·  "_s);
-                    done = true;
-                    break;
-                }
-                case extractproto::Status::Encrypted:
-                    archiveWhy = tr("文件名也加了密码，要输入密码才看得到");
-                    break;
-                case extractproto::Status::Unsupported:
-                case extractproto::Status::Broken:
-                    if (!isSingleFileKind(suffix))
-                        archiveWhy = tr("读不出来：文件已损坏，或是不支持的格式");
-                    break;
-                default:
-                    if (!listed.retry)
-                        archiveWhy = tr("没能读出来");
-                    break;
                 }
             } else if (font && mode != LoadMode::Handler) {
                 // Its specimen, drawn in the document reader's process: the
@@ -4201,27 +4392,65 @@ void FilePreview::apply(quint64 generation, std::shared_ptr<Loaded> loaded)
     m_lineCount = loaded->lineCount;
     m_textRows = loaded->rows;
     m_lines.setStringList(loaded->lines);
-    if (loaded->archiveMember >= 0) {
-        // A member's face: the list and its members stay under it, scroll
-        // place and all, for the return.
-        m_archiveMember = loaded->archiveMember;
-        emit archiveMemberChanged();
-    } else if (loaded->kind == Archive) {
-        m_archiveMembers = std::move(loaded->archiveMembers);
-        m_archiveMember = -1;
-        m_archivePath = m_archiveMembers.isEmpty() ? QString() : m_item.path;
-        m_archiveHeaderSummary = loaded->summary;
-        m_archiveSummary = loaded->archiveSummary;
-        m_archiveNote = loaded->archiveNote;
+    // The archive frames this face belongs to, in the order that tells
+    // them apart: an inner archive's list pushed over the outer one, a
+    // member's face in its frame, a new outer list, a folder's tree, and
+    // everything else (no archive in it: the frames go). The generation
+    // was checked above, so a push lands on the list it was read from.
+    if (loaded->archivePush && m_archiveFrames.size() == 1 && !m_archiveFrames.first().folder
+        && loaded->archiveMember >= 0 && loaded->archiveMember < m_archiveFrames.first().members.size()) {
+        ArchiveFrame& outer = m_archiveFrames.first();
+        outer.tree = m_archive.snapshot(); // as it was left, folders and all
+        outer.member = loaded->archiveMember;
+        ArchiveFrame inner;
+        inner.members = std::move(loaded->archiveMembers);
+        inner.headerSummary = loaded->summary;
+        inner.summary = std::move(loaded->archiveSummary);
+        inner.note = std::move(loaded->archiveNote);
+        inner.parentPath = outer.members[loaded->archiveMember].path;
+        inner.parentIndex = outer.members[loaded->archiveMember].index;
+        m_archiveFrames.append(std::move(inner));
         m_archive.reset(std::move(loaded->archive), loaded->archiveOpen);
         ++m_archiveRevision;
+        m_archiveLive = true; // the outer archive's path stands
+        emit archiveRevisionChanged();
+        emit archiveMemberChanged();
+    } else if (loaded->archiveMember >= 0 && !loaded->archivePush && !m_archiveFrames.isEmpty()) {
+        // A member's face: its list stays under it, scroll place and all,
+        // for the return; no frame's tree or summary is touched.
+        m_archiveFrames.last().member = loaded->archiveMember;
+        m_archiveLive = true;
+        emit archiveMemberChanged();
+    } else if (loaded->archiveDepth == 1 && loaded->kind == Archive) {
+        ArchiveFrame frame;
+        frame.members = std::move(loaded->archiveMembers);
+        frame.headerSummary = loaded->summary;
+        frame.summary = std::move(loaded->archiveSummary);
+        frame.note = std::move(loaded->archiveNote);
+        m_archivePath = frame.members.isEmpty() ? QString() : m_item.path;
+        m_archiveFrames = {std::move(frame)};
+        m_archive.reset(std::move(loaded->archive), loaded->archiveOpen);
+        ++m_archiveRevision;
+        m_archiveLive = true;
+        emit archiveRevisionChanged();
+        emit archiveMemberChanged();
+    } else if (loaded->archiveDepth == 0 && loaded->kind == Archive) {
+        // A folder's tree: a frame that shows as a list does and opens
+        // nothing (no members, no archive path).
+        ArchiveFrame frame;
+        frame.folder = true;
+        frame.headerSummary = loaded->summary;
+        frame.summary = std::move(loaded->archiveSummary);
+        frame.note = std::move(loaded->archiveNote);
+        m_archiveFrames = {std::move(frame)};
+        m_archivePath.clear();
+        m_archive.reset(std::move(loaded->archive), loaded->archiveOpen);
+        ++m_archiveRevision;
+        m_archiveLive = true;
         emit archiveRevisionChanged();
         emit archiveMemberChanged();
     } else {
-        clearArchiveMembers();
-        m_archiveSummary.clear();
-        m_archiveNote.clear();
-        m_archive.clear();
+        clearArchiveStack();
         emit archiveMemberChanged();
     }
     const QString id = QString::number(generation);
@@ -4388,7 +4617,9 @@ QRect FilePreview::placeBeside(QSize wanted)
         const int row = step == 0 ? 26 : step == 2 ? 30 : 28;
         // With members to open, tall enough for one of them: clicking a row
         // does not make the window jump.
-        const int least = std::min(m_archiveMembers.isEmpty() ? 320 : 560, tallest * 85 / 100);
+        const bool archiveSized = !m_archiveFrames.isEmpty()
+            && (!m_archiveFrames.last().members.isEmpty() || m_archiveFrames.size() == 2);
+        const int least = std::min(archiveSized ? 560 : 320, tallest * 85 / 100);
         want = QSize(760, std::clamp(kHeader + kPad + kArchiveHead + m_archive.rowCount() * row, least, tallest * 85 / 100));
         break;
     }
@@ -4499,7 +4730,9 @@ QRect FilePreview::placeCentred(QSize wanted)
     case Archive: {
         const int step = uisize::fontStep(uisize::parse(SystemTheme::uiSize()));
         const int row = step == 0 ? 26 : step == 2 ? 30 : 28;
-        const int least = std::min(m_archiveMembers.isEmpty() ? 360 : 600, most.height());
+        const bool archiveSized = !m_archiveFrames.isEmpty()
+            && (!m_archiveFrames.last().members.isEmpty() || m_archiveFrames.size() == 2);
+        const int least = std::min(archiveSized ? 600 : 360, most.height());
         want = QSize(820, std::clamp(chrome + kPad + kArchiveHead + m_archive.rowCount() * row, least, most.height()));
         break;
     }
@@ -4602,7 +4835,7 @@ void FilePreview::startHandler(quint64 generation, const QUuid& handler)
 // in time: what is known of the file instead (a thumbnail, its facts).
 void FilePreview::handlerFailed(quint64 generation)
 {
-    if (generation != m_generation.load() || !m_open || m_external || m_archiveMember >= 0)
+    if (generation != m_generation.load() || !m_open || m_external || archiveMember() >= 0)
         return;
     m_noHandlerFor = m_item.path;
     load(m_item);
@@ -4610,7 +4843,7 @@ void FilePreview::handlerFailed(quint64 generation)
 
 void FilePreview::showFormatted()
 {
-    if (!m_open || m_external || m_reading || m_archiveMember >= 0)
+    if (!m_open || m_external || m_reading || archiveMember() >= 0)
         return;
     if (m_plain == FromInternet) {
         // As 解除锁定 in the file's properties does: its mark of the web goes.

@@ -12,6 +12,7 @@
 
 #include <windows.h>
 
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -71,6 +72,21 @@ public:
         std::string path;
         std::uint32_t index = 0;
     };
+    // A member, or a member of an archive that is itself a member: one
+    // ref, or two (the inner archive's, then its member's). The inner
+    // archive is taken whole in the reader's process (at most
+    // kMaxMemberBytes) and the member read from it there, under the
+    // face's own cap; nothing is unpacked here. No deeper: a count that
+    // is neither, or a path that is empty or past the reader's limit at
+    // either level, is Broken and no request is sent -- the addressing
+    // itself is what is wrong, at one level as at two. The pages face
+    // and the listing of an inner archive take a single ref only: a PDF
+    // in an archive in an archive is not opened, and no third level is
+    // listed.
+    struct MemberChain {
+        std::array<MemberRef, 2> refs;
+        int count = 1;
+    };
 
     struct Result {
         extractproto::Status status = extractproto::Status::Failed;
@@ -86,7 +102,7 @@ public:
     // Failed, as does one that cannot be opened.
     Result extractFile(std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled);
     // ... of a member of the archive at `path` (MemberRef above).
-    Result extractMemberFile(std::wstring_view path, const MemberRef& member, const std::function<bool()>& cancelled);
+    Result extractMemberFile(std::wstring_view path, const MemberChain& member, const std::function<bool()>& cancelled);
     // A file as a picture, for the preview (GitHub #297): a PDF's first
     // page (so an Illustrator .ai) or a Photoshop file's flattened picture,
     // at most `largest` pixels on its longer side (extract::render). As
@@ -100,7 +116,7 @@ public:
     };
     static constexpr std::uint32_t kLargestPicture = 4096;
     Rendered renderFile(std::wstring_view path, std::uint32_t largest, const std::function<bool()>& cancelled);
-    Rendered renderMemberFile(std::wstring_view path, const MemberRef& member, std::uint32_t largest,
+    Rendered renderMemberFile(std::wstring_view path, const MemberChain& member, std::uint32_t largest,
         const std::function<bool()>& cancelled);
     // An .svg drawn as a picture, for the preview: rasterised by QtSvg in
     // WinShunExtract.exe after every reference outside itself is stripped
@@ -128,8 +144,14 @@ public:
         extractproto::Status status = extractproto::Status::Failed;
         archiveproto::List list; // when Ok
         bool retry = false;
+        bool large = false; // a member archive past the cap (listArchiveMember)
     };
     Listed listArchive(std::wstring_view path, std::chrono::milliseconds budget, const std::function<bool()>& cancelled);
+    // ... of an archive that is a member of the archive at `path`: taken
+    // whole there (at most kMaxMemberBytes; past it TooLarge, `large`
+    // set) and listed from its bytes. As listArchive otherwise.
+    Listed listArchiveMember(std::wstring_view path, const MemberRef& member, std::chrono::milliseconds budget,
+        const std::function<bool()>& cancelled);
     // One member of an archive as it unpacks (a file in it, for the preview),
     // named as listArchive gave it: its path and its index in the list, at
     // most `limit` bytes of it (0: extractproto::kMaxMemberBytes; more is
@@ -146,6 +168,10 @@ public:
     };
     Member readArchiveMember(std::wstring_view path, const std::string& member, std::uint32_t index,
         std::uint64_t limit, bool partial, const std::function<bool()>& cancelled);
+    // ... of a member named by a chain (MemberChain above): the partial
+    // head, when there is one, is the last member's.
+    Member readArchiveMember(std::wstring_view path, const MemberChain& member, std::uint64_t limit, bool partial,
+        const std::function<bool()>& cancelled);
     // A PDF open in a process of its own while its pages are looked at (the
     // preview, GitHub #813), until this is gone. Used by one thread at a time.
     // `words` are marked on the pages.
@@ -200,7 +226,7 @@ public:
         bool large = false;
     };
     TableResult extractTableFile(std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled);
-    TableResult extractTableMemberFile(std::wstring_view path, const MemberRef& member,
+    TableResult extractTableMemberFile(std::wstring_view path, const MemberChain& member,
         const std::function<bool()>& cancelled);
     // A mail's headers, plain-text body and attachment list (.eml), parsed
     // in WinShunExtract.exe (extract::parseMail), never in WinShun. As
@@ -213,7 +239,7 @@ public:
         bool large = false;
     };
     MailResult mailFile(std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled);
-    MailResult mailMemberFile(std::wstring_view path, const MemberRef& member, const std::function<bool()>& cancelled);
+    MailResult mailMemberFile(std::wstring_view path, const MemberChain& member, const std::function<bool()>& cancelled);
     // A font face's specimen picture and metadata (.ttf/.otf/.ttc/.woff;
     // faceIndex picks the face of a collection), drawn in
     // WinShunExtract.exe (extract::renderFont): WinShun never loads the
@@ -226,7 +252,7 @@ public:
     };
     FontResult fontFile(std::wstring_view path, std::int64_t maxBytes, std::uint32_t faceIndex,
         const std::function<bool()>& cancelled);
-    FontResult fontMemberFile(std::wstring_view path, const MemberRef& member, std::uint32_t faceIndex,
+    FontResult fontMemberFile(std::wstring_view path, const MemberChain& member, std::uint32_t faceIndex,
         const std::function<bool()>& cancelled);
     // A document's structure for its structured preview (an .epub's
     // chapters, a Word document's headings, a presentation's slides, an
@@ -241,7 +267,7 @@ public:
         bool large = false;
     };
     StructResult structFile(std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled);
-    StructResult structMemberFile(std::wstring_view path, const MemberRef& member,
+    StructResult structMemberFile(std::wstring_view path, const MemberChain& member,
         const std::function<bool()>& cancelled);
     // A text file's rows for its tree or timeline preview (a
     // .json/.jsonc/.yaml/.yml tree, a subtitle's timed entries), read
@@ -256,7 +282,7 @@ public:
         bool truncated = false; // a member's head was cut past the sentinel byte (rowsMemberFile)
     };
     RowsResult rowsFile(std::wstring_view path, rowsproto::Kind kind, const std::function<bool()>& cancelled);
-    RowsResult rowsMemberFile(std::wstring_view path, const MemberRef& member, rowsproto::Kind kind,
+    RowsResult rowsMemberFile(std::wstring_view path, const MemberChain& member, rowsproto::Kind kind,
         const std::function<bool()>& cancelled);
     void closeIdle(); // ends the extractor processes not reading now
 
@@ -278,19 +304,21 @@ private:
         extractproto::Status& status, std::string& payload, bool& retry, std::string after = {},
         bool* truncated = nullptr);
     // Each face, of a file (member null, maxBytes its cap) or of a member.
-    Result extractImpl(std::wstring_view path, std::int64_t maxBytes, const MemberRef* member,
+    Result extractImpl(std::wstring_view path, std::int64_t maxBytes, const MemberChain* member,
         const std::function<bool()>& cancelled);
-    Rendered renderImpl(std::wstring_view path, std::uint32_t largest, const MemberRef* member,
+    Rendered renderImpl(std::wstring_view path, std::uint32_t largest, const MemberChain* member,
         const std::function<bool()>& cancelled);
-    TableResult tableImpl(std::wstring_view path, std::int64_t maxBytes, const MemberRef* member,
+    TableResult tableImpl(std::wstring_view path, std::int64_t maxBytes, const MemberChain* member,
         const std::function<bool()>& cancelled);
-    MailResult mailImpl(std::wstring_view path, std::int64_t maxBytes, const MemberRef* member,
+    MailResult mailImpl(std::wstring_view path, std::int64_t maxBytes, const MemberChain* member,
         const std::function<bool()>& cancelled);
-    FontResult fontImpl(std::wstring_view path, std::int64_t maxBytes, std::uint32_t faceIndex, const MemberRef* member,
+    FontResult fontImpl(std::wstring_view path, std::int64_t maxBytes, std::uint32_t faceIndex, const MemberChain* member,
         const std::function<bool()>& cancelled);
-    StructResult structImpl(std::wstring_view path, std::int64_t maxBytes, const MemberRef* member,
+    StructResult structImpl(std::wstring_view path, std::int64_t maxBytes, const MemberChain* member,
         const std::function<bool()>& cancelled);
-    RowsResult rowsImpl(std::wstring_view path, rowsproto::Kind kind, const MemberRef* member,
+    RowsResult rowsImpl(std::wstring_view path, rowsproto::Kind kind, const MemberChain* member,
+        const std::function<bool()>& cancelled);
+    Listed listImpl(std::wstring_view path, const MemberRef* member, std::chrono::milliseconds budget,
         const std::function<bool()>& cancelled);
     Opened openPagesImpl(std::wstring_view path, const MemberRef* member,
         const std::vector<std::u16string>& words, const std::function<bool()>& cancelled);

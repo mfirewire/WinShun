@@ -166,7 +166,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
         const bool memberFace = magic == ws::extractproto::kRequestMagic || magic == ws::extractproto::kRenderMagic
             || magic == ws::extractproto::kTableMagic || magic == ws::extractproto::kMailMagic
             || magic == ws::extractproto::kFontMagic || magic == ws::extractproto::kStructMagic
-            || magic == ws::extractproto::kRowsMagic || magic == ws::extractproto::kPagesMagic;
+            || magic == ws::extractproto::kRowsMagic || magic == ws::extractproto::kPagesMagic
+            || magic == ws::extractproto::kListMagic;
         if ((magic != ws::extractproto::kRequestMagic && magic != ws::extractproto::kRenderMagic
                 && magic != ws::extractproto::kListMagic && magic != ws::extractproto::kPagesMagic
                 && magic != ws::extractproto::kDrawMagic && magic != ws::extractproto::kFindMagic
@@ -187,39 +188,89 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
         };
         const bool member = flagged || magic == ws::extractproto::kMemberMagic;
         std::string memberBytes; // a member's bytes, alive until its answer is written
+        std::string outerBytes; // a nested member's archive, alive until the member is taken from it
         bool truncated = false; // a partial head was cut at the limit
         ws::extract::HandleSource handleSource(file, request.fileSize);
         std::optional<ws::extract::MemorySource> memorySource;
         if (member) {
-            ws::extractproto::MemberTail tail;
-            if (!readExact(pipe, &tail, sizeof tail)) {
-                ::CloseHandle(file);
-                return 0; // WinShun closed the pipe
+            // One tail, or two for a member of an archive inside the
+            // archive (kMemberNested, Protocol.h): the tails and their
+            // paths are all read before anything is taken, so a refusal
+            // below is still at a request boundary.
+            struct Tail {
+                ws::extractproto::MemberTail tail;
+                std::string path;
+            };
+            std::vector<Tail> tails;
+            bool nested = false;
+            for (;;) {
+                Tail one;
+                if (!readExact(pipe, &one.tail, sizeof one.tail)) {
+                    ::CloseHandle(file);
+                    return 0; // WinShun closed the pipe
+                }
+                const bool partial = (one.tail.flags & ws::extractproto::kMemberPartial) != 0;
+                const bool partialFace = magic == ws::extractproto::kMemberMagic
+                    || magic == ws::extractproto::kRowsMagic;
+                const bool first = tails.empty();
+                nested = first && (one.tail.flags & ws::extractproto::kMemberNested) != 0;
+                // What this program speaks, and no more: a path there is
+                // some of and not too much, no reserved word, no flag it
+                // does not know; a head only of the faces that take one
+                // and only at the last level, with a limit to cut at;
+                // nested only on the first tail, only for a one-shot
+                // face or the bytes themselves (not pages, not list),
+                // the inner archive taken whole at its cap, so its
+                // tail asks for no limit of its own. The second tail
+                // carrying nested would be a third level: refused here,
+                // whatever the app meant.
+                if (one.tail.pathBytes == 0 || one.tail.pathBytes > ws::extractproto::kMaxMemberPath
+                    || one.tail.reserved != 0
+                    || (one.tail.flags & ~(ws::extractproto::kMemberPartial | ws::extractproto::kMemberNested)) != 0
+                    || (partial && (!partialFace || one.tail.limit == 0 || nested))
+                    || (!first && (one.tail.flags & ws::extractproto::kMemberNested) != 0)
+                    || (nested && (magic == ws::extractproto::kPagesMagic || magic == ws::extractproto::kListMagic
+                                       || one.tail.limit != 0))) {
+                    ::CloseHandle(file);
+                    return 3; // not a tail this program speaks
+                }
+                one.path.assign(one.tail.pathBytes, '\0');
+                if (!readExact(pipe, one.path.data(), one.path.size())) {
+                    ::CloseHandle(file);
+                    return 0;
+                }
+                tails.push_back(std::move(one));
+                if (!nested || tails.size() == 2)
+                    break;
             }
-            const bool partial = (tail.flags & ws::extractproto::kMemberPartial) != 0;
-            const bool partialFace = magic == ws::extractproto::kMemberMagic || magic == ws::extractproto::kRowsMagic;
-            if (tail.pathBytes > ws::extractproto::kMaxMemberPath || tail.reserved != 0
-                || (tail.flags & ~ws::extractproto::kMemberPartial) != 0 || (partial && !partialFace)
-                || (partial && tail.limit == 0)) {
-                ::CloseHandle(file);
-                return 3; // not a tail this program speaks
-            }
-            std::string path(tail.pathBytes, '\0');
-            if (tail.pathBytes > 0 && !readExact(pipe, path.data(), path.size())) {
-                ::CloseHandle(file);
-                return 0;
-            }
+            const Tail& last = tails.back();
+            const bool partial = (last.tail.flags & ws::extractproto::kMemberPartial) != 0;
             // The face's cap, clamped here whatever the app asked for: a
             // font member as a font file, rows their head and its sentinel
-            // byte, every other face the member cap.
+            // byte, every other face the member cap. It is the last
+            // level's cap: an inner archive is taken whole at the member
+            // cap first, or a large inner archive's small font or rows
+            // head would be refused for the archive's size, and a head
+            // cut out of the archive's bytes instead of the member's.
             const std::uint64_t cap = magic == ws::extractproto::kFontMagic ? ws::extractproto::kFontMemberBytes
                 : magic == ws::extractproto::kRowsMagic
                 ? static_cast<std::uint64_t>(ws::rowsproto::kInputBytes) + 1
                 : ws::extractproto::kMaxMemberBytes;
-            const std::uint64_t limit = tail.limit == 0 ? cap : std::min(tail.limit, cap);
-            const ws::extractproto::Status status = ws::extract::readMemberBytes(
-                file, request.codePage, path, tail.index, limit, partial, memberBytes, truncated);
-            ::CloseHandle(file); // parsing is in memory from here
+            const std::uint64_t limit = last.tail.limit == 0 ? cap : std::min(last.tail.limit, cap);
+            ws::extractproto::Status status;
+            if (tails.size() == 2) {
+                bool outerTruncated = false; // never: taken whole or not at all
+                status = ws::extract::readMemberBytes(file, request.codePage, tails[0].path, tails[0].tail.index,
+                    ws::extractproto::kMaxMemberBytes, false, outerBytes, outerTruncated);
+                ::CloseHandle(file); // parsing is in memory from here
+                if (status == ws::extractproto::Status::Ok)
+                    status = ws::extract::readMemberBytes(std::string_view(outerBytes), request.codePage, last.path,
+                        last.tail.index, limit, partial, memberBytes, truncated);
+            } else {
+                status = ws::extract::readMemberBytes(
+                    file, request.codePage, last.path, last.tail.index, limit, partial, memberBytes, truncated);
+                ::CloseHandle(file); // parsing is in memory from here
+            }
             if (status != ws::extractproto::Status::Ok) {
                 if (magic == ws::extractproto::kPagesMagic) {
                     // The words are already on their way behind the tail:
@@ -244,9 +295,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
                     return 0;
                 continue;
             }
-            // A member's pages keep the bytes themselves (OpenPdf): a
-            // view of them here would be left behind by the move.
-            if (magic != ws::extractproto::kPagesMagic)
+            // A member's pages keep the bytes themselves (OpenPdf), and a
+            // member archive is listed from them: a view of them here
+            // would be left behind by the move, and is not what list reads.
+            if (magic != ws::extractproto::kPagesMagic && magic != ws::extractproto::kListMagic)
                 memorySource.emplace(memberBytes);
         }
         ws::extract::Source& source = memorySource ? static_cast<ws::extract::Source&>(*memorySource) : handleSource;
@@ -389,14 +441,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
             continue;
         }
         if (magic == ws::extractproto::kListMagic) { // what is in the archive
+            // A member archive is listed from its bytes, taken above and
+            // the outer archive's handle already closed; the answer
+            // claims no cut head (none was asked for).
             std::string payload;
-            const ws::extractproto::Status status = ws::extract::listArchive(file, request.codePage, request.maxText, payload);
+            const ws::extractproto::Status status = member
+                ? ws::extract::listArchive(std::string_view(memberBytes), request.codePage, request.maxText, payload)
+                : ws::extract::listArchive(file, request.codePage, request.maxText, payload);
             if (!member)
                 ::CloseHandle(file);
-            ws::extractproto::ResponseHeader header;
-            header.status = status;
-            header.payloadBytes = payload.size();
-            if (!writeExact(pipe, &header, sizeof header) || !writeExact(pipe, payload.data(), payload.size()))
+            if (!answer(status, payload.data(), payload.size()))
                 return 0;
             continue;
         }

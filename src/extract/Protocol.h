@@ -26,7 +26,11 @@
 // PDF, the archive's handle closed once they are taken, so the archive may
 // be changed or deleted while its pages are looked at. kDrawMagic and
 // kFindMagic never carry the flag: they are about the PDF kept open, not
-// about where it came from. kDrawMagic draws part of a page: `file` is then a
+// about where it came from. With kMemberFlag on kListMagic the file is an
+// archive and the member named by the tail is itself an archive, listed
+// from the bytes taken into memory here (an archive inside an archive,
+// one level in: a member of that inner archive is reached by a second
+// tail, below, and no deeper). kDrawMagic draws part of a page: `file` is then a
 // section (memory the two processes share, writable) of `fileSize` bytes that
 // takes the pixels, so that megabytes a page go through no pipe, and a
 // PagePart follows; no payload. kFindMagic looks for the words from page
@@ -91,6 +95,8 @@ inline constexpr std::uint64_t kMaxMemberBytes = std::uint64_t {64} << 20;
 inline constexpr std::uint64_t kFontMemberBytes = std::uint64_t {32} << 20; // a font member's cap, as a font file's
 inline constexpr std::uint32_t kMemberFlag = 0x8000'0000; // on a magic: a MemberTail follows, the file is an archive
 inline constexpr std::uint32_t kMemberPartial = 1; // MemberTail.flags: take the head up to the limit, not TooLarge
+inline constexpr std::uint32_t kMemberNested = 2; // MemberTail.flags, first tail only: a second tail follows (above)
+static_assert((kMemberPartial & kMemberNested) == 0);
 inline constexpr std::uint32_t kResponseTruncated = 1; // ResponseHeader.reserved[0]: a partial head was cut
 inline constexpr std::uint32_t kSvgMagic = 0x47565357; // "WSVG": a Request for an .svg as a picture
 inline constexpr std::uint64_t kSvgMaxBytes = 8ull << 20; // a larger .svg is not drawn (its source is shown)
@@ -98,7 +104,7 @@ inline constexpr std::uint64_t kSvgMaxBytes = 8ull << 20; // a larger .svg is no
 struct MemberTail {
     std::uint32_t pathBytes = 0; // of the path that follows, at most kMaxMemberPath
     std::uint32_t index = 0; // its place in the archive's list (the path tells apart same names with it)
-    std::uint32_t flags = 0; // kMemberPartial
+    std::uint32_t flags = 0; // kMemberPartial, kMemberNested
     std::uint32_t reserved = 0; // must be 0
     std::uint64_t limit = 0; // most member bytes taken; 0: the face's cap (partial: must be over 0)
 };

@@ -136,6 +136,40 @@ bool writeTarLongName(const QString& path)
     QFile out(path);
     return out.open(QIODevice::WriteOnly) && out.write(tar) == tar.size();
 }
+// A tar whose only member's name is `nameBytes` long: past the reader's
+// name budget, its list is cut with no member in it at all.
+QByteArray tarLongNameBytes(qsizetype nameBytes)
+{
+    QByteArray tar;
+    const auto entry = [&tar](const QByteArray& name, char type, const QByteArray& data) {
+        QByteArray header(512, '\0');
+        const auto put = [&header](qsizetype at, const QByteArray& text) {
+            header.replace(at, text.size(), text);
+        };
+        put(0, name.left(100));
+        put(100, QByteArrayLiteral("0000644\0"));
+        put(108, QByteArrayLiteral("0000000\0"));
+        put(116, QByteArrayLiteral("0000000\0"));
+        put(124, QByteArray::number(data.size(), 8).rightJustified(11, '0') + '\0');
+        put(136, QByteArrayLiteral("00000000000\0"));
+        put(148, QByteArrayLiteral("        "));
+        header[156] = type;
+        put(257, QByteArrayLiteral("ustar\0") + QByteArrayLiteral("00"));
+        int sum = 0;
+        for (const char c : header)
+            sum += static_cast<unsigned char>(c);
+        put(148, QByteArray::number(sum, 8).rightJustified(6, '0') + QByteArrayLiteral("\0 "));
+        tar += header;
+        tar += data;
+        tar += QByteArray((512 - data.size() % 512) % 512, '\0');
+    };
+    const QByteArray deep = QByteArray(nameBytes, 'a') + QByteArrayLiteral(".txt");
+    entry(QByteArrayLiteral("././@LongLink"), 'L', deep + '\0');
+    entry(deep, '0', QByteArrayLiteral("deep\n"));
+    tar += QByteArray(1024, '\0');
+    return tar;
+}
+
 // The smallest Word document, spreadsheet and Photoshop picture the
 // readers take (as tst_archivepreview makes them), for members of those
 // kinds; and a SQLite database made here, as the app can.
@@ -675,6 +709,211 @@ bool checkArchivePreview(QQmlEngine* engine, const QDir& output, const QString& 
     check(!look.paged() && !look.ebookPdf() && look.pages()->pageCount() == 0 && !shown(u"previewPdfText"),
         u"nor its pages, or their button"_s);
     grab(u"archive-members.png"_s);
+
+
+    // An archive inside an archive: its list in the outer list's place,
+    // its members on their faces, and back -- the outer list as it was
+    // left, a folder closed and the scroll place kept. The bar on the
+    // inner list is the outer archive's: it steps the outer members.
+    const QByteArray innerZip = zipBytes({
+        {"01.png", png},
+        {"02.txt", QByteArrayLiteral("hello inner\n")},
+        {"03-third.zip", zipBytes({{"x.txt", QByteArrayLiteral("third\n")}})},
+        {"04.pdf", pdfBytes({{"Inner page"}})},
+        {"05-big.docx", QByteArray(65 * 1024 * 1024, '\0')},
+        {"06.zzq", QByteArrayLiteral("a kind nothing reads\n")},
+        {"07-dir/08-note.txt", QByteArrayLiteral("inner note\n")},
+    });
+    const QByteArray cutTar = tarLongNameBytes(17 * 1024 * 1024);
+    QList<QPair<QString, QByteArray>> nestedParts {
+        {u"a-folder/01-inner.zip"_s, innerZip},
+        {u"a-folder/02-plain.txt"_s, QByteArrayLiteral("plain outer\n")},
+        {u"a-folder/03-empty.zip"_s, zipBytes({})},
+        {u"a-folder/04-fake.zip"_s, QByteArrayLiteral("words in a file called zip\n")},
+        {u"a-folder/05-cut.tar"_s, cutTar},
+        {u"b-folder/06-note.txt"_s, QByteArrayLiteral("outer note\n")},
+    };
+    for (int i = 7; i <= 36; ++i)
+        nestedParts.append({u"filler/%1.txt"_s.arg(i, 2, 10, QLatin1Char('0')), QByteArrayLiteral("filler\n")});
+    const int outerCount = static_cast<int>(nestedParts.size());
+    const QString nested = zips + u"/nested.zip"_s;
+    check(writeZipData(nested, nestedParts), u"made the nested zip"_s);
+    const QString cutEmpty = zips + u"/cut-empty.tar"_s;
+    {
+        QFile out(cutEmpty);
+        check(out.open(QIODevice::WriteOnly) && out.write(cutTar) == cutTar.size(), u"made the cut-empty tar"_s);
+    }
+    showFile(nested);
+    check(look.kind() == FilePreview::Archive && look.archiveMember() == -1
+            && look.archiveMemberCount() == outerCount,
+        u"the outer list first: %1 members"_s.arg(look.archiveMemberCount()));
+    const auto visibleRow = [&](const QString& name) {
+        for (int i = 0; i < rows(); ++i) {
+            if (look.archiveRows()->index(i, 0).data(ArchiveRows::NameRole).toString() == name)
+                return i;
+        }
+        return -1;
+    };
+    const int bFolder = visibleRow(u"b-folder"_s);
+    check(bFolder >= 0, u"the outer list has its second folder"_s);
+    if (bFolder >= 0)
+        look.toggleArchiveFolder(bFolder);
+    wait(50);
+    const int rowsClosed = rows();
+    QQuickItem* archiveList = named(window->contentItem(), u"previewArchiveRows");
+    check(archiveList, u"the archive list is there"_s);
+    if (archiveList) {
+        archiveList->setProperty("contentY", 150.0);
+        wait(50);
+        check(qAbs(archiveList->property("contentY").toDouble() - 150.0) < 2.0,
+            u"the outer list scrolled: %1"_s.arg(archiveList->property("contentY").toDouble()));
+    }
+    look.openArchiveMember(0);
+    waitMember();
+    check(look.kind() == FilePreview::Archive && look.archiveMember() == 0
+            && look.archiveMemberCount() == outerCount && look.archiveMemberName() == u"01-inner.zip"_s,
+        u"the inner list, the bar the outer archive's: member %1 of %2, %3"_s.arg(look.archiveMember())
+            .arg(look.archiveMemberCount())
+            .arg(look.archiveMemberName()));
+    check(look.archiveSummary().contains(u"7"_s), u"what the inner archive holds: "_s + look.archiveSummary());
+    grab(u"archive-nested-list.png"_s);
+    look.openArchiveMember(0);
+    waitMember();
+    check(look.kind() == FilePreview::Picture && look.archiveMember() == 0 && look.archiveMemberCount() == 7,
+        u"an inner picture: member %1 of %2"_s.arg(look.archiveMember()).arg(look.archiveMemberCount()));
+    const auto innerStep = [&](int member, FilePreview::Kind kind, const QString& what) {
+        look.stepArchiveMember(1);
+        waitMember();
+        check(look.kind() == kind && look.archiveMember() == member && look.archiveMemberCount() == 7,
+            what + u": kind %1 member %2"_s.arg(look.kind()).arg(look.archiveMember()));
+    };
+    innerStep(1, FilePreview::Text, u"an inner text"_s);
+    check(look.lineAt(0) == u"hello inner"_s, u"its first line: "_s + look.lineAt(0));
+    innerStep(2, FilePreview::Facts, u"a third level is its facts"_s);
+    check(look.facts().join(u' ').contains(u"包中包中包"_s), u"saying so: "_s + look.facts().join(u' '));
+    innerStep(3, FilePreview::Facts, u"an inner PDF is its facts"_s);
+    check(look.facts().join(u' ').contains(u"包中包里的 PDF"_s) && !look.paged(),
+        u"saying so, no pages toggle: "_s + look.facts().join(u' '));
+    innerStep(4, FilePreview::Facts, u"an inner member past 64 MB is its facts"_s);
+    check(look.facts().join(u' ').contains(u"超过 64 MB"_s), u"saying so: "_s + look.facts().join(u' '));
+    innerStep(5, FilePreview::Facts, u"an inner kind nothing reads is its facts"_s);
+    check(look.hexAvailable() && !look.hexMode(), u"with the dump a click away"_s);
+    look.toggleHex();
+    waitMember();
+    check(look.kind() == FilePreview::Hex && look.archiveMember() == 5, u"and its dump on the click"_s);
+    look.toggleHex();
+    waitMember();
+    check(look.kind() == FilePreview::Facts && look.archiveMember() == 5, u"and back to its facts"_s);
+    look.closeArchiveMember();
+    wait(100);
+    check(look.kind() == FilePreview::Archive && look.archiveMember() == 0
+            && look.archiveMemberCount() == outerCount,
+        u"back to the inner list"_s);
+    look.stepArchiveMember(-1);
+    wait(100);
+    check(look.kind() == FilePreview::Archive && look.archiveMember() == 0,
+        u"no step past the first outer member, and the inner list is kept"_s);
+    look.closeArchiveMember();
+    wait(100);
+    check(look.kind() == FilePreview::Archive && look.archiveMember() == -1 && rows() == rowsClosed,
+        u"back to the outer list as it was left: %1 rows"_s.arg(rows()));
+    const int bAgain = visibleRow(u"b-folder"_s);
+    check(bAgain >= 0 && !look.archiveRows()->index(bAgain, 0).data(ArchiveRows::OpenRole).toBool(),
+        u"its folder still closed"_s);
+    if (archiveList)
+        check(qAbs(archiveList->property("contentY").toDouble() - 150.0) < 2.0,
+            u"and its scroll place given back: %1"_s.arg(archiveList->property("contentY").toDouble()));
+    // From the inner list, the bar steps the outer archive's members.
+    look.openArchiveMember(0);
+    waitMember();
+    look.stepArchiveMember(1);
+    waitMember();
+    check(look.kind() == FilePreview::Text && look.archiveMember() == 1
+            && look.archiveMemberCount() == outerCount && look.lineAt(0) == u"plain outer"_s,
+        u"stepping from the inner list lands on the next outer member"_s);
+    look.closeArchiveMember();
+    wait(100);
+    check(look.kind() == FilePreview::Archive && look.archiveMember() == -1, u"and back to the outer list"_s);
+    // An inner archive empty, fake, and cut to no rows: a message and
+    // facts with no frame pushed, and an empty frame whose note says why.
+    look.openArchiveMember(2);
+    waitMember();
+    check(look.kind() == FilePreview::Message && look.archiveMember() == 2
+            && look.message().contains(u"没有文件"_s),
+        u"an empty inner archive says so: "_s + look.message());
+    look.closeArchiveMember();
+    wait(100);
+    look.openArchiveMember(3);
+    waitMember();
+    check(look.kind() == FilePreview::Facts && look.archiveMember() == 3
+            && look.facts().join(u' ').contains(u"暂不支持包内预览"_s),
+        u"a fake inner archive is its facts: "_s + look.facts().join(u' '));
+    look.closeArchiveMember();
+    wait(100);
+    look.openArchiveMember(4);
+    waitMember();
+    check(look.kind() == FilePreview::Archive && look.archiveMember() == 4 && rows() == 0
+            && look.archiveSummary().contains(u"0 个文件"_s) && !look.archiveNote().isEmpty(),
+        u"an inner list cut to no rows is an empty frame: "_s + look.archiveSummary() + u" / "_s
+            + look.archiveNote());
+    look.closeArchiveMember();
+    wait(100);
+    check(look.kind() == FilePreview::Archive && look.archiveMember() == -1 && rows() == rowsClosed,
+        u"and back from the empty frame"_s);
+    grab(u"archive-nested.png"_s);
+    // Another file shown from the inner list: the bar is gone at once.
+    look.openArchiveMember(0);
+    waitMember();
+    look.show({.path = QDir::toNativeSeparators(empty), .name = QFileInfo(empty).fileName()});
+    check(look.archiveMember() == -1 && look.archiveMemberCount() == 0,
+        u"another file shown from the inner list: the member is gone before it loads"_s);
+    showFile(empty);
+    check(look.kind() == FilePreview::Message && look.archiveSummary().isEmpty() && look.archiveNote().isEmpty(),
+        u"an empty outer archive: its message, nothing held or noted"_s);
+    showFile(cutEmpty);
+    check(look.kind() == FilePreview::Archive && look.archiveMember() == -1 && look.archiveMemberCount() == 0
+            && look.archiveSummary().contains(u"0 个文件"_s) && !look.archiveNote().isEmpty(),
+        u"an outer list cut to no rows: "_s + look.archiveSummary() + u" / "_s + look.archiveNote());
+    // A folder's tree between nested archives, and back: no member
+    // identity crosses, and its scroll place is not kept.
+    const QString folderMany = zips + u"/folder-many"_s;
+    QDir().mkpath(folderMany);
+    for (int i = 0; i < 30; ++i) {
+        QFile note(folderMany + u"/note-%1.txt"_s.arg(i, 2, 10, QLatin1Char('0')));
+        if (note.open(QIODevice::WriteOnly))
+            note.write("hi");
+    }
+    showFile(folderMany);
+    check(look.kind() == FilePreview::Archive && look.archiveMember() == -1 && look.archiveMemberCount() == 0
+            && look.archiveSummary().contains(u"30"_s),
+        u"a folder tree holds its files: "_s + look.archiveSummary());
+    look.stepArchiveMember(1);
+    look.closeArchiveMember();
+    wait(100);
+    check(look.kind() == FilePreview::Archive && look.archiveMember() == -1,
+        u"stepping and returning do nothing on a folder tree"_s);
+    if (archiveList) {
+        archiveList->setProperty("contentY", 100.0);
+        wait(50);
+    }
+    showFile(nested);
+    look.openArchiveMember(0);
+    waitMember();
+    check(look.kind() == FilePreview::Archive && look.archiveMember() == 0, u"the inner list again"_s);
+    showFile(folderMany);
+    check(look.kind() == FilePreview::Archive && look.archiveMember() == -1 && look.archiveMemberCount() == 0,
+        u"a folder tree after the inner list: no member carried over"_s);
+    if (archiveList)
+        check(qAbs(archiveList->property("contentY").toDouble()) < 2.0,
+            u"and its scroll place not kept: %1"_s.arg(archiveList->property("contentY").toDouble()));
+    showFile(nested);
+    look.openArchiveMember(0);
+    waitMember();
+    check(look.kind() == FilePreview::Archive && look.archiveMember() == 0
+            && look.archiveMemberCount() == outerCount,
+        u"and the nested archive after the folder tree"_s);
+    look.closeArchiveMember();
+    wait(100);
 
     // A folder's tree is not an archive's: its file rows open nothing.
     const QString folderPath = zips + u"/folder"_s;

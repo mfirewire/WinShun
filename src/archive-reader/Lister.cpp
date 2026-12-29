@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstring>
+#include <limits>
 #include <memory>
 #include <string_view>
 #include <vector>
@@ -46,11 +48,17 @@ std::wstring openable(const std::wstring& file)
     return L"\\\\?\\" + file;
 }
 
-// The file libarchive reads from: any offset (a zip's list is at its end),
-// stopped from outside or when the time is up.
+// What libarchive reads from: a file, or an archive already in memory
+// (a member of another one). Any offset (a zip's list is at its end),
+// stopped from outside or when the time is up: the memory shape reads
+// through the same callbacks, into the same block, so a format that
+// unpacks for a long time between headers (a .tar.gz) is still stopped
+// at a read, and no pointer into the bytes is held past one.
 struct Input {
     HANDLE file = INVALID_HANDLE_VALUE;
     bool owned = true; // closed with the input (not a handle somebody else gave)
+    std::string_view bytes; // the archive in memory, when there is no file; not kept past the call
+    std::int64_t pos = 0; // where in `bytes` the next read is; may pass its end, as a file's may
     std::vector<char> block = std::vector<char>(kBlock);
     Clock::time_point until;
     const std::atomic_bool* canceled = nullptr;
@@ -76,6 +84,17 @@ la_ssize_t readInput(struct archive* a, void* data, const void** buffer)
         archive_set_error(a, ECANCELED, "stopped");
         return -1;
     }
+    if (in->file == INVALID_HANDLE_VALUE) { // in memory: copied out, as a file's block is
+        const std::int64_t size = static_cast<std::int64_t>(in->bytes.size());
+        if (in->pos >= size)
+            return 0;
+        const std::size_t got
+            = std::min(in->block.size(), static_cast<std::size_t>(size - in->pos));
+        std::memcpy(in->block.data(), in->bytes.data() + in->pos, got);
+        in->pos += static_cast<std::int64_t>(got);
+        *buffer = in->block.data();
+        return static_cast<la_ssize_t>(got);
+    }
     DWORD got = 0;
     if (!::ReadFile(in->file, in->block.data(), static_cast<DWORD>(in->block.size()), &got, nullptr)) {
         archive_set_error(a, EIO, "read failed (%lu)", ::GetLastError());
@@ -88,6 +107,23 @@ la_ssize_t readInput(struct archive* a, void* data, const void** buffer)
 la_int64_t seekInput(struct archive* a, void* data, la_int64_t offset, int whence)
 {
     auto* in = static_cast<Input*>(data);
+    if (in->file == INVALID_HANDLE_VALUE) {
+        // As SetFilePointerEx below: past the end is a place, before the
+        // start (or off either end of the numbers) is refused and the
+        // place is left where it was. A whence that is neither SET nor
+        // CUR is taken for END, as the file shape takes it.
+        const std::int64_t from = whence == SEEK_SET ? 0
+            : whence == SEEK_CUR ? in->pos
+                                 : static_cast<std::int64_t>(in->bytes.size());
+        if ((offset > 0 && from > std::numeric_limits<std::int64_t>::max() - offset)
+            || (offset < 0 && from < std::numeric_limits<std::int64_t>::min() - offset)
+            || from + offset < 0) {
+            archive_set_error(a, EINVAL, "seek failed");
+            return ARCHIVE_FATAL;
+        }
+        in->pos = from + offset;
+        return in->pos;
+    }
     LARGE_INTEGER to {};
     to.QuadPart = offset;
     LARGE_INTEGER at {};
@@ -102,6 +138,16 @@ la_int64_t seekInput(struct archive* a, void* data, la_int64_t offset, int whenc
 la_int64_t skipInput(struct archive* a, void* data, la_int64_t request)
 {
     auto* in = static_cast<Input*>(data);
+    if (in->file == INVALID_HANDLE_VALUE) {
+        // As the file shape: forward at most to the end, and what was
+        // actually stepped over is what is said.
+        const std::int64_t size = static_cast<std::int64_t>(in->bytes.size());
+        if (request <= 0 || in->pos >= size)
+            return 0;
+        const la_int64_t step = std::min<la_int64_t>(request, size - in->pos);
+        in->pos += step;
+        return step;
+    }
     LARGE_INTEGER size {};
     LARGE_INTEGER at {};
     if (request <= 0 || !::GetFileSizeEx(in->file, &size) || !::SetFilePointerEx(in->file, {}, &at, FILE_CURRENT))
@@ -399,6 +445,16 @@ Listing list(void* file, const Limits& limits, const std::function<void(Member&&
     return listOpen(in, limits, member, std::move(out));
 }
 
+Listing list(std::string_view bytes, const Limits& limits, const std::function<void(Member&&)>& member)
+{
+    Listing out;
+    Input in;
+    in.bytes = bytes;
+    in.until = Clock::now() + limits.time;
+    in.canceled = limits.canceled;
+    return listOpen(in, limits, member, std::move(out));
+}
+
 namespace {
 
 // Where a member's bytes go as they unpack: `start` once it is found (false:
@@ -569,6 +625,36 @@ Taken read(void* file, const std::string& path, std::size_t index, std::string& 
         return begin(a, in, why);
     };
     return unpack(rewound, path, index, limits, sink, problem, partial, truncated);
+}
+
+Taken read(std::string_view archive, const std::string& path, std::size_t index, std::string& bytes,
+    const TakeLimits& limits, std::string* problem, bool partial, bool* truncated)
+{
+    bytes.clear();
+    if (truncated)
+        *truncated = false;
+    Sink sink;
+    sink.start = [&](std::string&) { return true; };
+    sink.put = [&](const char* data, std::size_t size, std::string&) {
+        bytes.append(data, size);
+        return true;
+    };
+    sink.finish = [&](Taken taken, std::string&) {
+        if (taken != Taken::Done) {
+            bytes.clear();
+            if (truncated)
+                *truncated = false; // a head that failed is no head
+        }
+        return taken;
+    };
+    // Each pass starts the bytes again (unpack makes a fresh Input, its
+    // place at the start, and gives it its own time, as a file's passes do).
+    return unpack(
+        [archive](Reader& a, Input& in, std::string& why) {
+            in.bytes = archive;
+            return begin(a, in, why);
+        },
+        path, index, limits, sink, problem, partial, truncated);
 }
 
 } // namespace wsarchive

@@ -47,6 +47,17 @@ public:
     // The rows, with the folders above `openDepth` (Row::depth below it) open.
     void reset(QList<Row> rows, int openDepth);
     void clear();
+    // The rows as they stand, folders open or closed as their user left
+    // them, and back again: an archive inside the archive is listed in
+    // this one's place (FilePreview's frames), and the return is to the
+    // list as it was left, not opened afresh by depth.
+    struct Snapshot {
+        QList<Row> rows;
+        QList<bool> open;
+        QList<int> visible;
+    };
+    Snapshot snapshot() const { return {m_rows, m_open, m_visible}; }
+    void restore(Snapshot snapshot);
     // The row at `visible` of the list, a folder: closed if it was open, open if it was closed.
     Q_INVOKABLE void toggle(int visible);
     // The rows in all, the ones the list shows.

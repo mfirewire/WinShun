@@ -23,6 +23,15 @@ void ArchiveRows::reset(QList<Row> rows, int openDepth)
     endResetModel();
 }
 
+void ArchiveRows::restore(Snapshot snapshot)
+{
+    beginResetModel();
+    m_rows = std::move(snapshot.rows);
+    m_open = std::move(snapshot.open);
+    m_visible = std::move(snapshot.visible);
+    endResetModel();
+}
+
 void ArchiveRows::clear()
 {
     if (m_rows.isEmpty())

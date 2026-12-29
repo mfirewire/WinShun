@@ -1542,12 +1542,21 @@ Item {
             model: body.preview.archiveRows
             boundsBehavior: Flickable.StopAtBounds
             reuseItems: true
+            // Where the list shown was left, for the return to it from an
+            // archive inside it (a member's return never took it away).
+            onContentYChanged: body.preview.noteArchiveScroll(contentY)
 
             Connections {
                 target: body.preview
                 // A new archive's list starts at its top; a member's return
                 // keeps the place the list was left at.
                 function onArchiveRevisionChanged() { archiveList.positionViewAtBeginning() }
+                // Back from an inner archive's list: the outer list at the
+                // place it was left, as far as it can still scroll there.
+                function onArchiveScrollSerialChanged() {
+                    archiveList.contentY = Math.max(0, Math.min(body.preview.archiveScrollY,
+                        archiveList.contentHeight - archiveList.height))
+                }
             }
 
             delegate: Item {

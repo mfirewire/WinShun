@@ -40,6 +40,17 @@ bool memberPathOk(const DocExtractor::MemberRef& member)
     return !member.path.empty() && member.path.size() <= extractproto::kMaxMemberPath;
 }
 
+bool memberChainOk(const DocExtractor::MemberChain& member)
+{
+    if (member.count != 1 && member.count != 2)
+        return false;
+    for (int i = 0; i < member.count; ++i) {
+        if (!memberPathOk(member.refs[static_cast<std::size_t>(i)]))
+            return false;
+    }
+    return true;
+}
+
 std::string memberTail(const DocExtractor::MemberRef& member, std::uint64_t limit, bool partial)
 {
     extractproto::MemberTail tail;
@@ -50,6 +61,38 @@ std::string memberTail(const DocExtractor::MemberRef& member, std::uint64_t limi
     std::string after(reinterpret_cast<const char*>(&tail), sizeof tail);
     after += member.path;
     return after;
+}
+
+// A chain's tails: the inner archive's first, asking for no limit of its
+// own (taken whole at the member cap there), then its member's, with the
+// face's limit and head. One ref is the single tail it always was.
+std::string memberTail(const DocExtractor::MemberChain& member, std::uint64_t limit, bool partial)
+{
+    if (member.count == 1)
+        return memberTail(member.refs[0], limit, partial);
+    extractproto::MemberTail first;
+    first.pathBytes = static_cast<std::uint32_t>(member.refs[0].path.size());
+    first.index = member.refs[0].index;
+    first.flags = extractproto::kMemberNested;
+    std::string after(reinterpret_cast<const char*>(&first), sizeof first);
+    after += member.refs[0].path;
+    after += memberTail(member.refs[1], limit, partial);
+    return after;
+}
+
+// How long a member may take: its taking counts, as well as the archive,
+// or a small archive's large member would be given less to be read in
+// than the same file alone. A member of an inner archive is taken twice
+// (each taking its two passes at the reader's limit), so its time grows
+// by a level's worth and keeps the same room to be read in after the
+// takings, whatever face it is read on -- a rows head or a font, whose
+// own cap is small, no less than a document's.
+std::chrono::milliseconds memberTime(std::uint64_t archiveSize, const DocExtractor::MemberChain& member,
+    std::uint64_t singleCap)
+{
+    if (member.count == 2)
+        return std::min(timeFor(archiveSize + 2 * extractproto::kMaxMemberBytes) + 8s, 180s);
+    return timeFor(archiveSize + singleCap);
 }
 
 // A file (or an archive) opened for the reader: nothing for one that
@@ -511,17 +554,19 @@ DocExtractor::Result DocExtractor::extractFile(
 }
 
 DocExtractor::Result DocExtractor::extractMemberFile(
-    std::wstring_view path, const MemberRef& member, const std::function<bool()>& cancelled)
+    std::wstring_view path, const MemberChain& member, const std::function<bool()>& cancelled)
 {
     return extractImpl(path, 0, &member, cancelled);
 }
 
 DocExtractor::Result DocExtractor::extractImpl(
-    std::wstring_view path, std::int64_t maxBytes, const MemberRef* member, const std::function<bool()>& cancelled)
+    std::wstring_view path, std::int64_t maxBytes, const MemberChain* member, const std::function<bool()>& cancelled)
 {
     Result result;
-    if (member && !memberPathOk(*member))
+    if (member && !memberChainOk(*member)) {
+        result.status = extractproto::Status::Broken; // the addressing itself is wrong: not asked
         return result;
+    }
     const auto opened = openFor(path, member ? FILE_FLAG_RANDOM_ACCESS : FILE_FLAG_SEQUENTIAL_SCAN);
     if (!opened)
         return result;
@@ -536,7 +581,11 @@ DocExtractor::Result DocExtractor::extractImpl(
     // read there. Its time counts the taking (up to the cap) as well as
     // the archive, or a small archive's large member would be given less
     // to be read in than the same file alone.
-    const bool alone = m_alone > 0 && extractproto::kMaxMemberBytes >= m_alone;
+    // What the reader holds: the member, and at two levels the inner
+    // archive it came out of as well.
+    const std::uint64_t held = extractproto::kMaxMemberBytes
+        + (member->count == 2 ? extractproto::kMaxMemberBytes : 0);
+    const bool alone = m_alone > 0 && held >= m_alone;
     if (alone && !takeAlone(cancelled)) {
         result.retry = true;
         return result;
@@ -553,7 +602,8 @@ DocExtractor::Result DocExtractor::extractImpl(
     std::string payload;
     extractproto::Status status = extractproto::Status::Failed;
     if (!ask(opened->file.get(), opened->size, extractproto::kRequestMagic | extractproto::kMemberFlag, kMaxText,
-            kMaxPayload, alone, timeFor(opened->size + extractproto::kMaxMemberBytes), opened->size, cancelled, status,
+            kMaxPayload, alone, memberTime(opened->size, *member, extractproto::kMaxMemberBytes), opened->size,
+            cancelled, status,
             payload, result.retry, memberTail(*member, 0, false)))
         return result;
     result.status = status;
@@ -763,18 +813,20 @@ DocExtractor::Rendered DocExtractor::renderFile(
     return renderImpl(path, largest, nullptr, cancelled);
 }
 
-DocExtractor::Rendered DocExtractor::renderMemberFile(std::wstring_view path, const MemberRef& member,
+DocExtractor::Rendered DocExtractor::renderMemberFile(std::wstring_view path, const MemberChain& member,
     std::uint32_t largest, const std::function<bool()>& cancelled)
 {
     return renderImpl(path, largest, &member, cancelled);
 }
 
-DocExtractor::Rendered DocExtractor::renderImpl(std::wstring_view path, std::uint32_t largest, const MemberRef* member,
+DocExtractor::Rendered DocExtractor::renderImpl(std::wstring_view path, std::uint32_t largest, const MemberChain* member,
     const std::function<bool()>& cancelled)
 {
     Rendered result;
-    if (member && !memberPathOk(*member))
+    if (member && !memberChainOk(*member)) {
+        result.status = extractproto::Status::Broken; // the addressing itself is wrong: not asked
         return result;
+    }
     const auto opened = openFor(path, FILE_FLAG_RANDOM_ACCESS);
     if (!opened)
         return result;
@@ -786,8 +838,9 @@ DocExtractor::Rendered DocExtractor::renderImpl(std::wstring_view path, std::uin
     if (!ask(opened->file.get(), opened->size,
             extractproto::kRenderMagic | (member ? extractproto::kMemberFlag : 0), largest,
             sizeof(extractproto::PictureHeader) + std::uint64_t {kLargestPicture} * kLargestPicture * 4, true,
-            member ? timeFor(opened->size + extractproto::kMaxMemberBytes) : timeFor(opened->size), opened->size,
-            cancelled, status, payload, result.retry, member ? memberTail(*member, 0, false) : std::string()))
+            member ? memberTime(opened->size, *member, extractproto::kMaxMemberBytes) : timeFor(opened->size),
+            opened->size, cancelled, status, payload, result.retry,
+            member ? memberTail(*member, 0, false) : std::string()))
         return result;
     result.status = status;
     result.large = status == extractproto::Status::TooLarge;
@@ -889,27 +942,39 @@ DocExtractor::SvgRendered DocExtractor::renderSvg(std::wstring_view path, const 
 DocExtractor::Listed DocExtractor::listArchive(
     std::wstring_view path, std::chrono::milliseconds budget, const std::function<bool()>& cancelled)
 {
+    return listImpl(path, nullptr, budget, cancelled);
+}
+
+DocExtractor::Listed DocExtractor::listArchiveMember(std::wstring_view path, const MemberRef& member,
+    std::chrono::milliseconds budget, const std::function<bool()>& cancelled)
+{
+    return listImpl(path, &member, budget, cancelled);
+}
+
+DocExtractor::Listed DocExtractor::listImpl(std::wstring_view path, const MemberRef* member,
+    std::chrono::milliseconds budget, const std::function<bool()>& cancelled)
+{
     Listed result;
-    const win32::UniqueHandle file(::CreateFileW(win32::longPath(path).c_str(), GENERIC_READ,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, nullptr));
-    FILE_BASIC_INFO basic {};
-    LARGE_INTEGER size {};
-    if (!file.valid() || !::GetFileInformationByHandleEx(file.get(), FileBasicInfo, &basic, sizeof basic)
-        || !::GetFileSizeEx(file.get(), &size))
+    if (member && !memberPathOk(*member)) {
+        result.status = extractproto::Status::Broken; // the addressing itself is wrong: not asked
         return result;
-    constexpr DWORD kNotHere = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN
-        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
-    if ((basic.FileAttributes & kNotHere) || size.QuadPart <= 0)
+    }
+    const auto opened = openFor(path, FILE_FLAG_RANDOM_ACCESS);
+    if (!opened)
         return result;
     std::string payload;
     extractproto::Status status = extractproto::Status::Failed;
     // The process stays for the next one: a list is made of small strings.
-    if (!ask(file.get(), static_cast<std::uint64_t>(size.QuadPart), extractproto::kListMagic,
+    // A member archive's taking counts in its time, as a member face's
+    // does, and the budget is the listing's own once it is taken.
+    if (!ask(opened->file.get(), opened->size,
+            extractproto::kListMagic | (member ? extractproto::kMemberFlag : 0),
             static_cast<std::uint64_t>(std::max<std::int64_t>(budget.count(), 0)), archiveproto::kMaxPayload, false,
-            timeFor(static_cast<std::uint64_t>(size.QuadPart)), static_cast<std::uint64_t>(size.QuadPart), cancelled,
-            status, payload, result.retry))
+            member ? timeFor(opened->size + extractproto::kMaxMemberBytes) : timeFor(opened->size), opened->size,
+            cancelled, status, payload, result.retry, member ? memberTail(*member, 0, false) : std::string()))
         return result;
     result.status = status;
+    result.large = status == extractproto::Status::TooLarge;
     if (status != extractproto::Status::Ok)
         return result;
     if (auto list = archiveproto::parse(payload))
@@ -922,10 +987,19 @@ DocExtractor::Listed DocExtractor::listArchive(
 DocExtractor::Member DocExtractor::readArchiveMember(std::wstring_view path, const std::string& member,
     std::uint32_t index, std::uint64_t limit, bool partial, const std::function<bool()>& cancelled)
 {
+    MemberChain chain;
+    chain.refs[0] = {member, index};
+    return readArchiveMember(path, chain, limit, partial, cancelled);
+}
+
+DocExtractor::Member DocExtractor::readArchiveMember(std::wstring_view path, const MemberChain& member,
+    std::uint64_t limit, bool partial, const std::function<bool()>& cancelled)
+{
     Member result;
-    const MemberRef ref {member, index};
-    if (!memberPathOk(ref) || (partial && limit == 0))
+    if (!memberChainOk(member) || (partial && limit == 0)) {
+        result.status = extractproto::Status::Broken; // the addressing itself is wrong: not asked
         return result;
+    }
     const auto opened = openFor(path, FILE_FLAG_RANDOM_ACCESS);
     if (!opened)
         return result;
@@ -936,8 +1010,8 @@ DocExtractor::Member DocExtractor::readArchiveMember(std::wstring_view path, con
     // The process stays for the next one: a member is read into one string.
     // No more than the limit is taken back, whatever it answers.
     if (!ask(opened->file.get(), opened->size, extractproto::kMemberMagic, 0, taken, false,
-            timeFor(opened->size + taken), opened->size, cancelled, status, payload, result.retry,
-            memberTail(ref, taken, partial), &result.truncated))
+            memberTime(opened->size, member, taken), opened->size, cancelled, status, payload, result.retry,
+            memberTail(member, taken, partial), &result.truncated))
         return result;
     result.status = status;
     if (status == extractproto::Status::Ok)
@@ -952,17 +1026,19 @@ DocExtractor::TableResult DocExtractor::extractTableFile(
 }
 
 DocExtractor::TableResult DocExtractor::extractTableMemberFile(
-    std::wstring_view path, const MemberRef& member, const std::function<bool()>& cancelled)
+    std::wstring_view path, const MemberChain& member, const std::function<bool()>& cancelled)
 {
     return tableImpl(path, 0, &member, cancelled);
 }
 
 DocExtractor::TableResult DocExtractor::tableImpl(std::wstring_view path, std::int64_t maxBytes,
-    const MemberRef* member, const std::function<bool()>& cancelled)
+    const MemberChain* member, const std::function<bool()>& cancelled)
 {
     TableResult result;
-    if (member && !memberPathOk(*member))
+    if (member && !memberChainOk(*member)) {
+        result.status = extractproto::Status::Broken; // the addressing itself is wrong: not asked
         return result;
+    }
     const auto opened = openFor(path, member ? FILE_FLAG_RANDOM_ACCESS : FILE_FLAG_SEQUENTIAL_SCAN);
     if (!opened)
         return result;
@@ -971,7 +1047,9 @@ DocExtractor::TableResult DocExtractor::tableImpl(std::wstring_view path, std::i
         return result;
     }
     lowIo(opened->file.get());
-    const std::uint64_t basis = member ? extractproto::kMaxMemberBytes : opened->size;
+    const std::uint64_t basis = member
+        ? extractproto::kMaxMemberBytes + (member->count == 2 ? extractproto::kMaxMemberBytes : 0)
+        : opened->size;
     const bool alone = m_alone > 0 && basis >= m_alone;
     if (alone && !takeAlone(cancelled)) {
         result.retry = true;
@@ -991,7 +1069,8 @@ DocExtractor::TableResult DocExtractor::tableImpl(std::wstring_view path, std::i
     if (!ask(opened->file.get(), opened->size,
             extractproto::kTableMagic | (member ? extractproto::kMemberFlag : 0), tableproto::kMaxTextBytes,
             tableproto::kMaxPayload, alone,
-            member ? timeFor(opened->size + extractproto::kMaxMemberBytes) : timeFor(opened->size), opened->size,
+            member ? memberTime(opened->size, *member, extractproto::kMaxMemberBytes) : timeFor(opened->size),
+            opened->size,
             cancelled, status, payload, result.retry, member ? memberTail(*member, 0, false) : std::string()))
         return result;
     result.status = status;
@@ -1012,17 +1091,19 @@ DocExtractor::MailResult DocExtractor::mailFile(
 }
 
 DocExtractor::MailResult DocExtractor::mailMemberFile(
-    std::wstring_view path, const MemberRef& member, const std::function<bool()>& cancelled)
+    std::wstring_view path, const MemberChain& member, const std::function<bool()>& cancelled)
 {
     return mailImpl(path, 0, &member, cancelled);
 }
 
-DocExtractor::MailResult DocExtractor::mailImpl(std::wstring_view path, std::int64_t maxBytes, const MemberRef* member,
+DocExtractor::MailResult DocExtractor::mailImpl(std::wstring_view path, std::int64_t maxBytes, const MemberChain* member,
     const std::function<bool()>& cancelled)
 {
     MailResult result;
-    if (member && !memberPathOk(*member))
+    if (member && !memberChainOk(*member)) {
+        result.status = extractproto::Status::Broken; // the addressing itself is wrong: not asked
         return result;
+    }
     const auto opened = openFor(path, member ? FILE_FLAG_RANDOM_ACCESS : FILE_FLAG_SEQUENTIAL_SCAN);
     if (!opened)
         return result;
@@ -1035,7 +1116,8 @@ DocExtractor::MailResult DocExtractor::mailImpl(std::wstring_view path, std::int
     // The process stays for the next one: a mail is read into bounded strings.
     if (!ask(opened->file.get(), opened->size, extractproto::kMailMagic | (member ? extractproto::kMemberFlag : 0), 0,
             mailproto::kMaxPayload, false,
-            member ? timeFor(opened->size + extractproto::kMaxMemberBytes) : timeFor(opened->size), opened->size,
+            member ? memberTime(opened->size, *member, extractproto::kMaxMemberBytes) : timeFor(opened->size),
+            opened->size,
             cancelled, status, payload, result.retry, member ? memberTail(*member, 0, false) : std::string()))
         return result;
     result.status = status;
@@ -1055,18 +1137,20 @@ DocExtractor::FontResult DocExtractor::fontFile(
     return fontImpl(path, maxBytes, faceIndex, nullptr, cancelled);
 }
 
-DocExtractor::FontResult DocExtractor::fontMemberFile(std::wstring_view path, const MemberRef& member,
+DocExtractor::FontResult DocExtractor::fontMemberFile(std::wstring_view path, const MemberChain& member,
     std::uint32_t faceIndex, const std::function<bool()>& cancelled)
 {
     return fontImpl(path, 0, faceIndex, &member, cancelled);
 }
 
 DocExtractor::FontResult DocExtractor::fontImpl(std::wstring_view path, std::int64_t maxBytes,
-    std::uint32_t faceIndex, const MemberRef* member, const std::function<bool()>& cancelled)
+    std::uint32_t faceIndex, const MemberChain* member, const std::function<bool()>& cancelled)
 {
     FontResult result;
-    if (member && !memberPathOk(*member))
+    if (member && !memberChainOk(*member)) {
+        result.status = extractproto::Status::Broken; // the addressing itself is wrong: not asked
         return result;
+    }
     const auto opened = openFor(path, FILE_FLAG_RANDOM_ACCESS);
     if (!opened)
         return result;
@@ -1080,7 +1164,8 @@ DocExtractor::FontResult DocExtractor::fontImpl(std::wstring_view path, std::int
     // caches, and previews come one at a time (as renderFile).
     if (!ask(opened->file.get(), opened->size, extractproto::kFontMagic | (member ? extractproto::kMemberFlag : 0),
             faceIndex, fontproto::kMaxPayload, true,
-            member ? timeFor(opened->size + extractproto::kFontMemberBytes) : timeFor(opened->size), opened->size,
+            member ? memberTime(opened->size, *member, extractproto::kFontMemberBytes) : timeFor(opened->size),
+            opened->size,
             cancelled, status, payload, result.retry, member ? memberTail(*member, 0, false) : std::string()))
         return result;
     result.status = status;
@@ -1101,17 +1186,19 @@ DocExtractor::StructResult DocExtractor::structFile(
 }
 
 DocExtractor::StructResult DocExtractor::structMemberFile(
-    std::wstring_view path, const MemberRef& member, const std::function<bool()>& cancelled)
+    std::wstring_view path, const MemberChain& member, const std::function<bool()>& cancelled)
 {
     return structImpl(path, 0, &member, cancelled);
 }
 
 DocExtractor::StructResult DocExtractor::structImpl(std::wstring_view path, std::int64_t maxBytes,
-    const MemberRef* member, const std::function<bool()>& cancelled)
+    const MemberChain* member, const std::function<bool()>& cancelled)
 {
     StructResult result;
-    if (member && !memberPathOk(*member))
+    if (member && !memberChainOk(*member)) {
+        result.status = extractproto::Status::Broken; // the addressing itself is wrong: not asked
         return result;
+    }
     const auto opened = openFor(path, member ? FILE_FLAG_RANDOM_ACCESS : FILE_FLAG_SEQUENTIAL_SCAN);
     if (!opened)
         return result;
@@ -1125,7 +1212,8 @@ DocExtractor::StructResult DocExtractor::structImpl(std::wstring_view path, std:
     // 16 MiB of text, and previews come one at a time (as fontFile).
     if (!ask(opened->file.get(), opened->size,
             extractproto::kStructMagic | (member ? extractproto::kMemberFlag : 0), 0, structproto::kMaxPayload, true,
-            member ? timeFor(opened->size + extractproto::kMaxMemberBytes) : timeFor(opened->size), opened->size,
+            member ? memberTime(opened->size, *member, extractproto::kMaxMemberBytes) : timeFor(opened->size),
+            opened->size,
             cancelled, status, payload, result.retry, member ? memberTail(*member, 0, false) : std::string()))
         return result;
     result.status = status;
@@ -1145,18 +1233,20 @@ DocExtractor::RowsResult DocExtractor::rowsFile(
     return rowsImpl(path, kind, nullptr, cancelled);
 }
 
-DocExtractor::RowsResult DocExtractor::rowsMemberFile(std::wstring_view path, const MemberRef& member,
+DocExtractor::RowsResult DocExtractor::rowsMemberFile(std::wstring_view path, const MemberChain& member,
     rowsproto::Kind kind, const std::function<bool()>& cancelled)
 {
     return rowsImpl(path, kind, &member, cancelled);
 }
 
 DocExtractor::RowsResult DocExtractor::rowsImpl(std::wstring_view path, rowsproto::Kind kind,
-    const MemberRef* member, const std::function<bool()>& cancelled)
+    const MemberChain* member, const std::function<bool()>& cancelled)
 {
     RowsResult result;
-    if (member && !memberPathOk(*member))
+    if (member && !memberChainOk(*member)) {
+        result.status = extractproto::Status::Broken; // the addressing itself is wrong: not asked
         return result;
+    }
     const auto opened = openFor(path, member ? FILE_FLAG_RANDOM_ACCESS : FILE_FLAG_SEQUENTIAL_SCAN);
     if (!opened)
         return result;
@@ -1171,7 +1261,8 @@ DocExtractor::RowsResult DocExtractor::rowsImpl(std::wstring_view path, rowsprot
     const std::uint64_t told = member ? opened->size : std::min(opened->size, head);
     if (!ask(opened->file.get(), told, extractproto::kRowsMagic | (member ? extractproto::kMemberFlag : 0),
             static_cast<std::uint64_t>(kind), rowsproto::kMaxPayload, false,
-            member ? timeFor(opened->size + head) : timeFor(told), member ? opened->size : told, cancelled, status,
+            member ? memberTime(opened->size, *member, head) : timeFor(told), member ? opened->size : told,
+            cancelled, status,
             payload, result.retry, member ? memberTail(*member, head, true) : std::string(),
             member ? &result.truncated : nullptr))
         return result;

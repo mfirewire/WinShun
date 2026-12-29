@@ -17,7 +17,11 @@ static_assert(static_cast<int>(wsarchive::Cut::Time) == static_cast<int>(archive
 
 } // namespace
 
-extractproto::Status listArchive(HANDLE file, std::uint32_t codePage, std::uint64_t budgetMs, std::string& payload)
+namespace {
+
+// A listing, in the answer's shape, whichever it was read from.
+template <typename Source>
+extractproto::Status listFrom(Source&& source, std::uint32_t codePage, std::uint64_t budgetMs, std::string& payload)
 {
     wsarchive::Limits limits;
     limits.maxMembers = archiveproto::kMaxMembers;
@@ -27,7 +31,7 @@ extractproto::Status listArchive(HANDLE file, std::uint32_t codePage, std::uint6
 
     std::string body;
     std::uint32_t members = 0;
-    const wsarchive::Listing listing = wsarchive::list(file, limits, [&](wsarchive::Member&& member) {
+    const wsarchive::Listing listing = wsarchive::list(source, limits, [&](wsarchive::Member&& member) {
         archiveproto::Member out;
         out.path = std::move(member.path);
         out.size = member.size;
@@ -53,14 +57,16 @@ extractproto::Status listArchive(HANDLE file, std::uint32_t codePage, std::uint6
     return extractproto::Status::Broken;
 }
 
-extractproto::Status readMemberBytes(HANDLE file, std::uint32_t codePage, const std::string& path, std::uint64_t index,
+// A member taken, in the answer's shape, whichever archive it came out of.
+template <typename Source>
+extractproto::Status readFrom(Source&& source, std::uint32_t codePage, const std::string& path, std::uint64_t index,
     std::uint64_t limit, bool partial, std::string& bytes, bool& truncated)
 {
     wsarchive::TakeLimits limits;
     limits.maxBytes = limit;
     limits.codePage = codePage;
     truncated = false;
-    switch (wsarchive::read(file, path, static_cast<std::size_t>(std::min<std::uint64_t>(index, SIZE_MAX)), bytes,
+    switch (wsarchive::read(source, path, static_cast<std::size_t>(std::min<std::uint64_t>(index, SIZE_MAX)), bytes,
         limits, nullptr, partial, &truncated)) {
     case wsarchive::Taken::Done:
         return extractproto::Status::Ok;
@@ -76,6 +82,31 @@ extractproto::Status readMemberBytes(HANDLE file, std::uint32_t codePage, const 
     bytes.clear();
     truncated = false;
     return extractproto::Status::Broken;
+}
+
+} // namespace
+
+extractproto::Status listArchive(HANDLE file, std::uint32_t codePage, std::uint64_t budgetMs, std::string& payload)
+{
+    return listFrom(static_cast<void*>(file), codePage, budgetMs, payload);
+}
+
+extractproto::Status listArchive(std::string_view bytes, std::uint32_t codePage, std::uint64_t budgetMs,
+    std::string& payload)
+{
+    return listFrom(bytes, codePage, budgetMs, payload);
+}
+
+extractproto::Status readMemberBytes(HANDLE file, std::uint32_t codePage, const std::string& path, std::uint64_t index,
+    std::uint64_t limit, bool partial, std::string& bytes, bool& truncated)
+{
+    return readFrom(static_cast<void*>(file), codePage, path, index, limit, partial, bytes, truncated);
+}
+
+extractproto::Status readMemberBytes(std::string_view archive, std::uint32_t codePage, const std::string& path,
+    std::uint64_t index, std::uint64_t limit, bool partial, std::string& bytes, bool& truncated)
+{
+    return readFrom(archive, codePage, path, index, limit, partial, bytes, truncated);
 }
 
 } // namespace ws::extract
