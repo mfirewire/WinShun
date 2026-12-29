@@ -612,17 +612,23 @@ DocExtractor::PageReader::~PageReader() = default;
 DocExtractor::Opened DocExtractor::openPages(
     std::wstring_view path, const std::vector<std::u16string>& words, const std::function<bool()>& cancelled)
 {
+    return openPagesImpl(path, nullptr, words, cancelled);
+}
+
+DocExtractor::Opened DocExtractor::openPagesMemberFile(std::wstring_view path, const MemberRef& member,
+    const std::vector<std::u16string>& words, const std::function<bool()>& cancelled)
+{
+    return openPagesImpl(path, &member, words, cancelled);
+}
+
+DocExtractor::Opened DocExtractor::openPagesImpl(std::wstring_view path, const MemberRef* member,
+    const std::vector<std::u16string>& words, const std::function<bool()>& cancelled)
+{
     Opened result;
-    const win32::UniqueHandle file(::CreateFileW(win32::longPath(path).c_str(), GENERIC_READ,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, nullptr));
-    FILE_BASIC_INFO basic {};
-    LARGE_INTEGER size {};
-    if (!file.valid() || !::GetFileInformationByHandleEx(file.get(), FileBasicInfo, &basic, sizeof basic)
-        || !::GetFileSizeEx(file.get(), &size))
+    if (member && !memberPathOk(*member))
         return result;
-    constexpr DWORD kNotHere = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN
-        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
-    if ((basic.FileAttributes & kNotHere) || size.QuadPart <= 0)
+    const auto opened = openFor(path, FILE_FLAG_RANDOM_ACCESS);
+    if (!opened)
         return result;
     auto p = acquire(cancelled);
     if (!p) {
@@ -631,7 +637,7 @@ DocExtractor::Opened DocExtractor::openPages(
     }
     release(nullptr); // the reader's from here on: another may be started for the next file
     HANDLE remote = nullptr;
-    if (!::DuplicateHandle(::GetCurrentProcess(), file.get(), p->process.get(), &remote, FILE_GENERIC_READ, FALSE, 0)) {
+    if (!::DuplicateHandle(::GetCurrentProcess(), opened->file.get(), p->process.get(), &remote, FILE_GENERIC_READ, FALSE, 0)) {
         result.retry = true;
         return result;
     }
@@ -646,20 +652,33 @@ DocExtractor::Opened DocExtractor::openPages(
     }
     extractproto::WordsHeader sent;
     sent.bytes = static_cast<std::uint32_t>(joined.size() * 2);
-    std::string after(reinterpret_cast<const char*>(&sent), sizeof sent);
+    // A member's tail and path first, then the words (Protocol.h).
+    std::string after = member ? memberTail(*member, 0, false) : std::string();
+    after.append(reinterpret_cast<const char*>(&sent), sizeof sent);
     after.append(reinterpret_cast<const char*>(joined.data()), sent.bytes);
-    const auto fileSize = static_cast<std::uint64_t>(size.QuadPart);
+    const std::uint64_t fileSize = opened->size;
     extractproto::Request request;
-    request.magic = extractproto::kPagesMagic;
+    request.magic = extractproto::kPagesMagic | (member ? extractproto::kMemberFlag : 0);
+    // A member is named as the list named it, in this PC's code page for
+    // an old zip's names; a file's pages do not read it.
+    request.codePage = m_codePage;
     request.file = reinterpret_cast<std::uintptr_t>(remote);
     request.fileSize = fileSize;
     std::string payload;
-    const Io io = p->converse(request, after, std::uint64_t {extractproto::kMaxPages} * sizeof(extractproto::PageSize), fileSize,
-        timeFor(fileSize), cancelled, result.status, payload, nullptr);
+    // A member's taking counts in its time, as the other member faces':
+    // a small archive's large member is not given less than the file alone.
+    // Anything but Ok ends the process with the return (it is not put
+    // back): the reader drops the words of a member it could not take,
+    // and this is the second lock on that door.
+    const Io io = p->converse(request, after,
+        std::uint64_t {extractproto::kMaxPages} * sizeof(extractproto::PageSize), fileSize,
+        member ? timeFor(fileSize + extractproto::kMaxMemberBytes) : timeFor(fileSize), cancelled, result.status,
+        payload, nullptr);
     if (io != Io::Done) {
         result.retry = io == Io::Cancelled;
         return result;
     }
+    result.large = result.status == extractproto::Status::TooLarge;
     if (result.status != extractproto::Status::Ok)
         return result;
     std::vector<extractproto::PageSize> sizes(payload.size() / sizeof(extractproto::PageSize));

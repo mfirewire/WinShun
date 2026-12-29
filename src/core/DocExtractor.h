@@ -176,9 +176,19 @@ public:
         extractproto::Status status = extractproto::Status::Failed;
         std::unique_ptr<PageReader> reader; // when Ok
         bool retry = false;
+        bool large = false; // a member past its cap (openPagesMemberFile)
     };
     // As extractFile for what cannot be opened or is not on this computer.
     Opened openPages(std::wstring_view path, const std::vector<std::u16string>& words, const std::function<bool()>& cancelled);
+    // ... of a member of the archive at `path` (MemberRef above): the
+    // member is taken into the reader's process and kept there while its
+    // pages are looked at, the archive itself let go once it is taken, so
+    // the archive may be changed or deleted meanwhile and only a reopen
+    // (PageReader gone, this asked again) touches it. A member past
+    // extractproto::kMaxMemberBytes is TooLarge with `large` set, as the
+    // other member faces are; a PDF file itself has no such cap.
+    Opened openPagesMemberFile(std::wstring_view path, const MemberRef& member,
+        const std::vector<std::u16string>& words, const std::function<bool()>& cancelled);
 
     // Structured cells of a spreadsheet (.xlsx, .xls, .et, HTML/XML .xls),
     // preserving column indices and formatted dates for the content pane's
@@ -282,6 +292,8 @@ private:
         const std::function<bool()>& cancelled);
     RowsResult rowsImpl(std::wstring_view path, rowsproto::Kind kind, const MemberRef* member,
         const std::function<bool()>& cancelled);
+    Opened openPagesImpl(std::wstring_view path, const MemberRef* member,
+        const std::vector<std::u16string>& words, const std::function<bool()>& cancelled);
     std::unique_ptr<Process> acquire(const std::function<bool()>& cancelled);
     void release(std::unique_ptr<Process> process); // null: it was ended
     void reap(std::stop_token stop);

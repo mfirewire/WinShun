@@ -1913,7 +1913,11 @@ Item {
             anchors.right: parent.right
             anchors.rightMargin: 8
             anchors.verticalCenter: parent.verticalCenter
-            visible: body.preview.plain === FilePreview.FromInternet || body.preview.plain === FilePreview.HandlerFailed
+            // A member has no handler to retry (showFormatted refuses it):
+            // a PDF member's text says why its pages could not be drawn
+            // here, and its pages are retried by the PDF button instead.
+            visible: body.preview.archiveMember < 0
+                && (body.preview.plain === FilePreview.FromInternet || body.preview.plain === FilePreview.HandlerFailed)
             dpr: body.dpr
             height: 32
             text: body.preview.plain === FilePreview.FromInternet ? qsTr("解除锁定") : qsTr("重试")

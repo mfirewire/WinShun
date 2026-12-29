@@ -1396,42 +1396,86 @@ static QString hexReadError(unsigned long error)
 }
 
 // Opens a PDF for its pages and draws the one it opens at: `at`, or the first
-// with a word searched for. Returns why it cannot be shown; empty: it can.
-QString FilePreview::openPages(Loaded& loaded, const std::wstring& path, const QStringList& words, int at, qreal width, qreal dpr,
-    bool widthIsWindow, bool showThumbs, bool ebookPdf, const std::function<bool()>& stale)
+// with a word searched for. A file's, or an archive member's (`member`):
+// the face is the same, and so is what a failure falls to, save that a
+// member's why points at unpacking it, not at opening it, and a member
+// past its cap, encrypted, or not tried at all is its facts at once --
+// its text would be past the cap, behind the password, or no readier
+// than its pages were. On success the Loaded carries the pages face
+// whole (kind, ebookPdf, pagesAsText); on failure none of those is set,
+// and the caller makes the face PagesAttempt says.
+FilePreview::PagesAttempt FilePreview::openPages(Loaded& loaded, const std::wstring& path, const QStringList& words,
+    int at, qreal width, qreal dpr, bool widthIsWindow, bool showThumbs, bool ebookPdf,
+    const DocExtractor::MemberRef* member, const std::function<bool()>& stale)
 {
     std::vector<std::u16string> marked;
     for (const QString& word : words)
         marked.push_back(word.toStdU16String());
-    DocExtractor::Opened opened = previewReader().openPages(path, marked, stale);
+    DocExtractor::Opened opened = member ? previewReader().openPagesMemberFile(path, *member, marked, stale)
+                                         : previewReader().openPages(path, marked, stale);
     if (!opened.reader) {
         using extractproto::Status;
+        const auto tr = [](const char* text) { return QCoreApplication::translate("ws::FilePreview", text); };
         if (stale())
-            return u"-"_s; // nobody sees it
-        if (opened.status != Status::Encrypted && opened.status != Status::Broken) { // those two are the file's own doing
+            return {PagesAttempt::Next::Stale, {}}; // nobody sees it
+        // Encrypted, Broken and past the cap are its own doing, not logged.
+        if (opened.status != Status::Encrypted && opened.status != Status::Broken && !opened.large) {
             qWarning("WinShun: a PDF could not be opened for its pages (status %d%s)", static_cast<int>(opened.status),
                 opened.retry ? ", the document reader did not start" : "");
             diagnostics::record(u"pdf-pages-failed"_s, {{u"status"_s, static_cast<int>(opened.status)}, {u"retry"_s, opened.retry}});
         }
+        // Past the member cap: its facts, and no text either, for the
+        // text is past the same cap. Said as the other member faces say it.
+        if (opened.large)
+            return {PagesAttempt::Next::Facts,
+                tr("这个文件超过 64 MB，包内预览暂时读不了这么大的文件，解压后可以预览")};
         // A print-replica book's failures are the book's, said as an
         // e-book's are: its DRM is not a password to type, and no PDF
-        // found in it is not a PDF too large.
-        if (ebookPdf)
-            return opened.retry
-                ? QCoreApplication::translate("ws::FilePreview", "读取电子书的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
+        // found in it is not a PDF too large. It has no text face to
+        // fall to, in an archive or out of one.
+        if (ebookPdf) {
+            if (member)
+                return {PagesAttempt::Next::Facts,
+                    opened.retry ? tr("读压缩包的后台程序没能启动，返回清单再点一次试试")
+                        : opened.status == Status::Encrypted
+                        ? tr("此电子书受 DRM 保护或加了密码，无法预览内容，解压后可以打开查看")
+                        : opened.status == Status::Unsupported
+                        ? tr("没能在这本电子书里找到可预览的 PDF，解压后可以打开查看")
+                        : tr("没能读出这本电子书，压缩包可能改动过，或文件已损坏，解压后可以打开查看")};
+            return {PagesAttempt::Next::Facts,
+                opened.retry ? tr("读取电子书的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
+                    : opened.status == Status::Encrypted
+                    ? tr("此电子书受 DRM 保护，无法预览内容，请打开查看")
+                    : opened.status == Status::Unsupported
+                    ? tr("没能在这本电子书里找到可预览的 PDF，请打开查看")
+                    : tr("没能读出这本电子书，文件可能已损坏")};
+        }
+        if (member) {
+            // Not tried, or behind a password: its facts. The rest fall
+            // to its text, with why said over it. Unsupported here is
+            // pdfium not loading alone -- a member is never over 4 GB --
+            // and Broken cannot tell the archive changed from the PDF
+            // damaged, so it says both.
+            if (opened.retry)
+                return {PagesAttempt::Next::Facts, tr("读压缩包的后台程序没能启动，返回清单再点一次试试")};
+            if (opened.status == Status::Encrypted)
+                return {PagesAttempt::Next::Facts, tr("加了密码，解压后要用 PDF 阅读器打开并输入密码才能看")};
+            return {PagesAttempt::Next::TextFallback,
+                opened.status == Status::Unsupported
+                    ? tr("内置的 PDF 读取组件没能加载，预览不了，解压后要用 PDF 阅读器打开")
+                    : opened.status == Status::Failed
+                    ? tr("没能读出来：压缩包可能正被别的程序占用，或者内容太复杂")
+                    : tr("压缩包可能改动过，或这个 PDF 已损坏，解压后可以再试")};
+        }
+        return {PagesAttempt::Next::TextFallback,
+            opened.retry ? tr("读取 PDF 的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
                 : opened.status == Status::Encrypted
-                ? QCoreApplication::translate("ws::FilePreview", "此电子书受 DRM 保护，无法预览内容，请打开查看")
-                : opened.status == Status::Unsupported
-                ? QCoreApplication::translate("ws::FilePreview", "没能在这本电子书里找到可预览的 PDF，请打开查看")
-                : QCoreApplication::translate("ws::FilePreview", "没能读出这本电子书，文件可能已损坏");
-        return opened.retry ? QCoreApplication::translate("ws::FilePreview", "读取 PDF 的后台程序没能启动，稍后再试；一直这样，请重启 Win顺")
-            : opened.status == Status::Encrypted
-            ? QCoreApplication::translate("ws::FilePreview", "加了密码，要用 PDF 阅读器打开并输入密码才能看")
-            : opened.status == Status::Unsupported // over 4 GB, or pdfium.dll would not load: not damage
-            ? QCoreApplication::translate("ws::FilePreview", "这份 PDF 太大（超过 4 GB），或者内置的 PDF 读取组件没能加载，预览不了，要用 PDF 阅读器打开")
-            : opened.status == Status::Failed
-            ? QCoreApplication::translate("ws::FilePreview", "没能读出来：文件可能正被别的程序占用，或者内容太复杂")
-            : QCoreApplication::translate("ws::FilePreview", "读不出来：文件已损坏，或者不是真正的 PDF");
+                ? tr("加了密码，要用 PDF 阅读器打开并输入密码才能看")
+                : opened.status == Status::Unsupported // over 4 GB, or pdfium.dll would not load: not damage
+                ? tr("这份 PDF 太大（超过 4 GB），或者内置的 PDF 读取组件没能加载，预览不了，要用 PDF 阅读器打开")
+                : opened.status == Status::Failed
+                ? tr("没能读出来：文件可能正被别的程序占用，或者内容太复杂")
+                : tr("读不出来：文件已损坏，或者不是真正的 PDF")};
     }
     const std::vector<extractproto::PageSize>& sizes = opened.reader->sizes();
     loaded.page = std::clamp(at, 0, static_cast<int>(sizes.size()) - 1);
@@ -1455,8 +1499,23 @@ QString FilePreview::openPages(Loaded& loaded, const std::wstring& path, const Q
     first.height = first.partHeight = static_cast<std::uint32_t>(size.height());
     loaded.image = PdfPageRenderer::picture(opened.reader->draw(first, stale), first);
     loaded.pdf.reader = std::move(opened.reader);
-    loaded.pdf.reopen = [path, marked](const std::function<bool()>& cancelled) { return previewReader().openPages(path, marked, cancelled); };
-    return {};
+    if (member) {
+        // Asked again of the archive as it then is: changed or gone, the
+        // reopen fails or its page count differs, and the renderer lets
+        // the pages go, as it does a file changed under it.
+        const DocExtractor::MemberRef ref = *member;
+        loaded.pdf.reopen = [path, ref, marked](const std::function<bool()>& cancelled) {
+            return previewReader().openPagesMemberFile(path, ref, marked, cancelled);
+        };
+    } else {
+        loaded.pdf.reopen = [path, marked](const std::function<bool()>& cancelled) {
+            return previewReader().openPages(path, marked, cancelled);
+        };
+    }
+    loaded.kind = Pages;
+    loaded.ebookPdf = ebookPdf;
+    loaded.pagesAsText = false;
+    return {PagesAttempt::Next::Done, {}};
 }
 
 // A file is read on its thread, one after another. `since` and `step` say
@@ -2326,8 +2385,21 @@ void FilePreview::copyTableColumn(int column) const
 
 void FilePreview::togglePages()
 {
-    if (!m_open || m_external || m_reading || !paged() || m_ebookPdf || m_archiveMember >= 0)
-        return; // a print-replica book has no text face to toggle to; a member no pages yet
+    if (!m_open || m_external || m_reading || !paged() || m_ebookPdf)
+        return; // a print-replica book has no text face to toggle to
+    if (m_archiveMember >= 0) { // a PDF member's pages and text, in the archive
+        if (m_kind == Pages) {
+            m_memberPagesFor = m_archivePath;
+            m_memberPagesIndex = m_archiveMember;
+            m_memberPagesAt = std::max(0, m_pages.currentPage() - 1);
+            loadMember(m_archiveMember, LoadMode::PagesText);
+        } else {
+            // Its text, its facts or its message, each with the pages a
+            // click away: asking for them again is the retry.
+            loadMember(m_archiveMember, LoadMode::LeavePagesText);
+        }
+        return;
+    }
     if (m_kind == Pages) {
         m_pagesTextFor = m_item.path;
         m_pagesAt = m_pages.currentPage() - 1;
@@ -2429,6 +2501,9 @@ void FilePreview::clearArchiveMembers()
     m_archiveMember = -1;
     m_archivePath.clear();
     m_archiveHeaderSummary.clear();
+    m_memberPagesFor.clear();
+    m_memberPagesIndex = -1;
+    m_memberPagesAt = 0;
 }
 
 void FilePreview::openArchiveMember(int member)
@@ -2468,7 +2543,10 @@ void FilePreview::closeArchiveMember()
     m_hexMode = false;
     m_hex.clear();
     clearTable();
-    closePages();
+    closePages(); // and its pages toggle does not stay on the list either
+    m_memberPagesFor.clear();
+    m_memberPagesIndex = -1;
+    m_memberPagesAt = 0;
     m_plain = Formatted;
     m_plainNote.clear();
     m_facts.clear();
@@ -2496,15 +2574,17 @@ void FilePreview::closeArchiveMember()
 // kind has as a file -- a picture decoded here from its bytes, a text
 // file's head, a csv/tsv as its table, and every face the document
 // reader makes (a spreadsheet's cells, a document's structure or text, a
-// mail, a font's specimen, a drawing, a tree's rows) read there from the
-// member taken into memory, nothing unpacked to disk and nothing opened.
-// What has no such face (sound and video, which play from a path; a PDF's
-// pages and an archive inside it, for now; a program) is its facts, saying
-// so, as is one past its face's cap; a kind nothing reads is its facts
-// with the hex dump a click away, and a raw binary kind its dump at once,
-// as files of those kinds are. A member has no handler face and no 打开:
-// the switches it does have (table and text, structure and source, rows
-// and text, a font's faces, dump and facts) reload the member, not the
+// mail, a font's specimen, a drawing, a tree's rows, a PDF's pages and a
+// print-replica book's) read there from the member taken into memory --
+// a PDF member's bytes kept there while its pages are looked at --
+// nothing unpacked to disk and nothing opened. What has no such face
+// (sound and video, which play from a path; an archive inside it, for
+// now; a program) is its facts, saying so, as is one past its face's
+// cap; a kind nothing reads is its facts with the hex dump a click away,
+// and a raw binary kind its dump at once, as files of those kinds are.
+// A member has no handler face and no 打开: the switches it does have
+// (table and text, structure and source, rows and text, a font's faces,
+// dump and facts, a PDF's pages and text) reload the member, not the
 // archive.
 void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
 {
@@ -2551,20 +2631,46 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
         if (!flags.rowsKind)
             mode = LoadMode::Default;
         break;
+    case LoadMode::PagesText:
+    case LoadMode::LeavePagesText:
+        if (suffix != u"pdf") // a print-replica book has no text face
+            mode = LoadMode::Default;
+        break;
     case LoadMode::Hex:
     case LoadMode::LeaveHex:
     case LoadMode::Default:
         // Hex and LeaveHex pass as they are: only the chain's tail (a kind
         // nothing else reads) takes them up, so a program, a PDF, a nested
         // archive or a sound member asked for either way still lands on
-        // its facts above, its bytes never taken.
+        // the face above it, a program's and a sound member's bytes never
+        // taken.
         break;
+    }
+    // A PDF member's pages, or its text at the page they were left at:
+    // the place is this member's alone, and how wide the view will be,
+    // so that its first page is drawn once, as load captures a file's.
+    // The window itself stays as the list had it (m_keepPlace).
+    struct {
+        int at;
+        qreal width;
+        qreal dpr;
+        bool widthIsWindow;
+        bool showThumbs;
+    } pdfView {m_memberPagesFor == archivePath && m_memberPagesIndex == member ? m_memberPagesAt : 0,
+        m_pages.viewWidth(), m_pages.viewScale(), false, s_pdfThumbnails};
+    if (pdfView.width <= 0) { // the first
+        const QScreen* screen = m_standalone && m_screen ? m_screen.data() : m_launcher ? m_launcher->screen() : nullptr;
+        if (!screen)
+            screen = QGuiApplication::primaryScreen();
+        pdfView.width = !m_userSize.isEmpty() ? m_userSize.width() : m_standalone ? kPagesWidthAlone : kPagesWidth;
+        pdfView.dpr = screen ? screen->devicePixelRatio() : 1;
+        pdfView.widthIsWindow = true;
     }
     QPointer<FilePreview> self(this);
     const auto stale = [self, generation] { return !self || self->m_generation.load() != generation; };
     Lane* const lane = laneForNext();
     lane->worker.post([self, lane, info, archivePath, textTypes, imageScheme, suffix, flags, member, mode, fontFace,
-                          generation, stale] {
+                          pdfView, generation, stale] {
         if (stale())
             return;
         struct At {
@@ -2720,7 +2826,77 @@ void FilePreview::loadMember(int member, LoadMode mode, int fontFace)
         } else if (isProgram(suffix)) {
             facts(QCoreApplication::translate("ws::FilePreview", "程序文件不在压缩包里预览"));
         } else if (suffix == u"pdf" || suffix == u"azw4") {
-            facts(QCoreApplication::translate("ws::FilePreview", "包内 PDF 暂不支持预览，解压后可以预览"));
+            // Its pages, as a file's are, and a PDF's text a click away
+            // and back to the page it was at. No words searched for are
+            // marked on a member's pages or text, as on no member face.
+            // Declared past the cap it is not asked for at all, and its
+            // text is past the same cap, so that is its facts; the
+            // reader clamps a declared size that lied.
+            loaded->ebookPdf = flags.ebookPdf;
+            const auto startAtPage = [&] {
+                for (int page = pdfView.at + 1; page > 1 && loaded->startRow < 0; --page)
+                    loaded->startRow = static_cast<int>(loaded->lines.indexOf(pageHeading(page)));
+            };
+            if (mode == LoadMode::PagesText) {
+                loaded->pagesAsText = true; // the pages a click away, whatever its text does
+                DocExtractor::Result read;
+                if (info.size > static_cast<std::uint64_t>(kDocumentBytes))
+                    read.large = true;
+                else
+                    read = previewReader().extractMemberFile(native, ref, stale);
+                if (!stale()) {
+                    QStringList notes;
+                    QString why;
+                    if (applyDocTextResult(*loaded, read, false, false, true, split, stale, notes, why)) {
+                        appendNotes(notes);
+                        startAtPage();
+                    } else {
+                        loaded->kind = Message;
+                        loaded->message = read.large
+                            ? QCoreApplication::translate("ws::FilePreview",
+                                  "这份 PDF 太大（超过 64 MB），没有读取里面的文字")
+                            : read.status == extractproto::Status::NoText
+                                    || read.status == extractproto::Status::Ok
+                                ? QCoreApplication::translate("ws::FilePreview",
+                                      "这份 PDF 里没有可以复制的文字，多半是扫描的图片")
+                                : QCoreApplication::translate("ws::FilePreview", "没能读出这份 PDF 里的文字");
+                    }
+                }
+            } else if (info.size > static_cast<std::uint64_t>(kDocumentBytes)) {
+                facts(QCoreApplication::translate("ws::FilePreview",
+                    "这个文件超过 64 MB，包内预览暂时读不了这么大的文件，解压后可以预览"));
+            } else {
+                const PagesAttempt attempt = openPages(*loaded, native, {}, pdfView.at, pdfView.width, pdfView.dpr,
+                    pdfView.widthIsWindow, pdfView.showThumbs, flags.ebookPdf, &ref, stale);
+                if (attempt.next == PagesAttempt::Next::Done) {
+                    summary.append(QCoreApplication::translate("ws::FilePreview", "%n 页", nullptr,
+                        static_cast<int>(loaded->pdf.reader->sizes().size())));
+                } else if (attempt.next == PagesAttempt::Next::Facts) {
+                    facts(attempt.why);
+                } else if (attempt.next == PagesAttempt::Next::TextFallback) {
+                    // Its text alone, why said over it, and the pages a
+                    // click away to try again; the text failing too, its
+                    // facts with both whys, the pages still a click away.
+                    loaded->pagesAsText = true;
+                    const DocExtractor::Result read = previewReader().extractMemberFile(native, ref, stale);
+                    if (!stale()) {
+                        QStringList notes;
+                        QString why;
+                        if (applyDocTextResult(*loaded, read, false, false, true, split, stale, notes, why)) {
+                            appendNotes(notes);
+                            loaded->plain = HandlerFailed;
+                            loaded->plainNote = attempt.why;
+                            startAtPage();
+                        } else {
+                            facts(attempt.why);
+                            if (!why.isEmpty() && why != attempt.why)
+                                summary.append(why);
+                        }
+                    }
+                }
+                // Stale: nobody sees it, and the reader it may hold goes
+                // with the Loaded on this thread.
+            }
         } else if (flags.delimited) {
             loaded->delimited = true;
             loaded->spreadsheet = true;
@@ -2992,6 +3168,10 @@ void FilePreview::load(const Item& item, LoadMode mode)
     if (mode == LoadMode::Follow && m_svg && !m_sourceMode && m_kind == Picture
         && m_item.path.compare(item.path, Qt::CaseInsensitive) == 0)
         mode = LoadMode::SvgPicture;
+    // A member's pages toggle never comes here (loadMember's modes);
+    // one that did is no mode at all.
+    if (mode == LoadMode::PagesText || mode == LoadMode::LeavePagesText)
+        mode = LoadMode::Default;
     const quint64 generation = ++m_generation;
     // Another file (or this one again, on a toggle): the member identity
     // goes now, not when the new face lands. While it loads, the old
@@ -3787,12 +3967,17 @@ void FilePreview::load(const Item& item, LoadMode mode)
             // text-mode switching regardless of installed COM handlers.
             if (!done && (isPdf || ebookPdf) && !cloudOnly && !pdfAsText) {
                 step("its pages (the document reader)");
-                pdfWhy = openPages(*loaded, native, item.words, pdf.at, pdf.width, pdf.dpr, pdf.widthIsWindow, pdf.showThumbs, ebookPdf, stale);
-                done = pdfWhy.isEmpty();
+                const PagesAttempt attempt = openPages(*loaded, native, item.words, pdf.at, pdf.width, pdf.dpr,
+                    pdf.widthIsWindow, pdf.showThumbs, ebookPdf, nullptr, stale);
+                done = attempt.next == PagesAttempt::Next::Done;
                 if (done) {
-                    loaded->kind = Pages;
                     summary.insert(1, QCoreApplication::translate("ws::FilePreview", "%n 页", nullptr,
                         static_cast<int>(loaded->pdf.reader->sizes().size())));
+                } else {
+                    // Facts or TextFallback alike here: its text is tried
+                    // below (a book has none to try), and pdfWhy is said
+                    // over it or among its facts. Stale says nothing.
+                    pdfWhy = attempt.why;
                 }
             }
             // Not drawn by a handler, though it has one or is a document that

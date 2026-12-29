@@ -67,30 +67,49 @@ bool writeExact(HANDLE pipe, const void* buffer, std::size_t n)
     return true;
 }
 
-// The PDF whose pages are looked at (kPagesMagic), and the file it is read from.
+// The PDF whose pages are looked at (kPagesMagic), and what it is read from:
+// a file, by its handle, or an archive member's bytes, taken into memory
+// and kept here for as long as its pages are looked at (the archive's
+// handle is already closed then, and is not this one's to close again).
 // A print-replica book's (.azw4) PDF is read where it lies in the
-// container (an OffsetSource over the file) or from the bytes spliced
-// out of its records (a MemorySource over pdfBytes); a plain PDF is
-// the file itself. Member order is the lifetime: pages first to go,
-// then the source it reads through, then the bytes behind that, then
-// the file.
+// container (an OffsetSource over the file, or over the member's bytes)
+// or from the bytes spliced out of its records (a MemorySource over
+// pdfBytes); a plain PDF is the container itself. Member order is the
+// lifetime: pages first to go, then the sources it reads through, then
+// the bytes behind those, then the file.
 struct OpenPdf {
     OpenPdf(HANDLE handle, std::uint64_t size)
         : file(handle)
         , fileSource(handle, size)
     {
     }
+    // A member's bytes, moved in: the source over them is made only once
+    // they are here, for a move leaves any view of where they were behind.
+    explicit OpenPdf(std::string bytes)
+        : file(nullptr)
+        , fileSource(nullptr, 0)
+        , memberBytes(std::move(bytes))
+        , memberSource(std::make_unique<ws::extract::MemorySource>(memberBytes))
+    {
+    }
     ~OpenPdf()
     {
         pages.reset();
         source.reset();
-        ::CloseHandle(file);
+        memberSource.reset();
+        if (file)
+            ::CloseHandle(file);
     }
-    ws::extract::Source& pdfSource() { return source ? *source : fileSource; }
-    HANDLE file;
+    // The file, or the member's bytes: what a plain PDF is, and what an
+    // .azw4's PDF is located in.
+    ws::extract::Source& container() { return memberSource ? *memberSource : fileSource; }
+    ws::extract::Source& pdfSource() { return source ? *source : container(); }
+    HANDLE file; // null: a member, whose archive's handle is closed already
     ws::extract::HandleSource fileSource;
+    std::string memberBytes; // a member's bytes, kept while its pages are looked at
     std::string pdfBytes; // an .azw4 PDF spliced out of its records
-    std::unique_ptr<ws::extract::Source> source; // over fileSource or pdfBytes; null: the file itself
+    std::unique_ptr<ws::extract::Source> memberSource; // over memberBytes; null: a file
+    std::unique_ptr<ws::extract::Source> source; // over container() or pdfBytes; null: the container itself
     std::unique_ptr<ws::extract::PdfPages> pages;
 };
 
@@ -147,7 +166,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
         const bool memberFace = magic == ws::extractproto::kRequestMagic || magic == ws::extractproto::kRenderMagic
             || magic == ws::extractproto::kTableMagic || magic == ws::extractproto::kMailMagic
             || magic == ws::extractproto::kFontMagic || magic == ws::extractproto::kStructMagic
-            || magic == ws::extractproto::kRowsMagic;
+            || magic == ws::extractproto::kRowsMagic || magic == ws::extractproto::kPagesMagic;
         if ((magic != ws::extractproto::kRequestMagic && magic != ws::extractproto::kRenderMagic
                 && magic != ws::extractproto::kListMagic && magic != ws::extractproto::kPagesMagic
                 && magic != ws::extractproto::kDrawMagic && magic != ws::extractproto::kFindMagic
@@ -202,6 +221,20 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
                 file, request.codePage, path, tail.index, limit, partial, memberBytes, truncated);
             ::CloseHandle(file); // parsing is in memory from here
             if (status != ws::extractproto::Status::Ok) {
+                if (magic == ws::extractproto::kPagesMagic) {
+                    // The words are already on their way behind the tail:
+                    // read and drop them, and let no PDF kept open stand
+                    // for this one, so the pipe is at a request again
+                    // whatever the app does with the answer.
+                    pdf.reset();
+                    ws::extractproto::WordsHeader sent;
+                    if (!readExact(pipe, &sent, sizeof sent) || sent.bytes > ws::extractproto::kMaxWords
+                        || sent.bytes % 2 != 0)
+                        return 3;
+                    std::u16string dropped(sent.bytes / 2, u'\0');
+                    if (sent.bytes > 0 && !readExact(pipe, dropped.data(), sent.bytes))
+                        return 0;
+                }
                 if (!answer(status, nullptr, 0))
                     return 0;
                 continue;
@@ -211,7 +244,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
                     return 0;
                 continue;
             }
-            memorySource.emplace(memberBytes);
+            // A member's pages keep the bytes themselves (OpenPdf): a
+            // view of them here would be left behind by the move.
+            if (magic != ws::extractproto::kPagesMagic)
+                memorySource.emplace(memberBytes);
         }
         ws::extract::Source& source = memorySource ? static_cast<ws::extract::Source&>(*memorySource) : handleSource;
         if (magic == ws::extractproto::kPagesMagic) { // a PDF opened for its pages
@@ -228,32 +264,36 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
                 words.push_back(text.substr(at, end - at));
                 at = end + 1;
             }
-            auto opened = std::make_unique<OpenPdf>(file, request.fileSize);
+            // A member's bytes move into the PDF kept open, and are
+            // read from there; a file is read by its handle, as ever.
+            auto opened = member ? std::make_unique<OpenPdf>(std::move(memberBytes))
+                                 : std::make_unique<OpenPdf>(file, request.fileSize);
             ws::extractproto::Status status = ws::extractproto::Status::Broken;
             // A Mobipocket container (.azw4) holds its PDF in its
             // records: locate it first, and open that; anything else
-            // is the PDF itself. The sniff is by the bytes, as ever.
+            // is the PDF itself. The sniff is by the bytes, as ever --
+            // a member's own, not the archive's size or its closed handle.
             bool mobi = false;
-            if (request.fileSize >= 68) {
+            if (opened->container().size() >= 68) {
                 char head[68] {};
-                mobi = opened->fileSource.readExact(0, head, sizeof head)
+                mobi = opened->container().readExact(0, head, sizeof head)
                     && std::string_view(head + 60, 8) == "BOOKMOBI";
             }
             if (mobi) {
                 ws::extract::Azw4Pdf located;
-                status = ws::extract::locateAzw4Pdf(opened->fileSource, located);
+                status = ws::extract::locateAzw4Pdf(opened->container(), located);
                 if (status == ws::extractproto::Status::Ok) {
                     if (!located.bytes.empty()) {
                         opened->pdfBytes = std::move(located.bytes);
                         opened->source = std::make_unique<ws::extract::MemorySource>(opened->pdfBytes);
                     } else {
                         opened->source = std::make_unique<ws::extract::OffsetSource>(
-                            opened->fileSource, located.offset, located.length);
+                            opened->container(), located.offset, located.length);
                     }
                     opened->pages = ws::extract::PdfPages::open(opened->pdfSource(), std::move(words), status);
                 }
             } else {
-                opened->pages = ws::extract::PdfPages::open(opened->fileSource, std::move(words), status);
+                opened->pages = ws::extract::PdfPages::open(opened->container(), std::move(words), status);
             }
             if (!opened->pages) {
                 if (!answer(status, nullptr, 0))

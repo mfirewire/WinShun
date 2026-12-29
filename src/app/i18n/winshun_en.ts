@@ -13329,8 +13329,28 @@ Content index: %5</translation>
         <translation>Web page source</translation>
     </message>
     <message>
-        <source>包内 PDF 暂不支持预览，解压后可以预览</source>
-        <translation>A PDF inside an archive cannot be previewed yet; unpack it to preview it</translation>
+        <source>加了密码，解压后要用 PDF 阅读器打开并输入密码才能看</source>
+        <translation>Password-protected: unpack it and open it in a PDF reader with its password</translation>
+    </message>
+    <message>
+        <source>内置的 PDF 读取组件没能加载，预览不了，解压后要用 PDF 阅读器打开</source>
+        <translation>The built-in PDF reader could not load, so it cannot be previewed; unpack it and open it in a PDF reader</translation>
+    </message>
+    <message>
+        <source>压缩包可能改动过，或这个 PDF 已损坏，解压后可以再试</source>
+        <translation>The archive may have changed, or this PDF is damaged; unpack it and try again</translation>
+    </message>
+    <message>
+        <source>没能读出来：压缩包可能正被别的程序占用，或者内容太复杂</source>
+        <translation>It could not be read: another program may be using the archive, or it is too complex</translation>
+    </message>
+    <message>
+        <source>没能在这本电子书里找到可预览的 PDF，解压后可以打开查看</source>
+        <translation>No previewable PDF could be found in this e-book; unpack it to open it</translation>
+    </message>
+    <message>
+        <source>没能读出这本电子书，压缩包可能改动过，或文件已损坏，解压后可以打开查看</source>
+        <translation>Could not read this e-book; the archive may have changed, or the file is damaged. Unpack it to open it</translation>
     </message>
     <message>
         <source>绘制的后台程序没能启动，稍后再试；一直这样，请重启 Win顺</source>

@@ -23,7 +23,11 @@
 #include <QTimer>
 #include <miniz.h>
 
+#include <cstdint>
+#include <cstdio>
 #include <memory>
+#include <string>
+#include <vector>
 
 using namespace Qt::StringLiterals;
 
@@ -235,6 +239,84 @@ QByteArray sqliteBytes(const QString& path)
     return in.open(QIODevice::ReadOnly) ? in.readAll() : QByteArray();
 }
 
+// A PDF of pages, each a list of lines (Helvetica, so ASCII only), with
+// a cross-reference table that points right: tests/MakePdf.h's shape,
+// made here, for a member of that kind. A page with no lines is blank.
+QByteArray pdfBytes(const std::vector<std::vector<std::string>>& pages)
+{
+    std::vector<std::string> objects;
+    const std::size_t pageCount = pages.size();
+    std::string kids;
+    for (std::size_t p = 0; p < pageCount; ++p)
+        kids += std::to_string(3 + 2 * p) + " 0 R ";
+    const std::size_t font = 3 + 2 * pageCount;
+    objects.push_back("<< /Type /Catalog /Pages 2 0 R >>");
+    objects.push_back("<< /Type /Pages /Kids [" + kids + "] /Count " + std::to_string(pageCount) + " >>");
+    for (std::size_t p = 0; p < pageCount; ++p) {
+        std::string content = "BT /F1 12 Tf 20 180 Td";
+        for (const std::string& line : pages[p])
+            content += " (" + line + ") Tj 0 -20 Td";
+        content += " ET";
+        objects.push_back("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 200] /Contents "
+            + std::to_string(4 + 2 * p) + " 0 R /Resources << /Font << /F1 " + std::to_string(font)
+            + " 0 R >> >> >>");
+        objects.push_back("<< /Length " + std::to_string(content.size()) + " >>\nstream\n" + content + "\nendstream");
+    }
+    objects.push_back("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+    std::string pdf = "%PDF-1.4\n";
+    std::vector<std::size_t> offsets;
+    for (std::size_t i = 0; i < objects.size(); ++i) {
+        offsets.push_back(pdf.size());
+        pdf += std::to_string(i + 1) + " 0 obj\n" + objects[i] + "\nendobj\n";
+    }
+    const std::size_t xref = pdf.size();
+    pdf += "xref\n0 " + std::to_string(objects.size() + 1) + "\n0000000000 65535 f \n";
+    for (const std::size_t o : offsets) {
+        char line[24];
+        std::snprintf(line, sizeof line, "%010zu 00000 n \n", o);
+        pdf += line;
+    }
+    pdf += "trailer\n<< /Size " + std::to_string(objects.size() + 1) + " /Root 1 0 R >>\nstartxref\n"
+        + std::to_string(xref) + "\n%%EOF\n";
+    return QByteArray::fromStdString(pdf);
+}
+
+// A print-replica book (.azw4) holding `pdf` in whole records, so the
+// PDF is one stretch of the container (as tst_contentdetails assembles
+// one, from the MOBI offset table).
+QByteArray azw4Bytes(const QByteArray& pdf)
+{
+    const auto putBe16 = [](std::string& at, std::size_t offset, std::uint16_t v) {
+        at[offset] = static_cast<char>(v >> 8);
+        at[offset + 1] = static_cast<char>(v);
+    };
+    const auto putBe32 = [](std::string& at, std::size_t offset, std::uint32_t v) {
+        at[offset] = static_cast<char>(v >> 24);
+        at[offset + 1] = static_cast<char>(v >> 16);
+        at[offset + 2] = static_cast<char>(v >> 8);
+        at[offset + 3] = static_cast<char>(v);
+    };
+    std::string record0(256, '\0');
+    putBe16(record0, 0, 1); // no compression
+    putBe16(record0, 12, 0); // no encryption
+    record0.replace(16, 4, "MOBI");
+    putBe32(record0, 20, 232); // header length, from the identifier
+    putBe32(record0, 240, 0); // extra data flags
+    const std::vector<std::string> records {
+        record0, "GUIDE", std::string(pdf.constData(), static_cast<std::size_t>(pdf.size())), "NCX"};
+    std::string out(78 + 8 * records.size() + 2, '\0');
+    out.replace(60, 8, "BOOKMOBI");
+    putBe16(out, 76, static_cast<std::uint16_t>(records.size()));
+    std::size_t at = out.size();
+    for (std::size_t i = 0; i < records.size(); ++i) {
+        putBe32(out, 78 + 8 * i, static_cast<std::uint32_t>(at));
+        at += records[i].size();
+    }
+    for (const std::string& record : records)
+        out += record;
+    return QByteArray::fromStdString(out);
+}
+
 // A system font's bytes for a member, the first .ttf/.ttc of a size the
 // specimen takes; empty when there is none to take.
 QByteArray systemFontBytes()
@@ -289,8 +371,11 @@ bool checkArchivePreview(QQmlEngine* engine, const QDir& output, const QString& 
     check(writeZip(empty, {}), u"made the empty zip"_s);
     // One of each face a member can take, a sound member, a text member
     // past the whole-member cap (its head shows), a raw binary member
-    // past the hex head, and a kind nothing reads. A system font joins
-    // them when there is one of a size the specimen takes.
+    // past the hex head, a kind nothing reads, a PDF and a print-replica
+    // book for their pages, a PDF that is words and one that is empty
+    // and one with no words (its pages' fall to text, and text's fall
+    // back), and a PDF past the cap last. A system font joins them when
+    // there is one of a size the specimen takes.
     QImage dot(16, 16, QImage::Format_RGB32);
     dot.fill(Qt::red);
     QByteArray png;
@@ -322,6 +407,12 @@ bool checkArchivePreview(QQmlEngine* engine, const QDir& output, const QString& 
     memberParts.append({u"13-big.txt"_s, bigText});
     memberParts.append({u"14.bin"_s, QByteArray(300 * 1024, '\x5a')});
     memberParts.append({u"15.zzq"_s, QByteArrayLiteral("a kind nothing reads\n")});
+    memberParts.append({u"16.pdf"_s, pdfBytes({{"Member page one"}, {"Member page two"}, {"Member page three"}})});
+    memberParts.append({u"17.azw4"_s, azw4Bytes(pdfBytes({{"Book page one"}, {"Book page two"}}))});
+    memberParts.append({u"18-broken.pdf"_s, QByteArrayLiteral("words in a file called pdf\nsecond line\n")});
+    memberParts.append({u"19-empty.pdf"_s, QByteArray()});
+    memberParts.append({u"20-blank.pdf"_s, pdfBytes({{}})});
+    memberParts.append({u"21-big.pdf"_s, QByteArray(65 * 1024 * 1024, '\0')});
     const int memberCount = static_cast<int>(memberParts.size());
     const QString members = zips + u"/成员.zip"_s;
     check(writeZipData(members, memberParts), u"made the members zip"_s);
@@ -506,14 +597,83 @@ bool checkArchivePreview(QQmlEngine* engine, const QDir& output, const QString& 
     waitMember();
     check(look.kind() == FilePreview::Facts && look.archiveMember() == at && !look.hexMode(),
         u"and back to its facts"_s);
+    const auto shown = [&](QStringView object) {
+        auto* item = named(window->contentItem(), object);
+        return item && item->property("visible").toBool();
+    };
+    step(++at, FilePreview::Pages, u"a PDF member is its pages"_s);
+    check(look.paged() && !look.ebookPdf() && look.pages()->pageCount() == 3,
+        u"three of them: %1"_s.arg(look.pages()->pageCount()));
+    check(look.summary().contains(u"3 页"_s), u"and its summary says so: "_s + look.summary());
+    check(shown(u"previewPdfText") && !look.hexAvailable(), u"its text a click away, no hex button"_s);
+    grab(u"archive-member-pdf.png"_s);
+    look.togglePages();
+    waitMember();
+    check(look.kind() == FilePreview::Text && look.archiveMember() == at && look.paged()
+            && look.plain() == FilePreview::Formatted,
+        u"the PDF member toggles to its text, still in the archive"_s);
+    check(look.lineAt(0).contains(u"第 1 页"_s) || look.lineAt(1).contains(u"Member page one"_s),
+        u"its first page's words: "_s + look.lineAt(0) + u" / "_s + look.lineAt(1));
+    check(shown(u"previewPdfText"), u"and its pages a click away"_s);
+    look.togglePages();
+    waitMember();
+    check(look.kind() == FilePreview::Pages && look.archiveMember() == at && look.pages()->pageCount() == 3,
+        u"and back to its pages"_s);
+    step(++at, FilePreview::Pages, u"a print-replica book member is its pages"_s);
+    check(look.paged() && look.ebookPdf() && look.pages()->pageCount() == 2
+            && look.summary().contains(u"2 页"_s),
+        u"two of them, said so: "_s + look.summary());
+    check(!shown(u"previewPdfText"), u"and no text button on it"_s);
+    look.togglePages();
+    waitMember();
+    check(look.kind() == FilePreview::Pages && look.archiveMember() == at,
+        u"asking for its text anyway changes nothing"_s);
+    step(++at, FilePreview::Text, u"a PDF member that is words is its text"_s);
+    check(look.paged() && look.plain() == FilePreview::HandlerFailed
+            && look.plainNote().contains(u"压缩包可能改动过"_s),
+        u"with why its pages could not be drawn over it: "_s + look.plainNote());
+    check(shown(u"previewPdfText") && !shown(u"previewShowFormatted"),
+        u"its pages a click away to try again, no handler retry under it"_s);
+    look.togglePages();
+    waitMember();
+    check(look.kind() == FilePreview::Text && look.archiveMember() == at && look.paged(),
+        u"trying its pages again falls to its text again"_s);
+    step(++at, FilePreview::Facts, u"an empty PDF member is its facts"_s);
+    check(look.paged() && look.facts().join(u' ').contains(u"压缩包可能改动过"_s)
+            && look.summary().contains(u"没有可提取的文字"_s),
+        u"both whys said: "_s + look.facts().join(u' ') + u" / "_s + look.summary());
+    check(shown(u"previewPdfText"), u"and its pages a click away to try again"_s);
+    look.togglePages();
+    waitMember();
+    check(look.kind() == FilePreview::Facts && look.archiveMember() == at && look.paged(),
+        u"trying again is its facts again"_s);
+    step(++at, FilePreview::Pages, u"a PDF member with no words is its pages"_s);
+    look.togglePages();
+    waitMember();
+    check(look.kind() == FilePreview::Message && look.archiveMember() == at && look.paged()
+            && look.message().contains(u"没有可以复制的文字"_s),
+        u"its text is the message, its pages a click away: "_s + look.message());
+    check(shown(u"previewPdfText"), u"and the button is there"_s);
+    look.togglePages();
+    waitMember();
+    check(look.kind() == FilePreview::Pages && look.archiveMember() == at, u"and back to its pages"_s);
+    step(++at, FilePreview::Facts, u"a PDF member past 64 MB is its facts"_s);
+    check(!look.paged() && !look.ebookPdf() && look.facts().join(u' ').contains(u"超过 64 MB"_s),
+        u"saying so, with no pages toggle: "_s + look.facts().join(u' '));
+    check(!shown(u"previewPdfText"), u"and no text button on it"_s);
     check(at == memberCount - 1, u"every member was stepped to"_s);
     look.stepArchiveMember(1);
     waitMember();
     check(look.archiveMember() == memberCount - 1, u"no step past the last member"_s);
+    look.stepArchiveMember(-1);
+    waitMember();
+    check(look.kind() == FilePreview::Pages && look.paged(), u"back a member, its pages again"_s);
     look.closeArchiveMember();
     wait(100);
     check(look.kind() == FilePreview::Archive && look.archiveMember() == -1, u"back to the list"_s);
     check(!look.hexAvailable() && !look.hexMode(), u"the member's hex button does not stay on the list"_s);
+    check(!look.paged() && !look.ebookPdf() && look.pages()->pageCount() == 0 && !shown(u"previewPdfText"),
+        u"nor its pages, or their button"_s);
     grab(u"archive-members.png"_s);
 
     // A folder's tree is not an archive's: its file rows open nothing.

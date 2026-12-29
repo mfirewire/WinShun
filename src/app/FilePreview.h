@@ -489,8 +489,23 @@ private:
     // are marked in its text instead). SvgPicture: an .svg's picture,
     // asked for (the default face, unless words searched for are marked
     // in its source instead). Hex/LeaveHex: a binary file's dump, asked
-    // for, or its info card again (GitHub #895).
-    enum class LoadMode { Default, Follow, Table, LeaveTable, Handler, Source, Rows, SvgPicture, Hex, LeaveHex };
+    // for, or its info card again (GitHub #895). PagesText/LeavePagesText:
+    // a PDF member's text, asked for, or its pages again (a PDF file's
+    // toggle is m_pagesTextFor's, not a mode's).
+    enum class LoadMode {
+        Default,
+        Follow,
+        Table,
+        LeaveTable,
+        Handler,
+        Source,
+        Rows,
+        SvgPicture,
+        Hex,
+        LeaveHex,
+        PagesText,
+        LeavePagesText
+    };
     void load(const Item& item, LoadMode mode = LoadMode::Default);
     // A member of the archive shown, on its face (the toggles of a face with
     // two of them come back here, not to load: the archive is not re-listed).
@@ -509,8 +524,18 @@ private:
     bool screenRect(QQuickItem* item, int* left, int* top, int* right, int* bottom) const; // physical
     void showExternal(const Item& item);
     void setWaiting(bool slow, bool stalled = false);
-    static QString openPages(Loaded& loaded, const std::wstring& path, const QStringList& words, int at, qreal width, qreal dpr,
-        bool widthIsWindow, bool showThumbs, bool ebookPdf, const std::function<bool()>& stale); // on the reading thread
+    // What opening a PDF's pages came to, and what its caller shows next:
+    // Done, the pages are on the Loaded; Stale, nobody sees it; Facts, its
+    // facts with `why`; TextFallback, its text with `why` said over it.
+    struct PagesAttempt {
+        enum class Next { Done, Stale, Facts, TextFallback } next;
+        QString why; // empty when Done or Stale
+    };
+    // `member` null: the file at `path`; else that member of the archive
+    // there. On the reading thread.
+    static PagesAttempt openPages(Loaded& loaded, const std::wstring& path, const QStringList& words, int at,
+        qreal width, qreal dpr, bool widthIsWindow, bool showThumbs, bool ebookPdf,
+        const DocExtractor::MemberRef* member, const std::function<bool()>& stale);
     void closePages();
     Lane* laneForNext();
 
@@ -543,6 +568,13 @@ private:
     QString m_pagesTextFor; // togglePages: the file whose text is shown
     int m_pagesAt = 0; // ... the page it was at then (from 0)
     bool m_pagesAsText = false; // ... and it is shown now
+    // togglePages in an archive: the member whose text was asked for, by
+    // the archive's path and its index in the list, and the page it was
+    // at then (from 0). Another member is not that one: its pages open
+    // at the first, and the list forgets the place (closeArchiveMember).
+    QString m_memberPagesFor;
+    int m_memberPagesIndex = -1;
+    int m_memberPagesAt = 0;
     bool m_ebookPdf = false; // a print-replica book (.azw4): pages, no text face
     bool m_spreadsheet = false;
     bool m_delimited = false; // csv/tsv: the switch is table <-> text, no handler

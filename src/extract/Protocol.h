@@ -19,7 +19,14 @@
 // and that many bytes of UTF-16, the words to mark on them, each ended by a
 // zero. Ok: the payload is a PageSize for each page, and the PDF stays open in
 // this process, for requests with kDrawMagic and kFindMagic, until the next
-// kPagesMagic or the end. kDrawMagic draws part of a page: `file` is then a
+// kPagesMagic or the end. With kMemberFlag on kPagesMagic the file is an
+// archive and a MemberTail and the member's path come first, before the
+// WordsHeader: the member (a .pdf, or an .azw4 whose PDF is located in it as
+// a file's is) is taken into memory here and its bytes stay with the open
+// PDF, the archive's handle closed once they are taken, so the archive may
+// be changed or deleted while its pages are looked at. kDrawMagic and
+// kFindMagic never carry the flag: they are about the PDF kept open, not
+// about where it came from. kDrawMagic draws part of a page: `file` is then a
 // section (memory the two processes share, writable) of `fileSize` bytes that
 // takes the pixels, so that megabytes a page go through no pipe, and a
 // PagePart follows; no payload. kFindMagic looks for the words from page
@@ -32,7 +39,7 @@
 // a password; TooLarge: it is larger than the tail's limit; Broken: not
 // there any more, damaged, or it took too long. The same tail, with
 // kMemberFlag set on the magic, turns the table, mail, font, structure,
-// rows, render and document-text requests into ones about a member: the
+// rows, render, pages and document-text requests into ones about a member: the
 // file is then the archive, the member is taken into memory in this process
 // (at most the tail's limit, clamped here to that face's cap) and the face
 // reads it from there, as it would the file itself. With kMemberPartial

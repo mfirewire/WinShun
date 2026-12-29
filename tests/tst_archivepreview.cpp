@@ -7,6 +7,7 @@
 #include "ArchiveProtocol.h"
 #include "ArchiveTree.h"
 #include "DocExtractor.h"
+#include "MakePdf.h"
 #include "TestJunction.h"
 #include "Win32Util.h"
 
@@ -254,6 +255,50 @@ QByteArray psdBytes()
     psd += std::string("\x00\xFF\x00\x00", 4); // green
     psd += std::string("\x00\x00\xFF\x00", 4); // blue
     return QByteArray::fromStdString(psd);
+}
+
+// A print-replica book (.azw4) holding `pdf` (as tst_contentdetails
+// assembles one, from the MOBI offset table): whole records, so the PDF
+// is one stretch of the container, or records with trailing data, so it
+// is spliced out of them. `encryption` nonzero is a DRM book.
+QByteArray azw4Bytes(const QByteArray& pdf, bool trailing, std::uint16_t encryption = 0)
+{
+    const auto putBe16 = [](std::string& at, std::size_t offset, std::uint16_t v) {
+        at[offset] = static_cast<char>(v >> 8);
+        at[offset + 1] = static_cast<char>(v);
+    };
+    const auto putBe32 = [](std::string& at, std::size_t offset, std::uint32_t v) {
+        at[offset] = static_cast<char>(v >> 24);
+        at[offset + 1] = static_cast<char>(v >> 16);
+        at[offset + 2] = static_cast<char>(v >> 8);
+        at[offset + 3] = static_cast<char>(v);
+    };
+    std::string record0(256, '\0');
+    putBe16(record0, 0, 1); // no compression
+    putBe16(record0, 12, encryption);
+    record0.replace(16, 4, "MOBI");
+    putBe32(record0, 20, 232); // header length, from the identifier
+    putBe32(record0, 240, trailing ? 1 : 0); // extra data flags
+    const std::string bytes(pdf.constData(), static_cast<std::size_t>(pdf.size()));
+    std::vector<std::string> records;
+    if (trailing) {
+        const std::string tail("\xAA\x01", 2); // two bytes of trailing data a record
+        const std::size_t split = bytes.size() - 2; // the %%EOF straddles the shares
+        records = {record0, bytes.substr(0, split) + tail, bytes.substr(split) + tail, "NCX"};
+    } else {
+        records = {record0, "GUIDE", bytes, "NCX"};
+    }
+    std::string out(78 + 8 * records.size() + 2, '\0');
+    out.replace(60, 8, "BOOKMOBI");
+    putBe16(out, 76, static_cast<std::uint16_t>(records.size()));
+    std::size_t at = out.size();
+    for (std::size_t i = 0; i < records.size(); ++i) {
+        putBe32(out, 78 + 8 * i, static_cast<std::uint32_t>(at));
+        at += records[i].size();
+    }
+    for (const std::string& record : records)
+        out += record;
+    return QByteArray::fromStdString(out);
 }
 
 } // namespace
@@ -670,8 +715,10 @@ private slots:
     }
 
     // Every face the reader makes, of a member: the tail takes it into
-    // memory there and the face reads it as it would the file. A member
-    // past the face's cap is TooLarge and large, not a format refused.
+    // memory there and the face reads it as it would the file -- a PDF's
+    // pages kept open there on the member's bytes, drawn and searched
+    // after the answer that opened them. A member past the face's cap
+    // is TooLarge and large, not a format refused.
     void memberFacesInSandbox()
     {
         QTemporaryDir dir;
@@ -695,16 +742,31 @@ private slots:
             "\r\n"
             "aGVsbG8=\r\n"
             "--MIX--\r\n");
+        const QByteArray pdf = makePdf({{"Contract", "number"}, {"Second page"}, {"Contract again"}});
+        QByteArray lockedPdf = makePdf({{"Secret"}});
+        lockedPdf.replace("/Root 1 0 R",
+            "/Root 1 0 R /ID [<00112233445566778899AABBCCDDEEFF> <00112233445566778899AABBCCDDEEFF>]"
+            " /Encrypt << /Filter /Standard /V 1 /R 2 /P -4 /O <"
+                + QByteArray(64, 'A') + "> /U <" + QByteArray(64, 'B') + "> >>");
+        const QByteArray bookPdf = makePdf({{"Book page"}, {"Book again"}});
         QVERIFY(writeZipFile(path,
-            {{"a.docx", docxBytes()},
-                {"b.xlsx", xlsxBytes()},
-                {"c.eml", eml},
+            {{"a.docx", docxBytes()}, // 0
+                {"b.xlsx", xlsxBytes()}, // 1
+                {"c.eml", eml}, // 2
                 {"d.html", QByteArrayLiteral("<html><head><title>Member Page</title></head>"
-                                             "<body><h1>Member Heading</h1><p>member words</p></body></html>")},
-                {"e.json", QByteArrayLiteral("{\"outer\": {\"inner\": [1, 2, 3]}}")},
-                {"f.rtf", QByteArrayLiteral("{\\rtf1\\ansi\\pard member rtf words\\par}")},
-                {"g.psd", psdBytes()},
-                {"h.docx", QByteArray(static_cast<qsizetype>(extractproto::kMaxMemberBytes) + 1, '\0')}}));
+                                             "<body><h1>Member Heading</h1><p>member words</p></body></html>")}, // 3
+                {"e.json", QByteArrayLiteral("{\"outer\": {\"inner\": [1, 2, 3]}}")}, // 4
+                {"f.rtf", QByteArrayLiteral("{\\rtf1\\ansi\\pard member rtf words\\par}")}, // 5
+                {"g.psd", psdBytes()}, // 6
+                {"h.docx", QByteArray(static_cast<qsizetype>(extractproto::kMaxMemberBytes) + 1, '\0')}, // 7
+                {"i.pdf", pdf}, // 8
+                {"j.azw4", azw4Bytes(bookPdf, false)}, // 9: its PDF one stretch of the member
+                {"k.azw4", azw4Bytes(bookPdf, true)}, // 10: its PDF spliced out of the records
+                {"l.pdf", QByteArray(static_cast<qsizetype>(extractproto::kMaxMemberBytes) + 1, '\0')}, // 11
+                {"m.pdf", lockedPdf}, // 12
+                {"n.pdf", QByteArrayLiteral("not a PDF at all")}, // 13
+                {"o.azw4", azw4Bytes(bookPdf, false, 2)}, // 14: DRM
+                {"p.azw4", azw4Bytes(QByteArrayLiteral("<html>words</html>"), false)}})); // 15: no PDF in it
         const std::wstring native = QDir::toNativeSeparators(path).toStdWString();
         const auto ref = [](const char* name, std::uint32_t index) {
             return DocExtractor::MemberRef {name, index};
@@ -762,6 +824,67 @@ private slots:
         const DocExtractor::StructResult big = m_reader->structMemberFile(native, ref("h.docx", 7), {});
         QCOMPARE(big.status, extractproto::Status::TooLarge);
         QVERIFY(big.large);
+        // A PDF's pages, kept open in the reader on the member's bytes:
+        // drawn and searched after the answer that opened them, which
+        // is where bytes not kept would be read after their end.
+        const auto drawDark = [](DocExtractor::PageReader& reader, std::uint32_t pageAt) {
+            const extractproto::PagePart part {pageAt, 400, 200, 0, 0, 400, 200};
+            const auto pixels = reader.draw(part, {});
+            if (!pixels)
+                return false;
+            const auto* bgra = static_cast<const unsigned char*>(pixels.get());
+            for (std::size_t i = 0; i < std::size_t {400} * 200; ++i) {
+                if (bgra[4 * i] < 100 && bgra[4 * i + 1] < 100 && bgra[4 * i + 2] < 100)
+                    return true; // letters
+            }
+            return false;
+        };
+        DocExtractor::Opened pages = m_reader->openPagesMemberFile(native, ref("i.pdf", 8), {u"contract"}, {});
+        QCOMPARE(pages.status, extractproto::Status::Ok);
+        QVERIFY(pages.reader);
+        QCOMPARE(pages.reader->sizes().size(), std::size_t {3});
+        QCOMPARE(pages.reader->sizes()[1].width, 400.0f);
+        QCOMPARE(pages.reader->sizes()[1].height, 200.0f);
+        QVERIFY(drawDark(*pages.reader, 0));
+        QVERIFY(drawDark(*pages.reader, 2));
+        const auto here = pages.reader->find(0, std::chrono::seconds(5), {});
+        QVERIFY(here && here->found);
+        QCOMPARE(here->page, 0u);
+        QCOMPARE(pages.reader->find(1, std::chrono::seconds(5), {})->page, 2u);
+        pages.reader.reset(); // its process ends with it
+        // A print-replica book's pages, both shapes of its PDF: read
+        // where it lies in the member's bytes, and spliced out of them.
+        for (const auto& [name, index] : {std::pair {"j.azw4", 9u}, std::pair {"k.azw4", 10u}}) {
+            DocExtractor::Opened book = m_reader->openPagesMemberFile(native, ref(name, index), {}, {});
+            QCOMPARE(book.status, extractproto::Status::Ok);
+            QVERIFY(book.reader);
+            QCOMPARE(book.reader->sizes().size(), std::size_t {2});
+            QVERIFY(drawDark(*book.reader, 0));
+            QVERIFY(drawDark(*book.reader, 1));
+        }
+        // Past the cap: TooLarge and large, and the good member after it
+        // opens and draws -- the words behind the tail of the one that
+        // could not be taken were dropped, and its process let go.
+        const DocExtractor::Opened bigPdf = m_reader->openPagesMemberFile(native, ref("l.pdf", 11), {u"contract"}, {});
+        QCOMPARE(bigPdf.status, extractproto::Status::TooLarge);
+        QVERIFY(bigPdf.large);
+        QVERIFY(!bigPdf.reader);
+        DocExtractor::Opened again = m_reader->openPagesMemberFile(native, ref("i.pdf", 8), {}, {});
+        QCOMPARE(again.status, extractproto::Status::Ok);
+        QVERIFY(again.reader && drawDark(*again.reader, 0));
+        again.reader.reset();
+        // What cannot be opened says why, as a file's does.
+        QCOMPARE(m_reader->openPagesMemberFile(native, ref("m.pdf", 12), {}, {}).status,
+            extractproto::Status::Encrypted);
+        QCOMPARE(m_reader->openPagesMemberFile(native, ref("n.pdf", 13), {}, {}).status, extractproto::Status::Broken);
+        QCOMPARE(m_reader->openPagesMemberFile(native, ref("o.azw4", 14), {}, {}).status,
+            extractproto::Status::Encrypted);
+        QCOMPARE(m_reader->openPagesMemberFile(native, ref("p.azw4", 15), {}, {}).status,
+            extractproto::Status::Unsupported);
+        // And the same member opened once more, a process of its own again.
+        DocExtractor::Opened reopened = m_reader->openPagesMemberFile(native, ref("i.pdf", 8), {}, {});
+        QCOMPARE(reopened.status, extractproto::Status::Ok);
+        QVERIFY(reopened.reader && drawDark(*reopened.reader, 1));
     }
 
     // A head taken partial: exactly the limit is whole and says so, past
