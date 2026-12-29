@@ -179,11 +179,10 @@ Status extractRows(Source& source, rowsproto::Kind kind, unsigned codePage, rows
     if (bytes.empty())
         return Status::Broken;
     std::string text = utf16ToUtf8(decodeText(bytes, page, false));
-    // A lone surrogate in the file encodes as bytes that are not UTF-8:
-    // they become U+FFFD here, so the rows the parser makes are UTF-8.
-    // One pass rebuilding (a malformed byte one U+FFFD, as replacing in
-    // place did): replacing one by one memmoves the tail every time,
-    // and a head full of lone surrogates ran to the timeout.
+    // utf16ToUtf8 already maps a lone surrogate to U+FFFD, so this
+    // cleaning is a guard for any malformed byte that still stands:
+    // one pass rebuilding (a malformed byte one U+FFFD, as replacing
+    // in place did, without memmoving the tail every time).
     {
         std::string cleaned;
         cleaned.reserve(text.size());

@@ -2813,9 +2813,9 @@ private slots:
         }
         QCOMPARE(rowsOf(rowsproto::Kind::Yaml, utf16, rows), extract::Status::Ok);
         QCOMPARE(rows.rows[0].key, std::string("a"));
-        // Lone surrogates: each encodes as three bytes that are not
-        // UTF-8, and each such byte becomes one U+FFFD (the cleaning's
-        // byte-for-byte shape), consecutive ones included.
+        // Lone surrogates: utf16ToUtf8 already maps each unpaired one
+        // to one U+FFFD (appendUtf8CodePoint's guard), so two in a row
+        // show two, not one per CESU byte.
         std::string lone = "\xFF\xFE";
         const auto put16 = [&lone](std::uint16_t unit) {
             lone += static_cast<char>(unit);
@@ -2828,9 +2828,8 @@ private slots:
         put16('x');
         put16('\n');
         QCOMPARE(rowsOf(rowsproto::Kind::Yaml, lone, rows), extract::Status::Ok);
-        QCOMPARE(rows.rows[0].text,
-            std::string("\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBDx"));
-        // A head full of lone surrogates is cleaned in one pass.
+        QCOMPARE(rows.rows[0].text, std::string("\xEF\xBF\xBD\xEF\xBF\xBDx"));
+        // A head full of lone surrogates stays linear and truncated.
         std::string manyLone = "\xFF\xFE";
         const auto put16Many = [&manyLone](std::uint16_t unit) {
             manyLone += static_cast<char>(unit);
