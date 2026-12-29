@@ -1496,7 +1496,7 @@ void FilePreview::toggleTable()
 {
     if (m_spreadsheet) // temporary csv diagnostics, see Loaded
         qWarning("WinShun: preview toggleTable tableMode %d open %d external %d reading %d gen %llu",
-            int(m_tableMode), int(m_open), int(m_external), int(m_reading),
+            int(m_tableMode), int(m_open), int(m_external.has_value()), int(m_reading),
             (unsigned long long)m_generation.load());
     if (!m_open || m_external || m_reading || !m_spreadsheet)
         return;
