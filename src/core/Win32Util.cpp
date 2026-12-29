@@ -24,11 +24,16 @@ bool userAway(std::chrono::milliseconds quiet)
 
 std::wstring longPath(std::wstring_view path)
 {
-    if (path.starts_with(L"\\\\?\\"))
-        return std::wstring(path);
-    if (path.starts_with(L"\\\\"))
-        return L"\\\\?\\UNC\\" + std::wstring(path.substr(2));
-    return L"\\\\?\\" + std::wstring(path);
+    // Behind the \\?\ prefix CreateFile takes backslashes only, so a
+    // Qt-style path with forward slashes is normalised here rather
+    // than at every caller.
+    std::wstring native(path);
+    std::ranges::replace(native, L'/', L'\\');
+    if (native.starts_with(L"\\\\?\\"))
+        return native;
+    if (native.starts_with(L"\\\\"))
+        return L"\\\\?\\UNC\\" + native.substr(2);
+    return L"\\\\?\\" + native;
 }
 
 std::wstring expandEnvironment(std::wstring_view text)

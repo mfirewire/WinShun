@@ -11,6 +11,7 @@
 #include "Svg.h"
 #include "SvgText.h"
 
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
@@ -471,7 +472,7 @@ void SvgTest::sandboxDrawsRepeatedly()
     for (int i = 0; i < 20; ++i) {
         QElapsedTimer one;
         one.start();
-        const DocExtractor::SvgRendered drawn = extractor.renderSvg(path.toStdWString(), [] { return false; });
+        const DocExtractor::SvgRendered drawn = extractor.renderSvg(QDir::toNativeSeparators(path).toStdWString(), [] { return false; });
         slowest = std::max(slowest, one.elapsed());
         if (drawn.status != Status::Ok)
             qInfo("svg sandbox drawing %d: status %d, reason %d, retry %d, large %d, header %ux%u, %llu bytes", i,
@@ -496,7 +497,7 @@ void SvgTest::sandboxDrawsRepeatedly()
         QVERIFY(file.open(QIODevice::WriteOnly));
         file.write(QByteArray(static_cast<qsizetype>(extractproto::kSvgMaxBytes) + 1, 'x'));
     }
-    const DocExtractor::SvgRendered large = extractor.renderSvg(largePath.toStdWString(), [] { return false; });
+    const DocExtractor::SvgRendered large = extractor.renderSvg(QDir::toNativeSeparators(largePath).toStdWString(), [] { return false; });
     QVERIFY(large.large);
     QCOMPARE(large.header.reason, SvgReason::TooLarge);
 }
