@@ -377,8 +377,8 @@ jobs:
           # tst_svg is build-only too (SVG preview): its whole suite runs
           # in the subset step below (offscreen QtSvg, the real extractor
           # in its sandbox twenty drawings over -- the spike's criteria
-          # as pins), not the gate; Totals pinned exact 12/0/0
-          # (10 functions + init/cleanup).
+          # as pins), not the gate; Totals pinned exact 13/0/0
+          # (11 functions + init/cleanup).
           Write-Host "test step: build $(Get-Date -Format HH:mm:ss)"
           cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core tst_ocr tst_capture tst_archivepreview tst_archive tst_encoding tst_contentdetails tst_favorites tst_settingssync tst_pinkeep tst_clothesline tst_queryhistory tst_tools tst_localsend tst_plugin tst_displaygeometry tst_pluginui tst_foldermenu tst_keyrouter tst_inistore tst_searchaccel tst_qmlsignatures tst_paster tst_commandicons tst_pdfpreview tst_stitch tst_pinhistory tst_spacepreview tst_hexpreview tst_svg
           if ($LASTEXITCODE) { throw 'test build failed' }
@@ -1044,7 +1044,7 @@ jobs:
       # a Chinese-text gradient drawing twenty times over (a cold process
       # each, times printed), a missing qoffscreen is reported rather
       # than aborting, and the stripping/verification, sizes and pixels
-      # are asserted. Totals are exactly 12/0/0 (10 functions + 2).
+      # are asserted. Totals are exactly 13/0/0 (11 functions + 2).
       - name: SVG preview subset (tst_svg)
         shell: pwsh
         run: |
@@ -1058,10 +1058,10 @@ jobs:
           Write-Host $body
           if ($code -ne 0) { throw "tst_svg subset exited $code" }
           if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_svg subset output' }
-          if ([int]$Matches[1] -ne 12 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
-            throw "tst_svg subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 12/0/0"
+          if ([int]$Matches[1] -ne 13 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_svg subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 13/0/0"
           }
-          Write-Host 'svg preview subset (tst_svg) ok: 12 passed, 0 failed, 0 skipped'
+          Write-Host 'svg preview subset (tst_svg) ok: 13 passed, 0 failed, 0 skipped'
 
       # AVX2 containment (P2a): the _mm256 intrinsics live only in the four
       # __declspec(noinline) *Avx2 functions in TextUtil.cpp, dispatched after

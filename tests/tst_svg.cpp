@@ -12,6 +12,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QImage>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -470,6 +471,68 @@ private slots:
         QCOMPARE(large.header.reason, SvgReason::TooLarge);
     }
 
+    void constructedInputsStayLinear()
+    {
+        // A short needle repeated with its closing piece nowhere in
+        // the file: every stripping/verification scan is one pass (or
+        // bounded to where its answer is of use), so each of these is
+        // judged in well under the sandbox's time, not scanned to the
+        // end from every repetition. The sizes are the ones that took
+        // seconds to a minute when a scan restarted per repetition;
+        // the bound is far above the linear time and far below that.
+        const auto repeated = [](const char* piece, int times) {
+            std::string out;
+            out.reserve(std::string(piece).size() * static_cast<std::size_t>(times));
+            for (int i = 0; i < times; ++i)
+                out += piece;
+            return out;
+        };
+        const auto judged = [](const char* name, const std::string& svg, SvgReason reason) {
+            QElapsedTimer timer;
+            timer.start();
+            const svgtext::Prepared prepared = svgtext::prepare(svg);
+            QCOMPARE(prepared.reason, reason);
+            QVERIFY2(timer.elapsed() < 5000, name);
+            return prepared;
+        };
+        const std::string root = R"SVG(<svg viewBox="0 0 10 10">)SVG";
+        judged("animate, no '>'", repeated("<animate ", 50000), SvgReason::NotSvg);
+        const svgtext::Prepared smil = judged("animate href, no close tag",
+            repeated(R"SVG(<animate attributeName="href">)SVG", 20000), SvgReason::NotSvg);
+        QVERIFY(smil.flags & extractproto::kSvgExternalStripped);
+        judged("DOCTYPE repeated", repeated("<!DOCTYPE svg>", 300000) + root + "</svg>", SvgReason::None);
+        judged("xml-stylesheet, no close", root + "</svg>" + repeated("<?xml-stylesheet", 30000), SvgReason::None);
+        judged("@font-face, no block", root + "<style>" + repeated("@font-face", 50000) + "</style></svg>",
+            SvgReason::ExternalRefused);
+        judged("@font-face, block never closes", root + "<style>" + repeated("@font-face{", 50000), SvgReason::None);
+        judged("@import, no ';'", root + "<style>" + repeated("@import ", 50000) + "</style></svg>", SvgReason::None);
+        judged("url(, no ')'", root + "<style>.a{fill:" + repeated("url(", 100000) + "</style></svg>",
+            SvgReason::ExternalRefused);
+        judged("url(\", no closing quote", root + "<style>.a{fill:" + repeated("url(\"", 100000) + "</style></svg>",
+            SvgReason::ExternalRefused);
+        judged("url(\", close only at the end",
+            root + "<style>.a{fill:" + repeated("url(\"", 100000) + "\"</style></svg>", SvgReason::ExternalRefused);
+        judged("url(\"#, close only at the end",
+            root + "<style>.a{fill:" + repeated("url(\"#", 100000) + "\"}</style></svg>", SvgReason::None);
+        judged("data:, no comma", root + "<!--" + repeated("data:", 100000) + "--></svg>", SvgReason::None);
+        judged("&, no ';'", root + "<!--" + repeated("&", 500000) + "--></svg>", SvgReason::None);
+
+        // The one-pass scans keep their meaning on ordinary shapes: a
+        // SMIL href nested in a kept element's content is still taken
+        // out, a DOCTYPE spelled across a removed one is refused
+        // rather than drawn, and a trailing escape in a quote at the
+        // end of the file is read, not stepped past.
+        const svgtext::Prepared nested = svgtext::prepare(
+            root + R"SVG(<rect width="10" height="10"><animate attributeName="fill">)SVG"
+            R"SVG(<animate attributeName="href" values="x"/></animate></rect></svg>)SVG");
+        QCOMPARE(nested.reason, SvgReason::None);
+        QVERIFY(nested.text.find(R"SVG(attributeName="href")SVG") == std::string::npos);
+        QCOMPARE(svgtext::prepare("<!doc<!DOCTYPE svg>type svg>" + root + "</svg>").reason,
+            SvgReason::ExternalRefused);
+        QCOMPARE(svgtext::prepare(root + "<style>@font-face{font-family:\"x\\").reason, SvgReason::None);
+        QCOMPARE(svgtext::prepare(root + "<style>@import \"x\\").reason, SvgReason::None);
+    }
+
     void qmlFacesWired()
     {
         // The faces' wiring in the QML, as written: the button offers the
@@ -490,6 +553,12 @@ private slots:
         const QString body = read(QStringLiteral("PreviewBody.qml"));
         QVERIFY(body.contains(QStringLiteral("previewSvgChecker")));
         QVERIFY(body.contains(QStringLiteral("body.preview.svg")));
+        // The checkerboard's squares are a fixed 10 logical pixels on
+        // screen: the canvas is in content coordinates, which the
+        // picture's scale does not stretch, so the cell must not be
+        // divided by it (that shrank the squares as zoom grew and
+        // repainted millions of them a frame while panning).
+        QVERIFY(body.contains(QRegularExpression(QStringLiteral("readonly property real cell: 10\\s*\\r?\\n"))));
     }
 };
 

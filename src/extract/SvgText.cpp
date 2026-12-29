@@ -472,6 +472,26 @@ std::size_t tagEnd(std::string_view text, std::size_t from)
     return text.size();
 }
 
+// The next occurrence of one character, remembered between searches
+// whose starts only move forward: the first occurrence at or after an
+// earlier start is still the first at or after a later start up to it,
+// and none found once is none found later. Without it, a file of
+// openers whose closing character sits only at its end (or nowhere)
+// is scanned to the end from every opener.
+struct NextChar {
+    std::size_t known = std::string_view::npos;
+    bool searched = false;
+
+    std::size_t find(std::string_view text, char c, std::size_t from)
+    {
+        if (searched && (known == std::string_view::npos || from <= known))
+            return known;
+        searched = true;
+        known = text.find(c, from);
+        return known;
+    }
+};
+
 struct Stripper {
     std::uint32_t flags = 0;
     int pictures = 0;
@@ -480,11 +500,15 @@ struct Stripper {
     void stylesheetInstructions(std::string& text)
     {
         std::vector<std::pair<std::size_t, std::size_t>> gone;
-        for (std::size_t at = findCI(text, "<?xml-stylesheet"); at != std::string::npos;
-             at = findCI(text, "<?xml-stylesheet", at + 1)) {
+        // One pass, the cursor past each instruction taken out: a file
+        // of openers with no close anywhere would otherwise be scanned
+        // to its end from every one of them.
+        for (std::size_t at = findCI(text, "<?xml-stylesheet"); at != std::string::npos;) {
             const std::size_t close = text.find("?>", at);
-            gone.emplace_back(at, close == std::string::npos ? text.size() : close + 2);
+            const std::size_t end = close == std::string::npos ? text.size() : close + 2;
+            gone.emplace_back(at, end);
             flags |= extractproto::kSvgExternalStripped;
+            at = close == std::string::npos ? std::string::npos : findCI(text, "<?xml-stylesheet", end);
         }
         eraseRanges(text, std::move(gone));
     }
@@ -495,27 +519,40 @@ struct Stripper {
     {
         std::vector<std::pair<std::size_t, std::size_t>> gone;
         for (const std::string_view element : {std::string_view("<animate"), std::string_view("<set")}) {
-            for (std::size_t at = findCI(text, element); at != std::string::npos; at = findCI(text, element, at + 1)) {
+            const std::string closeTag = "</" + std::string(element.substr(1));
+            bool noClose = false; // no close tag from some point on: none later either
+            // One pass, the cursor past each tag read -- past the whole
+            // element when it is taken out, so one nested in its content
+            // goes with it and one nested in a kept element's content is
+            // still read. A file of openers with no '>' (or no close
+            // tag) anywhere is then scanned once, not from every opener.
+            for (std::size_t at = findCI(text, element); at != std::string::npos;) {
                 const std::size_t after = at + element.size();
-                if (after < text.size() && isNameChar(text[after]))
+                if (after < text.size() && isNameChar(text[after])) {
+                    at = findCI(text, element, at + 1);
                     continue; // <animateTransform and its kin set other things
+                }
                 const std::size_t end = tagEnd(text, after);
                 AttrHit hit;
-                if (!nextAttr(std::string_view(text).substr(at, end - at), 0, {"attributename"}, hit))
+                std::string_view target;
+                if (nextAttr(std::string_view(text).substr(at, end - at), 0, {"attributename"}, hit))
+                    target = trimmed(std::string_view(text).substr(at + hit.valueBegin, hit.valueEnd - hit.valueBegin));
+                if (!equalCI(target, "href") && !equalCI(target, "xlink:href")) {
+                    at = findCI(text, element, end);
                     continue;
-                const std::string_view target = trimmed(std::string_view(text).substr(at + hit.valueBegin, hit.valueEnd - hit.valueBegin));
-                if (!equalCI(target, "href") && !equalCI(target, "xlink:href"))
-                    continue;
+                }
                 std::size_t whole = end;
                 const bool selfClosing = end >= 2 && text[end - 2] == '/';
-                if (!selfClosing) {
-                    const std::string close = "</" + std::string(element.substr(1));
-                    const std::size_t closeAt = findCI(text, close, end);
-                    if (closeAt != std::string::npos)
+                if (!selfClosing && !noClose) {
+                    const std::size_t closeAt = findCI(text, closeTag, end);
+                    if (closeAt == std::string::npos)
+                        noClose = true;
+                    else
                         whole = tagEnd(text, closeAt);
                 }
                 gone.emplace_back(at, whole);
                 flags |= extractproto::kSvgExternalStripped;
+                at = findCI(text, element, whole);
             }
         }
         std::ranges::sort(gone);
@@ -525,14 +562,18 @@ struct Stripper {
     void fontFaces(std::string& text)
     {
         std::vector<std::pair<std::size_t, std::size_t>> gone;
-        for (std::size_t at = findCI(text, "@font-face"); at != std::string::npos;
-             at = findCI(text, "@font-face", at + 1)) {
+        // One pass, the cursor past each block taken out, as in
+        // stylesheetInstructions: openers with no '{' anywhere, or
+        // blocks that never close, are scanned once in all.
+        for (std::size_t at = findCI(text, "@font-face"); at != std::string::npos;) {
             const std::size_t after = at + 10;
-            if (after < text.size() && (isNameChar(text[after])))
+            if (after < text.size() && (isNameChar(text[after]))) {
+                at = findCI(text, "@font-face", at + 1);
                 continue;
+            }
             const std::size_t open = text.find('{', after);
             if (open == std::string::npos)
-                continue; // left for verification to refuse
+                break; // no block for this or any later one; left for verification to refuse
             int depth = 0;
             char quote = 0;
             std::size_t i = open;
@@ -552,8 +593,10 @@ struct Stripper {
                     break;
                 }
             }
+            i = std::min(i, text.size()); // a trailing escape in a quote steps past the end
             gone.emplace_back(at, i);
             flags |= extractproto::kSvgExternalStripped;
+            at = findCI(text, "@font-face", i);
         }
         eraseRanges(text, std::move(gone));
     }
@@ -561,10 +604,14 @@ struct Stripper {
     void imports(std::string& text)
     {
         std::vector<std::pair<std::size_t, std::size_t>> gone;
-        for (std::size_t at = findCI(text, "@import"); at != std::string::npos; at = findCI(text, "@import", at + 1)) {
+        // One pass, the cursor past each statement taken out, as in
+        // fontFaces: statements with no ';' anywhere are scanned once.
+        for (std::size_t at = findCI(text, "@import"); at != std::string::npos;) {
             const std::size_t after = at + 7;
-            if (after < text.size() && isNameChar(text[after]))
+            if (after < text.size() && isNameChar(text[after])) {
+                at = findCI(text, "@import", at + 1);
                 continue; // @important and the like are not this
+            }
             std::size_t i = after;
             char quote = 0;
             int parens = 0;
@@ -588,8 +635,10 @@ struct Stripper {
                     break;
                 }
             }
+            i = std::min(i, text.size()); // a trailing escape in a quote steps past the end
             gone.emplace_back(at, i);
             flags |= extractproto::kSvgExternalStripped;
+            at = findCI(text, "@import", i);
         }
         eraseRanges(text, std::move(gone));
     }
@@ -600,6 +649,8 @@ struct Stripper {
         std::string out;
         out.reserve(text.size());
         std::size_t at = 0;
+        NextChar singleQuote;
+        NextChar doubleQuote;
         for (;;) {
             const std::size_t found = findCI(text, "url", at);
             if (found == std::string::npos)
@@ -619,7 +670,8 @@ struct Stripper {
             std::size_t valueEnd = j;
             std::size_t whole = std::string::npos;
             if (j < text.size() && (text[j] == '"' || text[j] == '\'')) {
-                const std::size_t close = text.find(text[j], j + 1);
+                NextChar& nextQuote = text[j] == '\'' ? singleQuote : doubleQuote;
+                const std::size_t close = nextQuote.find(text, text[j], j + 1);
                 if (close != std::string::npos) {
                     valueBegin = j + 1;
                     valueEnd = close;
@@ -631,11 +683,11 @@ struct Stripper {
                 }
             } else {
                 const std::size_t close = text.find(')', j);
-                if (close != std::string::npos) {
-                    valueBegin = j;
-                    valueEnd = close;
-                    whole = close + 1;
-                }
+                if (close == std::string::npos)
+                    break; // no ')' in the rest: no later url(...) closes either
+                valueBegin = j;
+                valueEnd = close;
+                whole = close + 1;
             }
             if (whole == std::string::npos) {
                 out.append(text.substr(at, found + 3 - at));
@@ -719,8 +771,12 @@ std::string normalised(std::string_view text)
         // A data: picture's payload is blanked: its alphabet can spell
         // href= by chance, and its form is checked at its head instead.
         if (equalCI(text.substr(i, std::min<std::size_t>(5, text.size() - i)), "data:")) {
-            const std::size_t comma = text.find(',', i);
-            if (comma != std::string_view::npos && comma - i <= 64) {
+            // The comma is of use only within 64 chars; look no
+            // further, or a file of data: with no comma anywhere is
+            // scanned to its end from every one of them.
+            const std::size_t commaAt = text.substr(i, std::min<std::size_t>(65, text.size() - i)).find(',');
+            if (commaAt != std::string_view::npos) {
+                const std::size_t comma = i + commaAt;
                 out.append(text.substr(i, comma - i + 1));
                 std::size_t j = comma + 1;
                 while (j < text.size() && text[j] != '"' && text[j] != '\'' && text[j] != '<' && text[j] != ')')
@@ -731,8 +787,10 @@ std::string normalised(std::string_view text)
             }
         }
         if (text[i] == '&') {
-            const std::size_t semi = text.find(';', i);
-            if (semi != std::string_view::npos && semi - i <= 12) {
+            // Likewise the ';': of use only within 12 chars.
+            const std::size_t semiAt = text.substr(i, std::min<std::size_t>(13, text.size() - i)).find(';');
+            if (semiAt != std::string_view::npos) {
+                const std::size_t semi = i + semiAt;
                 const std::string_view body = text.substr(i + 1, semi - i - 1);
                 std::uint32_t cp = 0;
                 bool decoded = true;
@@ -866,6 +924,9 @@ bool verified(const std::string& text)
         at = hit.attrEnd;
     }
     // Every url(...) left names a fragment.
+    NextChar singleQuote;
+    NextChar doubleQuote;
+    NextChar paren;
     for (std::size_t found = findCI(copy, "url"); found != std::string::npos; found = findCI(copy, "url", found + 3)) {
         std::size_t i = found + 3;
         while (i < copy.size() && isSpace(copy[i]))
@@ -878,13 +939,14 @@ bool verified(const std::string& text)
         std::size_t valueBegin = j;
         std::size_t valueEnd = j;
         if (j < copy.size() && (copy[j] == '"' || copy[j] == '\'')) {
-            const std::size_t close = copy.find(copy[j], j + 1);
+            NextChar& nextQuote = copy[j] == '\'' ? singleQuote : doubleQuote;
+            const std::size_t close = nextQuote.find(copy, copy[j], j + 1);
             if (close == std::string::npos)
                 return false;
             valueBegin = j + 1;
             valueEnd = close;
         } else {
-            const std::size_t close = copy.find(')', j);
+            const std::size_t close = paren.find(copy, ')', j);
             if (close == std::string::npos)
                 return false;
             valueBegin = j;
@@ -989,34 +1051,41 @@ Prepared prepare(std::string_view bytes)
         return out;
     }
     Stripper stripper;
-    for (std::size_t at = findCI(text, "<!doctype"); at != std::string::npos; at = findCI(text, "<!doctype")) {
-        std::size_t i = at + 9;
-        char quote = 0;
-        bool subset = false;
-        bool external = false;
-        for (; i < text.size(); ++i) {
-            const char c = text[i];
-            if (quote) {
-                if (c == quote)
-                    quote = 0;
-            } else if (c == '"' || c == '\'') {
-                quote = c;
-            } else if (c == '[') {
-                subset = true;
-            } else if (c == '>') {
-                ++i;
-                break;
+    {
+        // One pass, the ranges taken out together at the end: erasing
+        // each and searching afresh from the top moves the whole text
+        // per DOCTYPE. One spelled across a removed one is left in
+        // the text for verification to refuse, not drawn.
+        std::vector<std::pair<std::size_t, std::size_t>> gone;
+        for (std::size_t at = findCI(text, "<!doctype"); at != std::string::npos;) {
+            std::size_t i = at + 9;
+            char quote = 0;
+            bool subset = false;
+            for (; i < text.size(); ++i) {
+                const char c = text[i];
+                if (quote) {
+                    if (c == quote)
+                        quote = 0;
+                } else if (c == '"' || c == '\'') {
+                    quote = c;
+                } else if (c == '[') {
+                    subset = true;
+                } else if (c == '>') {
+                    ++i;
+                    break;
+                }
             }
+            if (subset) {
+                out.reason = SvgReason::EntityRefused;
+                return out;
+            }
+            if (containsCI(std::string_view(text).substr(at, i - at), "system")
+                || containsCI(std::string_view(text).substr(at, i - at), "public"))
+                stripper.flags |= extractproto::kSvgExternalStripped;
+            gone.emplace_back(at, i);
+            at = findCI(text, "<!doctype", i);
         }
-        if (subset) {
-            out.reason = SvgReason::EntityRefused;
-            return out;
-        }
-        external = containsCI(std::string_view(text).substr(at, i - at), "system")
-            || containsCI(std::string_view(text).substr(at, i - at), "public");
-        if (external)
-            stripper.flags |= extractproto::kSvgExternalStripped;
-        text.erase(at, i - at);
+        eraseRanges(text, std::move(gone));
     }
 
     stripper.stylesheetInstructions(text);

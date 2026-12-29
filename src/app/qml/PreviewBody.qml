@@ -166,7 +166,7 @@ Item {
             id: checker
             objectName: "previewSvgChecker"
             visible: picture.shown && body.preview.svg
-            readonly property real cell: 10 / Math.max(picture.scale, 0.01)
+            readonly property real cell: 10
             x: Math.max(image.x, picture.contentX)
             y: Math.max(image.y, picture.contentY)
             width: Math.max(0, Math.min(image.x + image.width, picture.contentX + picture.width) - x)
@@ -175,7 +175,6 @@ Item {
             onYChanged: requestPaint()
             onWidthChanged: requestPaint()
             onHeightChanged: requestPaint()
-            onCellChanged: requestPaint()
             onVisibleChanged: if (visible) requestPaint()
             readonly property bool dark: Theme.dark
             onDarkChanged: requestPaint()
