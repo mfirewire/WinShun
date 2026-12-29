@@ -123,12 +123,14 @@ std::shared_ptr<const tableproto::Workbook> parseDelimited(
     currentRow.number = 1;
 
     const auto finishCell = [&] {
+        const QString cleaned = cleanDelimitedCell(std::move(field));
         if (col <= tableproto::kMaxCol) {
-            const QString cleaned = cleanDelimitedCell(std::move(field));
             if (!cleaned.isEmpty()) {
                 QByteArray utf8 = cleaned.toUtf8();
                 currentRow.cells.push_back({static_cast<std::uint16_t>(col), std::string(utf8.constData(), static_cast<std::size_t>(utf8.size()))});
             }
+        } else if (!cleaned.isEmpty()) {
+            wb->truncated = true; // a dropped cell past the last column
         }
         field.clear();
         ++col;
@@ -212,7 +214,9 @@ std::shared_ptr<const tableproto::Workbook> parseDelimited(
         field.append(ch);
         atFieldStart = false;
     }
-    if (!wb->truncated && (!field.isEmpty() || !currentRow.cells.empty())) {
+    // Only a head cut drops the last row (it may be half a row); caps hit
+    // mid-parse disclose through wb->truncated and keep what fit.
+    if (!truncated && (!field.isEmpty() || !currentRow.cells.empty())) {
         finishCell();
         finishRow();
     }

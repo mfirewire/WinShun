@@ -2135,6 +2135,8 @@ void FilePreview::loadMember(int member, LoadMode mode)
                         summary.append(QCoreApplication::translate("ws::FilePreview", "内置预览 · 表格"));
                         if (head.cut)
                             summary.append(QCoreApplication::translate("ws::FilePreview", "仅显示前 1 MB"));
+                        else if (wb->truncated)
+                            summary.append(QCoreApplication::translate("ws::FilePreview", "仅显示部分单元格"));
                     } else {
                         // Not a table it can read (one column, say): its text,
                         // and why, as a csv file's face says.
@@ -2549,6 +2551,8 @@ void FilePreview::load(const Item& item, LoadMode mode)
                     }
                     loaded->tableMode = true;
                     loaded->kind = Table;
+                    if (wb->truncated)
+                        summary.prepend(FilePreview::tr("仅显示部分单元格"));
                     loaded->workbook = wb;
                     return true;
                 }

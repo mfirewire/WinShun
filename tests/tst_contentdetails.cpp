@@ -2817,6 +2817,52 @@ private slots:
         QCOMPARE(wb->sheets[0].rows[1].cells[2].col, static_cast<std::uint16_t>(3));
         QCOMPARE(wb->sheets[0].rows[1].cells[2].text, std::string("含\"引号\"与 换行"));
         QCOMPARE(contenttable::detectHeaderRow(wb->sheets[0]), 1u);
+        QVERIFY(!wb->truncated);
+        // The head-cut flag passes through, and the row cap sets it too:
+        // both drive the table face's truncation disclosure.
+        const auto cutWb = contenttable::parseDelimited(csv, false, true);
+        QVERIFY(cutWb && cutWb->truncated);
+        // A head cut drops the pending last row (it may be half a row);
+        // the same text uncut keeps it.
+        const auto cutRowWb = contenttable::parseDelimited(u"a,b\nc,d"_s, false, true);
+        QVERIFY(cutRowWb && cutRowWb->truncated && cutRowWb->sheets.size() == 1);
+        QCOMPARE(cutRowWb->sheets[0].rows.size(), 1u);
+        const auto wholeRowWb = contenttable::parseDelimited(u"a,b\nc,d"_s, false, false);
+        QVERIFY(wholeRowWb && !wholeRowWb->truncated && wholeRowWb->sheets.size() == 1);
+        QCOMPARE(wholeRowWb->sheets[0].rows.size(), 2u);
+        QString manyRows;
+        manyRows.reserve(4 * 100001);
+        for (int i = 0; i < 100001; ++i)
+            manyRows += u"a,b\n"_s;
+        const auto cappedWb = contenttable::parseDelimited(manyRows, false, false);
+        QVERIFY(cappedWb && cappedWb->truncated);
+        QCOMPARE(cappedWb->sheets[0].rows.size(), 100000u);
+        // The cap also stops a last row that only finishes at EOF.
+        const auto cappedEofWb = contenttable::parseDelimited(manyRows.left(400000) + u"c,d"_s, false, false);
+        QVERIFY(cappedEofWb && cappedEofWb->truncated && cappedEofWb->sheets.size() == 1);
+        QCOMPARE(cappedEofWb->sheets[0].rows.size(), 100000u);
+        // A non-empty cell past the last column is dropped and disclosed;
+        // empty ones past it are not a truncation.
+        QString wideRow;
+        wideRow.reserve(2 * 16385);
+        for (int i = 0; i < 16385; ++i)
+            wideRow += i ? u",a"_s : u"a"_s;
+        const auto wideWb = contenttable::parseDelimited(wideRow, false, false);
+        QVERIFY(wideWb && wideWb->truncated);
+        QCOMPARE(wideWb->sheets[0].rows[0].cells.size(), 16384u);
+        const auto wideEmptyWb = contenttable::parseDelimited(wideRow + u",,"_s, false, false);
+        QVERIFY(wideEmptyWb && wideEmptyWb->truncated); // the 16385th cell still drops
+        QCOMPARE(wideEmptyWb->sheets[0].rows[0].cells.size(), 16384u); // the row itself survives
+        const auto wideThenNarrowWb = contenttable::parseDelimited(wideRow + u"\nx,y"_s, false, false);
+        QVERIFY(wideThenNarrowWb && wideThenNarrowWb->truncated);
+        QCOMPARE(wideThenNarrowWb->sheets[0].rows.size(), 2u); // a narrow last row is kept too
+        QString wideBlank;
+        wideBlank.reserve(2 * 16384 + 4);
+        for (int i = 0; i < 16384; ++i)
+            wideBlank += i ? u",a"_s : u"a"_s;
+        wideBlank += u",,"_s;
+        const auto wideBlankWb = contenttable::parseDelimited(wideBlank, false, false);
+        QVERIFY(wideBlankWb && !wideBlankWb->truncated);
 
         // Build matching Document & verify ContentTableModel pruning, match col, and lossless TSV copy.
         doctext::DocText dt;
