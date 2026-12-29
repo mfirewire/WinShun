@@ -256,6 +256,39 @@ std::size_t quotedEnd(std::string_view in, std::size_t at)
     return in.size();
 }
 
+// The end of a SQL comment starting at `at` (/*...*/ or -- to line
+// end), or npos when none starts there. An unterminated block
+// comment runs to the end. SQLite comments do not nest.
+std::size_t commentEnd(std::string_view in, std::size_t at)
+{
+    if (at + 1 >= in.size())
+        return std::string_view::npos;
+    if (in[at] == '/' && in[at + 1] == '*') {
+        const std::size_t close = in.find("*/", at + 2);
+        return close == std::string_view::npos ? in.size() : close + 2;
+    }
+    if (in[at] == '-' && in[at + 1] == '-') {
+        const std::size_t eol = in.find('\n', at + 2);
+        return eol == std::string_view::npos ? in.size() : eol;
+    }
+    return std::string_view::npos;
+}
+
+// Past any run of whitespace and comments: comments stand where
+// whitespace stands in the stored DDL.
+std::size_t skipSpaceAndComments(std::string_view in, std::size_t at)
+{
+    for (;;) {
+        while (at < in.size() && (in[at] == ' ' || in[at] == '\t' || in[at] == '\r' || in[at] == '\n'
+                   || in[at] == '\f' || in[at] == '\v'))
+            ++at;
+        const std::size_t end = commentEnd(in, at);
+        if (end == std::string_view::npos)
+            return at;
+        at = end;
+    }
+}
+
 bool phraseWordChar(char c)
 {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
@@ -278,9 +311,7 @@ std::size_t phraseEndAt(std::string_view in, std::size_t at, std::string_view ph
             space == std::string_view::npos ? std::string_view::npos : space - word);
         if (word > 0) {
             const std::size_t run = i;
-            while (i < in.size() && (in[i] == ' ' || in[i] == '\t' || in[i] == '\r' || in[i] == '\n'
-                       || in[i] == '\f' || in[i] == '\v'))
-                ++i;
+            i = skipSpaceAndComments(in, i);
             if (i == run)
                 return std::string_view::npos; // the words stand apart
         }
@@ -303,6 +334,10 @@ std::pair<std::size_t, std::size_t> findPhrase(std::string_view in, std::string_
         const char c = in[i];
         if (c == '\'' || c == '"' || c == '`' || c == '[') {
             i = quotedEnd(in, i);
+            continue;
+        }
+        if (const std::size_t end = commentEnd(in, i); end != std::string_view::npos) {
+            i = end;
             continue;
         }
         if (const std::size_t end = phraseEndAt(in, i, phrase); end != std::string_view::npos)
@@ -697,7 +732,7 @@ std::string literalDefault(std::string_view rest)
     const auto [at, after] = findPhrase(rest, "default");
     if (at == std::string_view::npos)
         return {};
-    std::string_view value = trimmed(rest.substr(after));
+    std::string_view value = trimmed(rest.substr(skipSpaceAndComments(rest, after)));
     if (value.starts_with('(')) {
         int depth = 0;
         std::size_t i = 0;
@@ -832,7 +867,7 @@ Ddl readDdl(std::string_view sql)
         const auto [keyAt, keyAfter] = findPhrase(rest, "primary key");
         if (type == "integer" && !trimmed(rest.substr(typeEnd)).starts_with('(')
             && keyAt != std::string_view::npos) {
-            const std::string_view after = trimmed(rest.substr(keyAfter));
+            const std::string_view after = trimmed(rest.substr(skipSpaceAndComments(rest, keyAfter)));
             if (firstWord(after).first != "desc")
                 aliasCandidates.push_back(column);
         }

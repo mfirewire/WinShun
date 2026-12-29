@@ -1170,6 +1170,47 @@ private slots:
             QVERIFY(doc.blocks.size() <= structproto::kMaxBlocks);
             QCOMPARE(doc.blocks.at(0).kind, structproto::Kind::TableRow);
         }
+
+        // Bare ampersands by the hundred thousand, in an attribute
+        // (within the tag cap) and in text: entity decoding looks a
+        // window ahead, not to the end of the string each time. The
+        // boundary entities either side of the length cap.
+        {
+            const std::string attrDoc = makeZip({
+                {"_rels/.rels", relsHead
+                    + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>"
+                      "</Relationships>"},
+                {"word/document.xml", QByteArray("<?xml version=\"1.0\"?>"
+                    "<w:document xmlns:w=\"urn:w\" xmlns:wp=\"urn:wp\" xmlns:a=\"urn:a\" "
+                    "xmlns:r=\"urn:r\"><w:body><w:p><w:r><w:drawing><wp:docPr descr=\"")
+                    + QByteArray(900 * 1024, '&')
+                    + "\"/><a:blip r:link=\"rId9\"/></w:drawing></w:r></w:p></w:body></w:document>"},
+            });
+            extract::MemorySource attrMem(attrDoc);
+            structproto::Document attrBlocks;
+            QCOMPARE(extract::extractStruct(attrMem, 936, attrBlocks), extract::Status::Ok);
+            QVERIFY(!attrBlocks.blocks.empty());
+            QCOMPARE(attrBlocks.blocks.at(0).kind, structproto::Kind::Image);
+            QVERIFY(attrBlocks.blocks.at(0).text.starts_with("&&&"));
+
+            const std::string textDoc = makeZip({
+                {"_rels/.rels", relsHead
+                    + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>"
+                      "</Relationships>"},
+                {"word/document.xml", QByteArray("<?xml version=\"1.0\"?>"
+                    "<w:document xmlns:w=\"urn:w\"><w:body><w:p><w:r><w:t>")
+                    + QByteArray(1024 * 1024, '&')
+                    + "</w:t></w:r></w:p>"
+                    "<w:p><w:r><w:t>&#0000000065;&#00000000065;</w:t></w:r></w:p>"
+                    "</w:body></w:document>"},
+            });
+            extract::MemorySource textMem(textDoc);
+            structproto::Document textBlocks;
+            QCOMPARE(extract::extractStruct(textMem, 936, textBlocks), extract::Status::Ok);
+            QVERIFY(textBlocks.blocks.size() >= 2);
+            QVERIFY(textBlocks.blocks.at(0).text.find('&') != std::string::npos);
+            QCOMPARE(textBlocks.blocks.at(1).text, std::string("A&#00000000065;"));
+        }
     }
     void rtfPptStructBlocks()
     {
@@ -2417,6 +2458,62 @@ private slots:
             QVERIFY(doc.truncated);
             QVERIFY(!doc.blocks.empty());
             QCOMPARE(doc.blocks.at(0).kind, Kind::TableRow);
+        }
+
+        // Nested tables share one pending-row budget: the outer row
+        // fills it, so the inner table (inside the outer cell) cannot
+        // materialise its repeated cell and its row stays absent.
+        // Sequential tables release the budget between rows.
+        {
+            const std::string bigCell = std::string(200'000, 'x');
+            const std::string nested = contentOf(
+                "<office:body><office:text><table:table><table:table-row>"
+                "<table:table-cell table:number-columns-repeated=\"10000\"><text:p>"
+                + bigCell
+                + "</text:p></table:table-cell><table:table-cell>"
+                  "<table:table><table:table-row>"
+                  "<table:table-cell table:number-columns-repeated=\"10000\"><text:p>"
+                + bigCell
+                + "</text:p></table:table-cell></table:table-row></table:table>"
+                  "</table:table-cell></table:table-row></table:table>"
+                  "</office:text></office:body>");
+            const std::string odt = zipOf({
+                {"mimetype", "application/vnd.oasis.opendocument.text"},
+                {"META-INF/manifest.xml", manifest},
+                {"content.xml", nested},
+            });
+            extract::MemorySource mem(odt);
+            structproto::Document doc;
+            QCOMPARE(extract::extractStruct(mem, 936, doc), extract::Status::Ok);
+            QVERIFY(doc.truncated);
+            int rows = 0;
+            for (const auto& block : doc.blocks)
+                rows += block.kind == Kind::TableRow ? 1 : 0;
+            QCOMPARE(rows, 1);
+
+            const std::string sequential = contentOf(
+                "<office:body><office:text>"
+                "<table:table><table:table-row>"
+                "<table:table-cell table:number-columns-repeated=\"10000\"><text:p>"
+                + bigCell
+                + "</text:p></table:table-cell></table:table-row></table:table>"
+                  "<table:table><table:table-row>"
+                  "<table:table-cell table:number-columns-repeated=\"10000\"><text:p>"
+                + bigCell
+                + "</text:p></table:table-cell></table:table-row></table:table>"
+                  "</office:text></office:body>");
+            const std::string odt2 = zipOf({
+                {"mimetype", "application/vnd.oasis.opendocument.text"},
+                {"META-INF/manifest.xml", manifest},
+                {"content.xml", sequential},
+            });
+            extract::MemorySource mem2(odt2);
+            structproto::Document doc2;
+            QCOMPARE(extract::extractStruct(mem2, 936, doc2), extract::Status::Ok);
+            int rows2 = 0;
+            for (const auto& block : doc2.blocks)
+                rows2 += block.kind == Kind::TableRow ? 1 : 0;
+            QCOMPARE(rows2, 2);
         }
     }
     void odsTableBlocks()
@@ -4218,7 +4315,7 @@ private slots:
         // literal naming a default pads nothing. The author's own
         // spacing still reads: GENERATED and PRIMARY KEY across lines.
         const std::string quoted = makeDb({
-            u"CREATE TABLE t1(id INTEGER, v TEXT DEFAULT 'primary key')"_s,
+            u"CREATE TABLE t1(id INTEGER DEFAULT 'primary key', v TEXT)"_s,
             u"INSERT INTO t1 VALUES(NULL, 'x')"_s,
             u"CREATE TABLE \"create virtual table\"(v TEXT)"_s,
             u"INSERT INTO \"create virtual table\" VALUES('shown')"_s,
@@ -4228,6 +4325,16 @@ private slots:
             u"INSERT INTO t4(a, c) VALUES(1, 'x')"_s,
             u"CREATE TABLE t5(id INTEGER PRIMARY\n KEY, v TEXT)"_s,
             u"INSERT INTO t5 VALUES(NULL, 'x')"_s,
+            u"CREATE TABLE t6(id INTEGER /* primary key */, v TEXT)"_s,
+            u"INSERT INTO t6 VALUES(NULL, 'x')"_s,
+            u"CREATE TABLE t7(a INTEGER, b INTEGER GENERATED /*x*/ ALWAYS AS (a + 1), c TEXT)"_s,
+            u"INSERT INTO t7(a, c) VALUES(1, 'x')"_s,
+            u"CREATE TABLE t8(id INTEGER -- primary key\n, v TEXT)"_s,
+            u"INSERT INTO t8 VALUES(NULL, 'x')"_s,
+            u"CREATE TABLE t9(id INTEGER PRIMARY /*x*/ KEY, v TEXT)"_s,
+            u"INSERT INTO t9 VALUES(NULL, 'x')"_s,
+            u"CREATE TABLE t10(id INTEGER PRIMARY KEY /*x*/ DESC, v TEXT)"_s,
+            u"INSERT INTO t10 VALUES(NULL, 'x')"_s,
             u"CREATE TABLE g(a TEXT)"_s,
             u"INSERT INTO g VALUES('old')"_s,
             u"ALTER TABLE g ADD COLUMN b TEXT CHECK(b IS NULL OR b = 'default 5')"_s,
@@ -4253,6 +4360,25 @@ private slots:
         QVERIFY(t5);
         QCOMPARE(cell(*t5, 0, 0), std::string("id")); // the alias, across the line break
         QCOMPARE(cell(*t5, 1, 0), std::string("1"));
+        const tableproto::Sheet* t6 = sheetNamed(wb, "t6");
+        QVERIFY(t6);
+        QCOMPARE(cell(*t6, 0, 0), std::string("rowid")); // a comment is not a key
+        QCOMPARE(cell(*t6, 1, 1), std::string());
+        const tableproto::Sheet* t7 = sheetNamed(wb, "t7");
+        QVERIFY(t7);
+        QCOMPARE(t7->maxCol, std::uint16_t(3)); // generated across a comment
+        QCOMPARE(cell(*t7, 1, 2), std::string("x"));
+        const tableproto::Sheet* t8 = sheetNamed(wb, "t8");
+        QVERIFY(t8);
+        QCOMPARE(cell(*t8, 0, 0), std::string("rowid")); // a line comment neither
+        QCOMPARE(cell(*t8, 1, 1), std::string());
+        const tableproto::Sheet* t9 = sheetNamed(wb, "t9");
+        QVERIFY(t9);
+        QCOMPARE(cell(*t9, 0, 0), std::string("id")); // the alias, across a comment
+        QCOMPARE(cell(*t9, 1, 0), std::string("1"));
+        const tableproto::Sheet* t10 = sheetNamed(wb, "t10");
+        QVERIFY(t10);
+        QCOMPARE(cell(*t10, 0, 0), std::string("rowid")); // DESC across a comment
         const tableproto::Sheet* g = sheetNamed(wb, "g");
         QVERIFY(g);
         QCOMPARE(cell(*g, 1, 2), std::string()); // no pad from a CHECK literal
@@ -4275,12 +4401,14 @@ private slots:
         QVERIFY(last);
         QCOMPARE(cell(*last, 0, 1), std::string("col1"));
         QStringList schemaVirtual = schemaMany;
+        schemaVirtual.append(u"CREATE TABLE filler(a TEXT DEFAULT '%1')"_s.arg(QString(43'660, u'y')));
         schemaVirtual.append(u"CREATE VIRTUAL TABLE ft USING fts5(body)"_s);
         const std::string virtualPast = makeDb(schemaVirtual);
         if (!virtualPast.empty() && tableOf(virtualPast, wb) == extract::Status::Ok) {
             const tableproto::Sheet* ft = sheetNamed(wb, "ft");
             QVERIFY(ft);
             QVERIFY(cell(*ft, 1, 0).find("\xE8\x99\x9A\xE6\x8B\x9F\xE8\xA1\xA8") != std::string::npos);
+            QCOMPARE(cell(*ft, 0, 0), std::string("col1")); // its sql truly let go
         }
 
         // The buffered rows' text together is budgeted at the

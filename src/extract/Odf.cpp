@@ -296,6 +296,7 @@ private:
             Table& table = m_tables.back();
             table.inRow = true;
             table.cells.clear();
+            m_pendingRowBytes -= table.rowBytes;
             table.rowBytes = 0;
             table.rowRepeat = std::max(1u, parseUnsigned(xml.attribute("number-rows-repeated"), kMaxRepeat));
             return;
@@ -400,11 +401,13 @@ private:
             const std::string words = table.cell.take();
             for (unsigned i = 0; i < table.cellRepeat; ++i) {
                 if (table.cells.size() >= kMaxCells
-                    || table.rowBytes + words.size() + 1 > structproto::kMaxTextBytes) {
+                    || table.rowBytes + words.size() + 1 > structproto::kMaxTextBytes
+                    || m_pendingRowBytes + words.size() + 1 > structproto::kMaxTextBytes) {
                     m_made.document().truncated = true;
                     break;
                 }
                 table.rowBytes += words.size() + 1;
+                m_pendingRowBytes += words.size() + 1;
                 table.cells.push_back(words);
             }
             table.inCell = false;
@@ -427,10 +430,12 @@ private:
                     m_made.document().truncated = true;
             }
             table.cells.clear();
+            m_pendingRowBytes -= table.rowBytes;
             table.rowBytes = 0;
             table.inRow = false;
         } else if (!m_tables.empty() && name == "table") {
             finishPara();
+            m_pendingRowBytes -= m_tables.back().rowBytes;
             m_tables.pop_back();
         }
         if (name == "notes" && m_inNotes && m_stack.size() == m_notesDepth)
@@ -577,6 +582,7 @@ private:
     std::vector<std::string> m_stack;
     std::vector<Capture> m_captures;
     std::vector<Table> m_tables;
+    std::size_t m_pendingRowBytes = 0; // rowBytes summed over the tables in flight
     std::vector<std::string> m_pending; // footnotes/annotations, after their paragraph
     Para m_para;
     std::vector<Para> m_paraStack; // paragraphs a footnote/annotation sits in

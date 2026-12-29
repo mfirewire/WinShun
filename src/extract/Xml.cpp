@@ -71,7 +71,9 @@ void decodeXmlText(std::string_view raw, std::string& out)
             return;
         }
         out.append(raw.substr(i, amp - i));
-        const std::size_t semi = raw.find(';', amp);
+        const std::size_t window = std::min(raw.size() - amp, std::size_t {13});
+        const std::size_t at = raw.substr(amp, window).find(';');
+        const std::size_t semi = at == std::string_view::npos ? std::string_view::npos : amp + at;
         if (semi == std::string_view::npos || semi - amp > 12) {
             out.push_back('&');
             i = amp + 1;
