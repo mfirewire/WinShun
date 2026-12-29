@@ -700,17 +700,6 @@ struct FilePreview::Loaded {
     int startRow = -1;
     QString plainNote; // why it is plain, when plainer words than the kind's (a PDF's)
     Plain plain = Formatted;
-    // Temporary diagnostics for the csv table/text contradiction (device:
-    // kind=Text with tableMode=true, unreachable on paper): what the
-    // worker was asked and what readTable found, logged at apply.
-    // Removed with the root-cause fix; the guard below stays.
-    int diagMode = -1; // LoadMode as int
-    QString diagSuffix;
-    int tableResult = 0; // 0 untried, 1 ok, 2 head failed, 3 cancelled,
-                         // 4 no sheets, 5 single column, 6 extract failed,
-                         // 7 stale, 8 parse failed
-    int diagMaxCol = -1;
-    int diagSheets = -1;
     QString tableWhy; // delimited table failure, in words (explicit ask only)
 };
 
@@ -1494,10 +1483,6 @@ void FilePreview::clearTable()
 
 void FilePreview::toggleTable()
 {
-    if (m_spreadsheet) // temporary csv diagnostics, see Loaded
-        qWarning("WinShun: preview toggleTable tableMode %d open %d external %d reading %d gen %llu",
-            int(m_tableMode), int(m_open), int(m_external.has_value()), int(m_reading),
-            (unsigned long long)m_generation.load());
     if (!m_open || m_external || m_reading || !m_spreadsheet)
         return;
     if (m_tableMode && m_fromInternet && !m_delimited) {
@@ -1737,13 +1722,6 @@ void FilePreview::load(const Item& item, LoadMode mode)
         && m_item.path.compare(item.path, Qt::CaseInsensitive) == 0)
         mode = LoadMode::Source;
     const quint64 generation = ++m_generation;
-    { // temporary csv diagnostics, see Loaded
-        const QString suffix = QFileInfo(item.path).suffix().toLower();
-        if (contenttable::isSpreadsheetSuffix(suffix) || suffix == u"csv" || suffix == u"tsv"
-            || suffix == u"db" || suffix == u"sqlite" || suffix == u"sqlite3" || suffix == u"db3")
-            qWarning("WinShun: preview load gen %llu mode %d suffix %s",
-                (unsigned long long)generation, int(mode), qPrintable(suffix));
-    }
     const bool asTable = mode == LoadMode::Table;
     m_handlerNotBefore = mode == LoadMode::Follow ? QDeadlineTimer(kFollowedHandlerWait) : QDeadlineTimer();
     m_item = item;
@@ -1911,8 +1889,6 @@ void FilePreview::load(const Item& item, LoadMode mode)
             const bool isDir = (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
             const qint64 bytes = (static_cast<qint64>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
             const QString suffix = isDir ? QString() : QFileInfo(item.path).suffix().toLower();
-            loaded->diagMode = int(mode); // temporary csv diagnostics
-            loaded->diagSuffix = suffix;
             step("the name of its type (the shell)");
             const QString type = fileTypeName(item.path, isDir);
             const QString modified = timeText(data.ftLastWriteTime);
@@ -1995,30 +1971,22 @@ void FilePreview::load(const Item& item, LoadMode mode)
                     step("reading its table");
                     const filetext::Head head = filetext::readHead(native, kTextBytes);
                     if (head.status != filetext::Status::Ok) {
-                        loaded->tableResult = 2;
                         loaded->tableWhy = FilePreview::tr("没能读出这个文件");
                         return false;
                     }
                     auto wb = contenttable::parseDelimited(head.text, suffix == u"tsv", head.cut, stale);
                     if (!wb) {
-                        loaded->tableResult = stale() ? 3 : 8;
                         loaded->tableWhy = FilePreview::tr("没能按表格读出来");
                         return false;
                     }
-                    loaded->diagSheets = int(wb->sheets.size());
-                    if (!wb->sheets.empty())
-                        loaded->diagMaxCol = wb->sheets.front().maxCol;
                     if (wb->sheets.empty()) {
-                        loaded->tableResult = 4;
                         loaded->tableWhy = FilePreview::tr("没有可显示的行");
                         return false;
                     }
                     if (wb->sheets.front().maxCol < 2) {
-                        loaded->tableResult = 5;
                         loaded->tableWhy = FilePreview::tr("只识别出一列，未按表格显示");
                         return false;
                     }
-                    loaded->tableResult = 1;
                     loaded->tableMode = true;
                     loaded->kind = Table;
                     loaded->workbook = wb;
@@ -2027,14 +1995,9 @@ void FilePreview::load(const Item& item, LoadMode mode)
                 step("reading spreadsheet cells (the document reader)");
                 auto result = previewReader().extractTableFile(native, kDocumentBytes, stale);
                 if (stale()) {
-                    loaded->tableResult = 7;
                     return false;
                 }
-                loaded->diagSheets = int(result.workbook.sheets.size());
-                if (!result.workbook.sheets.empty())
-                    loaded->diagMaxCol = result.workbook.sheets.front().maxCol;
                 if (result.status != extractproto::Status::Ok || result.workbook.sheets.empty()) {
-                    loaded->tableResult = 6;
                     if (sqlite)
                         builtInWhy = sqliteTableError(result); // its facts say why; no handler by default
                     if (mode == LoadMode::Table) {
@@ -2043,7 +2006,6 @@ void FilePreview::load(const Item& item, LoadMode mode)
                     }
                     return false;
                 }
-                loaded->tableResult = 1;
                 loaded->tableMode = true;
                 loaded->kind = Table;
                 if (result.workbook.truncated)
@@ -2101,7 +2063,11 @@ void FilePreview::load(const Item& item, LoadMode mode)
                 if (!done)
                     loaded->tableMode = false;
             }
-            if (!done && isDir) {
+            if (done) {
+                // The table face stands: the chain below must not run
+                // over it (csv/tsv are text kinds too, and readText
+                // would overwrite kind=Table).
+            } else if (isDir) {
                 step("counting what the folder holds");
                 bool more = false;
                 const auto [folders, files] = countFolder(item.path, &more, stale);
@@ -2771,13 +2737,6 @@ void FilePreview::load(const Item& item, LoadMode mode)
 
 void FilePreview::apply(quint64 generation, std::shared_ptr<Loaded> loaded)
 {
-    if (loaded->spreadsheet) // temporary csv diagnostics, see Loaded
-        qWarning("WinShun: preview apply gen %llu current %llu open %d kind %d tableMode %d "
-                 "delimited %d workbook %d mode %d suffix %s tableResult %d maxCol %d sheets %d",
-            (unsigned long long)generation, (unsigned long long)m_generation.load(),
-            int(m_open), int(loaded->kind), int(loaded->tableMode), int(loaded->delimited),
-            int(loaded->workbook != nullptr), loaded->diagMode, qPrintable(loaded->diagSuffix),
-            loaded->tableResult, loaded->diagMaxCol, loaded->diagSheets);
     if (generation != m_generation.load() || !m_open) {
         if (loaded->pdf.reader) // its process ends on that thread: this one is not to wait for it
             m_lane->worker.post([gone = std::shared_ptr(std::move(loaded->pdf.reader))]() mutable { gone.reset(); });
@@ -2791,7 +2750,7 @@ void FilePreview::apply(quint64 generation, std::shared_ptr<Loaded> loaded)
             loaded->workbook != nullptr)) {
         qWarning("WinShun: preview table guard %d kind %d tableMode %d workbook %d suffix %s",
             guard, int(loaded->kind), int(loaded->tableMode),
-            int(loaded->workbook != nullptr), qPrintable(loaded->diagSuffix));
+            int(loaded->workbook != nullptr), qPrintable(QFileInfo(m_item.path).suffix().toLower()));
         if (guard == 1) {
             loaded->tableMode = false;
         } else {
