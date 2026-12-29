@@ -617,7 +617,6 @@ bool fromTheInternet(const std::wstring& path)
     return zone == '3' || zone == '4';
 }
 
-
 // Text as rows: a line a row, long ones in pieces (never splitting a
 // surrogate pair), each row's colours by the kind of file it is and where
 // the words searched for are in it (GitHub #291). A file's text and an
@@ -1161,6 +1160,8 @@ void FilePreview::setTextExtensions(QStringList extensions)
 
 QString FilePreview::iconUrl() const
 {
+    if (m_archiveMember >= 0) // a member has no file to take an icon from: its type's
+        return FileIconProvider::typeIconUrl(QFileInfo(archiveMemberName()).suffix());
     return m_shown.path.isEmpty() || m_shown.inPlace() ? QString() : FileIconProvider::iconUrl(m_shown.path, m_shown.isDir);
 }
 
@@ -2056,7 +2057,7 @@ void FilePreview::loadMember(int member, LoadMode mode)
                 // Its head, as a text file's: the first 1 MB decoded, the
                 // rest said to be past it.
                 const std::string_view headBytes(read.bytes.data(), std::min(read.bytes.size(), kTextBytes));
-                const filetext::Head head = filetext::decodeHead(headBytes, info.size);
+                const filetext::Head head = filetext::decodeHead(headBytes, std::max<std::uint64_t>(info.size, read.bytes.size()));
                 if (head.status != filetext::Status::Ok) {
                     facts(QCoreApplication::translate("ws::FilePreview", "这个文件不是文本，暂时没法在压缩包里预览"));
                 } else if (head.text.isEmpty()) {
@@ -2156,6 +2157,15 @@ void FilePreview::load(const Item& item, LoadMode mode)
         && m_item.path.compare(item.path, Qt::CaseInsensitive) == 0)
         mode = LoadMode::Source;
     const quint64 generation = ++m_generation;
+    // Another file (or this one again, on a toggle): the member identity
+    // goes now, not when the new face lands. While it loads, the old
+    // archive's bar must not stay up with its arrows still stepping the
+    // old member table over the file now shown. The old face's pixels
+    // stay until the new ones are ready (#186); only the member goes.
+    // A member's own toggles go through loadMember, not here, and a
+    // re-listed archive refills the table in apply().
+    clearArchiveMembers();
+    emit archiveMemberChanged();
     const bool asTable = mode == LoadMode::Table;
     m_handlerNotBefore = mode == LoadMode::Follow ? QDeadlineTimer(kFollowedHandlerWait) : QDeadlineTimer();
     m_item = item;
@@ -2722,7 +2732,12 @@ void FilePreview::load(const Item& item, LoadMode mode)
                             info.size = member.size;
                             info.modified = member.modified;
                             info.locked = member.locked;
-                            made.member = static_cast<int>(loaded->archiveMembers.size());
+                            // A path past the reader's limit: the member is
+                            // kept for stepping onto (its facts say why), but
+                            // its row opens nothing and does not look as if
+                            // it does -- no hand, no hover, as a locked row.
+                            if (member.path.size() <= extractproto::kMaxMemberPath)
+                                made.member = static_cast<int>(loaded->archiveMembers.size());
                             loaded->archiveMembers.append(std::move(info));
                         }
                         loaded->archive.append(std::move(made));

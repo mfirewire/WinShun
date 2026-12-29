@@ -94,6 +94,42 @@ bool writeZipData(const QString& path, const QList<QPair<QString, QByteArray>>& 
     return ok;
 }
 
+// A tar holding a.txt and one file whose name alone is past the reader's
+// 64 KiB path limit (a GNU longname entry; a zip cannot hold such a name,
+// its length field is 16 bits).
+bool writeTarLongName(const QString& path)
+{
+    QByteArray tar;
+    const auto entry = [&tar](const QByteArray& name, char type, const QByteArray& data) {
+        QByteArray header(512, '\0');
+        const auto put = [&header](qsizetype at, const QByteArray& text) {
+            header.replace(at, text.size(), text);
+        };
+        put(0, name.left(100));
+        put(100, QByteArrayLiteral("0000644\0"));
+        put(108, QByteArrayLiteral("0000000\0"));
+        put(116, QByteArrayLiteral("0000000\0"));
+        put(124, QByteArray::number(data.size(), 8).rightJustified(11, '0') + '\0');
+        put(136, QByteArrayLiteral("00000000000\0"));
+        put(148, QByteArrayLiteral("        "));
+        header[156] = type;
+        put(257, QByteArrayLiteral("ustar\0") + QByteArrayLiteral("00"));
+        int sum = 0;
+        for (const char c : header)
+            sum += static_cast<unsigned char>(c);
+        put(148, QByteArray::number(sum, 8).rightJustified(6, '0') + QByteArrayLiteral("\0 "));
+        tar += header;
+        tar += data;
+        tar += QByteArray((512 - data.size() % 512) % 512, '\0');
+    };
+    entry(QByteArrayLiteral("a.txt"), '0', QByteArrayLiteral("hi\n"));
+    const QByteArray deep = QByteArray(66'000, 'a') + QByteArrayLiteral(".txt");
+    entry(QByteArrayLiteral("././@LongLink"), 'L', deep + '\0');
+    entry(deep, '0', QByteArrayLiteral("deep\n"));
+    tar += QByteArray(1024, '\0');
+    QFile out(path);
+    return out.open(QIODevice::WriteOnly) && out.write(tar) == tar.size();
+}
 } // namespace
 
 bool checkArchivePreview(QQmlEngine* engine, const QDir& output, const QString& fixtures, bool narrow)
@@ -334,6 +370,34 @@ bool checkArchivePreview(QQmlEngine* engine, const QDir& output, const QString& 
             check(rows() == before, u"another click closes it: %1 rows"_s.arg(rows()));
         }
     }
+
+    // A member whose path is past the reader's limit: its row opens
+    // nothing (and does not look as if it does), but stepping onto it
+    // lands on its facts, which say why. Then another file shown: the
+    // member identity is gone at once, not when the new face lands, so
+    // the old bar cannot step the old table over the new file.
+    const QString longName = zips + u"/long-name.tar"_s;
+    check(writeTarLongName(longName), u"made the tar with a name past the path limit"_s);
+    showFile(longName);
+    check(look.kind() == FilePreview::Archive && look.archiveMemberCount() == 2,
+        u"the long-name tar lists both members: %1"_s.arg(look.archiveMemberCount()));
+    int longRow = -1;
+    for (int i = 0; i < rows(); ++i) {
+        if (look.archiveRows()->index(i, 0).data(ArchiveRows::NameRole).toString().size() > 60'000)
+            longRow = i;
+    }
+    check(longRow >= 0 && look.archiveRows()->index(longRow, 0).data(ArchiveRows::MemberRole).toInt() == -1,
+        u"the over-long row names no member to open"_s);
+    look.openArchiveMember(0);
+    waitMember();
+    check(look.kind() == FilePreview::Text && look.archiveMember() == 0, u"the short member opens"_s);
+    look.stepArchiveMember(1);
+    waitMember();
+    check(look.kind() == FilePreview::Facts && look.facts().join(u' ').contains(u"路径太长"_s),
+        u"stepping onto the over-long member is its facts: "_s + look.facts().join(u' '));
+    look.show({.path = QDir::toNativeSeparators(empty), .name = QFileInfo(empty).fileName()});
+    check(look.archiveMember() == -1 && look.archiveMemberCount() == 0,
+        u"another file shown: the member is gone before it loads"_s);
 
     // The empty one.
     showFile(empty);

@@ -765,6 +765,11 @@ QString FileIconProvider::iconUrl(const QString& path, bool isDir)
     return u"image://fileicon/ext/"_s + encode(suffix);
 }
 
+QString FileIconProvider::typeIconUrl(const QString& suffix)
+{
+    return u"image://fileicon/ext/"_s + encode(suffix.toLower());
+}
+
 QString FileIconProvider::commandIconUrl(const QString& command, const QString& directory, const QString& icon, bool dark)
 {
     return u"image://fileicon/command/"_s + encode(command) + u'/' + encode(directory) + u'/' + encode(icon)

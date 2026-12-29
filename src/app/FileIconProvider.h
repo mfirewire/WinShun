@@ -34,6 +34,8 @@ public:
     QImage image(const QString& id, const QSize& requestedSize);
 
     static QString iconUrl(const QString& path, bool isDir);
+    // The icon of a type alone, for a file that is not one (an archive member).
+    static QString typeIconUrl(const QString& suffix);
     // A custom command's embedded picture, else its program (resolved only
     // on the image-loader thread); a command glyph if it cannot be found.
     static QString commandIconUrl(const QString& command, const QString& directory, const QString& icon, bool dark);

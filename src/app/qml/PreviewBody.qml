@@ -169,6 +169,13 @@ Item {
             }
         }
         TapHandler {
+            // A member picture: one tap back to the list, as upstream has
+            // it; a double tap still zooms (the single tap waits it out).
+            exclusiveSignals: TapHandler.DoubleTap
+            onTapped: {
+                if (body.preview.archiveMember >= 0)
+                    body.preview.closeArchiveMember()
+            }
             onDoubleTapped: (eventPoint) => {
                 if (picture.zoom > 0)
                     picture.zoom = 0
