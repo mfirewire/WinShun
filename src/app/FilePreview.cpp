@@ -1981,7 +1981,12 @@ void FilePreview::setPointerInText(TextFace face, bool hovered)
 // non-empty, said cheaply. The lines: a row with words, or more than one
 // row (their joining newline is text too); one empty row is nothing. The
 // laid-out blocks: a block with plain words (a rule, a picture with no alt
-// is nothing). The dump: a byte. Every other face, for now: no.
+// is nothing). The dump: a byte. The table: a data row of the sheet shown
+// and a column to put it in (a sheet of empty cells still copies as its
+// tabs and newlines; no columns, formatTsv is empty and there is nothing
+// to take). The rows and the archive list: a row shown. The facts: a
+// pair. A handler's or a PDF's pages, a picture, a message: no -- and
+// the facts under a handler still opening are its kind, not Facts.
 bool FilePreview::hasSelectableText() const
 {
     if (!m_open || m_external)
@@ -2001,6 +2006,14 @@ bool FilePreview::hasSelectableText() const
     }
     if (m_kind == Hex)
         return m_hex.byteCount() > 0;
+    if (m_kind == Table)
+        return m_table && m_table->hasDataRows() && m_table->columnCount() > 0;
+    if (m_kind == Rows)
+        return m_previewRows.rowCount() > 0;
+    if (m_kind == Archive)
+        return m_archive.rowCount() > 0;
+    if (m_kind == Facts)
+        return !m_facts.isEmpty();
     return false;
 }
 
@@ -2008,8 +2021,8 @@ bool FilePreview::allSelected() const
 {
     if (!hasSelectableText())
         return false;
-    if (markdownRendered())
-        return m_allPicked;
+    if (markdownRendered() || m_kind == Table || m_kind == Rows || m_kind == Archive || m_kind == Facts)
+        return m_allPicked; // a picked face: selectAll's mark, an ordinary pick clears it
     // The lines and the dump: the pick runs from the first row's start to
     // the last row's end, whichever way it was dragged.
     const bool forward = m_selFromRow < m_selToRow || (m_selFromRow == m_selToRow && m_selFromPos <= m_selToPos);
@@ -2046,6 +2059,21 @@ QString FilePreview::allText() const
     }
     if (m_kind == Hex)
         return m_hex.allText();
+    if (m_kind == Table)
+        return m_table->formatTsv(false); // the sheet shown, its header row in its place, as a row copy is
+    if (m_kind == Rows)
+        return m_previewRows.allVisibleText(); // the rows shown, folded-away ones not in it
+    if (m_kind == Archive)
+        return m_archive.allVisibleText(); // the list shown, the same
+    if (m_kind == Facts) {
+        // Label and value a line, as the two columns show them; an odd
+        // tail (none is made) stands alone rather than dropping.
+        QStringList lines;
+        lines.reserve((m_facts.size() + 1) / 2);
+        for (qsizetype i = 0; i < m_facts.size(); i += 2)
+            lines.append(i + 1 < m_facts.size() ? m_facts[i] + u'\t' + m_facts[i + 1] : m_facts[i]);
+        return lines.join(u'\n');
+    }
     const QStringList rows = m_lines.stringList();
     return rows.isEmpty() ? QString() : textRange(0, 0, static_cast<int>(rows.size()) - 1, static_cast<int>(rows.last().size()));
 }
@@ -2054,7 +2082,7 @@ bool FilePreview::selectAll()
 {
     if (!hasSelectableText())
         return false;
-    if (markdownRendered()) {
+    if (markdownRendered() || m_kind == Table || m_kind == Rows || m_kind == Archive || m_kind == Facts) {
         const bool hadAll = allSelected();
         m_selectingAll = true;
         setPickedText(allText());

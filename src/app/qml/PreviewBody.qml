@@ -95,6 +95,23 @@ Item {
                 textView: true
                 dpr: body.dpr
             }
+            // The pointer in the table, for Ctrl+A: over the grid (its
+            // header bar and the blank under a short sheet count), not
+            // over the sheet chips above it. No cursorShape: the grid's
+            // own (a column edge's split) stands. A click in a cell is
+            // the interacted word (ContentTableView's rowMouse).
+            Item {
+                objectName: "previewTableHover"
+                property var capturedPreview: null
+                Component.onCompleted: capturedPreview = body.preview
+                Component.onDestruction: if (capturedPreview) capturedPreview.setPointerInText(FilePreview.TableFace, false)
+                anchors.fill: grid
+                anchors.rightMargin: 14 // the scroll bar's strip is not the text
+                HoverHandler {
+                    enabled: body.preview.kind === FilePreview.Table
+                    onHoveredChanged: body.preview.setPointerInText(FilePreview.TableFace, hovered)
+                }
+            }
         }
     }
 
@@ -1661,6 +1678,14 @@ Item {
                     color: Theme.hover
                     visible: row.clickable && pointer.hovered
                 }
+                Rectangle { // Ctrl+A took the list whole: every row shown wears it
+                    anchors.fill: parent
+                    anchors.leftMargin: 6
+                    anchors.rightMargin: 6
+                    radius: Theme.smallControlRadius
+                    color: Theme.textSelection
+                    visible: body.preview.allSelected
+                }
                 HoverHandler {
                     id: pointer
                     cursorShape: row.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor
@@ -1722,6 +1747,36 @@ Item {
                     font.italic: row.more
                     font.pixelSize: Theme.uiBody
                     font.contextFontMerging: true
+                }
+            }
+        }
+        // The pointer in the list, and a tap in it, for Ctrl+A: over the
+        // list (the blank under a short one counts), not over its head.
+        // A tap past the drag threshold is a scroll, not a taking-up;
+        // touch is not counted, as the pickers do not count it. A tap
+        // after Ctrl+A lets the whole pick go (a folder's own tap still
+        // folds it: the handlers stand together). No cursorShape: a
+        // clickable row's hand stands.
+        Item {
+            objectName: "previewArchiveHover"
+            property var capturedPreview: null
+            Component.onCompleted: capturedPreview = body.preview
+            Component.onDestruction: if (capturedPreview) capturedPreview.setPointerInText(FilePreview.ArchiveFace, false)
+            visible: archive.shown
+            anchors.fill: archiveList
+            anchors.rightMargin: 14 // the scroll bar's strip is not the text
+            HoverHandler {
+                enabled: archive.shown
+                onHoveredChanged: body.preview.setPointerInText(FilePreview.ArchiveFace, hovered)
+            }
+            TapHandler {
+                enabled: archive.shown
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                onTapped: {
+                    body.preview.markTextInteracted()
+                    if (body.preview.allSelected)
+                        body.preview.setPickedText("")
                 }
             }
         }
@@ -1790,6 +1845,14 @@ Item {
                     color: Theme.hover
                     visible: row.foldable && rowPointer.hovered
                 }
+                Rectangle { // Ctrl+A took the rows whole: every row shown wears it
+                    anchors.fill: parent
+                    anchors.leftMargin: 6
+                    anchors.rightMargin: 6
+                    radius: Theme.smallControlRadius
+                    color: Theme.textSelection
+                    visible: body.preview.allSelected
+                }
                 HoverHandler {
                     id: rowPointer
                     cursorShape: row.foldable ? Qt.PointingHandCursor : Qt.ArrowCursor
@@ -1837,6 +1900,33 @@ Item {
                     color: row.container !== 0 ? Theme.faint : Theme.subtext
                     font.pixelSize: Theme.uiBody
                     font.contextFontMerging: true
+                }
+            }
+        }
+        // The pointer in the rows, and a tap in them, for Ctrl+A: as the
+        // archive list's overlay above (blank under a short tree counts,
+        // a drag-scroll does not, a tap after Ctrl+A lets it go, a
+        // container's own tap still folds it, no cursorShape of its own).
+        Item {
+            objectName: "previewRowsHover"
+            property var capturedPreview: null
+            Component.onCompleted: capturedPreview = body.preview
+            Component.onDestruction: if (capturedPreview) capturedPreview.setPointerInText(FilePreview.RowsFace, false)
+            visible: rowsFace.shown
+            anchors.fill: rowsList
+            anchors.rightMargin: 14 // the scroll bar's strip is not the text
+            HoverHandler {
+                enabled: rowsFace.shown
+                onHoveredChanged: body.preview.setPointerInText(FilePreview.RowsFace, hovered)
+            }
+            TapHandler {
+                enabled: rowsFace.shown
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                onTapped: {
+                    body.preview.markTextInteracted()
+                    if (body.preview.allSelected)
+                        body.preview.setPickedText("")
                 }
             }
         }
@@ -1927,6 +2017,7 @@ Item {
         }
         Grid {
             id: factsTable
+            objectName: "previewFactsTable"
             property real labels: 0 // the widest of them, which a narrow window's values leave room for
             anchors.horizontalCenter: parent.horizontalCenter
             visible: !facts.opening
@@ -1953,6 +2044,49 @@ Item {
                     maximumLineCount: 4
                     elide: Text.ElideRight
                 }
+            }
+        }
+    }
+
+    // The pointer in the facts, and a tap in them, for Ctrl+A: the
+    // table's own place only (the thumbnail above it is not text, and
+    // the facts under a handler still opening are not the face). It
+    // stands beside the facts column, bound to the table's place in it
+    // (anchors cannot reach a nephew, and a Column allows no fill);
+    // its handlers are enabled one by one, a disabled parent not
+    // stopping hover. Under the words (z below the column) so the
+    // whole-pick ground is the table's background, never over its text;
+    // the handlers hear through the words, which take no press.
+    Item {
+        objectName: "previewFactsHover"
+        property var capturedPreview: null
+        Component.onCompleted: capturedPreview = body.preview
+        Component.onDestruction: if (capturedPreview) capturedPreview.setPointerInText(FilePreview.FactsFace, false)
+        visible: body.preview.kind === FilePreview.Facts
+        z: -1
+        x: facts.x + factsTable.x
+        y: facts.y + factsTable.y
+        width: factsTable.width
+        height: factsTable.height
+        Rectangle { // Ctrl+A took the facts whole
+            anchors.fill: parent
+            anchors.margins: -6
+            radius: Theme.smallControlRadius
+            color: Theme.textSelection
+            visible: body.preview.allSelected
+        }
+        HoverHandler {
+            enabled: body.preview.kind === FilePreview.Facts
+            onHoveredChanged: body.preview.setPointerInText(FilePreview.FactsFace, hovered)
+        }
+        TapHandler {
+            enabled: body.preview.kind === FilePreview.Facts
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            onTapped: {
+                body.preview.markTextInteracted()
+                if (body.preview.allSelected)
+                    body.preview.setPickedText("")
             }
         }
     }

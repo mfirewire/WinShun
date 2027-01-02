@@ -62,6 +62,12 @@ public:
     Q_INVOKABLE void toggle(int visible);
     // The rows in all, the ones the list shows.
     int total() const { return static_cast<int>(m_rows.size()); }
+    // The rows shown, whole (Ctrl+A): the name at its shown indent (two
+    // spaces a level, capped as the delegate caps it), a folder's count
+    // and size after a tab as its row shows them, a file's size likewise.
+    // Folded-away rows are not in it; a locked member is named as shown,
+    // with no lock mark of its own.
+    QString allVisibleText() const;
 
     int rowCount(const QModelIndex& parent = {}) const override { return parent.isValid() ? 0 : static_cast<int>(m_visible.size()); }
     QVariant data(const QModelIndex& index, int role) const override;

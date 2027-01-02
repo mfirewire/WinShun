@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QHash>
+#include <QStringList>
 #include <QVariant>
 
 #include <algorithm>
@@ -103,6 +104,23 @@ QHash<int, QByteArray> PreviewRows::roleNames() const
 {
     return {{KeyRole, "key"}, {TextRole, "text"}, {LevelRole, "level"}, {ChildrenRole, "children"},
         {ContainerRole, "container"}, {OpenRole, "open"}};
+}
+
+QString PreviewRows::allVisibleText() const
+{
+    QStringList lines;
+    lines.reserve(m_visible.size());
+    for (const int i : m_visible) {
+        const Row& row = m_rows[i];
+        // A container's words are the delegate's: "{ n }" / "[ n ]" (its
+        // own text is empty); a scalar's are its whole text, not elided.
+        const QString text = row.container != 0
+            ? (row.container == 1 ? QStringLiteral("{ ") : QStringLiteral("[ "))
+                + QString::number(row.children) + (row.container == 1 ? QStringLiteral(" }") : QStringLiteral(" ]"))
+            : row.text;
+        lines.append(row.key + u'\t' + text);
+    }
+    return lines.join(u'\n');
 }
 
 } // namespace ws

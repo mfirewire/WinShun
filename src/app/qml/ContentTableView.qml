@@ -727,11 +727,14 @@ Item {
                     }
                 }
 
-                // Data row background.
+                // Data row background. Ctrl+A in a preview took the sheet
+                // whole (preview.allSelected): every row wears the pick's
+                // ground; in the pane there is no preview and none shows.
                 Rectangle {
                     visible: !rowItem.isSection
                     anchors.fill: parent
-                    color: rowItem.current ? Theme.selection
+                    color: table.preview?.allSelected ? Theme.textSelection
+                        : rowItem.current ? Theme.selection
                         : rowItem.hit ? Theme.hover
                         : rowItem.isHeader && table.textView ? Theme.hover
                         : "transparent"
@@ -831,7 +834,8 @@ Item {
                     }
                     Rectangle {
                         anchors.fill: parent
-                        color: rowItem.current ? Theme.selection
+                        color: table.preview?.allSelected ? Theme.textSelection
+                            : rowItem.current ? Theme.selection
                             : rowItem.hit ? Theme.hover
                             : rowItem.isHeader && table.textView ? Theme.hover
                             : "transparent"
@@ -885,6 +889,16 @@ Item {
                         const colIdx = inGutter ? -1 : table.columnAtX(mouse.x - table.gutterWidth)
                         if (table.preview) {
                             // The launcher or Explorer still owns Ctrl+C and the arrow keys.
+                            // The click is in the text, for Ctrl+A's gate (either
+                            // button); in the pane there is no preview to tell.
+                            table.preview.markTextInteracted()
+                            // After Ctrl+A, the same cell again: setSelection
+                            // of the same place says nothing, and the whole
+                            // pick would stand over a click that meant this
+                            // cell (the menu's copy of it too). Let go first,
+                            // then take it: the pick is the cell's words.
+                            if (table.preview.allSelected)
+                                table.tableModel.setSelection(-1, -1)
                             table.tableModel.setSelection(rowItem.index, colIdx)
                         } else {
                             tableList.forceActiveFocus()

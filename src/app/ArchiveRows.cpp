@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QHash>
+#include <QStringList>
 #include <QVariant>
 
 #include <algorithm>
@@ -115,6 +116,28 @@ QHash<int, QByteArray> ArchiveRows::roleNames() const
 {
     return {{NameRole, "name"}, {DepthRole, "depth"}, {FolderRole, "folder"}, {OpenRole, "open"}, {SizeRole, "size"},
         {ItemsRole, "items"}, {LockedRole, "locked"}, {MoreRole, "more"}, {MemberRole, "member"}};
+}
+
+QString ArchiveRows::allVisibleText() const
+{
+    QStringList lines;
+    lines.reserve(m_visible.size());
+    for (const int i : m_visible) {
+        const Row& row = m_rows[i];
+        // The delegate's indent (16 a level, capped at 12) at two spaces
+        // a level, then the name; what its right side shows follows a
+        // tab -- a folder's count and size (either alone when that is
+        // all it shows), a file's size. A "more" row is its name alone.
+        QString line = QString(std::min(row.depth, 12) * 2, u' ') + row.name;
+        if (row.folder && !row.items.isEmpty() && !row.size.isEmpty())
+            line += u'\t' + row.items + QStringLiteral("  ·  ") + row.size;
+        else if (row.folder && !row.items.isEmpty())
+            line += u'\t' + row.items;
+        else if (!row.size.isEmpty())
+            line += u'\t' + row.size;
+        lines.append(line);
+    }
+    return lines.join(u'\n');
 }
 
 } // namespace ws

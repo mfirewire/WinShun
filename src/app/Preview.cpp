@@ -9185,8 +9185,293 @@ void checkFileGallery(Launcher& launcher, IndexService& index, SystemCatalog& pl
                 pump(150);
                 check(filePreview.pointerInText(),
                     "the pointer left the text when the face under it changed");
+                // The other four faces (CA2): the table's sheet, the rows
+                // and the archive list as shown, the facts. Hover and taps
+                // are synthetic pointer events at the faces' own places,
+                // never setPointerInText called by hand.
+                const auto movePointer = [&](QQuickWindow* win, const QPointF& scene) {
+                    if (!win)
+                        return;
+                    QMouseEvent move(QEvent::MouseMove, scene, win->mapToGlobal(scene.toPoint()),
+                        Qt::NoButton, Qt::NoButton, {});
+                    QCoreApplication::sendEvent(win, &move);
+                    pump(120);
+                };
+                const auto clickPointer = [&](QQuickWindow* win, const QPointF& scene, Qt::MouseButton button) {
+                    if (!win)
+                        return;
+                    QMouseEvent press(QEvent::MouseButtonPress, scene, win->mapToGlobal(scene.toPoint()),
+                        button, button, {});
+                    QMouseEvent release(QEvent::MouseButtonRelease, scene, win->mapToGlobal(scene.toPoint()),
+                        button, {}, {});
+                    QCoreApplication::sendEvent(win, &press);
+                    pump(40);
+                    QCoreApplication::sendEvent(win, &release);
+                    pump(120);
+                };
+                const auto showFolder = [&](const QString& name) -> QQuickWindow* {
+                    const QString native = QDir::toNativeSeparators(temporary.filePath(name));
+                    timeout.restart();
+                    for (;;) {
+                        if (!filePreview.isShowing(native))
+                            filePreview.show({.path = native, .name = name, .isDir = true});
+                        pump(10);
+                        if (timeout.elapsed() >= 5000)
+                            break;
+                        if (filePreview.isShowing(native) && !filePreview.reading()
+                            && filePreview.kind() != FilePreview::Loading) {
+                            pump(200);
+                            if (filePreview.isShowing(native))
+                                break;
+                        }
+                    }
+                    return qobject_cast<QQuickWindow*>(filePreview.window());
+                };
+                // Table: the sheet shown as TSV, header row in its place.
+                shown = showFile(u"scores.csv"_s, "name,score\nalpha,1\nbeta,2\n");
+                copyAll = shown ? visualNamed(shown->contentItem(), u"previewCopyAll"_s) : nullptr;
+                check(filePreview.kind() == FilePreview::Table && filePreview.hasSelectableText()
+                        && copyAll && copyAll->isVisible(),
+                    "a table preview offers no copy-all");
+                check(filePreview.selectAll() && filePreview.allSelected()
+                        && filePreview.selectedText() == filePreview.allText()
+                        && filePreview.allText() == u"name\tscore\nalpha\t1\nbeta\t2\n"_s
+                        && filePreview.allText() == filePreview.tableModel()->formatTsv(false),
+                    "Ctrl+A in the table did not take the sheet as TSV");
+                auto* grid = shown ? visualNamed(shown->contentItem(), u"previewTable"_s) : nullptr;
+                if (grid && shown) // the blank under a short sheet is the table still
+                    movePointer(shown, grid->mapToScene(QPointF(120, grid->height() - 24)));
+                check(filePreview.pointerInText(), "the pointer under a short table is not known");
+                // A cell click is in the text; the same cell after Ctrl+A
+                // is that cell again, either button (the menu's copy of
+                // it was a dead item before copySelection).
+                const QPointF cell = grid ? grid->mapToScene(QPointF(68, 45)) : QPointF();
+                launcher.clearPreviewTextInteracted();
+                clickPointer(shown, cell, Qt::LeftButton);
+                check(filePreview.interactedWithText() && filePreview.selectedText() == u"name"_s
+                        && !filePreview.allSelected(),
+                    "a table cell click was not taken up as the cell");
+                filePreview.selectAll();
+                clickPointer(shown, cell, Qt::LeftButton);
+                check(!filePreview.allSelected() && filePreview.selectedText() == u"name"_s,
+                    "the same cell after Ctrl+A did not become the pick again");
+                filePreview.selectAll();
+                clickPointer(shown, cell, Qt::RightButton);
+                check(!filePreview.allSelected() && filePreview.selectedText() == u"name"_s,
+                    "a right click on the same cell after Ctrl+A left the whole sheet picked");
+                check(filePreview.copySelection()
+                        && QGuiApplication::clipboard()->text() == u"name"_s,
+                    "copying the picked cell did not copy it");
+                if (grid && shown) // let the menu go: a press on the blank under the rows
+                    clickPointer(shown, grid->mapToScene(QPointF(68, grid->height() - 24)), Qt::LeftButton);
+                // Another sheet shown: the pick was the old sheet's. (One
+                // sheet here, shown again through the same assign that a
+                // sheet switch goes through; a many-sheet book is the
+                // device list's.)
+                filePreview.selectAll();
+                filePreview.showSheet(0);
+                pump(120);
+                check(!filePreview.allSelected() && filePreview.selectedText().isEmpty(),
+                    "the pick stood after the sheet was shown again");
+                // Empty cells are still a table to take whole.
+                shown = showFile(u"gaps.csv"_s, "a,\n,b\n");
+                check(filePreview.kind() == FilePreview::Table && filePreview.hasSelectableText()
+                        && filePreview.selectAll() && filePreview.allText() == u"a\t\n\tb\n"_s,
+                    "a table of empty cells is not offered whole");
+                // No columns, no data rows: formatTsv says nothing, and
+                // the face is not offered (the model's half of the rule;
+                // an empty sheet of a real book is the device list's).
+                {
+                    ContentTableModel bare;
+                    auto book = std::make_shared<tableproto::Workbook>();
+                    book->sheets.emplace_back();
+                    bare.previewSheet(book, 0);
+                    check(bare.columnCount() == 0 && !bare.hasDataRows() && bare.formatTsv(false).isEmpty(),
+                        "a sheet with no columns still has TSV to take");
+                }
+                // Rows: the tree as shown, folded-away rows left out.
+                shown = showFile(u"tree.json"_s, "{\"alpha\":{\"beta\":1,\"gamma\":2},\"delta\":\"x\"}\n");
+                copyAll = shown ? visualNamed(shown->contentItem(), u"previewCopyAll"_s) : nullptr;
+                check(filePreview.kind() == FilePreview::Rows && filePreview.hasSelectableText()
+                        && copyAll && copyAll->isVisible() && filePreview.selectAll()
+                        && filePreview.allText().contains(u"alpha\t{ 2 }"_s)
+                        && filePreview.allText().contains(u"beta\t1"_s)
+                        && filePreview.allText().contains(u"gamma\t2"_s),
+                    "Ctrl+A in the rows did not take the tree as shown");
+                filePreview.togglePreviewRow(1); // alpha folds: the pick no longer matches
+                pump(120);
+                check(!filePreview.allSelected() && filePreview.selectedText().isEmpty(),
+                    "the pick stood after a container folded");
+                check(filePreview.selectAll()
+                        && filePreview.allText() == u"\t{ 1 }\nalpha\t{ 2 }\ndelta\tx"_s,
+                    "the folded rows are still in the whole pick");
+                auto* rowsList = shown ? visualNamed(shown->contentItem(), u"previewRows"_s) : nullptr;
+                if (rowsList && shown) // the blank under a short tree
+                    movePointer(shown, rowsList->mapToScene(QPointF(120, rowsList->height() - 24)));
+                check(filePreview.pointerInText(), "the pointer under a short tree is not known");
+                launcher.clearPreviewTextInteracted();
+                if (rowsList && shown)
+                    clickPointer(shown, rowsList->mapToScene(QPointF(120, rowsList->height() - 24)), Qt::LeftButton);
+                check(filePreview.interactedWithText() && !filePreview.allSelected()
+                        && filePreview.selectedText().isEmpty(),
+                    "a tap under the rows did not take the text up and let the pick go");
+                // The container's own tap still folds and unfolds it,
+                // under the overlay that hears the same tap.
+                launcher.clearPreviewTextInteracted();
+                if (rowsList && shown)
+                    clickPointer(shown, rowsList->mapToScene(QPointF(60, 42)), Qt::LeftButton);
+                check(filePreview.interactedWithText() && filePreview.allText().contains(u"beta\t1"_s),
+                    "a container's tap did not unfold it under the overlay");
+                // A drag that scrolls is not a taking-up.
+                {
+                    QByteArray many = "{";
+                    for (int i = 0; i < 80; ++i)
+                        many += (i ? "," : "") + QByteArray("\"key") + QByteArray::number(i)
+                            + "\":" + QByteArray::number(i);
+                    many += "}\n";
+                    shown = showFile(u"many.json"_s, many);
+                    rowsList = shown ? visualNamed(shown->contentItem(), u"previewRows"_s) : nullptr;
+                    launcher.clearPreviewTextInteracted();
+                    if (rowsList && shown) {
+                        const QPointF from = rowsList->mapToScene(QPointF(160, 220));
+                        const QPointF to = rowsList->mapToScene(QPointF(160, 90));
+                        QMouseEvent press(QEvent::MouseButtonPress, from, shown->mapToGlobal(from.toPoint()),
+                            Qt::LeftButton, Qt::LeftButton, {});
+                        QCoreApplication::sendEvent(shown, &press);
+                        for (int step = 1; step <= 4; ++step) {
+                            const QPointF at = from + (to - from) * step / 4;
+                            QMouseEvent move(QEvent::MouseMove, at, shown->mapToGlobal(at.toPoint()),
+                                Qt::NoButton, Qt::LeftButton, {});
+                            QCoreApplication::sendEvent(shown, &move);
+                            pump(40);
+                        }
+                        QMouseEvent release(QEvent::MouseButtonRelease, to, shown->mapToGlobal(to.toPoint()),
+                            Qt::LeftButton, {}, {});
+                        QCoreApplication::sendEvent(shown, &release);
+                        pump(120);
+                    }
+                    check(!filePreview.interactedWithText(), "a drag-scroll of the rows was taken as a tap");
+                }
+                // Archive list (a folder's tree): names at their indent,
+                // a folder's count and size, folded-away rows left out.
+                QDir(temporary.path()).mkpath(u"pack/inner"_s);
+                QDir(temporary.path()).mkpath(u"emptyfacts"_s);
+                {
+                    QFile deep(temporary.filePath(u"pack/inner/deep.txt"_s));
+                    if (deep.open(QIODevice::WriteOnly))
+                        deep.write("deep\n");
+                    QFile top(temporary.filePath(u"pack/top.txt"_s));
+                    if (top.open(QIODevice::WriteOnly))
+                        top.write("top\n");
+                }
+                shown = showFolder(u"pack"_s);
+                copyAll = shown ? visualNamed(shown->contentItem(), u"previewCopyAll"_s) : nullptr;
+                check(filePreview.kind() == FilePreview::Archive && filePreview.hasSelectableText()
+                        && copyAll && copyAll->isVisible() && filePreview.selectAll()
+                        && filePreview.allText().contains(u"inner\t1 项  ·  "_s)
+                        && filePreview.allText().contains(u"\n  deep.txt\t"_s)
+                        && filePreview.allText().contains(u"\ntop.txt\t"_s),
+                    "Ctrl+A in the list did not take it as shown");
+                filePreview.toggleArchiveFolder(0); // inner folds
+                pump(120);
+                check(!filePreview.allSelected() && filePreview.selectedText().isEmpty(),
+                    "the pick stood after a folder folded");
+                check(filePreview.selectAll() && !filePreview.allText().contains(u"deep.txt"_s)
+                        && filePreview.allText().contains(u"inner\t"_s)
+                        && filePreview.allText().contains(u"top.txt"_s),
+                    "the folded folder's rows are still in the whole pick");
+                auto* archiveList = shown ? visualNamed(shown->contentItem(), u"previewArchiveRows"_s) : nullptr;
+                launcher.clearPreviewTextInteracted();
+                if (archiveList && shown)
+                    clickPointer(shown, archiveList->mapToScene(QPointF(120, archiveList->height() - 24)),
+                        Qt::LeftButton);
+                check(filePreview.interactedWithText() && !filePreview.allSelected()
+                        && filePreview.selectedText().isEmpty(),
+                    "a tap under the list did not take the text up and let the pick go");
+                if (archiveList && shown) // the folder's own tap still unfolds it
+                    clickPointer(shown, archiveList->mapToScene(QPointF(60, 14)), Qt::LeftButton);
+                check(filePreview.allText().contains(u"deep.txt"_s),
+                    "a folder's tap did not unfold it under the overlay");
+                // Facts: label and value a line; the table's place is the
+                // text, the thumbnail's and the title's are not.
+                shown = showFolder(u"emptyfacts"_s);
+                copyAll = shown ? visualNamed(shown->contentItem(), u"previewCopyAll"_s) : nullptr;
+                const QStringList factLines = filePreview.allText().split(u'\n');
+                bool pairs = filePreview.facts().size() % 2 == 0
+                    && factLines.size() * 2 == filePreview.facts().size();
+                for (const QString& line : factLines)
+                    pairs = pairs && line.contains(u'\t');
+                check(filePreview.kind() == FilePreview::Facts && filePreview.hasSelectableText()
+                        && copyAll && copyAll->isVisible() && pairs
+                        && filePreview.allText().contains(u"包含\t空文件夹"_s),
+                    "Ctrl+A in the facts did not take label and value a line");
+                auto* factsTable = shown ? visualNamed(shown->contentItem(), u"previewFactsTable"_s) : nullptr;
+                if (factsTable && shown)
+                    movePointer(shown, factsTable->mapToScene(
+                        QPointF(factsTable->width() / 2, factsTable->height() / 2)));
+                check(filePreview.pointerInText(), "the pointer in the facts is not known");
+                movePointer(shown, QPointF(8, 8)); // the title bar is not the text
+                check(!filePreview.pointerInText(), "the pointer on the title bar counts as in the facts");
+                filePreview.selectAll();
+                launcher.clearPreviewTextInteracted();
+                if (factsTable && shown)
+                    clickPointer(shown, factsTable->mapToScene(
+                        QPointF(factsTable->width() / 2, factsTable->height() / 2)), Qt::LeftButton);
+                check(filePreview.interactedWithText() && !filePreview.allSelected()
+                        && filePreview.selectedText().isEmpty(),
+                    "a tap in the facts did not take the text up and let the pick go");
+                // A still pointer, face after face under it, both ways:
+                // lines to the table and back, on to the rows and the
+                // list, and from the facts back to the lines. No move is
+                // sent after the first: the faces change under it.
+                shown = showFile(u"lines.txt"_s, [] {
+                    QByteArray text;
+                    for (int i = 1; i <= 600; ++i)
+                        text += "line " + QByteArray::number(i) + " of the preview text\n";
+                    return text;
+                }());
+                lines = shown ? visualNamed(shown->contentItem(), u"previewTextLines"_s) : nullptr;
+                if (lines && shown)
+                    movePointer(shown, lines->mapToScene(QPointF(120, 110)));
+                shown = showFile(u"scores.csv"_s, "name,score\nalpha,1\nbeta,2\n");
+                pump(200);
+                check(filePreview.pointerInText(),
+                    "the pointer left the text when the lines became a table under it");
+                shown = showFile(u"lines.txt"_s, [] {
+                    QByteArray text;
+                    for (int i = 1; i <= 600; ++i)
+                        text += "line " + QByteArray::number(i) + " of the preview text\n";
+                    return text;
+                }());
+                pump(200);
+                check(filePreview.pointerInText(),
+                    "the pointer left the text when the table became lines under it");
+                shown = showFile(u"tree.json"_s, "{\"alpha\":{\"beta\":1,\"gamma\":2},\"delta\":\"x\"}\n");
+                pump(200);
+                check(filePreview.pointerInText(),
+                    "the pointer left the text when the lines became rows under it");
+                shown = showFolder(u"pack"_s);
+                pump(200);
+                check(filePreview.pointerInText(),
+                    "the pointer left the text when the rows became a list under it");
+                shown = showFolder(u"emptyfacts"_s);
+                factsTable = shown ? visualNamed(shown->contentItem(), u"previewFactsTable"_s) : nullptr;
+                if (factsTable && shown)
+                    movePointer(shown, factsTable->mapToScene(
+                        QPointF(factsTable->width() / 2, factsTable->height() / 2)));
+                check(filePreview.pointerInText(), "the pointer in the facts is not known before the lines");
+                shown = showFile(u"lines.txt"_s, [] {
+                    QByteArray text;
+                    for (int i = 1; i <= 600; ++i)
+                        text += "line " + QByteArray::number(i) + " of the preview text\n";
+                    return text;
+                }());
+                pump(200);
+                check(filePreview.pointerInText(),
+                    "the pointer left the text when the facts became lines under it");
                 filePreview.close();
-                say(u"preview Ctrl+A: lines, Markdown and hex whole, copy-all, the box first, Alt the rows'"_s);
+                say(u"preview Ctrl+A: lines, Markdown and hex whole, copy-all, the box first, Alt the rows'; "
+                    "the table, rows, list and facts whole as shown, a still pointer kept across faces"_s);
             }
             // Drawings and layered pictures (GitHub #297): an Illustrator
             // file by its PDF part, a Photoshop one by its flattened picture,

@@ -216,7 +216,8 @@ class FilePreview : public QObject {
     // Text: the row the view begins at (the page its user was at); -1: the first.
     Q_PROPERTY(int startRow READ startRow NOTIFY contentChanged FINAL)
     // Ctrl+A / 复制全部 (GitHub #755): the face shown has text to take whole
-    // (the lines, the laid-out blocks, the hex dump), and all of it is the
+    // (the lines, the laid-out blocks, the hex dump, the table's sheet, the
+    // rows and the archive list as shown, the facts), and all of it is the
     // pick now. Their own signal: contentChanged would reset the view.
     Q_PROPERTY(bool hasSelectableText READ hasSelectableText NOTIFY selectableChanged FINAL)
     Q_PROPERTY(bool allSelected READ allSelected NOTIFY selectionChanged FINAL)
@@ -237,7 +238,7 @@ public:
     // A text face the pointer can be in (setPointerInText): PreviewBody's
     // overlays report by face, so one face's overlay letting go cannot clear
     // the next face's report when they change places under a still pointer.
-    enum TextFace { LinesFace, MarkdownFace, HexFace };
+    enum TextFace { LinesFace, MarkdownFace, HexFace, TableFace, RowsFace, ArchiveFace, FactsFace };
     Q_ENUM(TextFace)
 
     struct Item {
@@ -343,8 +344,10 @@ public:
     bool hasSelection() const { return !m_picked.isEmpty() || m_selFromRow != m_selToRow || m_selFromPos != m_selToPos; }
     // All of the text shown, taken whole (Ctrl+A, GitHub #755): the lines
     // first to last, the laid-out blocks' plain words joined, the hex dump's
-    // rows -- what is loaded and shown, never the file read again. False
-    // when the face has none (a picture, a table for now, QuickLook's or
+    // rows, the table's current sheet as TSV, the rows and the archive list
+    // as shown (folded-away rows are not in it), the facts label and value
+    // a line -- what is loaded and shown, never the file read again. False
+    // when the face has none (a picture, a PDF's pages, QuickLook's or
     // Seer's window instead of ours): the key then stays its owner's.
     // selectAllRequested tells PreviewBody to draw the whole pick.
     bool hasSelectableText() const;

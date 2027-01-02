@@ -106,6 +106,10 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     QVariantList columns() const { return m_columnsVariant; }
+    int columnCount() const { return static_cast<int>(m_columns.size()); }
+    // A data row among the entries (a section banner is not one): with a
+    // column, formatTsv has something to say (FilePreview's Ctrl+A).
+    bool hasDataRows() const;
     int totalWidth() const { return m_totalWidth; }
     int rowGutterWidth() const { return m_rowGutterWidth; }
     int activeSheet() const { return m_activeSheet; }

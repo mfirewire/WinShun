@@ -338,6 +338,15 @@ int ContentTableModel::rowCount(const QModelIndex& parent) const
     return parent.isValid() ? 0 : static_cast<int>(m_entries.size());
 }
 
+bool ContentTableModel::hasDataRows() const
+{
+    for (const Entry& entry : m_entries) {
+        if (!entry.isSection)
+            return true;
+    }
+    return false;
+}
+
 QHash<int, QByteArray> ContentTableModel::roleNames() const
 {
     return {
