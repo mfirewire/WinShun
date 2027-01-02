@@ -194,7 +194,13 @@ jobs:
       #      tree, saving the refreshed tree under the e5 key, no cold
       #      build); the e5 entry is saved now, so the e4 fallback line
       #      is removed and the old entry ages out under LRU, no manual
-      #      deletion.)
+      #      deletion. e6 bumped 2027-01-02, decay refresh again: the e5
+      #      tree (frozen at d7e4bc44) had accumulated 55 commits / 102
+      #      files and hot Build medians had climbed from ~10.6 to
+      #      ~14.8 min. e5 stays as the restore-keys fallback for this
+      #      first run; once the e6 entry is saved, the next batch
+      #      removes the e5 fallback line and this note turns past
+      #      tense, the old entry ageing out under LRU.)
       #   7. The scripts/build.ps1 configure invocation/arguments change.
       # Pointer comments at each pin site repeat this; this list is the
       # canonical one. The marker file written before the save step
@@ -204,8 +210,9 @@ jobs:
         id: cache-restore
         with:
           path: build/release
-          key: lean-build-win2022-deps-qt6.12.1-e5-${{ hashFiles('CMakePresets.json', 'cmake/**') }}
+          key: lean-build-win2022-deps-qt6.12.1-e6-${{ hashFiles('CMakePresets.json', 'cmake/**') }}
           restore-keys: |
+            lean-build-win2022-deps-qt6.12.1-e6-
             lean-build-win2022-deps-qt6.12.1-e5-
 
       # The restore outputs do not appear in the log by themselves, and

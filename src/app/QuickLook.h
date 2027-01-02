@@ -96,6 +96,8 @@ private:
     bool m_buttonWasDown = false; // watchOpus: a click, once the button is up
     bool m_hint = false;
     QHash<QString, QElapsedTimer> m_journaled; // journal(): step/surface -> last told (a renew makes a new object)
+    QJsonObject m_lastIgnored;
+    QElapsedTimer m_ignoredAt;
     QElapsedTimer m_openedAt; // since open() ran (for early closed-by-watch diagnostics)
     QElapsedTimer m_closedAt; // since close() ran (for stale-showing recovery guard)
     // Used and let go on the worker's thread. The worker last: its thread is
