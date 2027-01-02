@@ -9467,7 +9467,7 @@ void Launcher::startPluginQuery(const QString& text, std::optional<KeywordMode> 
     const bool kinds = m_scope == Content && !m_keyword;
     m_merge->setContentKinds(kinds ? contentTypeExtensions() : QStringList(),
         kinds && m_contentFolder.isEmpty() && m_folderFilter.isEmpty() ? contentTypeFolders() : QStringList());
-    m_merge->setContentFiles(kinds ? splitContentQuery(text, m_regexMode).files : QStringList());
+    m_merge->setContentFiles(kinds ? splitContentQuery(text, m_regexMode).files : QStringList(), m_matchChineseVariants);
     // The keywords offered as rows are 全部's (matchKeyword): in 文件 and 文件夹 they could not be run.
     m_merge->begin(id, text, m_keyword ? m_keyword->pluginId : QString(), m_keyword ? m_keyword->commandId : QString(),
         m_scope == Content, m_scope == All || m_panel);

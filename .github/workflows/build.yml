@@ -747,25 +747,27 @@ jobs:
           Write-Host 'held-file subset F3 (tst_localsend) ok: 3 passed, 0 failed, 0 skipped'
 
       # Crash-backoff subset (L2, 1e8362aa): tst_plugin is not in the
-      # gate, but its far-apart-crashes case runs here. Totals are
-      # exactly 3 passed / 0 failed / 0 skipped: QtTest's own
-      # initTestCase and cleanupTestCase (both counted) plus the one
-      # function, which has no data rows.
+      # gate, but its far-apart-crashes case runs here, with the
+      # content-kinds narrowing case (NF audit rework: the file-name
+      # words follow the Chinese-variant switch). Totals are exactly
+      # 4 passed / 0 failed / 0 skipped: QtTest's own initTestCase
+      # and cleanupTestCase (both counted) plus the two functions,
+      # neither of which has data rows.
       - name: Crash-backoff subset L2 (tst_plugin)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $env:PATH = "$env:QTDIR\bin;$env:PATH"
-          & build/release/tst_plugin.exe -o plugin-subset.txt,txt crashesFarApartWaitTheShortestTime
+          & build/release/tst_plugin.exe -o plugin-subset.txt,txt crashesFarApartWaitTheShortestTime contentProviderRowsNarrowedToKinds
           $code = $LASTEXITCODE
           $body = Get-Content plugin-subset.txt -Raw
           Write-Host $body
           if ($code -ne 0) { throw "tst_plugin subset exited $code" }
           if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_plugin subset output' }
-          if ([int]$Matches[1] -ne 3 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
-            throw "tst_plugin subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 3/0/0"
+          if ([int]$Matches[1] -ne 4 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_plugin subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 4/0/0"
           }
-          Write-Host 'crash-backoff subset L2 (tst_plugin) ok: 3 passed, 0 failed, 0 skipped'
+          Write-Host 'crash-backoff subset L2 (tst_plugin) ok: 4 passed, 0 failed, 0 skipped'
 
       # Maximized-reopen subset (M1, 419f064b): tst_displaygeometry is
       # not in the gate, but its two maximized cases run here. Totals

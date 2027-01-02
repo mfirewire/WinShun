@@ -749,6 +749,7 @@ private slots:
         file(u"2"_s, u"C:\\docs\\牛蛙.docx"_s);
         file(u"3"_s, u"D:\\elsewhere\\牛蛙.png"_s);
         file(u"4"_s, u"C:\\pics\\no-extension"_s);
+        file(u"6"_s, u"C:\\docs\\图书馆合同.docx"_s);
         Item mail;
         mail.id = u"5"_s;
         mail.title = u"牛蛙 mail"_s;
@@ -769,19 +770,26 @@ private slots:
         merge.setContentKinds({u"jpg"_s, u"png"_s}, {u"C:/pics"_s});
         QCOMPARE(answer(2), (QStringList {u"牛蛙.JPG"_s}));
         merge.setContentKinds({}, {});
-        QCOMPARE(answer(3).size(), 5);
+        QCOMPARE(answer(3).size(), 6);
         // The files named among the words ("牛蛙 *.png", "牛蛙 ext:docx"),
         // by themselves and with a kind.
         merge.setContentFiles({u"*.png"_s});
         QCOMPARE(answer(4), (QStringList {u"牛蛙.png"_s}));
         merge.setContentFiles({u"ext:docx;jpg"_s, u"!*.jpg"_s});
-        QCOMPARE(answer(5), (QStringList {u"牛蛙.docx"_s}));
+        QCOMPARE(answer(5), (QStringList {u"牛蛙.docx"_s, u"图书馆合同.docx"_s}));
         merge.setContentKinds({u"jpg"_s, u"png"_s}, {});
         merge.setContentFiles({u"牛*.j*"_s});
         QCOMPARE(answer(6), (QStringList {u"牛蛙.JPG"_s}));
         merge.setContentKinds({}, {});
         merge.setContentFiles({});
-        QCOMPARE(answer(7).size(), 5);
+        QCOMPARE(answer(7).size(), 6);
+        // The file-name words follow the Chinese-variant switch, as the
+        // scan's own onlyFiles does: on, 圖書館 keeps 图书馆合同.docx;
+        // off, it does not.
+        merge.setContentFiles({u"圖書館"_s}, true);
+        QCOMPARE(answer(8), (QStringList {u"图书馆合同.docx"_s}));
+        merge.setContentFiles({u"圖書館"_s}, false);
+        QCOMPARE(answer(9), QStringList {});
     }
 
     // GitHub #202: in 内容, a provider's row with no file stays when it says

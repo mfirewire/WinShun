@@ -498,13 +498,13 @@ void Merge::setContentKinds(QStringList extensions, QStringList folders)
     m_contentFolders = std::move(folders);
 }
 
-void Merge::setContentFiles(const QStringList& files)
+void Merge::setContentFiles(const QStringList& files, bool matchChineseVariants)
 {
     const ParsedQuery query = parseQuery(files.join(u' '));
     if (query.isEmpty() || !query.error.isEmpty())
         m_contentFiles.reset();
     else
-        m_contentFiles.emplace(query, false);
+        m_contentFiles.emplace(query, false, NameMatcher::spellingFor(matchChineseVariants));
 }
 
 bool Merge::contentKindFits(const PluginRow& row) const

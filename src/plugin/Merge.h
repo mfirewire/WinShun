@@ -116,7 +116,7 @@ public:
     // "ext:py", "*.md"): a content provider's row goes in only when its file
     // fits them, as the scan's own; a row with no file does not. Empty: any.
     // Kept until set again.
-    void setContentFiles(const QStringList& files);
+    void setContentFiles(const QStringList& files, bool matchChineseVariants = true);
 
     // A query begins: earlier answers are dropped. With `keywordPlugin`
     // and `keywordCommand`, keyword mode for that command. `text` as typed
