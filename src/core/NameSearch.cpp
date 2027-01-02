@@ -1073,42 +1073,66 @@ std::optional<std::shared_ptr<const std::vector<std::uint32_t>>> matchDistinctNa
             const char* const base = index.nameChunkData(c);
             std::vector<std::uint32_t>& dst = chunkHits[c];
             NameMatcher::NameScan scan;
+            bool variantAppended = false;
             for (const NameMatcher::LiteralTermRef& term : litPath.terms) {
                 ChunkScanCtx ctx {accel.get(), &matcher, scan, base, c, term.text.size(), litPath.decides, SearchAccel::kNoName, &dst};
                 text::scanFoldedPaddedChunk(base, used, term.text, onHit, &ctx);
                 // The original byte scan misses e.g. Straße for "strasse".
-                // Count each name once across spellings and search terms.
+                // Variant hits join dst directly (lean has no upstream
+                // ChunkMatches/MatchBudget in this path); when a variant
+                // scan actually appends, the per-chunk dedupe below
+                // counts each name once across spellings and terms.
                 const auto scanVariants = [&](const SearchAccel::Variants& variants) {
                     if (variants.entries.empty())
                         return;
-                    matches.nextSource();
                     std::size_t start = 0;
                     for (const auto [nid, end] : variants.entries) {
-                        if (budget.isExceeded())
-                            break;
                         const auto key = std::string_view(variants.keys).substr(start, end - start);
                         start = end;
                         const auto pos = key.find(term.text);
-                        if (pos == std::string_view::npos || matches.contains(nid))
+                        if (pos == std::string_view::npos)
                             continue;
                         if (litPath.decides && !term.verifyVariant && !namefold::insideNumber(key, pos)
                             && !namefold::insideNumber(key, pos + term.text.size())) {
-                            if (!matches.append(nid))
-                                break;
+                            dst.push_back(nid);
+                            variantAppended = true;
                             continue;
                         }
                         std::size_t extLen = 0;
                         bool han = false;
                         const auto nm = index.nameWithTraits(accel->nameOffsets[nid], extLen, han);
                         const auto kind = matcher.classifyName(nm, extLen, han, &scan);
-                        if (kind != NameMatcher::NameCandidate::None && !matches.append(packId(nid, kind)))
-                            break;
+                        if (kind != NameMatcher::NameCandidate::None) {
+                            dst.push_back(packId(nid, kind));
+                            variantAppended = true;
+                        }
                     }
                 };
                 if (term.variant && c < accel->variantNames.size())
                     scanVariants(accel->variantNames[c]);
                 if (term.chinese && c < accel->chineseNames.size())
                     scanVariants(accel->chineseNames[c]);
+            }
+            if (variantAppended && dst.size() > 1) {
+                // A name can hit the byte scan and a variant table (or
+                // both variant tables, or several terms): keep the first
+                // hit per name, upgrading a fuzzy-only hit in place when
+                // a later source classifies it as a real candidate.
+                std::unordered_map<std::uint32_t, std::size_t> seen;
+                seen.reserve(dst.size());
+                std::size_t kept = 0;
+                for (std::size_t i = 0; i < dst.size(); ++i) {
+                    const std::uint32_t packed = dst[i];
+                    const std::uint32_t nid = packed & NameMatchCache::kNameMask;
+                    const auto [it, fresh] = seen.emplace(nid, kept);
+                    if (fresh) {
+                        dst[kept++] = packed;
+                    } else if ((dst[it->second] & NameMatchCache::kFuzzyFlag) != 0
+                        && (packed & NameMatchCache::kFuzzyFlag) == 0) {
+                        dst[it->second] = packed;
+                    }
+                }
+                dst.resize(kept);
             }
         });
         if (cancelled.load())

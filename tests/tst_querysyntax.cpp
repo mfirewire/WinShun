@@ -293,6 +293,14 @@ private slots:
         QCOMPARE(search(u"strasse !straße"_s).totalMatches, 2u);
         QCOMPARE(search(u"strasse ext:pdf"_s).totalMatches, 3u);
 
+        // One name hit by both the byte scan and its variant spelling
+        // in a single-term query still counts once.
+        FileIndex mixed;
+        const auto mixedRoot = mixed.addRoot("T:");
+        mixed.add(mixedRoot, "Café cafe.pdf", 0);
+        const auto mixedLock = mixed.readLock();
+        QCOMPARE(searchNames(mixed, NameMatcher(parseQuery(u"cafe"_s)), {.limit = 20}, pool, {}).totalMatches, 1u);
+
         AppInfo app;
         app.name = u"Straße"_s;
         app.id = u"test.street"_s;
