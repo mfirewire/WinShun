@@ -16634,8 +16634,8 @@ private slots:
         QVERIFY(hasFold(foldKeys(encode(u"ａｂｃ"_s, 936), TextEncoding::Ansi, 936, 1), u"abc"_s));
         QVERIFY(hasFold(foldKeys(encode(u"café_bar"_s, 1252), TextEncoding::Ansi, 1252, 1), u"cafe"_s));
         // A cp1252 byte Windows leaves undefined decodes as the scanner's does.
-        QVERIFY(hasFold(foldKeys(QByteArray("caf\xE9 \x81bar"), TextEncoding::Ansi, 1252, 1), u"cafe"_s));
-        QVERIFY(hasFold(foldKeys(QByteArray("caf\xE9 \x81bar"), TextEncoding::Ansi, 1252, 1), u"bar"_s));
+        QVERIFY(hasFold(foldKeys(QByteArray("caf\xE9 \x81" "bar"), TextEncoding::Ansi, 1252, 1), u"cafe"_s));
+        QVERIFY(hasFold(foldKeys(QByteArray("caf\xE9 \x81" "bar"), TextEncoding::Ansi, 1252, 1), u"bar"_s));
 
         // The joined kana leaves its unjoined grams, and the mark pairs
         // with what follows it, in whatever form that arrives.
