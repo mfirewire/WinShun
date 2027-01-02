@@ -4,6 +4,7 @@
 #include "ContentScanner.h"
 #include "DiagnosticLog.h"
 #include "Documents.h"
+#include "NameFold.h"
 #include "TextUtil.h"
 #include "Win32Util.h"
 #include "Wtf8.h"
@@ -931,8 +932,13 @@ bool isIndexed(char32_t c) noexcept
         || (c >= 0x20000 && c <= 0x323AF); // CJK extensions B to H
 }
 
-std::vector<Key> ofPhrase(QStringView phrase)
+std::vector<Key> ofPhrase(QStringView phrase, bool foldVariants)
 {
+    QString folded;
+    if (foldVariants) {
+        folded = namefold::foldText(phrase, true);
+        phrase = folded;
+    }
     std::vector<Key> keys;
     std::vector<char32_t> run; // CJK characters in a row
     std::vector<unsigned> ascii; // ASCII characters in a row, as Collector::asciiClass, whitespace runs as one
@@ -966,15 +972,18 @@ std::vector<Key> ofPhrase(QStringView phrase)
     return keys;
 }
 
-bool decides(QStringView phrase)
+bool decides(QStringView phrase, bool foldVariants)
 {
     std::size_t count = 0;
     bool indexed = true;
+    bool hanOrKana = false;
     forEachCodePoint(phrase, [&](char32_t c) {
         ++count;
         indexed = indexed && isIndexed(c);
+        hanOrKana = hanOrKana || (c >= 0x4E00 && c <= 0x9FFF) || (c >= 0x3040 && c <= 0x30FF);
     });
-    return indexed && (count == 1 || count == 2);
+    // Folded, the grams of a Han or kana phrase are another spelling's too.
+    return indexed && (count == 1 || count == 2) && !(foldVariants && hanOrKana);
 }
 
 std::optional<Fingerprint> fingerprint(std::span<const Key> keys)
@@ -982,12 +991,51 @@ std::optional<Fingerprint> fingerprint(std::span<const Key> keys)
     return printOf(std::as_bytes(keys));
 }
 
-Collector::Collector(TextEncoding encoding, unsigned ansiCodePage)
+Collector::Collector(TextEncoding encoding, unsigned ansiCodePage, bool foldVariants)
     : m_encoding(encoding)
     , m_codePage(ansiCodePage)
+    , m_fold(foldVariants)
     , m_trigrams((kTrigrams + 63) / 64, 0)
 {
 }
+
+namespace {
+
+// A single-byte code page decoded byte by byte, as the scanner decodes a
+// whole stretch of it: folding needs the letter each high byte is (é in
+// cp1252), undefined bytes included as Windows maps them. Built once per
+// code page; collectors run on many threads.
+struct SingleByteTable {
+    std::array<std::array<char16_t, 4>, 256> units {};
+    std::array<std::uint8_t, 256> counts {};
+};
+
+std::shared_ptr<const SingleByteTable> singleByteTable(unsigned codePage)
+{
+    static std::mutex mutex;
+    static std::map<unsigned, std::shared_ptr<const SingleByteTable>> tables;
+    std::lock_guard lock(mutex);
+    if (const auto it = tables.find(codePage); it != tables.end())
+        return it->second;
+    auto table = std::make_shared<SingleByteTable>();
+    for (int byte = 0; byte < 256; ++byte) {
+        const char in = static_cast<char>(byte);
+        wchar_t out[4] {};
+        const int n = ::MultiByteToWideChar(codePage, 0, &in, 1, out, 4);
+        if (n <= 0) {
+            table->units[static_cast<std::size_t>(byte)][0] = 0xFFFD;
+            table->counts[static_cast<std::size_t>(byte)] = 1;
+            continue;
+        }
+        for (int k = 0; k < n; ++k)
+            table->units[static_cast<std::size_t>(byte)][static_cast<std::size_t>(k)] = static_cast<char16_t>(out[k]);
+        table->counts[static_cast<std::size_t>(byte)] = static_cast<std::uint8_t>(n);
+    }
+    tables.emplace(codePage, table);
+    return table;
+}
+
+} // namespace
 
 void Collector::feed(const char* data, std::size_t size)
 {
@@ -1024,7 +1072,7 @@ void Collector::feed(const char* data, std::size_t size)
         }
         if (*m_doubleByte) {
             feedAnsi(data, size);
-        } else {
+        } else if (!m_fold) {
             // A single-byte code page: ASCII below 0x80, no CJK characters.
             const auto* b = reinterpret_cast<const unsigned char*>(data);
             for (std::size_t i = 0; i < size;) {
@@ -1032,6 +1080,20 @@ void Collector::feed(const char* data, std::size_t size)
                     i += asciiRun(b + i, size - i);
                 } else {
                     endRun();
+                    ++i;
+                }
+            }
+        } else {
+            // Folding, a high byte is a letter of its own: decoded and
+            // folded as any other character (é joins the ASCII run as e).
+            const auto table = singleByteTable(m_codePage);
+            const auto* b = reinterpret_cast<const unsigned char*>(data);
+            for (std::size_t i = 0; i < size;) {
+                if (b[i] < 0x80) {
+                    i += asciiRun(b + i, size - i);
+                } else {
+                    for (int k = 0; k < table->counts[b[i]]; ++k)
+                        unit(table->units[b[i]][static_cast<std::size_t>(k)]);
                     ++i;
                 }
             }
@@ -1044,8 +1106,16 @@ void Collector::feed(const char* data, std::size_t size)
 // file goes here. The state stays in locals: in members, it went to and from
 // memory around every store to m_trigrams (the compiler cannot tell them
 // apart), an eighth of the time (wsbench --content-index --grams-only).
-std::size_t Collector::asciiRun(const unsigned char* b, std::size_t n) noexcept
+std::size_t Collector::asciiRun(const unsigned char* b, std::size_t n)
 {
+    if (m_fold && n > 0 && b[0] < 0x80) {
+        // A held kana stands before the run (its pair with what came before
+        // is kept, the run starts after it), and the run is folded ASCII:
+        // a pending voicing mark pairs with nothing across it. A run of
+        // length zero flushes nothing: the next character may still join.
+        emitFolded(m_folder.flush());
+        m_pendingMark.reset();
+    }
     std::uint64_t* const trigrams = m_trigrams.data();
     unsigned char1 = m_char1;
     unsigned char2 = m_char2;
@@ -1070,8 +1140,11 @@ std::size_t Collector::asciiRun(const unsigned char* b, std::size_t n) noexcept
     }
     m_char1 = char1;
     m_char2 = char2;
-    if (i > 0)
+    if (i > 0) {
         m_previous = 0;
+        if (m_fold)
+            m_folder.noteAscii(static_cast<char>(b[i - 1])); // a letter, or not
+    }
     return i;
 }
 
@@ -1087,8 +1160,9 @@ void Collector::feedUtf8(const char* p, std::size_t n)
     const auto character = [&](char32_t cp, std::size_t length) {
         const char32_t minimum = length == 2 ? 0x80 : length == 3 ? 0x800 : 0x10000;
         if (cp < minimum || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
-            m_previous = 0;
-            endRun();
+            breakRun();
+        } else if (m_fold) {
+            addFolded(cp);
         } else {
             add(cp);
         }
@@ -1103,8 +1177,7 @@ void Collector::feedUtf8(const char* p, std::size_t n)
             const unsigned char c = b[i];
             if (c < 0xC2 || c > 0xF4) {
                 ++i;
-                m_previous = 0; // a byte that cannot start a character
-                endRun();
+                breakRun(); // a byte that cannot start a character
                 continue;
             }
             const std::size_t length = lengthOf(c);
@@ -1120,8 +1193,7 @@ void Collector::feedUtf8(const char* p, std::size_t n)
                 cp = (cp << 6) | (b[i + k] & 0x3F);
             i += k;
             if (k < length) { // cut short: the byte at i starts something new
-                m_previous = 0;
-                endRun();
+                breakRun();
                 continue;
             }
             character(cp, length);
@@ -1130,8 +1202,7 @@ void Collector::feedUtf8(const char* p, std::size_t n)
         const unsigned char c = b[i];
         if ((c & 0xC0) != 0x80) {
             m_carry.clear(); // cut short: the byte starts something new
-            m_previous = 0;
-            endRun();
+            breakRun();
             continue;
         }
         ++i;
@@ -1182,24 +1253,39 @@ void Collector::feedAnsi(const char* p, std::size_t n)
         unit(u);
 }
 
-void Collector::unit(char16_t u) noexcept
+void Collector::unit(char16_t u)
 {
     if (m_highSurrogate) {
         const char16_t high = std::exchange(m_highSurrogate, char16_t {0});
         if (QChar::isLowSurrogate(u)) {
-            add(QChar::surrogateToUcs4(high, u));
+            // The whole character, folded like any other: a kana held
+            // before it flushes first and pairs with it.
+            if (m_fold)
+                addFolded(QChar::surrogateToUcs4(high, u));
+            else
+                add(QChar::surrogateToUcs4(high, u));
             return;
         }
-        m_previous = 0; // unpaired
+        if (m_fold)
+            breakRun(); // unpaired
+        else
+            m_previous = 0;
     }
     if (u < 0x80) {
+        if (m_fold) {
+            // A held kana stands before it, as at an ASCII byte run, and
+            // the letter-or-not of it decides a combining mark after it.
+            emitFolded(m_folder.noteAscii(static_cast<char>(u)));
+            m_pendingMark.reset();
+        }
         ascii(static_cast<unsigned char>(u));
     } else if (QChar::isHighSurrogate(u)) {
         m_highSurrogate = u;
         endRun();
     } else if (QChar::isLowSurrogate(u)) {
-        m_previous = 0;
-        endRun();
+        breakRun();
+    } else if (m_fold) {
+        addFolded(u);
     } else {
         add(u);
     }
@@ -1217,11 +1303,83 @@ void Collector::add(char32_t c)
     if (m_previous)
         m_keys.push_back(pair(m_previous, c));
     m_previous = c;
-    if (m_keys.size() >= m_compactAt) {
-        std::sort(m_keys.begin(), m_keys.end());
-        m_keys.erase(std::unique(m_keys.begin(), m_keys.end()), m_keys.end());
-        m_compactAt = std::max<std::size_t>(m_keys.size() * 2, 1 << 16);
+    if (m_keys.size() >= m_compactAt)
+        compactKeys();
+}
+
+void Collector::compactKeys()
+{
+    std::sort(m_keys.begin(), m_keys.end());
+    m_keys.erase(std::unique(m_keys.begin(), m_keys.end()), m_keys.end());
+    m_compactAt = std::max<std::size_t>(m_keys.size() * 2, 1 << 16);
+}
+
+void Collector::pushKey(Key key)
+{
+    m_keys.push_back(key);
+    if (m_keys.size() >= m_compactAt)
+        compactKeys();
+}
+
+void Collector::addFolded(char32_t c)
+{
+    emitFolded(m_folder.feed(c));
+}
+
+void Collector::emitFolded(const namefold::Folder::Expansion& expansion)
+{
+    for (int i = 0; i < expansion.count; ++i) {
+        const bool joined = i == expansion.joinIndex;
+        emitFoldedChar(expansion.chars[static_cast<std::size_t>(i)], joined ? expansion.joinBase : 0,
+            joined ? expansion.joinMark : 0);
     }
+}
+
+// One folded character into the gram state. The pending mark is spent on
+// the first indexed character after the join, whatever form it arrived in
+// (flushed, half-width, simplified, past the BMP): a search for the mark
+// and that character, as typed, folds to the mark and this character.
+void Collector::emitFoldedChar(char32_t c, char32_t joinBase, char32_t joinMark)
+{
+    if (!isIndexed(c)) {
+        m_pendingMark.reset();
+        if (c < 0x80)
+            ascii(static_cast<unsigned char>(c));
+        else
+            add(c);
+        return;
+    }
+    if (m_pendingMark) {
+        pushKey(pair(*m_pendingMark, c));
+        if (joinBase != 0)
+            pushKey(pair(*m_pendingMark, joinBase));
+        m_pendingMark.reset();
+    }
+    if (joinBase != 0) {
+        // The unjoined spelling is still searchable: its character, its
+        // pair with what came before, and the mark itself when the index
+        // holds it (U+3099 and U+309A, not the half-width marks).
+        pushKey(single(joinBase));
+        if (m_previous != 0)
+            pushKey(pair(m_previous, joinBase));
+        if (isIndexed(joinMark))
+            pushKey(single(joinMark));
+    }
+    add(c);
+    if (joinBase != 0 && isIndexed(joinMark))
+        m_pendingMark = joinMark;
+}
+
+void Collector::breakRun()
+{
+    if (m_fold) {
+        // The held kana flushes first (spending a pending mark on it),
+        // then nothing pairs or joins across the break.
+        emitFolded(m_folder.breakRun());
+        m_pendingMark.reset();
+    }
+    m_previous = 0;
+    endRun();
 }
 
 std::vector<Key> Collector::finish()
@@ -1229,6 +1387,15 @@ std::vector<Key> Collector::finish()
     if (m_encoding == TextEncoding::Undecided && !m_carry.empty()) {
         m_encoding = TextEncoding::Ansi; // no next chunk to complete a UTF-8 character
         feed("", 0);
+    }
+    if (m_fold) {
+        if (m_highSurrogate != 0) {
+            m_highSurrogate = 0; // unpaired at the end
+            breakRun();
+        } else {
+            emitFolded(m_folder.flush()); // a held kana at the end stands
+            m_pendingMark.reset();
+        }
     }
     std::sort(m_keys.begin(), m_keys.end());
     m_keys.erase(std::unique(m_keys.begin(), m_keys.end()), m_keys.end());

@@ -2335,6 +2335,11 @@ ContentIndexer::Scanned ContentIndexer::scanFile(std::wstring_view path, std::in
     head.clear();
     std::optional<grams::Collector> collector;
     bool failed = false;
+    // The variant pass reads the file again: its bytes must not reach the
+    // collector a second time, and a read failing there loses nothing that
+    // was collected, so it is not `failed` (which would drop the grams).
+    bool suppressFeed = false;
+    bool variantReadFailed = false;
     const auto startCollector = [&] {
         std::size_t bom = 0;
         const TextEncoding encoding = ContentScanner::detect(head, &bom);
@@ -2345,10 +2350,15 @@ ContentIndexer::Scanned ContentIndexer::scanFile(std::wstring_view path, std::in
     const ContentScanner::ReadFn read = [&](char* buffer, std::size_t capacity) -> std::size_t {
         DWORD got = 0;
         if (!::ReadFile(file.get(), buffer, static_cast<DWORD>(std::min<std::size_t>(capacity, 1u << 30)), &got, nullptr)) {
-            failed = true;
+            if (suppressFeed)
+                variantReadFailed = true;
+            else
+                failed = true;
             return 0;
         }
-        if (collector) {
+        if (suppressFeed) {
+            // The variant pass: already collected, in full, below.
+        } else if (collector) {
             collector->feed(buffer, got);
         } else {
             head.append(buffer, got);
@@ -2357,12 +2367,33 @@ ContentIndexer::Scanned ContentIndexer::scanFile(std::wstring_view path, std::in
         }
         return got;
     };
-    out.match = scanner.scan(read, kChunkBytes, cancelled);
-    // What the scan left: the rest after a match (or after the first chunk,
-    // when the phrase cannot be in the file's encoding).
     thread_local std::vector<char> rest;
     rest.resize(kChunkBytes);
-    while (!failed && !(cancelled && cancelled()) && read(rest.data(), rest.size()) > 0) {
+    const ContentScanner::RewindFn rewind = [&] {
+        // The literal pass may have stopped at the first chunk (the phrase
+        // cannot be in the file's encoding): read the rest through the
+        // collector first, so the grams are whole either way.
+        while (!failed && !(cancelled && cancelled()) && read(rest.data(), rest.size()) > 0) {
+        }
+        if (failed || (cancelled && cancelled()))
+            return false; // the grams are dropped below, as a failed read's are
+        LARGE_INTEGER start {};
+        if (!::SetFilePointerEx(file.get(), start, nullptr, FILE_BEGIN))
+            return false; // no variant pass; the grams collected stand
+        suppressFeed = true;
+        return true;
+    };
+    out.match = scanner.scan(read, kChunkBytes, cancelled, rewind);
+    if (suppressFeed) {
+        // Past the variant pass: the rest loop below must find nothing to
+        // feed again. If the seek fails it reads to the end under
+        // suppression, its failures variantReadFailed, not `failed`.
+        LARGE_INTEGER end {};
+        ::SetFilePointerEx(file.get(), end, nullptr, FILE_END);
+    }
+    // What the scan left: the rest after a match (or after the first chunk,
+    // when the phrase cannot be in the file's encoding).
+    while (!failed && !variantReadFailed && !(cancelled && cancelled()) && read(rest.data(), rest.size()) > 0) {
     }
     if (failed || (cancelled && cancelled()))
         return out; // the text Skipped: not all of it was read

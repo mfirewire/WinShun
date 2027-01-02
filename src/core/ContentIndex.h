@@ -3,6 +3,7 @@
 #include "ContentPattern.h"
 #include "DocText.h"
 #include "FileIndex.h"
+#include "NameFold.h"
 
 #include <QByteArray>
 #include <QString>
@@ -52,10 +53,14 @@ bool isIndexed(char32_t c) noexcept; // a CJK character
 
 // The grams a file must have to contain `phrase`: its pairs, and the
 // characters that are in no pair. Sorted, distinct; empty when the phrase has
-// no indexed character.
-std::vector<Key> ofPhrase(QStringView phrase);
+// no indexed character. `foldVariants`: the phrase in its common spelling
+// first (cafe for café, 图书馆 for 圖書館), as a folding Collector records
+// the file; the two go together.
+std::vector<Key> ofPhrase(QStringView phrase, bool foldVariants = false);
 // Whether a file that has all of ofPhrase() is sure to contain the phrase.
-bool decides(QStringView phrase);
+// Folded, a short Han or kana phrase is not decided by its grams: 發 and 髮
+// share the gram of 发.
+bool decides(QStringView phrase, bool foldVariants = false);
 
 // Tells sets of grams apart: 96 bits of their SHA-256. Files with the same
 // one have the same grams (copies of a file, say).
@@ -69,9 +74,13 @@ std::optional<Fingerprint> fingerprint(std::span<const Key> keys); // sorted, di
 
 // Collects the distinct grams of a text that arrives in chunks of raw bytes
 // (after the byte order mark), decoded as ContentScanner decodes it.
+// `foldVariants` records the text in its common spelling (NameFold, Chinese
+// variants included), so a phrase folded the same way finds it; a kana a
+// voicing mark joins also leaves the grams of its unjoined spelling, which
+// a search for that spelling still needs.
 class Collector {
 public:
-    Collector(TextEncoding encoding, unsigned ansiCodePage);
+    Collector(TextEncoding encoding, unsigned ansiCodePage, bool foldVariants = false);
     void feed(const char* data, std::size_t size);
     std::vector<Key> finish(); // sorted, distinct
 
@@ -85,7 +94,7 @@ private:
     void feedUtf8(const char* p, std::size_t n);
     void feedUtf16(const char* p, std::size_t n);
     void feedAnsi(const char* p, std::size_t n);
-    void unit(char16_t u) noexcept;
+    void unit(char16_t u);
     void ascii(unsigned char c) noexcept
     {
         m_previous = 0;
@@ -105,11 +114,27 @@ private:
     }
     void endRun() noexcept { m_char1 = m_char2 = 0; } // a character that is not ASCII, or a control character
     // As ascii() for each byte, up to the first that is not ASCII; how many it took.
-    std::size_t asciiRun(const unsigned char* b, std::size_t n) noexcept;
+    std::size_t asciiRun(const unsigned char* b, std::size_t n);
     void add(char32_t c);
+    // Folding only: a decoded character through the Folder, and what it
+    // turned into through ascii()/add() as usual.
+    void addFolded(char32_t c);
+    void emitFolded(const namefold::Folder::Expansion& expansion);
+    void emitFoldedChar(char32_t c, char32_t joinBase, char32_t joinMark);
+    void pushKey(Key key);
+    void compactKeys();
+    // The text broke here (a malformed byte, an unpaired surrogate): no pair
+    // or run crosses it, and folding joins nothing across it either.
+    void breakRun();
 
     TextEncoding m_encoding;
     unsigned m_codePage;
+    bool m_fold = false;
+    namefold::Folder m_folder {true}; // grams fold Chinese variants too
+    // A voicing mark that joined a kana, until the next folded character:
+    // a search for the mark and that character (゙タ in ガタ) needs their
+    // pair, which the joined syllable alone would not leave.
+    std::optional<char32_t> m_pendingMark;
     std::optional<bool> m_doubleByte; // checked when the first ANSI bytes arrive
     std::string m_carry; // the start of a character cut off by the end of a chunk
     char16_t m_highSurrogate = 0;

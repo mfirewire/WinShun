@@ -60,6 +60,7 @@ struct Rows {
     bool cancelled = false;
 };
 using Cancel = std::function<bool()>;
+using Options = ContentOptions;
 
 // Limits bound a selected-file view, not ordinary searches. A cut view must
 // always be labelled as partial, including in exports.
@@ -68,10 +69,13 @@ inline constexpr std::size_t kMaxMatches = 250'000;
 std::shared_ptr<const Document> document(const doctext::DocText& text, const Cancel& cancel = {});
 // Where each needle of a content search is (ContentPattern::needles): words
 // in any case, an expression's matches within a line. Matches::terms: their
-// texts, each once.
-Matches find(std::shared_ptr<const Document> text, const std::vector<ContentNeedle>& needles, const Cancel& cancel = {});
+// texts, each once. With Options, an unquoted word is also found in its
+// other spellings, as the search that found the file recognised them.
+Matches find(std::shared_ptr<const Document> text, const std::vector<ContentNeedle>& needles, const Cancel& cancel = {},
+    Options options = {});
 // Words, as they are.
-Matches find(std::shared_ptr<const Document> text, const QStringList& terms, const Cancel& cancel = {});
+Matches find(std::shared_ptr<const Document> text, const QStringList& terms, const Cancel& cancel = {},
+    Options options = {});
 Rows filter(const Matches& all, const std::vector<bool>& enabled, const Filter& filter, int context,
     int sheet = -1, const Cancel& cancel = {});
 QString lineText(const Document& doc, int line);

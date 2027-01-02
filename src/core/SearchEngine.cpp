@@ -3468,7 +3468,11 @@ void SearchEngine::runContentSearch(const Job& job)
                                 at += n;
                                 return n;
                             },
-                            ContentScanner::kChunkBytes, stale);
+                            ContentScanner::kChunkBytes, stale,
+                            [&] {
+                                at = 0; // the variant pass reads it again
+                                return true;
+                            });
                     };
                     if (candidate.remote) {
                         // Its text as the index keeps it, a text file's too: no

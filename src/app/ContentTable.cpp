@@ -1,5 +1,7 @@
 #include "ContentTable.h"
 
+#include "NameFold.h"
+
 #include <QSet>
 #include <algorithm>
 #include <cmath>
@@ -386,6 +388,7 @@ void ContentTableModel::clear()
     m_workbook.reset();
     m_matches.reset();
     m_activeNeedles.clear();
+    m_options = {};
     m_hasFilterRegex = false;
     m_entries.clear();
     m_columns.clear();
@@ -430,6 +433,14 @@ bool ContentTableModel::cellMatches(const QString& text) const
         if (needle.regex) {
             if (needle.expression.match(text).hasMatch())
                 return true;
+        } else if (m_options.flexible && !needle.quoted) {
+            bool found = false;
+            namefold::forEachSpan(text, needle.text, m_options.chinese, 0, [&](qsizetype, qsizetype) {
+                found = true;
+                return false;
+            });
+            if (found)
+                return true;
         } else if (text.contains(needle.text, Qt::CaseInsensitive)) {
             return true;
         }
@@ -448,6 +459,14 @@ QString ContentTableModel::highlightCell(const QString& text, bool* matchedOut) 
     std::vector<std::pair<qsizetype, qsizetype>> spans;
     const QStringView view(text);
     for (const ContentNeedle& needle : m_activeNeedles) {
+        if (m_options.flexible && !needle.regex && !needle.quoted) {
+            namefold::forEachSpan(view, needle.text, m_options.chinese, 0,
+                [&](qsizetype at, qsizetype length) {
+                    spans.emplace_back(at, at + length);
+                    return true;
+                });
+            continue;
+        }
         qsizetype at = 0;
         while (at <= view.size()) {
             qsizetype len = needle.text.size();
@@ -580,11 +599,13 @@ void ContentTableModel::assign(std::shared_ptr<const tableproto::Workbook> workb
     QColor color,
     bool bold,
     const QHash<int, int>& headerOverrides,
-    const QHash<int, int>& userColWidths)
+    const QHash<int, int>& userColWidths,
+    ContentOptions options)
 {
     beginResetModel();
     m_workbook = std::move(workbook);
     m_matches = std::move(matches);
+    m_options = options;
     m_sheetFilter = sheetFilter;
     m_textView = textView;
     m_color = color;

@@ -1,5 +1,6 @@
 #include "ContentScanner.h"
 
+#include "NameFold.h"
 #include "TextUtil.h"
 #include "Win32Util.h"
 
@@ -152,15 +153,58 @@ unsigned ContentScanner::legacyCodePage()
     return codePage;
 }
 
-ContentScanner::ContentScanner(const ContentPattern& pattern, unsigned ansiCodePage)
+ContentScanner::ContentScanner(const ContentPattern& pattern, unsigned ansiCodePage, Options options)
     : m_ways(pattern.ways)
     , m_codePage(ansiCodePage != 0 ? ansiCodePage : legacyCodePage())
+    , m_options(options)
 {
+    // A word as bytes in each encoding, for finding it without decoding.
+    const auto byteFinders = [this](const QString& text, ByteFinder& utf8, ByteFinder& utf16le, ByteFinder& utf16be,
+                                 std::optional<ByteFinder>& ansi) {
+        utf8 = ByteFinder(text.toUtf8().toStdString());
+        std::string le(static_cast<std::size_t>(text.size()) * 2, '\0');
+        std::string be(le.size(), '\0');
+        for (qsizetype i = 0; i < text.size(); ++i) {
+            const char16_t u = text[i].unicode();
+            le[2 * static_cast<std::size_t>(i)] = static_cast<char>(u & 0xFF);
+            le[2 * static_cast<std::size_t>(i) + 1] = static_cast<char>(u >> 8);
+            be[2 * static_cast<std::size_t>(i)] = static_cast<char>(u >> 8);
+            be[2 * static_cast<std::size_t>(i) + 1] = static_cast<char>(u & 0xFF);
+        }
+        utf16le = ByteFinder(std::move(le));
+        utf16be = ByteFinder(std::move(be));
+        const auto* wide = reinterpret_cast<const wchar_t*>(text.utf16());
+        const int wideLen = static_cast<int>(text.size());
+        BOOL usedDefault = FALSE;
+        const int n
+            = ::WideCharToMultiByte(m_codePage, WC_NO_BEST_FIT_CHARS, wide, wideLen, nullptr, 0, nullptr, &usedDefault);
+        if (n > 0 && !usedDefault) {
+            std::string bytes(static_cast<std::size_t>(n), '\0');
+            ::WideCharToMultiByte(m_codePage, WC_NO_BEST_FIT_CHARS, wide, wideLen, bytes.data(), n, nullptr,
+                &usedDefault);
+            if (!usedDefault)
+                ansi.emplace(std::move(bytes));
+        }
+    };
     m_terms.reserve(pattern.needles.size());
     for (const ContentNeedle& needle : pattern.needles) {
         const QString& text = needle.text;
         Term& term = m_terms.emplace_back();
         term.text = text;
+        term.quoted = needle.quoted;
+        term.variant = m_options.flexible && !needle.regex && !needle.quoted;
+        if (term.variant) {
+            m_variantTerms |= std::uint32_t {1} << (m_terms.size() - 1);
+            term.unicodeCase = std::ranges::any_of(text, [this](QChar c) {
+                return needsUnicodeCaseFold(c) && !namefold::isVariant(c, m_options.chinese);
+            });
+            if (term.unicodeCase)
+                m_unicodeCaseTerms |= std::uint32_t {1} << (m_terms.size() - 1);
+            // The common spelling, folded as the variant pass folds: with
+            // Chinese variants off it is the word itself for a Han word.
+            byteFinders(namefold::foldText(text, m_options.chinese), term.foldedUtf8, term.foldedUtf16le,
+                term.foldedUtf16be, term.foldedAnsi);
+        }
         if (needle.regex || std::ranges::any_of(text, needsUnicodeCaseFold)) {
             term.regex = needle.regex;
             term.expression = needle.expression;
@@ -169,37 +213,19 @@ ContentScanner::ContentScanner(const ContentPattern& pattern, unsigned ansiCodeP
                 m_wordOverlap = std::max(m_wordOverlap, 4 * static_cast<std::size_t>(text.size()));
             continue;
         }
-        term.utf8 = ByteFinder(text.toUtf8().toStdString());
-
-        std::string le(static_cast<std::size_t>(text.size()) * 2, '\0');
-        std::string be(le.size(), '\0');
-        for (qsizetype i = 0; i < text.size(); ++i) {
-            const char16_t u = text[i].unicode();
-            le[2 * i] = static_cast<char>(u & 0xFF);
-            le[2 * i + 1] = static_cast<char>(u >> 8);
-            be[2 * i] = static_cast<char>(u >> 8);
-            be[2 * i + 1] = static_cast<char>(u & 0xFF);
-        }
-        term.utf16le = ByteFinder(std::move(le));
-        term.utf16be = ByteFinder(std::move(be));
-
-        const auto* wide = reinterpret_cast<const wchar_t*>(text.utf16());
-        const int wideLen = static_cast<int>(text.size());
-        BOOL usedDefault = FALSE;
-        const int n
-            = ::WideCharToMultiByte(m_codePage, WC_NO_BEST_FIT_CHARS, wide, wideLen, nullptr, 0, nullptr, &usedDefault);
-        if (n > 0 && !usedDefault) {
-            std::string ansi(static_cast<std::size_t>(n), '\0');
-            ::WideCharToMultiByte(m_codePage, WC_NO_BEST_FIT_CHARS, wide, wideLen, ansi.data(), n, nullptr, &usedDefault);
-            if (!usedDefault)
-                term.ansi.emplace(std::move(ansi));
-        }
+        byteFinders(text, term.utf8, term.utf16le, term.utf16be, term.ansi);
     }
 }
 
-template <typename F> void ContentScanner::forEachHit(const Term& term, QStringView text, qsizetype from, F&& f) const
+template <typename F>
+void ContentScanner::forEachHit(const Term& term, QStringView text, qsizetype from, bool variantPhase, F&& f) const
 {
     if (!term.regex) {
+        if (variantPhase && term.variant) {
+            // Literal and folded places together, in the original text.
+            namefold::forEachSpan(text, term.text, m_options.chinese, from, f);
+            return;
+        }
         for (qsizetype at = text.indexOf(term.text, from, Qt::CaseInsensitive); at >= 0;
             at = text.indexOf(term.text, at + term.text.size(), Qt::CaseInsensitive)) {
             if (!f(at, term.text.size()))
@@ -232,11 +258,11 @@ template <typename F> void ContentScanner::forEachHit(const Term& term, QStringV
     }
 }
 
-std::uint32_t ContentScanner::termsIn(const QString& line) const
+std::uint32_t ContentScanner::termsIn(const QString& line, bool variantPhase) const
 {
     std::uint32_t found = 0;
     for (std::size_t i = 0; i < m_terms.size(); ++i) {
-        forEachHit(m_terms[i], line, 0, [&](qsizetype, qsizetype) {
+        forEachHit(m_terms[i], line, 0, variantPhase, [&](qsizetype, qsizetype) {
             found |= std::uint32_t {1} << i;
             return false;
         });
@@ -253,7 +279,7 @@ std::uint32_t ContentScanner::wayIn(std::uint32_t seen, std::uint32_t dead) cons
     return 0;
 }
 
-std::uint32_t ContentScanner::wordStartsIn(const QString& line, std::uint32_t terms) const
+std::uint32_t ContentScanner::wordStartsIn(const QString& line, std::uint32_t terms, bool variantPhase) const
 {
     // A CJK character starts a word wherever it is; "Lock" does in "readLock".
     const auto wordChar = [](QChar c) { return c.unicode() < 0x80 && (c.isLetterOrNumber() || c == u'_'); };
@@ -265,8 +291,17 @@ std::uint32_t ContentScanner::wordStartsIn(const QString& line, std::uint32_t te
         const std::uint32_t bit = std::uint32_t {1} << t;
         if (!(terms & bit))
             continue;
-        forEachHit(m_terms[t], line, 0, [&](qsizetype at, qsizetype) {
-            if (wordChar(line[at]) && !startsWord(at))
+        forEachHit(m_terms[t], line, 0, variantPhase, [&](qsizetype at, qsizetype length) {
+            // A variant place is judged by its common spelling's first
+            // character (é is the e of eclair, ² a digit), the camel hump
+            // by the character as written (readÉclair).
+            QChar first = line[at];
+            if (variantPhase && m_terms[t].variant) {
+                const QString folded = namefold::foldText(QStringView(line).mid(at, length), m_options.chinese);
+                if (!folded.isEmpty())
+                    first = folded.front();
+            }
+            if (wordChar(first) && !startsWord(at))
                 return true;
             starts |= bit;
             return false;
@@ -320,8 +355,8 @@ int widthOf(QChar c)
 // it, each with a few words from where it first is (`others`): "弯管机用户手
 // 册…进行优化，如 … 折弯角度设定…". Terms on one line too far apart to fit
 // are pieces of their own too.
-ContentMatch ContentScanner::matchIn(
-    const QString& line, int lineNumber, std::uint32_t has, const std::vector<QString>& others) const
+ContentMatch ContentScanner::matchIn(const QString& line, int lineNumber, std::uint32_t has,
+    const std::vector<QString>& others, bool variantPhase) const
 {
     constexpr int kExpressionWidth = 8; // what an expression's match is taken to be wide, before it is found
     constexpr int kWidth = 56; // what a result shows, in halves of an ideograph (28 of them)
@@ -347,7 +382,7 @@ ContentMatch ContentScanner::matchIn(
         Source& s = sources.emplace_back();
         s.text = &text;
         for (std::size_t t = 0; t < m_terms.size(); ++t) {
-            forEachHit(m_terms[t], text, 0, [&](qsizetype at, qsizetype length) {
+            forEachHit(m_terms[t], text, 0, variantPhase, [&](qsizetype at, qsizetype length) {
                 s.hits.push_back({at, at + length, t});
                 return s.hits.size() < 4096; // a line of nothing but it
             });
@@ -489,7 +524,7 @@ ContentMatch ContentScanner::matchIn(
         const qsizetype offset = match.snippet.size();
         match.snippet += QStringView(text).mid(piece.start, piece.end - piece.start);
         for (const Term& t : m_terms) {
-            forEachHit(t, text, piece.start, [&](qsizetype at, qsizetype length) {
+            forEachHit(t, text, piece.start, variantPhase, [&](qsizetype at, qsizetype length) {
                 if (at + length > piece.end)
                     return false;
                 match.matches.append({offset + at - piece.start, length});
@@ -501,7 +536,7 @@ ContentMatch ContentScanner::matchIn(
     }
     std::ranges::sort(match.matches);
     match.termsOnLine = std::popcount(has);
-    match.wordStarts = wordStartsIn(line, has);
+    match.wordStarts = wordStartsIn(line, has, variantPhase);
     return match;
 }
 
@@ -656,16 +691,43 @@ QString ContentScanner::decode(const char* data, std::size_t length, TextEncodin
 }
 
 std::optional<ContentMatch> ContentScanner::scan(
-    const ReadFn& read, std::size_t chunkSize, const CancelFn& cancelled) const
+    const ReadFn& read, std::size_t chunkSize, const CancelFn& cancelled, const RewindFn& rewind) const
 {
     if (!isValid())
         return std::nullopt;
+    // The literal pass first: a file it settles is matched exactly as it
+    // always was, snippet and all, and is not read again. Only a file it
+    // leaves unsettled, with a word another spelling of which counts, is
+    // read a second time for those spellings.
+    std::optional<ContentMatch> match = scanPass(read, chunkSize, cancelled, false);
+    if (match || m_variantTerms == 0 || !rewind || (cancelled && cancelled()) || !rewind()
+        || (cancelled && cancelled()))
+        return match;
+    if (std::optional<ContentMatch> variant = scanPass(read, chunkSize, cancelled, true))
+        return variant;
+    return match;
+}
+
+std::optional<ContentMatch> ContentScanner::scanPass(
+    const ReadFn& read, std::size_t chunkSize, const CancelFn& cancelled, bool variantPhase) const
+{
     chunkSize = std::max<std::size_t>(chunkSize, 16) & ~std::size_t {1}; // even: keeps UTF-16 aligned
+    // This pass's own terms to decode for, and how much of a long line to
+    // hold so a word cut by the window is still seen whole: a variant word
+    // can stand six bytes a character in the file (a kana and its mark).
+    const std::uint32_t decodedTerms = variantPhase ? (m_decodedTerms | m_variantTerms) : m_decodedTerms;
+    std::size_t wordOverlap = m_wordOverlap;
+    if (variantPhase) {
+        for (const Term& t : m_terms) {
+            if (t.variant)
+                wordOverlap = std::max(wordOverlap, 6 * (static_cast<std::size_t>(t.text.size()) + 2));
+        }
+    }
     std::size_t longestNeedle = 0;
     for (const Term& t : m_terms)
         longestNeedle = std::max({longestNeedle, t.utf8.size(), t.utf16le.size(), t.ansi ? t.ansi->size() : 0});
     // Decode complete lines, holding an unfinished line up to this many bytes.
-    const std::size_t tailMax = m_decodedTerms != 0 ? std::max(kDecodedTailBytes, m_wordOverlap) : 0;
+    const std::size_t tailMax = decodedTerms != 0 ? std::max(kDecodedTailBytes, wordOverlap) : 0;
 
     thread_local std::vector<char> buffer;
     // The retained part may need rounding to whole characters at both ends.
@@ -688,8 +750,15 @@ std::optional<ContentMatch> ContentScanner::scan(
         dead = 0;
         for (std::size_t t = 0; t < m_terms.size(); ++t) {
             const Term& term = m_terms[t];
-            if (m_decodedTerms & bit(t))
+            if (decodedTerms & bit(t)) {
+                // Decoded text decides it. In the variant pass that keeps a
+                // word the code page cannot write from being dead: its other
+                // spelling may be plain ASCII in the file (m₂ looked for,
+                // m2 in a cp1252 file). A quoted word stays dead, as it must
+                // stand as typed.
+                finders[t] = nullptr;
                 continue;
+            }
             switch (encoding) {
             case TextEncoding::Undecided:
             case TextEncoding::Utf8: finders[t] = &term.utf8; break;
@@ -744,7 +813,7 @@ std::optional<ContentMatch> ContentScanner::scan(
 
         // Never decode an incomplete character as U+FFFD. A byte-only
         // search can wait until it has a hit to check the excerpt's ends.
-        const bool decodeWindow = m_decodedTerms != 0 || encoding == TextEncoding::Undecided;
+        const bool decodeWindow = decodedTerms != 0 || encoding == TextEncoding::Undecided;
         const auto ready = !last && decodeWindow ? wholeBytes({data, windowLength}, encoding, m_codePage) : windowLength;
         const std::size_t pending = windowLength - ready;
         windowLength = ready;
@@ -776,7 +845,7 @@ std::optional<ContentMatch> ContentScanner::scan(
             seen |= has;
             // The most terms, then the most at the start of a word, then the first.
             if (const int count = std::popcount(has); count >= best.terms) {
-                const int starts = std::popcount(wordStartsIn(line, has));
+                const int starts = std::popcount(wordStartsIn(line, has, variantPhase));
                 if (count > best.terms || starts > best.starts) {
                     best = {std::move(line), number(), has, count, starts, longLine};
                 } else if (starts == best.starts) {
@@ -828,7 +897,7 @@ std::optional<ContentMatch> ContentScanner::scan(
             if (to == windowLength ? !last : to - pos == kContextBytes + bytes)
                 to = boundaryAt(to);
             QString line = cleanLine(decode(data + from, to - from, encoding), encoding);
-            const std::uint32_t has = termsIn(line);
+            const std::uint32_t has = termsIn(line, variantPhase);
             if (!(has & bit(t)))
                 return false; // byte-level false positive (e.g. a GBK trail byte)
             next = to;
@@ -852,7 +921,7 @@ std::optional<ContentMatch> ContentScanner::scan(
         // of it at the end of the file and of a line longer than is waited for.
         std::size_t decodeTo = windowLength;
         std::size_t overlap = 0;
-        if (m_decodedTerms != 0 && !last) {
+        if (decodedTerms != 0 && !last) {
             std::size_t at = windowLength - (windowLength - windowFloor) % unit;
             const std::size_t stop = at > decodeFrom + unit && at - decodeFrom > tailMax ? at - tailMax : decodeFrom;
             while (at >= stop + unit && !isNewline(data, at - unit, encoding))
@@ -861,8 +930,8 @@ std::optional<ContentMatch> ContentScanner::scan(
                 decodeTo = at;
             else if (windowLength - decodeFrom <= tailMax)
                 decodeTo = decodeFrom; // one line so far: none of it yet
-            else if (m_wordOverlap)
-                overlap = decodeTo - boundaryAt(decodeTo - m_wordOverlap);
+            else if (wordOverlap)
+                overlap = decodeTo - boundaryAt(decodeTo - wordOverlap);
         }
         // The lines of the window read as text, and the line breaks counted in
         // it up to a place, onward as above.
@@ -904,7 +973,7 @@ std::optional<ContentMatch> ContentScanner::scan(
             QString line = cleanLine(all.sliced(from, to - from).toString(), encoding);
             // The expression matched there, whatever it makes of the piece
             // cut out of a long line (a ^ or a lookbehind may not match it).
-            const std::uint32_t has = termsIn(line) | bit(t);
+            const std::uint32_t has = termsIn(line, variantPhase) | bit(t);
             note(std::move(line), has, longLine, [&] { return decodedLineNumberAt(at); });
             return lineTo;
         };
@@ -913,11 +982,62 @@ std::optional<ContentMatch> ContentScanner::scan(
                 decoded = decode(data + decodeFrom, decodeTo - decodeFrom, encoding);
             haveDecoded = true;
         };
-        for (std::size_t t = 0; t < m_terms.size(); ++t) {
-            if (!(m_decodedTerms & wanted & ~seen & bit(t)))
+        // The variant pass decodes a window only where a variant spelling
+        // could be: a character that folds, or the common spelling itself
+        // (café looked for, cafe in the file). An expression or a quoted
+        // word still unseen is looked for in every window, as before, and
+        // so is a variant word with a character only case folding
+        // recognises (Ω looked for, ω in the file: it folds to itself, so
+        // neither screen below sees it); the better-line search below
+        // decodes regardless.
+        bool decodeWorth = true;
+        if (variantPhase
+            && (((decodedTerms & ~m_variantTerms) | m_unicodeCaseTerms) & wanted & ~seen) == 0
+            && decodeTo > decodeFrom) {
+            decodeWorth = false;
+            switch (encoding) {
+            case TextEncoding::Utf16LE:
+            case TextEncoding::Utf16BE:
+                for (std::size_t i = decodeFrom; i + 1 < decodeTo && !decodeWorth; i += 2) {
+                    const auto codeUnit = encoding == TextEncoding::Utf16LE
+                        ? static_cast<char16_t>(static_cast<unsigned char>(data[i])
+                              | (static_cast<unsigned char>(data[i + 1]) << 8))
+                        : static_cast<char16_t>((static_cast<unsigned char>(data[i]) << 8)
+                              | static_cast<unsigned char>(data[i + 1]));
+                    decodeWorth = namefold::isVariant(QChar(codeUnit), m_options.chinese);
+                }
+                break;
+            case TextEncoding::Ansi:
+                // Any high byte may be a letter that folds; a GBK window is
+                // decoded near enough always.
+                for (std::size_t i = decodeFrom; i < decodeTo && !decodeWorth; ++i)
+                    decodeWorth = static_cast<unsigned char>(data[i]) >= 0x80;
+                break;
+            case TextEncoding::Undecided:
+            case TextEncoding::Utf8:
+                decodeWorth = namefold::mayFold({data + decodeFrom, decodeTo - decodeFrom}, m_options.chinese);
+                break;
+            }
+            for (std::size_t t = 0; t < m_terms.size() && !decodeWorth; ++t) {
+                if (!(m_variantTerms & wanted & ~seen & bit(t)))
+                    continue;
+                const Term& term = m_terms[t];
+                const ByteFinder* folded = nullptr;
+                switch (encoding) {
+                case TextEncoding::Undecided:
+                case TextEncoding::Utf8: folded = &term.foldedUtf8; break;
+                case TextEncoding::Utf16LE: folded = &term.foldedUtf16le; break;
+                case TextEncoding::Utf16BE: folded = &term.foldedUtf16be; break;
+                case TextEncoding::Ansi: folded = term.foldedAnsi ? &*term.foldedAnsi : nullptr; break;
+                }
+                decodeWorth = folded && folded->find(data, decodeTo, decodeFrom) != text::npos;
+            }
+        }
+        for (std::size_t t = 0; decodeWorth && t < m_terms.size(); ++t) {
+            if (!(decodedTerms & wanted & ~seen & bit(t)))
                 continue;
             decodeLines();
-            forEachHit(m_terms[t], decoded, 0, [&](qsizetype at, qsizetype) {
+            forEachHit(m_terms[t], decoded, 0, variantPhase, [&](qsizetype at, qsizetype) {
                 lookText(t, at);
                 return false; // the first is enough
             });
@@ -939,12 +1059,12 @@ std::optional<ContentMatch> ContentScanner::scan(
                         look(t, pos, next);
                         --looks;
                     }
-                } else if (m_decodedTerms & bit(t)) {
+                } else if (decodedTerms & bit(t)) {
                     decodeLines();
                     qsizetype from = 0;
                     while (better() && looks > 0 && from <= decoded.size()) {
                         qsizetype next = -1;
-                        forEachHit(m_terms[t], decoded, from, [&](qsizetype at, qsizetype) {
+                        forEachHit(m_terms[t], decoded, from, variantPhase, [&](qsizetype at, qsizetype) {
                             next = lookText(t, at);
                             return false;
                         });
@@ -970,7 +1090,7 @@ std::optional<ContentMatch> ContentScanner::scan(
                 if (first.terms & lacking)
                     others.push_back(std::move(first.line));
             }
-            ContentMatch match = matchIn(best.line, best.number, best.has, others);
+            ContentMatch match = matchIn(best.line, best.number, best.has, others, variantPhase);
             match.longLine = best.longLine;
             match.termCount = std::popcount(shown);
             return match;
@@ -1044,12 +1164,19 @@ std::optional<ContentMatch> ContentScanner::scanFile(
         DWORD got = 0;
         const auto request = static_cast<DWORD>(std::min<std::size_t>(capacity, 1u << 30));
         if (!::ReadFile(h, buffer, request, &got, nullptr)) {
+            // In the variant pass too: the file was read once already, and
+            // only the other spellings went unchecked, but it counts the
+            // same unreadable either way.
             if (unreadable) *unreadable = true;
             return 0;
         }
         return got;
     };
-    return scan(read, kChunkBytes, cancelled);
+    const RewindFn rewind = [h] {
+        LARGE_INTEGER start {};
+        return ::SetFilePointerEx(h, start, nullptr, FILE_BEGIN) != FALSE;
+    };
+    return scan(read, kChunkBytes, cancelled, rewind);
 }
 
 } // namespace ws

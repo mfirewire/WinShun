@@ -413,6 +413,32 @@ private slots:
         const auto cells = model.data(model.index(0), ContentTableModel::Cells).toList();
         QCOMPARE(cells.size(), 2);
         QVERIFY(cells.at(1).toMap().value(u"hit"_s).toBool());
+
+        // A cell found by another spelling is located and highlighted as
+        // the search recognised it; with the options off it is not.
+        const QString variantCsv = u"名称,城市\ncafé,圖書館\n"_s;
+        const auto variantDoc = cd::document({variantCsv.toStdString(), {}, {}, false});
+        const auto variantNeedles = contentPattern(u"cafe 图书馆"_s).needles;
+        const auto variantMatches = std::make_shared<cd::Matches>(
+            cd::find(variantDoc, variantNeedles, {}, {true, true}));
+        QCOMPARE(variantMatches->counts, (std::vector<qint64> {1, 1}));
+        const auto variantRows = cd::filter(*variantMatches, {true, true}, {}, 0);
+        ContentTableModel variantModel;
+        variantModel.assign(contenttable::parseDelimited(variantCsv, false, false), variantMatches,
+            variantRows.lines, variantRows.matches, variantNeedles, {true, true}, {}, -1, false,
+            QColor(u"#0066CC"_s), true, {}, {}, {true, true});
+        QCOMPARE(variantModel.rowCount(), 1);
+        QCOMPARE(variantModel.firstMatchedColumnAt(0), 0); // café, found as cafe
+        const auto variantCells = variantModel.data(variantModel.index(0), ContentTableModel::Cells).toList();
+        QCOMPARE(variantCells.size(), 2);
+        QVERIFY(variantCells.at(0).toMap().value(u"hit"_s).toBool());
+        QVERIFY(variantCells.at(1).toMap().value(u"hit"_s).toBool());
+        QVERIFY(variantCells.at(0).toMap().value(u"html"_s).toString().contains(u"<font"_s));
+        ContentTableModel literalModel;
+        literalModel.assign(contenttable::parseDelimited(variantCsv, false, false), variantMatches,
+            variantRows.lines, variantRows.matches, variantNeedles, {true, true}, {}, -1, false,
+            QColor(u"#0066CC"_s), true, {}, {});
+        QCOMPARE(literalModel.firstMatchedColumnAt(0), -1);
     }
     void refinementIsIndependentOfContext()
     {

@@ -137,7 +137,8 @@ public:
         QColor color,
         bool bold,
         const QHash<int, int>& headerOverrides,
-        const QHash<int, int>& userColWidths);
+        const QHash<int, int>& userColWidths,
+        ContentOptions options = {});
 
     void setCurrent(int sourceLine);
     int indexOfSourceLine(int sourceLine) const;
@@ -199,6 +200,7 @@ private:
     std::shared_ptr<const tableproto::Workbook> m_workbook;
     std::shared_ptr<const contentdetails::Matches> m_matches;
     std::vector<ContentNeedle> m_activeNeedles;
+    ContentOptions m_options; // other spellings of the needles count, as the search had it
     QRegularExpression m_filterRegex;
     bool m_hasFilterRegex = false;
     QColor m_color;

@@ -323,4 +323,308 @@ std::optional<std::pair<qsizetype, qsizetype>> span(QStringView name, QStringVie
     return std::nullopt;
 }
 
+QString foldText(QStringView text, bool chinese, std::vector<qsizetype>* offsets)
+{
+    return fold(text, chinese, offsets);
+}
+
+namespace {
+
+// A kana a following voicing mark could join, in any of its spellings:
+// か, カ and ｶ all wait for the mark that would make ガ.
+bool joinable(char32_t c) noexcept
+{
+    if (c > 0xFFFF)
+        return false;
+    const auto u = static_cast<char16_t>(c);
+    return kana::joined(u, u'\u3099') != 0 || kana::joined(u, u'\u309a') != 0 || kana::joined(u, u'ﾞ') != 0
+        || kana::joined(u, u'ﾟ') != 0;
+}
+
+} // namespace
+
+// One character as fold() writes it, when no voicing mark is in play: the
+// same steps in the same order, so the stream and the whole agree.
+void Folder::appendFolded(Expansion& out, char32_t c)
+{
+    if (m_afterLatin && c >= 0x0300 && c <= 0x036F && QChar(static_cast<char16_t>(c)).combiningClass() != 0)
+        return;
+    char32_t v = c;
+    if ((v >= 0xFF21 && v <= 0xFF3A) || (v >= 0xFF41 && v <= 0xFF5A) || (v >= 0xFF10 && v <= 0xFF19))
+        v -= 0xFEE0;
+    if (v >= U'A' && v <= U'Z')
+        v += U'a' - U'A';
+    if (v <= 0xFFFF && kana::isKana(static_cast<char16_t>(v)))
+        v = kana::katakana(static_cast<char16_t>(v));
+    if (v <= 0xFFFF) {
+        if (const int digit = scriptDigit(QChar(static_cast<char16_t>(v))); digit >= 0)
+            v = static_cast<char32_t>(U'0' + digit);
+    }
+    if (m_chinese && v <= 0xFFFF)
+        v = simplified(QChar(static_cast<char16_t>(v))).unicode();
+    const QStringView mapped = v <= 0xFFFF ? spelling(QChar(static_cast<char16_t>(v))) : QStringView();
+    m_afterLatin = !mapped.isEmpty() || (v >= U'a' && v <= U'z');
+    const auto append = [&out](char32_t ch) {
+        if (out.count < static_cast<int>(out.chars.size()))
+            out.chars[static_cast<std::size_t>(out.count++)] = ch;
+    };
+    if (v <= 0xFFFF) {
+        if (const int n = circled(QChar(static_cast<char16_t>(v))); n >= 0) {
+            if (n >= 10)
+                append(static_cast<char32_t>(U'0' + n / 10));
+            append(static_cast<char32_t>(U'0' + n % 10));
+            return;
+        }
+    }
+    if (mapped.isEmpty()) {
+        append(v);
+    } else {
+        for (const QChar ch : mapped)
+            append(ch.unicode());
+    }
+}
+
+Folder::Expansion Folder::feed(char32_t c)
+{
+    Expansion out;
+    if (m_pending != 0) {
+        const char16_t joined
+            = c <= 0xFFFF ? kana::joined(static_cast<char16_t>(m_pending), static_cast<char16_t>(c)) : char16_t {0};
+        if (joined != 0) {
+            out.chars[0] = joined;
+            out.count = 1;
+            out.joinIndex = 0;
+            out.joinBase = kana::katakana(static_cast<char16_t>(m_pending));
+            out.joinMark = c;
+            m_pending = 0;
+            m_afterLatin = false;
+            return out;
+        }
+        appendFolded(out, m_pending);
+        m_pending = 0;
+    }
+    if (joinable(c)) {
+        m_pending = c;
+        // Not a Latin letter, whatever came before: a combining mark after
+        // the kana stands (aカ and a mark is not a with a mark).
+        m_afterLatin = false;
+        return out;
+    }
+    appendFolded(out, c);
+    return out;
+}
+
+Folder::Expansion Folder::flush()
+{
+    Expansion out;
+    if (m_pending != 0) {
+        appendFolded(out, m_pending);
+        m_pending = 0;
+    }
+    return out;
+}
+
+Folder::Expansion Folder::noteAscii(char c)
+{
+    Expansion out = flush();
+    m_afterLatin = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    return out;
+}
+
+Folder::Expansion Folder::breakRun()
+{
+    Expansion out = flush();
+    m_afterLatin = false;
+    return out;
+}
+
+bool isVariant(QChar c, bool chinese) noexcept
+{
+    const char16_t u = c.unicode();
+    return u == 0x00B2 || u == 0x00B3 || u == 0x00B9 // ² ³ ¹
+        || (u >= 0x00C0 && u <= 0x024F) // Latin letters with a plain spelling
+        || (u >= 0x0300 && u <= 0x036F) // combining marks, dropped after Latin
+        || (u >= 0x1E00 && u <= 0x1EFF)
+        || (u >= 0x2070 && u <= 0x2079) || (u >= 0x2080 && u <= 0x2089) // script digits
+        || (u >= 0x2460 && u <= 0x24FF) || (u >= 0x2776 && u <= 0x2793) // circled numbers
+        || (u >= 0x3041 && u <= 0x30FE) // kana, voicing marks among them
+        || (u >= 0x3251 && u <= 0x32BF)
+        || (u >= 0xFB00 && u <= 0xFB06) // ligatures
+        || (u >= 0xFF10 && u <= 0xFF5A) // full-width digits and letters
+        || (u >= 0xFF66 && u <= 0xFF9F) // half-width kana
+        || (chinese && u >= 0x4E00 && u <= 0x9FFF);
+}
+
+bool mayFold(std::string_view utf8, bool chinese) noexcept
+{
+    // Every byte position is tried as a character's first byte: in malformed
+    // bytes a variant character can start where a skipping scan would not
+    // look (E5 41 E5 9C 96 is a replacement, an A and 圖). The second byte,
+    // when there is one, must be one the character could have; a lead byte
+    // cut off by the end counts, as the rest may be in the next window.
+    for (std::size_t i = 0; i < utf8.size(); ++i) {
+        const auto a = static_cast<unsigned char>(utf8[i]);
+        if (a < 0x80)
+            continue;
+        const int second = i + 1 < utf8.size() ? static_cast<unsigned char>(utf8[i + 1]) : -1;
+        const bool continuation = second >= 0x80 && second <= 0xBF;
+        bool lead = false;
+        bool secondFits = false;
+        if (a == 0xC2) {
+            lead = true;
+            secondFits = second == 0xB2 || second == 0xB3 || second == 0xB9;
+        } else if (a >= 0xC3 && a <= 0xCD) { // Latin spellings, combining marks
+            lead = true;
+            secondFits = continuation;
+        } else if (a == 0xE1) {
+            lead = true;
+            secondFits = second >= 0xB8 && second <= 0xBB;
+        } else if (a == 0xE2) { // script digits, circled numbers
+            lead = true;
+            secondFits = second == 0x81 || second == 0x82 || (second >= 0x91 && second <= 0x93) || second == 0x9D
+                || second == 0x9E;
+        } else if (a == 0xE3) { // kana, circled numbers past twenty
+            lead = true;
+            secondFits = (second >= 0x81 && second <= 0x83) || second == 0x89 || second == 0x8A;
+        } else if (chinese && a >= 0xE4 && a <= 0xE9) { // Han, U+4E00 to U+9FFF
+            lead = true;
+            secondFits = continuation;
+        } else if (a == 0xEF) { // ligatures, full- and half-width
+            lead = true;
+            secondFits = second == 0xAC || second == 0xBC || second == 0xBD || second == 0xBE;
+        }
+        if (lead && (second < 0 || secondFits))
+            return true;
+    }
+    return false;
+}
+
+void forEachSpan(QStringView text, QStringView term, bool chinese, qsizetype from,
+    const std::function<bool(qsizetype, qsizetype)>& callback)
+{
+    if (term.isEmpty() || from > text.size())
+        return;
+    from = std::max<qsizetype>(from, 0);
+    // Folding is not a substring homomorphism (カ is in ガ only literally,
+    // cafe is in café only folded), so both kinds of place are gathered and
+    // merged. With no variant character on either side the folded places
+    // are the literal ones, and the text is not folded at all. The folded
+    // search is case-insensitive too: folding leaves a non-Latin case pair
+    // as typed (Ω/ω), and one word can mix the two (Ωcafé finds ωcafe);
+    // case folding changes no length, so the offsets and the checks below
+    // still line up character for character.
+    const bool useFolded = std::ranges::any_of(text, [&](QChar c) { return isVariant(c, chinese); })
+        || std::ranges::any_of(term, [&](QChar c) { return isVariant(c, chinese); });
+    QString folded;
+    QString needle;
+    std::vector<qsizetype> offsets;
+    std::vector<qsizetype> termOffsets;
+    if (useFolded) {
+        folded = fold(text, chinese, &offsets);
+        needle = fold(term, chinese, &termOffsets);
+    }
+    // The conflict and number-boundary checks of span(), per place.
+    const auto conflicts = [&](qsizetype start) {
+        for (qsizetype i = 0; i < needle.size(); ++i) {
+            const QChar a = term[termOffsets[static_cast<std::size_t>(i)]];
+            const QChar b = text[offsets[static_cast<std::size_t>(start + i)]];
+            if (a == b || a == needle[i] || b == needle[i])
+                continue;
+            if (chinese && pinyin::isHan(needle[i].unicode()))
+                return true;
+            if ((scriptDigit(a) >= 0 && (scriptDigit(b) >= 0 || circled(b) >= 0))
+                || (scriptDigit(b) >= 0 && circled(a) >= 0))
+                return true;
+        }
+        return false;
+    };
+    const auto splitsNumber = [&](qsizetype at, QChar edge) {
+        if (!insideNumber(folded, at))
+            return false;
+        const auto before = offsets[static_cast<std::size_t>(at - 1)];
+        const auto after = offsets[static_cast<std::size_t>(at)];
+        if (before == after)
+            return true; // between the two digits supplied by a single ⑩
+        return circled(edge) >= 0 && circled(text[before]) < 0 && circled(text[after]) < 0;
+    };
+    struct Place {
+        qsizetype start;
+        qsizetype end;
+    };
+    qsizetype foldSearch = 0;
+    std::optional<Place> rawNext;
+    bool rawDone = !useFolded || needle.isEmpty();
+    const auto nextRaw = [&]() -> std::optional<Place> {
+        for (auto start = folded.indexOf(needle, foldSearch, Qt::CaseInsensitive); start >= 0;
+            start = folded.indexOf(needle, foldSearch, Qt::CaseInsensitive)) {
+            foldSearch = start + 1;
+            auto end = start + needle.size();
+            if (splitsNumber(start, term.front()) || splitsNumber(end, term.back()) || conflicts(start))
+                continue;
+            const auto first = offsets[static_cast<std::size_t>(start)];
+            while (end < folded.size()
+                && offsets[static_cast<std::size_t>(end)] == offsets[static_cast<std::size_t>(end - 1)])
+                ++end; // a single ß can supply two positions
+            return Place {first, offsets[static_cast<std::size_t>(end)]};
+        }
+        return std::nullopt;
+    };
+    // The next folded place at or after `threshold`, the longest of those
+    // starting together (s in ß is found at both folded positions).
+    const auto nextFolded = [&](qsizetype threshold) -> std::optional<Place> {
+        std::optional<Place> best;
+        for (;;) {
+            if (!rawNext && !rawDone) {
+                rawNext = nextRaw();
+                rawDone = !rawNext.has_value();
+            }
+            if (!rawNext)
+                return best;
+            if (rawNext->start < threshold) {
+                rawNext.reset();
+                continue;
+            }
+            if (!best) {
+                best = rawNext;
+                rawNext.reset();
+                continue;
+            }
+            if (rawNext->start == best->start) {
+                best->end = std::max(best->end, rawNext->end);
+                rawNext.reset();
+                continue;
+            }
+            return best;
+        }
+    };
+    qsizetype literalAt = text.indexOf(term, from, Qt::CaseInsensitive);
+    std::optional<Place> foldedPlace;
+    qsizetype threshold = from;
+    for (;;) {
+        if (literalAt >= 0 && literalAt < threshold)
+            literalAt = text.indexOf(term, threshold, Qt::CaseInsensitive);
+        if (!foldedPlace)
+            foldedPlace = nextFolded(threshold);
+        if (foldedPlace && foldedPlace->start < threshold) {
+            foldedPlace.reset();
+            continue;
+        }
+        if (literalAt < 0 && !foldedPlace)
+            return;
+        Place place;
+        if (foldedPlace && (literalAt < 0 || foldedPlace->start < literalAt)) {
+            place = *foldedPlace;
+            foldedPlace.reset();
+        } else if (foldedPlace && foldedPlace->start == literalAt) {
+            place = {literalAt, std::max(literalAt + term.size(), foldedPlace->end)};
+            foldedPlace.reset();
+        } else {
+            place = {literalAt, literalAt + term.size()};
+        }
+        if (!callback(place.start, place.end - place.start))
+            return;
+        threshold = place.end;
+    }
+}
+
 } // namespace ws::namefold

@@ -1,5 +1,7 @@
 #include "ContentDetails.h"
 
+#include "NameFold.h"
+
 #include <QRegularExpression>
 #include <algorithm>
 #include <numeric>
@@ -55,12 +57,13 @@ QString lineText(const Document& doc, int line)
     return doc.text.mid(at.offset, at.length);
 }
 
-Matches find(std::shared_ptr<const Document> text, const QStringList& terms, const Cancel& cancel)
+Matches find(std::shared_ptr<const Document> text, const QStringList& terms, const Cancel& cancel, Options options)
 {
-    return find(std::move(text), ContentPattern::allOf(terms).needles, cancel);
+    return find(std::move(text), ContentPattern::allOf(terms).needles, cancel, options);
 }
 
-Matches find(std::shared_ptr<const Document> text, const std::vector<ContentNeedle>& needles, const Cancel& cancel)
+Matches find(std::shared_ptr<const Document> text, const std::vector<ContentNeedle>& needles, const Cancel& cancel,
+    Options options)
 {
     Matches out;
     out.document = std::move(text);
@@ -84,6 +87,29 @@ Matches find(std::shared_ptr<const Document> text, const std::vector<ContentNeed
         const QStringView value = QStringView(out.document->text).mid(row.offset, row.length);
         for (int term = 0; term < out.terms.size(); ++term) {
             const ContentNeedle& needle = *wanted[term];
+            if (options.flexible && !needle.regex && !needle.quoted) {
+                bool stopped = false;
+                namefold::forEachSpan(value, needle.text, options.chinese, 0,
+                    [&](qsizetype at, qsizetype length) {
+                        if (cancel && cancel()) {
+                            out.cancelled = true;
+                            stopped = true;
+                            return false;
+                        }
+                        if (out.items.size() == kMaxMatches) {
+                            out.truncated = true;
+                            stopped = true;
+                            return false;
+                        }
+                        out.items.push_back({line, at, length, term});
+                        ++out.counts[term];
+                        if (row.sheet < out.sheetCounts.size()) ++out.sheetCounts[row.sheet];
+                        return true;
+                    });
+                if (stopped)
+                    return out;
+                continue;
+            }
             qsizetype at = 0;
             while (at <= value.size()) {
                 qsizetype length = needle.text.size();

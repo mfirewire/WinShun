@@ -3,6 +3,7 @@
 #include "AppLogo.h"
 #include "AutostartRun.h"
 #include "ChangeWatcher.h"
+#include "ContentDetails.h"
 #include "ContentIndex.h"
 #include "ContentIndexer.h"
 #include "ContentPattern.h"
@@ -35,6 +36,7 @@
 #include "PasteKeys.h"
 #include "IndexFolder.h"
 #include "IndexService.h"
+#include "NameFold.h"
 #include "NameSearch.h"
 #include "Ntfs.h"
 #include "NtfsBulk.h"
@@ -16467,6 +16469,15 @@ private slots:
         QCOMPARE(grams::ofPhrase(u"Qt 窗口 a 类"_s).size(), std::size_t {4}); // "qt ", 窗口, " a ", 类
         QVERIFY(grams::decides(u"中"_s) && grams::decides(u"中文"_s));
         QVERIFY(!grams::decides(u"中文字"_s) && !grams::decides(u"a中"_s) && !grams::decides(u""_s));
+        // Folded, the phrase is in its common spelling first, and a short
+        // Han or kana phrase is no longer decided by its grams.
+        QCOMPARE(grams::ofPhrase(u"圖書館"_s, true), grams::ofPhrase(u"图书馆"_s, true));
+        QCOMPARE(grams::ofPhrase(u"café"_s, true), grams::ofPhrase(u"cafe"_s, true));
+        QVERIFY(!grams::ofPhrase(u"h2o"_s, true).empty());
+        QVERIFY(grams::ofPhrase(u"m2"_s, true).empty()); // two ASCII characters: no gram, as before
+        QVERIFY(!grams::decides(u"发"_s, true) && !grams::decides(u"中文"_s, true));
+        QVERIFY(!grams::decides(u"カ"_s, true) && !grams::decides(u"カタ"_s, true));
+        QVERIFY(grams::decides(u"한"_s, true) && grams::decides(u"한국"_s, true)); // Hangul does not fold
 
         ContentSizeLimits limits;
         limits.bytes = {100, 20, 30, 400};
@@ -16493,6 +16504,348 @@ private slots:
         QVERIFY(filter.matches("Notes.txt", 3) && filter.matches("README.MD", 2));
         QVERIFY(filter.matches("a.VeryLongExtension", 17));
         QVERIFY(!filter.matches("a.tx", 2) && !filter.matches("a.txt", 0) && !filter.matches("a.markdown", 8));
+    }
+
+    // The streaming Folder writes exactly what foldText writes, however the
+    // characters are grouped, and mayFold never says no to a text holding a
+    // variant character.
+    void namefoldFolderEquivalence()
+    {
+        const auto streamed = [](const QString& text, bool chinese) {
+            namefold::Folder folder(chinese);
+            QString out;
+            const auto take = [&out](const namefold::Folder::Expansion& expansion) {
+                for (int i = 0; i < expansion.count; ++i) {
+                    const char32_t cp = expansion.chars[static_cast<std::size_t>(i)];
+                    out += QString::fromUcs4(&cp, 1);
+                }
+            };
+            for (qsizetype i = 0; i < text.size();) {
+                char32_t cp = text[i].unicode();
+                if (text[i].isHighSurrogate() && i + 1 < text.size() && text[i + 1].isLowSurrogate()) {
+                    cp = QChar::surrogateToUcs4(text[i], text[i + 1]);
+                    i += 2;
+                } else {
+                    ++i;
+                }
+                take(folder.feed(cp));
+            }
+            take(folder.flush());
+            return out;
+        };
+        const std::vector<QString> samples {
+            u"straße Æsop œuvre Łódź"_s, u"ﬁle ﬂag ﬀ ﬃ ﬄ ﬅ ﬆ"_s, u"⑩ ① ⑳ ㊿ ⓪ ❶➓"_s,
+            u"H₂O x² y₃ ⁴⁵"_s, u"ｶﾞﾊﾟ が ぱ ガ パ な゙"_s, u"cafe\u0301 a\u0301bc"_s,
+            u"1\u0301 ⑩\u0301 ß\u0301 Ａ\u0301 ²\u0301"_s, u"圖書館 发 發 髮 後臺 關於"_s,
+            u"ＡＢＣａｂｃ１２３"_s, u"ｶﬁ カﬁ aカ\u0301 𠮷野家 Ωω"_s, u"カタカナ・ひらがな"_s,
+            u""_s, u"a"_s, u"゙"_s, u"カ"_s,
+        };
+        for (const bool chinese : {false, true}) {
+            for (const QString& sample : samples)
+                QCOMPARE(streamed(sample, chinese), namefold::foldText(sample, chinese));
+        }
+        // Random strings from the characters that can change, join or drop.
+        const std::vector<char32_t> alphabet {U'a', U'B', U'1', U' ', 0x00E9, 0x00DF, 0x00E6, 0xFB01, 0x2469, 0x2460,
+            0x00B2, 0x2082, 0xFF21, 0xFF11, 0x0301, 0x304B, 0x30AB, 0xFF76, 0x306F, 0x30CF, 0xFF8A, 0x3099, 0x309A,
+            0xFF9E, 0xFF9F, 0x5716, 0x66F8, 0x53D1, 0x20BB7, 0x03A9};
+        std::mt19937 rng(20270102);
+        for (int n = 0; n < 500; ++n) {
+            QString sample;
+            const int length = static_cast<int>(rng() % 25);
+            for (int i = 0; i < length; ++i) {
+                const char32_t cp = alphabet[rng() % alphabet.size()];
+                sample += QString::fromUcs4(&cp, 1);
+            }
+            for (const bool chinese : {false, true})
+                QCOMPARE(streamed(sample, chinese), namefold::foldText(sample, chinese));
+        }
+
+        QVERIFY(!namefold::mayFold("plain ascii 123", true));
+        QVERIFY(namefold::mayFold(u"café"_s.toUtf8().toStdString(), false));
+        QVERIFY(!namefold::mayFold(u"圖書館"_s.toUtf8().toStdString(), false));
+        QVERIFY(namefold::mayFold(u"圖書館"_s.toUtf8().toStdString(), true));
+        QVERIFY(namefold::mayFold("\xE5\x41\xE5\x9C\x96", true)); // 圖 after a malformed byte
+        QVERIFY(namefold::mayFold("\xC3", false)); // cut off at the end
+        QVERIFY(namefold::mayFold("\xE2\x82", false));
+        QVERIFY(!namefold::mayFold("\xC0\xAF", true)); // overlong: no character there
+        QVERIFY(namefold::isVariant(u'é', false) && namefold::isVariant(u'カ', false));
+        QVERIFY(!namefold::isVariant(u'圖', false) && namefold::isVariant(u'圖', true));
+        QVERIFY(namefold::isVariant(u'中', true)); // Han may change: a superset test
+        // Random malformed bytes: no variant character hides where mayFold
+        // says there is none, and the grams then agree folded or not.
+        const std::vector<char> bytes {'a', ' ', '\xC3', '\xA9', '\xE5', '\x9C', '\x96', '\xFF', '\x80', '\xE3', '\x82',
+            '\xAB', '\xEF', '\xBD', '\xB6', '\xC2', '\xB2'};
+        for (int n = 0; n < 2000; ++n) {
+            QByteArray sample;
+            const int length = static_cast<int>(rng() % 17);
+            for (int i = 0; i < length; ++i)
+                sample.append(bytes[rng() % bytes.size()]);
+            for (const bool chinese : {false, true}) {
+                if (namefold::mayFold(sample.toStdString(), chinese))
+                    continue;
+                const QString decoded = QString::fromUtf8(sample);
+                QVERIFY2(std::ranges::none_of(decoded, [&](QChar c) { return namefold::isVariant(c, chinese); }),
+                    sample.toHex().constData());
+            }
+            if (!namefold::mayFold(sample.toStdString(), true)) {
+                grams::Collector folded(TextEncoding::Utf8, 936, true);
+                folded.feed(sample.constData(), static_cast<std::size_t>(sample.size()));
+                QCOMPARE(folded.finish(), gramsOf(sample, TextEncoding::Utf8));
+            }
+        }
+    }
+
+    // A folding Collector records the common spelling, the unjoined kana
+    // beside the joined one, and every phrase in the text keeps its grams.
+    void collectorFoldGrams()
+    {
+        const auto foldKeys = [](const QByteArray& bytes, TextEncoding encoding, unsigned codePage,
+                                  std::size_t chunk = 1u << 20) {
+            grams::Collector collector(encoding, codePage, true);
+            for (qsizetype i = 0; i < bytes.size(); i += static_cast<qsizetype>(chunk))
+                collector.feed(bytes.constData() + i,
+                    std::min<std::size_t>(chunk, static_cast<std::size_t>(bytes.size() - i)));
+            return collector.finish();
+        };
+        const auto hasFold = [](const std::vector<grams::Key>& keys, const QString& phrase) {
+            const std::vector<grams::Key> wanted = grams::ofPhrase(phrase, true);
+            return !wanted.empty() && std::includes(keys.begin(), keys.end(), wanted.begin(), wanted.end());
+        };
+        const auto utf8Keys = [&](const QString& text, std::size_t chunk = 1u << 20) {
+            return foldKeys(text.toUtf8(), TextEncoding::Utf8, 936, chunk);
+        };
+
+        QVERIFY(hasFold(utf8Keys(u"le café noir"_s), u"cafe"_s));
+        QVERIFY(hasFold(utf8Keys(u"x H₂O y"_s), u"h2o"_s));
+        QVERIFY(hasFold(utf8Keys(u"圖書館"_s), u"图书馆"_s));
+        QVERIFY(hasFold(utf8Keys(u"カタカナ・ひらがな"_s), u"かたかな"_s));
+        QVERIFY(hasFold(utf8Keys(u"カタカナ・ひらがな"_s), u"ヒラガナ"_s));
+        QVERIFY(hasFold(utf8Keys(u"ａｂｃ"_s), u"abc"_s));
+        QVERIFY(hasFold(utf8Keys(u"a⑩b"_s), u"a10b"_s));
+        QVERIFY(hasFold(utf8Keys(u"straße"_s), u"strasse"_s));
+        // However it arrives, and in each encoding.
+        for (const std::size_t chunk : {1, 2, 3, 5, 7, 4096}) {
+            QCOMPARE(utf8Keys(u"café ガタ 圖書館"_s, chunk), utf8Keys(u"café ガタ 圖書館"_s));
+            QCOMPARE(foldKeys(utf16le(u"café ガタ 圖書館"_s, false), TextEncoding::Utf16LE, 936, chunk),
+                utf8Keys(u"café ガタ 圖書館"_s));
+        }
+        QVERIFY(hasFold(foldKeys(utf16le(u"a\u0301bc"_s, false), TextEncoding::Utf16LE, 936, 1), u"abc"_s));
+        QVERIFY(hasFold(foldKeys(encode(u"圖書館"_s, 936), TextEncoding::Ansi, 936, 1), u"图书馆"_s));
+        QVERIFY(hasFold(foldKeys(encode(u"ａｂｃ"_s, 936), TextEncoding::Ansi, 936, 1), u"abc"_s));
+        QVERIFY(hasFold(foldKeys(encode(u"café_bar"_s, 1252), TextEncoding::Ansi, 1252, 1), u"cafe"_s));
+        // A cp1252 byte Windows leaves undefined decodes as the scanner's does.
+        QVERIFY(hasFold(foldKeys(QByteArray("caf\xE9 \x81bar"), TextEncoding::Ansi, 1252, 1), u"cafe"_s));
+        QVERIFY(hasFold(foldKeys(QByteArray("caf\xE9 \x81bar"), TextEncoding::Ansi, 1252, 1), u"bar"_s));
+
+        // The joined kana leaves its unjoined grams, and the mark pairs
+        // with what follows it, in whatever form that arrives.
+        const std::vector<std::pair<QString, QString>> joined {
+            {u"ｶﾞ"_s, u"カ"_s}, {u"タガ"_s, u"タカ"_s}, {u"ガ"_s, u"゙"_s}, {u"ガタ"_s, u"゙タ"_s},
+            {u"ガガ"_s, u"゙カ"_s}, {u"ガガ"_s, u"゙ガ"_s}, {u"ガﾅタ"_s, u"゙ﾅタ"_s},
+            {u"ガ゙タ"_s, u"゙゙タ"_s}, {u"ガカ"_s, u"゙カ"_s}, {u"ガ圖"_s, u"゙圖"_s},
+            {u"パタ"_s, u"゚タ"_s}, {u"ガ𠮷"_s, u"゙𠮷"_s}, {u"ガカa"_s, u"゙カ"_s},
+            {u"ガカ\u0301"_s, u"゙カ"_s}, {u"が"_s, u"カ"_s}, {u"ぱ"_s, u"ハ"_s}, {u"ｶﾞ"_s, u"ガ"_s},
+        };
+        for (const auto& [text, phrase] : joined)
+            QVERIFY2(hasFold(utf8Keys(text, 1), phrase), qPrintable(text + u" / "_s + phrase));
+        // A malformed byte joins nothing.
+        const QByteArray broken = u"ｶ"_s.toUtf8() + "\xFF" + u"ﾞ"_s.toUtf8();
+        QVERIFY(hasFold(foldKeys(broken, TextEncoding::Utf8, 936, 1), u"カ"_s));
+        QVERIFY(!hasFold(foldKeys(broken, TextEncoding::Utf8, 936, 1), u"ガ"_s));
+        // Unfolded, the grams are the ones there have always been; a text
+        // with nothing to fold records the same either way.
+        QCOMPARE(utf8Keys(u"中文 abc カタカナ"_s), gramsOf(u"中文 abc カタカナ"_s));
+        QVERIFY(!hasAll(gramsOf(u"café"_s), u"cafe"_s));
+
+        // Every substring of a random string keeps its folded grams: the
+        // alphabet is the characters that join, fold, drop or break.
+        const std::vector<char32_t> alphabet {0x304B, 0x30AB, 0xFF76, 0x306F, 0x30CF, 0xFF8A, 0x306A, 0x30CA,
+            0xFF85, 0x3099, 0x309A, 0xFF9E, 0xFF9F, 0x5716, 0x66F8, U'a', 0x3002, 0x0301, 0x20BB7};
+        std::mt19937 rng(20270102);
+        for (int n = 0; n < 2000; ++n) {
+            std::vector<char32_t> points;
+            QString text;
+            const int length = 1 + static_cast<int>(rng() % 12);
+            for (int i = 0; i < length; ++i) {
+                points.push_back(alphabet[rng() % alphabet.size()]);
+                text += QString::fromUcs4(&points.back(), 1);
+            }
+            const std::vector<grams::Key> whole = utf8Keys(text);
+            const std::vector<grams::Key> bytewise = utf8Keys(text, 1);
+            QCOMPARE(bytewise, whole);
+            for (std::size_t i = 0; i < points.size(); ++i) {
+                QString phrase;
+                for (std::size_t j = i; j < points.size(); ++j) {
+                    phrase += QString::fromUcs4(&points[j], 1);
+                    const std::vector<grams::Key> wanted = grams::ofPhrase(phrase, true);
+                    if (wanted.empty())
+                        continue;
+                    if (!std::includes(whole.begin(), whole.end(), wanted.begin(), wanted.end()))
+                        QFAIL(qPrintable(u"grams of %1 lack %2"_s.arg(text, phrase)));
+                    if (!std::includes(bytewise.begin(), bytewise.end(), wanted.begin(), wanted.end()))
+                        QFAIL(qPrintable(u"bytewise grams of %1 lack %2"_s.arg(text, phrase)));
+                }
+            }
+        }
+    }
+
+    // Two passes: the literal one settles what it can, the variant one
+    // re-reads for the other spellings. Quoted words and expressions stay
+    // literal in both.
+    void contentVariantScan()
+    {
+        const auto run = [](const QString& typed, const QByteArray& bytes, unsigned codePage, bool chinese,
+                             bool flexible, std::size_t chunk, int rewindMode) {
+            const ContentScanner scanner(contentPattern(typed), codePage, {flexible, chinese});
+            auto offset = std::make_shared<qsizetype>(0);
+            const ContentScanner::ReadFn read = [bytes, offset](char* buffer, std::size_t capacity) -> std::size_t {
+                const qsizetype n = std::min<qsizetype>(static_cast<qsizetype>(capacity), bytes.size() - *offset);
+                if (n <= 0)
+                    return 0;
+                std::memcpy(buffer, bytes.constData() + *offset, static_cast<std::size_t>(n));
+                *offset += n;
+                return static_cast<std::size_t>(n);
+            };
+            if (rewindMode == 0)
+                return scanner.scan(read, chunk, {});
+            return scanner.scan(read, chunk, {}, [offset, rewindMode] {
+                if (rewindMode < 0)
+                    return false;
+                *offset = 0;
+                return true;
+            });
+        };
+        const auto scan = [&](const QString& typed, const QString& text) {
+            return run(typed, text.toUtf8(), 936, true, true, 4096, 1);
+        };
+
+        QVERIFY(scan(u"cafe"_s, u"le café noir\n"_s));
+        QVERIFY(scan(u"café"_s, u"the cafe\n"_s));
+        QVERIFY(scan(u"café"_s, u"le cafè\n"_s));
+        QVERIFY(scan(u"发"_s, u"出發\n"_s));
+        QVERIFY(scan(u"发"_s, u"頭髮\n"_s));
+        QVERIFY(!scan(u"髮"_s, u"出發\n"_s)); // typed as it is: the other one is not it
+        QVERIFY(scan(u"图书馆"_s, u"圖書館\n"_s));
+        QVERIFY(!run(u"图书馆"_s, u"圖書館\n"_s.toUtf8(), 936, false, true, 4096, 1)); // Chinese off
+        QVERIFY(scan(u"cafe"_s, u"café 圖書館\n"_s)); // Latin still, Chinese off or on
+        QVERIFY(scan(u"m2"_s, u"area m²\n"_s));
+        QVERIFY(scan(u"m2"_s, u"area m₂\n"_s));
+        QVERIFY(!scan(u"x²"_s, u"x₂\n"_s));
+        QVERIFY(scan(u"x2"_s, u"x₂\n"_s));
+        QVERIFY(!scan(u"\"m2\""_s, u"area m²\n"_s)); // quoted: as typed
+        QVERIFY(scan(u"\"m2\""_s, u"area m2\n"_s));
+        QVERIFY(scan(u"10"_s, u"第⑩名\n"_s));
+        QVERIFY(!scan(u"①"_s, u"in 2021\n"_s));
+        QVERIFY(scan(u"カ"_s, u"ガ\n"_s));
+        QVERIFY(scan(u"カ cafe"_s, u"ガ café\n"_s));
+        QVERIFY(scan(u"Ω cafe"_s, u"ω café\n"_s));
+        // One word mixing a non-Latin case pair with a variant spelling.
+        QVERIFY(scan(u"Ωcafé"_s, u"ωcafe\n"_s));
+        QVERIFY(scan(u"Ωcafe"_s, u"ωcafé\n"_s));
+        QVERIFY(scan(u"strasse"_s, u"die Straße\n"_s));
+        // The snippet shows the spelling in the file.
+        const auto shown = scan(u"cafe"_s, u"le café noir\n"_s);
+        QVERIFY(shown && shown->snippet.contains(u"café"_s) && !shown->matches.isEmpty());
+
+        // A word the code page cannot write is not dead in the variant pass.
+        QVERIFY(run(u"m₂"_s, QByteArray("area m2\n"), 1252, true, true, 4096, 1));
+        QVERIFY(run(u"１２３"_s, QByteArray("room 123\n"), 1252, true, true, 4096, 1));
+        QVERIFY(run(u"⑩x"_s, QByteArray("10x\n"), 1252, true, true, 4096, 1));
+        QVERIFY(!run(u"\"m₂\""_s, QByteArray("area m2\n"), 1252, true, true, 4096, 1)); // quoted stays dead
+        // GBK traditional, UTF-16 full-width.
+        QVERIFY(run(u"图书馆"_s, encode(u"圖書館\n"_s, 936), 936, true, true, 4096, 1));
+        QVERIFY(run(u"abc123"_s, utf16le(u"ａｂｃ１２３\n"_s, true), 936, true, true, 4096, 1));
+        QVERIFY(run(u"cafe"_s, utf16le(u"café\n"_s, true), 936, true, true, 4096, 1));
+        // Small chunks, a long line, a join and a ß across the cuts.
+        const QString padded = QString(200, u'x') + u" café "_s + QString(200, u'y') + u'\n';
+        QVERIFY(run(u"cafe"_s, padded.toUtf8(), 936, true, true, 16, 1));
+        QVERIFY(run(u"ガ"_s, (QString(100, u'x') + u"ガ"_s + QString(100, u'y') + u'\n').toUtf8(), 936, true, true,
+            16, 1));
+        QVERIFY(run(u"strasse"_s, (QString(100, u'x') + u"straße"_s + QString(100, u'y') + u'\n').toUtf8(), 936, true,
+            true, 16, 1));
+        // An expression and a variant word, in different chunks: the window
+        // pre-screen must not skip the expression's window.
+        const QString mixed = u"foo123 "_s + QString(200, u'x') + u"\ncafé\n"_s;
+        QVERIFY(run(u"regex:foo\\d+ cafe"_s, mixed.toUtf8(), 936, true, true, 16, 1));
+        // A word only case folding recognises (Ω/ω) in another chunk than
+        // the variant word: the window pre-screen must not skip its window.
+        const QString greek = u"ω "_s + QString(200, u'x') + u"\ncafé\n"_s;
+        QVERIFY(run(u"Ω cafe"_s, greek.toUtf8(), 936, true, true, 16, 1));
+        // Word starts are judged by the common spelling.
+        const auto camel = scan(u"eclair"_s, u"readÉclair\n"_s);
+        QVERIFY(camel && (camel->wordStarts & 1) != 0);
+        const auto inner = scan(u"eclair"_s, u"readéclair\n"_s);
+        QVERIFY(inner && (inner->wordStarts & 1) == 0);
+
+        // Off, or nowhere to rewind to: the literal search there always was.
+        QVERIFY(!run(u"cafe"_s, u"café\n"_s.toUtf8(), 936, true, false, 4096, 1));
+        QVERIFY(!run(u"发"_s, u"出發\n"_s.toUtf8(), 936, true, false, 4096, 1));
+        QVERIFY(!run(u"cafe"_s, u"café\n"_s.toUtf8(), 936, true, true, 4096, 0));
+        QVERIFY(!run(u"cafe"_s, u"café\n"_s.toUtf8(), 936, true, true, 4096, -1));
+
+        // The detail face counts the same places, quoted and expression
+        // literal; off, it counts the literal ones.
+        namespace cd = contentdetails;
+        const auto doc = cd::document({u"café m² 圖書館\ncafe m2\n"_s.toStdString(), {}, {}, false});
+        const auto needles = contentPattern(u"cafe \"m2\" 图书馆"_s).needles;
+        const auto found = cd::find(doc, needles, {}, {true, true});
+        QCOMPARE(found.counts, (std::vector<qint64> {2, 1, 1}));
+        const auto literal = cd::find(doc, needles);
+        QCOMPARE(literal.counts, (std::vector<qint64> {1, 1, 0}));
+        QCOMPARE(cd::find(doc, {u"cafe"_s}, {}, {true, true}).counts, (std::vector<qint64> {2}));
+
+        // Intake: the variant pass feeds the collector nothing twice, and a
+        // literal pass stopped at the first chunk still collects the rest.
+        QTemporaryDir dir;
+        const auto writeFile = [&dir](const QString& name, const QByteArray& bytes) {
+            QFile file(dir.filePath(name));
+            if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size())
+                return std::wstring();
+            file.close();
+            return QDir::toNativeSeparators(file.fileName()).toStdWString();
+        };
+        const QByteArray small = u"文 café 中"_s.toUtf8();
+        const std::wstring smallPath = writeFile(u"small.txt"_s, small);
+        QVERIFY(!smallPath.empty());
+        const ContentScanner cafeScanner(contentPattern(u"cafe"_s), 936, {true, true});
+        const auto scanned = ContentIndexer::scanFile(smallPath, 0, cafeScanner, {});
+        QVERIFY(scanned.match);
+        QCOMPARE(scanned.text.outcome, ContentIndexer::Outcome::Indexed);
+        QCOMPARE(scanned.text.keys, gramsOf(small, TextEncoding::Utf8));
+        QByteArray big;
+        big.append('\xE9'); // cp1252 é: the file is Ansi, m₂ cannot be in it literally
+        big.append("m2 ");
+        big.append(QByteArray(600 * 1024, 'x'));
+        big.append(" tailword\n");
+        const std::wstring bigPath = writeFile(u"big.txt"_s, big);
+        QVERIFY(!bigPath.empty());
+        const ContentScanner subscriptScanner(contentPattern(u"m₂"_s), 1252, {true, true});
+        const auto drained = ContentIndexer::scanFile(bigPath, 0, subscriptScanner, {});
+        QVERIFY(drained.match);
+        QCOMPARE(drained.text.outcome, ContentIndexer::Outcome::Indexed);
+        grams::Collector whole(TextEncoding::Ansi, 1252);
+        whole.feed(big.constData(), static_cast<std::size_t>(big.size()));
+        QCOMPARE(drained.text.keys, whole.finish());
+        QVERIFY(hasAll(drained.text.keys, u"tailword"_s));
+    }
+
+    // Quoted words are literal, wherever the quotes stand; a line of code
+    // is literal whole. One needle per word, quoted or not.
+    void contentQuotedLiteral()
+    {
+        const auto needlesOf = [](const QString& typed) { return contentPattern(typed).needles; };
+        QVERIFY(needlesOf(u"m2"_s).front().quoted == false);
+        QVERIFY(needlesOf(u"\"m2\""_s).front().quoted);
+        QVERIFY(needlesOf(u"m\"2\""_s).front().quoted);
+        QVERIFY(needlesOf(u"\"m2\"x"_s).front().quoted);
+        QVERIFY(needlesOf(u"\"m2"_s).front().quoted); // unclosed
+        QCOMPARE(needlesOf(u"\"m2\" m2"_s).size(), std::size_t {1});
+        QCOMPARE(needlesOf(u"m2 \"m2\""_s).size(), std::size_t {1});
+        QVERIFY(!needlesOf(u"regex:m2"_s).front().quoted);
+        const auto code = needlesOf(u"printf(\"%d\", m2)"_s);
+        QVERIFY(!code.empty() && std::ranges::all_of(code, &ContentNeedle::quoted));
+        QVERIFY(ContentPattern::allOf({u"m2"_s}).needles.front().quoted == false);
+        QVERIFY(ContentPattern::allOf({u"m2"_s}, true).needles.front().quoted);
     }
 
     // What a content scan passes over, and counts (ContentFilter::classify,

@@ -56,11 +56,23 @@ struct RegexNeed {
     friend bool operator==(const RegexNeed&, const RegexNeed&) = default;
 };
 
+// Whether a content search also recognises a word in another spelling
+// (cafe for café, 图书馆 for 圖書館): `flexible` for the spellings at all,
+// `chinese` for simplified and traditional among them. Both off is the
+// literal search there has always been.
+struct ContentOptions {
+    bool flexible = false;
+    bool chinese = false;
+
+    friend bool operator==(const ContentOptions&, const ContentOptions&) = default;
+};
+
 // One thing a content search looks for in a file: words as they are (any
 // case), or a regular expression.
 struct ContentNeedle {
     QString text; // the words, or the expression as typed
     bool regex = false;
+    bool quoted = false; // typed in quotes (or a line of code): as it is, no other spelling
     QRegularExpression expression; // regex: any case unless it says (?-i); ^ and $ at each line's ends
     RegexNeed need; // regex
 
@@ -97,8 +109,10 @@ struct ContentPattern {
     // The words among the needles (not the expressions): what to look for in a file's name.
     QStringList words() const;
 
-    // Every one of these words or phrases, as they are.
-    static ContentPattern allOf(const QStringList& terms);
+    // Every one of these words or phrases, as they are. `quoted`: taken
+    // literally even where another spelling would be recognised (a line of
+    // code); the detail and tool faces pass their word lists unquoted.
+    static ContentPattern allOf(const QStringList& terms, bool quoted = false);
 };
 
 // `words`: what was typed, without the folders named among it

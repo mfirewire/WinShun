@@ -686,15 +686,17 @@ qsizetype regexPrefix(const Word& word)
 class Builder {
 public:
     // The needle's number; none when there are too many already.
-    std::optional<std::size_t> plain(const QString& text)
+    std::optional<std::size_t> plain(const QString& text, bool quoted = false)
     {
+        // One needle per word, quoted or not: the first spelling typed is
+        // the one kept.
         for (std::size_t i = 0; i < m_out.needles.size(); ++i) {
             if (!m_out.needles[i].regex && m_out.needles[i].text.compare(text, Qt::CaseInsensitive) == 0)
                 return i;
         }
         if (m_out.needles.size() == ContentPattern::kMaxNeedles)
             return std::nullopt;
-        m_out.needles.push_back({text, false, {}, {}});
+        m_out.needles.push_back({text, false, quoted, {}, {}});
         return m_out.needles.size() - 1;
     }
 
@@ -721,7 +723,7 @@ public:
             return std::nullopt;
         }
         expression.optimize();
-        m_out.needles.push_back({pattern, true, std::move(expression), RegexNeed::of(pattern)});
+        m_out.needles.push_back({pattern, true, false, std::move(expression), RegexNeed::of(pattern)});
         return m_out.needles.size() - 1;
     }
 
@@ -772,14 +774,14 @@ private:
 
 } // namespace
 
-ContentPattern ContentPattern::allOf(const QStringList& terms)
+ContentPattern ContentPattern::allOf(const QStringList& terms, bool quoted)
 {
     Builder builder;
     std::vector<std::vector<std::size_t>> picks;
     for (const QString& term : terms) {
         if (term.isEmpty())
             continue;
-        if (const auto needle = builder.plain(term))
+        if (const auto needle = builder.plain(term, quoted))
             picks.push_back({*needle});
     }
     builder.addWays(picks);
@@ -795,7 +797,7 @@ ContentPattern contentPattern(const QString& text, bool regexMode)
     const bool anyRegex = regexMode || std::ranges::any_of(words, [](const Word& w) { return regexPrefix(w) > 0; });
     // A line of code is looked for as it is: its bars and brackets are its own.
     if (!anyRegex && looksLikeCode(trimmed))
-        return ContentPattern::allOf(contentTerms(trimmed));
+        return ContentPattern::allOf(contentTerms(trimmed), true); // a line of code, as it is
 
     Builder builder;
     std::vector<std::vector<std::size_t>> picks; // of the words since the last " | "
@@ -826,10 +828,10 @@ ContentPattern contentPattern(const QString& text, bool regexMode)
             ways *= s.size();
         if (choices.size() > 1 && builder.wayCount() + ways <= ContentPattern::kMaxWays) {
             for (const QString& choice : choices) {
-                if (const auto needle = builder.plain(choice))
+                if (const auto needle = builder.plain(choice, word.quoted))
                     slot.push_back(*needle);
             }
-        } else if (const auto needle = builder.plain(choices.size() == 1 ? choices.front() : word.text)) {
+        } else if (const auto needle = builder.plain(choices.size() == 1 ? choices.front() : word.text, word.quoted)) {
             slot.push_back(*needle);
         }
         if (!slot.empty())

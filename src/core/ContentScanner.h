@@ -73,8 +73,13 @@ class ContentScanner {
 public:
     using ReadFn = std::function<std::size_t(char* buffer, std::size_t capacity)>; // 0 = end of file
     using CancelFn = std::function<bool()>;
+    // Put the input back at its start for the variant pass; false: there is
+    // no second pass and the literal result stands.
+    using RewindFn = std::function<bool()>;
+    using Options = ContentOptions;
 
-    explicit ContentScanner(const ContentPattern& pattern, unsigned ansiCodePage = 0 /* 0 = system */);
+    explicit ContentScanner(const ContentPattern& pattern, unsigned ansiCodePage = 0 /* 0 = system */,
+        Options options = {});
     // Every one of these, as they are. At most kMaxTerms; empty ones are left out.
     explicit ContentScanner(const QStringList& terms, unsigned ansiCodePage = 0)
         : ContentScanner(ContentPattern::allOf(terms), ansiCodePage)
@@ -97,7 +102,11 @@ public:
     std::optional<ContentMatch> scanFile(
         std::wstring_view path, std::int64_t maxBytes, const CancelFn& cancelled, bool* large = nullptr,
         bool* unreadable = nullptr) const;
-    std::optional<ContentMatch> scan(const ReadFn& read, std::size_t chunkSize, const CancelFn& cancelled) const;
+    // With variant spellings recognised (Options), a file the literal pass
+    // did not settle is read once more through `rewind`; a file it settled
+    // is not read again, and its match is the literal one.
+    std::optional<ContentMatch> scan(const ReadFn& read, std::size_t chunkSize, const CancelFn& cancelled,
+        const RewindFn& rewind = {}) const;
 
     static TextEncoding detect(std::string_view head, std::size_t* bomLength, bool complete = false);
     static TextEncoding detectUnmarked(std::string_view bytes, bool complete = false);
@@ -120,33 +129,53 @@ private:
     struct Term {
         QString text;
         bool regex = false;
+        bool quoted = false;
+        bool variant = false; // another spelling of it counts (Options, not quoted, not an expression)
+        // A character only case folding recognises (Ω, not é): folding
+        // leaves it as typed, so no pre-screen sees its other case.
+        bool unicodeCase = false;
         QRegularExpression expression; // regex
         // The words as bytes, to find them without decoding the file.
         ByteFinder utf8;
         ByteFinder utf16le;
         ByteFinder utf16be;
         std::optional<ByteFinder> ansi; // none: the code page cannot write it
+        // The common spelling as bytes: a window holding it may hold the
+        // word in that spelling (café looked for, cafe in the file).
+        ByteFinder foldedUtf8;
+        ByteFinder foldedUtf16le;
+        ByteFinder foldedUtf16be;
+        std::optional<ByteFinder> foldedAnsi;
     };
 
     QString decode(const char* data, std::size_t length, TextEncoding encoding) const;
     static QString decode(const char* data, std::size_t length, TextEncoding encoding, unsigned codePage);
+    // One pass over the input: the literal one, or (`variantPhase`) the one
+    // that also recognises other spellings. Each pass keeps its own state.
+    std::optional<ContentMatch> scanPass(const ReadFn& read, std::size_t chunkSize, const CancelFn& cancelled,
+        bool variantPhase) const;
     // Where a term is in a text, from `from` on: f(at, length) for each
     // place, one after another, until it returns false.
-    template <typename F> void forEachHit(const Term& term, QStringView text, qsizetype from, F&& f) const;
+    template <typename F>
+    void forEachHit(const Term& term, QStringView text, qsizetype from, bool variantPhase, F&& f) const;
     // Which terms a line has, one bit each.
-    std::uint32_t termsIn(const QString& line) const;
+    std::uint32_t termsIn(const QString& line, bool variantPhase) const;
     // Of those, the ones there at the start of a word.
-    std::uint32_t wordStartsIn(const QString& line, std::uint32_t terms) const;
+    std::uint32_t wordStartsIn(const QString& line, std::uint32_t terms, bool variantPhase) const;
     // `has`: the terms of the line; `others`: where the terms it lacks first are.
-    ContentMatch matchIn(const QString& line, int lineNumber, std::uint32_t has, const std::vector<QString>& others) const;
+    ContentMatch matchIn(const QString& line, int lineNumber, std::uint32_t has, const std::vector<QString>& others,
+        bool variantPhase) const;
     // The first way all of whose terms are among `seen`; 0 if none.
     std::uint32_t wayIn(std::uint32_t seen, std::uint32_t dead = 0) const noexcept;
 
     std::vector<Term> m_terms;
     std::vector<std::uint32_t> m_ways; // ContentPattern::ways
     std::uint32_t m_decodedTerms = 0; // expressions and words that need Unicode case folding
+    std::uint32_t m_variantTerms = 0; // words another spelling of which counts
+    std::uint32_t m_unicodeCaseTerms = 0; // variant words a pre-screen cannot see in another case
     std::size_t m_wordOverlap = 0; // bytes of a decoded word that could straddle a long-line cut
     unsigned m_codePage = 0;
+    Options m_options;
 };
 
 } // namespace ws
