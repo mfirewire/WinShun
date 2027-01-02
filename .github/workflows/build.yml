@@ -387,8 +387,13 @@ jobs:
           # tst_contentmerge is build-only too (CM1, upstream #899
           # content merge): its whole suite runs in the subset step
           # below, not the gate; Totals pinned exact 4/0/0.
+          # tst_querysyntax and tst_everything are build-only too
+          # (NF1, upstream #938 name variants): only the new variant
+          # functions run, in the subset steps below; the rest of
+          # both suites stays on demand. Totals pinned exact 12/0/0
+          # (10 functions + init/cleanup) and 3/0/0 (1 + 2).
           Write-Host "test step: build $(Get-Date -Format HH:mm:ss)"
-          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core tst_ocr tst_capture tst_archivepreview tst_archive tst_encoding tst_contentdetails tst_favorites tst_settingssync tst_pinkeep tst_clothesline tst_queryhistory tst_tools tst_localsend tst_plugin tst_displaygeometry tst_pluginui tst_foldermenu tst_keyrouter tst_inistore tst_searchaccel tst_qmlsignatures tst_paster tst_commandicons tst_pdfpreview tst_stitch tst_pinhistory tst_spacepreview tst_hexpreview tst_svg tst_contentmerge
+          cmake --build build/release --config Release --target tst_clipremote tst_settings tst_clipselect tst_capturesettings tst_pendingnotices tst_legacyresidue tst_markdownpreview tst_clipimage tst_core tst_ocr tst_capture tst_archivepreview tst_archive tst_encoding tst_contentdetails tst_favorites tst_settingssync tst_pinkeep tst_clothesline tst_queryhistory tst_tools tst_localsend tst_plugin tst_displaygeometry tst_pluginui tst_foldermenu tst_keyrouter tst_inistore tst_searchaccel tst_qmlsignatures tst_paster tst_commandicons tst_pdfpreview tst_stitch tst_pinhistory tst_spacepreview tst_hexpreview tst_svg tst_contentmerge tst_querysyntax tst_everything
           if ($LASTEXITCODE) { throw 'test build failed' }
           # The gate is exactly these 14 (incl. the settings-search probe,
           # Chinese and English, audit C P3-6): a renamed/removed add_test
@@ -869,26 +874,71 @@ jobs:
       # B1, upstream PR #840 962cd421 temp NameId table;
       # B2, upstream #842 a63a2672 recency parity + trimmed
       # tst_preferred tiers/exclusions):
-      # tst_searchaccel is not in the gate, but its ten functions run
-      # here. Totals are exactly 12 passed / 0 failed / 0 skipped:
+      # tst_searchaccel is not in the gate, but its eleven functions run
+      # here (NF1 adds chineseVariantsAreLazy, upstream #938).
+      # Totals are exactly 13 passed / 0 failed / 0 skipped:
       # QtTest's own initTestCase and cleanupTestCase (both counted)
-      # plus the ten functions, which have
+      # plus the eleven functions, which have
       # no data rows. QTEST_GUILESS_MAIN, so PATH only, no offscreen.
       - name: Lazy SearchAccel subset SA2+B1+B2 (tst_searchaccel)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $env:PATH = "$env:QTDIR\bin;$env:PATH"
-          & build/release/tst_searchaccel.exe -o searchaccel-subset.txt,txt searchAccelLazySections searchAccelLazyAfterLiveMutations searchAccelLazyCancellationAndGuards workerPoolExceptionPropagates searchAccelEntriesAcrossSlicesAndChunks searchAccelParityWithRecency documentRecencyBoostInBestMatch searchAccelOverlappingMatches searchWhileTrimming searchAccelSharedNames
+          & build/release/tst_searchaccel.exe -o searchaccel-subset.txt,txt searchAccelLazySections searchAccelLazyAfterLiveMutations searchAccelLazyCancellationAndGuards workerPoolExceptionPropagates searchAccelEntriesAcrossSlicesAndChunks searchAccelParityWithRecency documentRecencyBoostInBestMatch searchAccelOverlappingMatches searchWhileTrimming searchAccelSharedNames chineseVariantsAreLazy
           $code = $LASTEXITCODE
           $body = Get-Content searchaccel-subset.txt -Raw
           Write-Host $body
           if ($code -ne 0) { throw "tst_searchaccel subset exited $code" }
           if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_searchaccel subset output' }
-          if ([int]$Matches[1] -ne 12 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
-            throw "tst_searchaccel subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 12/0/0"
+          if ([int]$Matches[1] -ne 13 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_searchaccel subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 13/0/0"
           }
-          Write-Host 'lazy SearchAccel subset SA2+B1+B2 (tst_searchaccel) ok: 12 passed, 0 failed, 0 skipped'
+          Write-Host 'lazy SearchAccel subset SA2+B1+B2 (tst_searchaccel) ok: 13 passed, 0 failed, 0 skipped'
+
+      # Name-variant subset NF1 (tst_querysyntax, upstream #938):
+      # only the ten new variant functions run here (latin/circled/
+      # script digits/Chinese/distinct variants/kana/highlight
+      # offsets); the rest of the suite stays on demand. Totals are
+      # exactly 12 passed / 0 failed / 0 skipped: init/cleanup plus
+      # the ten functions, which have no data rows.
+      # QTEST_GUILESS_MAIN, PATH only.
+      - name: Name-variant subset NF1 (tst_querysyntax)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:QTDIR\bin;$env:PATH"
+          & build/release/tst_querysyntax.exe -o querysyntax-subset.txt,txt latinInIndexAndApps circledNumbers circledNumberSpellings scriptDigits chineseSpellings chineseSearchRequest distinctVariants kanaInIndexAndApps kanaVoicing spellingHighlightOffsets
+          $code = $LASTEXITCODE
+          $body = Get-Content querysyntax-subset.txt -Raw
+          Write-Host $body
+          if ($code -ne 0) { throw "tst_querysyntax subset exited $code" }
+          if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_querysyntax subset output' }
+          if ([int]$Matches[1] -ne 12 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_querysyntax subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 12/0/0"
+          }
+          Write-Host 'name-variant subset NF1 (tst_querysyntax) ok: 12 passed, 0 failed, 0 skipped'
+
+      # Everything-literal subset NF1 (tst_everything, upstream
+      # #938): only keepsLiteralSpellings runs here (the Everything
+      # IPC surface stays literal); the rest of the suite stays on
+      # demand. Totals are exactly 3 passed / 0 failed / 0 skipped:
+      # init/cleanup plus the one function, no data rows.
+      - name: Everything-literal subset NF1 (tst_everything)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:QTDIR\bin;$env:PATH"
+          & build/release/tst_everything.exe -o everything-subset.txt,txt keepsLiteralSpellings
+          $code = $LASTEXITCODE
+          $body = Get-Content everything-subset.txt -Raw
+          Write-Host $body
+          if ($code -ne 0) { throw "tst_everything subset exited $code" }
+          if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_everything subset output' }
+          if ([int]$Matches[1] -ne 3 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_everything subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 3/0/0"
+          }
+          Write-Host 'everything-literal subset NF1 (tst_everything) ok: 3 passed, 0 failed, 0 skipped'
 
       # Delegate-storm guard subset (B3, upstream #846 core): the QML
       # reveal() port is guarded by one tst_qmlsignatures function; the

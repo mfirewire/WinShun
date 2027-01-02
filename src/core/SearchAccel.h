@@ -13,6 +13,7 @@
 #include <mutex>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace ws {
@@ -80,12 +81,32 @@ struct SearchAccel {
     std::vector<std::uint32_t> chunkProgStart; // size = indexedNameChunks + 1
     std::vector<std::uint32_t> blockFirstName; // size = indexedNameChunks * kBlocksPerChunk
     std::vector<std::uint32_t> nameOffsets;    // size = distinctNames (strictly ascending)
+    // Only names with another spelling. Pack their keys together so a
+    // keystroke neither allocates per name nor decodes the whole index.
+    struct Variants {
+        struct Entry {
+            std::uint32_t id;
+            std::uint32_t end;
+        };
+        std::vector<Entry> entries;
+        std::string keys;
+
+        void add(std::uint32_t id, std::string_view key)
+        {
+            if (key.empty())
+                return;
+            keys.append(key);
+            entries.push_back({id, static_cast<std::uint32_t>(keys.size())});
+        }
+    };
+    std::vector<Variants> variantNames; // one per chunk
 
     // Counts filled by buildSearchAccel, consumed when the lazy tables are made.
     std::uint32_t distinctHanNames = 0;
     std::uint32_t distinctProgramNames = 0;
 
     // Pre-filtered subsets for skipping irrelevant names in Pass 1 (lazy).
+    mutable std::vector<Variants> chineseNames; // only after a search with Chinese matching enabled; namesMutex, like hanNames
     mutable std::vector<HanName> hanNames;           // distinct names containing Han characters
     mutable std::vector<std::uint32_t> programNames; // distinct names with 3-char program extensions
 
@@ -114,6 +135,7 @@ struct SearchAccel {
     static constexpr std::uint8_t kLazyExt = 2;
     static constexpr std::uint8_t kLazyEntries = 4;
     static constexpr std::uint8_t kLazyPrograms = 8;
+    static constexpr std::uint8_t kLazyChinese = 16;
     static constexpr std::uint8_t kLazyNames = kLazyHan | kLazyPrograms;
     mutable std::timed_mutex namesMutex;
     mutable std::timed_mutex extMutex;
@@ -146,7 +168,14 @@ struct SearchAccel {
     std::size_t memoryBytes() const
     {
         const std::scoped_lock lock(namesMutex, extMutex, entriesMutex);
+        std::size_t variants = 0;
+        for (const auto* table : {&variantNames, &std::as_const(chineseNames)}) {
+            variants += table->capacity() * sizeof(Variants);
+            for (const auto& chunk : *table)
+                variants += chunk.entries.capacity() * sizeof(Variants::Entry) + (chunk.keys.empty() ? 0 : chunk.keys.capacity());
+        }
         return chunkFirstName.capacity() * sizeof(std::uint32_t)
+            + variants
             + chunkUsedBytes.capacity() * sizeof(std::uint32_t)
             + chunkHanStart.capacity() * sizeof(std::uint32_t)
             + chunkProgStart.capacity() * sizeof(std::uint32_t)
@@ -235,7 +264,7 @@ struct SearchAccel {
 // the segment's bit clear, and the next query retries the build. Callers
 // must treat false as a cancelled query, not read the section.
 bool ensureSearchAccelNames(const FileIndex& index, const SearchAccel& accel, WorkerPool& pool,
-    bool wantPinyin, bool wantInitials, const std::function<bool()>& isCancelled);
+    bool wantPinyin, bool wantInitials, bool wantChinese, const std::function<bool()>& isCancelled);
 bool ensureSearchAccelExt(const FileIndex& index, const SearchAccel& accel, WorkerPool& pool,
     const std::function<bool()>& isCancelled);
 bool ensureSearchAccelEntries(const FileIndex& index, const SearchAccel& accel, WorkerPool& pool,

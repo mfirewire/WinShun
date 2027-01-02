@@ -1,6 +1,8 @@
 #include "Query.h"
 
 #include "FuzzyMatch.h"
+#include "Kana.h"
+#include "NameFold.h"
 #include "PathText.h"
 #include "TextUtil.h"
 #include "Wtf8.h"
@@ -1465,7 +1467,7 @@ std::vector<ParsedQuery> homophoneQueries(const ParsedQuery& query)
     std::vector<Spoken> spoken;
     for (std::size_t i = 0; i < query.terms.size(); ++i) {
         const QueryTerm& t = query.terms[i];
-        if (t.negated || t.wildcard || t.text.empty())
+        if (t.negated || t.quoted || t.wildcard || t.text.empty())
             continue;
         std::vector<QStringList> pieces;
         QString run;
@@ -1568,8 +1570,9 @@ std::vector<ParsedQuery> parseConditions(const QStringList& texts)
     return conditions;
 }
 
-NameMatcher::NameMatcher(const ParsedQuery& query, bool autoFuzzy)
+NameMatcher::NameMatcher(const ParsedQuery& query, bool autoFuzzy, Spelling spelling)
     : m_filesOnly(query.filesOnly)
+    , m_chinese(spelling == Spelling::Chinese)
     , m_hidden(query.hiddenFolders)
     , m_extensions(query.extensions)
     , m_excluded(query.excludedExtensions)
@@ -1578,12 +1581,12 @@ NameMatcher::NameMatcher(const ParsedQuery& query, bool autoFuzzy)
     m_invalid = !query.error.isEmpty();
     m_filter = query.filter;
     for (const ParsedQuery& branch : query.alternatives) {
-        m_alternatives.emplace_back(branch, autoFuzzy);
+        m_alternatives.emplace_back(branch, autoFuzzy, spelling);
         m_alternatives.back().m_suffixQuery = false; // one OR branch must not outrank the others
         m_hasFuzzy = m_hasFuzzy || m_alternatives.back().hasFuzzyTerms();
     }
     for (const ParsedQuery& condition : query.conditions)
-        m_conditions.emplace_back(condition, false); // saved filters stay deterministic
+        m_conditions.emplace_back(condition, false, Spelling::Literal);
     for (const std::string& e : m_excluded)
         m_excludedLongest = std::max(m_excludedLongest, e.size());
     for (const auto& t : query.terms) {
@@ -1606,8 +1609,11 @@ NameMatcher::NameMatcher(const ParsedQuery& query, bool autoFuzzy)
                });
         if (explicitFuzzy || termAutoFuzzy)
             m_hasFuzzy = true;
+        const bool flexible = spelling != Spelling::Literal && !t.quoted && !t.regex && !t.wildcard && !explicitFuzzy;
+        if (flexible && !text.empty())
+            p.folded = namefold::queryKey(text, m_chinese);
         for (const std::string& segment : t.ancestors)
-            p.folders.emplace_back(segment);
+            p.folders.push_back({pinyin::Matcher(segment), flexible ? namefold::queryKey(segment, m_chinese) : std::string()});
         m_positive.push_back(std::move(p));
     }
     // Longest term first: it rejects the most names before the others are tried.
@@ -1677,6 +1683,19 @@ template <bool Padded> std::size_t find(std::string_view haystack, std::string_v
         return text::findFoldedPadded(haystack, folded);
     else
         return text::findFolded(haystack, folded);
+}
+
+// A byte hit on ｶ in ｶﾞ ends in the middle of a voiced syllable. Look for
+// a later literal before trying alternate spellings. Explicit syntax keeps
+// the usual literal comparison.
+template <bool Padded> std::size_t findPlain(std::string_view name, std::string_view term, std::string_view key)
+{
+    auto pos = find<Padded>(name, term);
+    if (!key.empty() && term.size() >= 3 && static_cast<unsigned char>(term.back()) >= 0x80) {
+        while (pos != text::npos && kana::splits(name, pos + term.size()))
+            pos = text::findFolded(name, term, pos + term.size());
+    }
+    return pos;
 }
 
 template <bool Padded> bool regexMatchesTerm(const QueryTerm& t, std::string_view name, NameMatcher::NameScan* scan = nullptr)
@@ -1782,7 +1801,29 @@ NameMatcher::MatchResult NameMatcher::score(std::string_view name, bool isDir, H
                     usedFuzzy = true;
                     nonDeferredInName = true;
                 }
-            } else if (std::size_t pos = find<Padded>(name, t.text); pos == text::npos) {
+            } else if (std::size_t pos = findPlain<Padded>(name, t.text, p.folded); pos != text::npos) {
+                int bonus = 4;
+                if (pos == 0) {
+                    bonus = 30;
+                } else {
+                    // Prefer an occurrence that starts a word ("my_report" > "deportation").
+                    for (int tries = 0; tries < 4 && pos != text::npos; ++tries) {
+                        if (text::isWordStart(name, pos)) {
+                            bonus = 18;
+                            break;
+                        }
+                        pos = text::findFolded(name, t.text, pos + 1);
+                    }
+                }
+                score += bonus;
+                covered += t.text.size();
+                ++literalNameTerms;
+                nonDeferredInName = true;
+            } else if (const int variant = namefold::score(name, t.text, p.folded, m_chinese); variant >= 0) {
+                score += variant;
+                ++literalNameTerms;
+                nonDeferredInName = true;
+            } else {
                 // Not spelled out: maybe as pinyin ("bg" for 报告), ranked a little lower,
                 // and lower still when it takes a less common reading (解 as xie).
                 auto span = p.pinyin.valid() && han() ? p.pinyin.findUtf8(name) : std::nullopt;
@@ -1792,7 +1833,7 @@ NameMatcher::MatchResult NameMatcher::score(std::string_view name, bool isDir, H
                     ++literalNameTerms;
                     nonDeferredInName = true;
                 } else if (!span && p.autoFuzzy) {
-                    if (fuzzy::isSubsequence(name, t.text)) {
+                    if (fuzzy::isSubsequence(name, t.text, true)) {
                         if (i < 64) {
                             deferredFuzzy |= std::uint64_t {1} << i;
                         } else if (const auto matched = fuzzy::matchScore(name, t.text);
@@ -1828,24 +1869,6 @@ NameMatcher::MatchResult NameMatcher::score(std::string_view name, bool isDir, H
                     ++literalNameTerms;
                     nonDeferredInName = true;
                 }
-            } else {
-                int bonus = 4;
-                if (pos == 0) {
-                    bonus = 30;
-                } else {
-                    // Prefer an occurrence that starts a word ("my_report" > "deportation").
-                    for (int tries = 0; tries < 4 && pos != text::npos; ++tries) {
-                        if (text::isWordStart(name, pos)) {
-                            bonus = 18;
-                            break;
-                        }
-                        pos = text::findFolded(name, t.text, pos + 1);
-                    }
-                }
-                score += bonus;
-                covered += t.text.size();
-                ++literalNameTerms;
-                nonDeferredInName = true;
             }
         }
         if (!t.ancestors.empty() && !ancestorsMatch(t.ancestors, p.folders.data()))
@@ -1947,12 +1970,12 @@ NameMatcher::MatchResult NameMatcher::score(std::string_view name, bool isDir, H
 namespace {
 
 // `pinyin` is null for exclusions, which stay literal.
-bool folderMatches(
-    std::string_view folder, bool han, const std::string& segment, const pinyin::Matcher* pinyin, bool padded)
+bool folderMatches(std::string_view folder, bool han, const std::string& segment, const pinyin::Matcher* pinyin,
+    bool padded, std::string_view folded, bool chinese)
 {
-    if ((padded ? text::findFoldedPadded(folder, segment) : text::findFolded(folder, segment)) != text::npos)
+    if ((padded ? findPlain<true>(folder, segment, folded) : findPlain<false>(folder, segment, folded)) != text::npos)
         return true;
-    return han && pinyin && pinyin->valid() && pinyin->findUtf8(folder);
+    return namefold::score(folder, segment, folded, chinese) >= 0 || (han && pinyin && pinyin->valid() && pinyin->findUtf8(folder));
 }
 
 } // namespace
@@ -1962,7 +1985,8 @@ std::uint64_t NameMatcher::termsInFolder(std::string_view name, bool han, bool p
     std::uint64_t terms = 0;
     for (std::uint64_t left = m_folderTerms; left != 0; left &= left - 1) {
         const auto i = static_cast<std::size_t>(std::countr_zero(left));
-        if (folderMatches(name, han, m_positive[i].term.text, &m_positive[i].pinyin, padded))
+        const auto& p = m_positive[i];
+        if (folderMatches(name, han, p.term.text, &p.pinyin, padded, p.folded, m_chinese))
             terms |= std::uint64_t {1} << i;
     }
     return terms;
@@ -2107,14 +2131,15 @@ NameMatcher::MatchResult NameMatcher::matchShownDetailed(const FileIndex& index,
     }
     const MatchResult scored = score<true>(
         entryName, entry.isDir(), [&] { return (entry.flags & EntryFlag::Han) != 0; }, entryExtLength,
-        [&](const std::vector<std::string>& segments, const pinyin::Matcher* folders) {
+        [&](const std::vector<std::string>& segments, const FolderTerm* folders) {
             // Walk up from the parent, consuming segments innermost-first.
             auto j = static_cast<std::ptrdiff_t>(segments.size()) - 1;
             for (EntryId cur = entry.parent; cur != kNoEntry && j >= 0; cur = index.parent(cur)) {
                 const auto k = static_cast<std::size_t>(j);
                 const EntryScan& folder = index.scan(cur);
                 if (folderMatches(index.name(folder), folder.flags & EntryFlag::Han, segments[k],
-                        folders ? &folders[k] : nullptr, true))
+                        folders ? &folders[k].pinyin : nullptr, true,
+                        folders ? std::string_view(folders[k].folded) : std::string_view(), m_chinese))
                     --j;
             }
             return j < 0;
@@ -2158,14 +2183,15 @@ NameMatcher::NameCandidate NameMatcher::classifyName(
             if (m_quickDecides)
                 return NameCandidate::FuzzyOnly;
         } else {
-            const bool normal = text::findFoldedPadded(name, p.term.text) != text::npos
+            const bool normal = findPlain<true>(name, p.term.text, p.folded) != text::npos
+                || namefold::score(name, p.term.text, p.folded, m_chinese) >= 0
                 || (han && p.pinyin.valid() && p.pinyin.findUtf8(name))
                 || (p.initials && programInitials(name, fileExtLength, p.term.text));
             if (normal) {
                 if (m_quickDecides)
                     return NameCandidate::Normal;
             } else {
-                if (!p.autoFuzzy || !fuzzy::isSubsequence(name, p.term.text))
+                if (!p.autoFuzzy || !fuzzy::isSubsequence(name, p.term.text, true))
                     return NameCandidate::None;
                 const auto matched = fuzzy::matchScore(name, p.term.text);
                 if (!matched || !fuzzy::passesAutoThreshold(*matched, p.patternChars))
@@ -2184,7 +2210,8 @@ NameMatcher::NameCandidate NameMatcher::classifyName(
         // Multi-term plain query ("report 2025"): skip full score() work; any
         // positive term present in the name suffices for Pass 1.
         for (const Positive& p : m_positive) {
-            if (text::findFoldedPadded(name, p.term.text) != text::npos
+            if (findPlain<true>(name, p.term.text, p.folded) != text::npos
+                || namefold::score(name, p.term.text, p.folded, m_chinese) >= 0
                 || (han && p.pinyin.valid() && p.pinyin.findUtf8(name))
                 || (p.initials && programInitials(name, fileExtLength, p.term.text)))
                 return NameCandidate::Normal;
@@ -2196,7 +2223,7 @@ NameMatcher::NameCandidate NameMatcher::classifyName(
     // are the calls without pinyin).
     const MatchResult res = score<true>(
         name, false, [han] { return han; }, fileExtLength,
-        [](const std::vector<std::string>&, const pinyin::Matcher* folders) { return folders != nullptr; },
+        [](const std::vector<std::string>&, const FolderTerm* folders) { return folders != nullptr; },
         [] { return ~std::uint64_t {0}; });
     if (!res.matched())
         return NameCandidate::None;
@@ -2233,7 +2260,7 @@ NameMatcher::PreScoredName NameMatcher::preScoreName(
     const std::size_t fileStem
         = fileExtLength > 0 && name.size() > fileExtLength + 1 ? name.size() - fileExtLength - 1 : name.size();
 
-    if (std::size_t pos = text::findFoldedPadded(name, t); pos != text::npos) {
+    if (std::size_t pos = findPlain<true>(name, t, p.folded); pos != text::npos) {
         int base = 4;
         if (pos == 0) {
             base = 30;
@@ -2262,6 +2289,12 @@ NameMatcher::PreScoredName NameMatcher::preScoreName(
         out.dirScore = dirScore;
         out.exactSuffix = m_suffixQuery && name.size() >= t.size()
             && text::equalsFolded(name.substr(name.size() - t.size()), t);
+        return out;
+    }
+
+    if (const int variant = namefold::score(name, t, p.folded, m_chinese); variant >= 0) {
+        out.fileScore = (!checkExcluded && out.excludedFile) ? -1 : variant;
+        out.dirScore = m_filesOnly ? -1 : variant;
         return out;
     }
 
@@ -2333,13 +2366,25 @@ NameMatcher::ExtFastPath NameMatcher::extensionFastPath() const
 NameMatcher::LiteralFastPath NameMatcher::literalFastPath() const
 {
     LiteralFastPath out;
+    const auto addPlain = [&](const Positive& p) {
+        const bool chinese = m_chinese && pinyin::hasHan(p.folded);
+        const bool canonical = p.folded == p.term.text;
+        out.terms.push_back({p.term.text, p.pinyin.valid() ? &p.pinyin : nullptr, p.initials, canonical, canonical && chinese});
+        if (kana::canTakeMark(p.folded))
+            out.decides = false; // check for a following voicing mark in the original name
+        if (!p.folded.empty() && p.folded != p.term.text) {
+            out.terms.push_back({p.folded, nullptr, false, true, chinese, true});
+            if (namefold::hasCircle(p.term.text))
+                out.decides = false; // e.g. ① must not pick up the 1 in 2021
+        }
+    };
     if (m_invalid || !m_alternatives.empty() || m_hasFuzzy || m_positive.empty())
         return out;
     if (m_quick >= 0) {
         const Positive& p = m_positive[static_cast<std::size_t>(m_quick)];
         out.mode = LiteralFastPath::Mode::Required;
         out.decides = m_quickDecides;
-        out.terms.push_back({p.term.text, p.pinyin.valid() ? &p.pinyin : nullptr, p.initials});
+        addPlain(p);
         return out;
     }
     // Multi-term plain query ("report 2025"): every positive term is a folder-eligible plain term,
@@ -2350,7 +2395,7 @@ NameMatcher::LiteralFastPath NameMatcher::literalFastPath() const
         out.decides = m_negative.empty();
         out.terms.reserve(m_positive.size());
         for (const Positive& p : m_positive)
-            out.terms.push_back({p.term.text, p.pinyin.valid() ? &p.pinyin : nullptr, p.initials});
+            addPlain(p);
         return out;
     }
     // Required literal inside a positive regex or wildcard term (e.g. "regex:^IMG_\d+", "*report*.txt").
@@ -2417,7 +2462,8 @@ NameMatcher::CacheSignature NameMatcher::cacheSignature() const
     key.append(reinterpret_cast<const char*>(&posCount), sizeof posCount);
     for (const Positive& p : m_positive) {
         const std::uint8_t flags = static_cast<std::uint8_t>(
-            (p.term.wildcard ? 1 : 0) | (p.term.regex ? 2 : 0) | (p.explicitFuzzy ? 4 : 0) | (p.autoFuzzy ? 8 : 0));
+            (p.term.wildcard ? 1 : 0) | (p.term.regex ? 2 : 0) | (p.explicitFuzzy ? 4 : 0) | (p.autoFuzzy ? 8 : 0)
+            | (p.folded.empty() ? 0 : 16) | (m_chinese ? 32 : 0));
         key.push_back(static_cast<char>(flags));
         if (p.term.regex) {
             const QByteArray pat = p.term.expression.pattern().toUtf8();
@@ -2445,11 +2491,14 @@ NameMatcher::CacheSignature NameMatcher::cacheSignature() const
 
     if (!m_hasFuzzy && m_quick == 0 && m_quickDecides) {
         const Positive& p = m_positive[0];
-        sig.singleSimpleTerm = true;
+        // "第1" does not include 第⑩章, but extending it to "第10" does.
+        sig.singleSimpleTerm = p.folded.empty() || p.folded.back() < '1' || p.folded.back() > '5';
         sig.termText = p.term.text;
         sig.hasPinyin = p.pinyin.valid();
         sig.hasInitials = p.initials;
         sig.hasSyllableMarks = p.pinyin.hasSyllableMarks();
+        sig.checkVariants = !p.folded.empty();
+        sig.chinese = m_chinese;
     }
     return sig;
 }
@@ -2463,9 +2512,13 @@ bool NameMatcher::canNarrowFrom(const CacheSignature& cached) const noexcept
     const Positive& p = m_positive[static_cast<std::size_t>(m_quick)];
     if (p.term.text.size() <= cached.termText.size() || !p.term.text.starts_with(cached.termText))
         return false;
+    if (!p.folded.empty() && kana::splits(p.term.text, cached.termText.size()))
+        return false; // typing ﾞ after ｶ introduces ガ, absent from the earlier results
     if (p.pinyin.valid() && (!cached.hasPinyin || cached.hasSyllableMarks || p.pinyin.hasSyllableMarks()))
         return false;
     if (p.initials && !cached.hasInitials)
+        return false;
+    if (m_chinese != cached.chinese || (!p.folded.empty() && !cached.checkVariants))
         return false;
     return true;
 }
@@ -2519,12 +2572,13 @@ NameMatcher::MatchResult NameMatcher::matchPathDetailed(const QString& fullPath,
     const std::size_t extLength = extensionLength(name, isDir);
     return score<false>(
         name, isDir, [&] { return pinyin::hasHan(name); }, extLength,
-        [&](const std::vector<std::string>& segments, const pinyin::Matcher* folders) {
+        [&](const std::vector<std::string>& segments, const FolderTerm* folders) {
             auto j = static_cast<std::ptrdiff_t>(segments.size()) - 1;
             for (auto it = parts.crbegin(); it != parts.crend() && j >= 0; ++it) {
                 const auto k = static_cast<std::size_t>(j);
                 const std::string folder = wtf8::fromUtf16(wtf8::view(*it));
-                if (folderMatches(folder, pinyin::hasHan(folder), segments[k], folders ? &folders[k] : nullptr, false))
+                if (folderMatches(folder, pinyin::hasHan(folder), segments[k], folders ? &folders[k].pinyin : nullptr,
+                        false, folders ? std::string_view(folders[k].folded) : std::string_view(), m_chinese))
                     --j;
             }
             return j < 0;
@@ -2590,7 +2644,7 @@ NameMatcher::MatchResult NameMatcher::matchNameDetailed(std::string_view name) c
     }
     return score<false>(
         name, false, [&] { return pinyin::hasHan(name); }, 0,
-        [](const std::vector<std::string>&, const pinyin::Matcher*) { return false; },
+        [](const std::vector<std::string>&, const FolderTerm*) { return false; },
         [] { return std::uint64_t {0}; });
 }
 

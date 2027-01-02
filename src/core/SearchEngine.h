@@ -322,6 +322,7 @@ public:
         // and DialogBar pass the user's setting. Explicit fz:/fuzzy: terms still
         // work regardless of this mode (except in regex mode).
         FuzzyMode fuzzyMode = FuzzyMode::Off;
+        bool matchChineseVariants = false; // NF2 wires the setting (default on) into every producer
     };
 
     explicit SearchEngine(

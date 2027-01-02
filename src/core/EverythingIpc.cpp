@@ -683,7 +683,7 @@ Rows find(const FileIndex& index, WorkerPool& pool, const Query& query, const st
     // Files alone are picked from the hits afterwards: all of them are needed then.
     options.limit = std::max<std::size_t>(search.kind == Kind::Files ? most : wanted, 1);
     const auto stop = [&cancelled] { return cancelled && cancelled(); };
-    NameSearchOutput found = searchNames(index, NameMatcher(parsed), options, pool, stop);
+    NameSearchOutput found = searchNames(index, NameMatcher(parsed, false, NameMatcher::Spelling::Literal), options, pool, stop);
     if (found.cancelled || stop())
         return out;
     std::vector<NameHit>& hits = found.hits;

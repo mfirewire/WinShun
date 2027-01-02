@@ -101,6 +101,35 @@ private slots:
         }
     }
 
+    void chineseVariantsAreLazy()
+    {
+        FileIndex index;
+        const auto root = index.addRoot("T:");
+        index.add(root, "圖書館H₂O", 0);
+        index.add(root, "图书馆H2O", 0);
+        WorkerPool pool(2);
+        QVERIFY(warmSearchAccel(index, pool));
+        std::vector<EntryId> moved;
+        std::uint64_t epoch = 0;
+        const auto accel = index.cachedSearchAccel(moved, epoch);
+        QVERIFY(accel);
+        // lean has no matchDistinctNamesAccelForTest helper; count through
+        // the public searchNames path instead (one entry per name here, so
+        // totalMatches is the distinct-name count upstream asserted).
+        const auto count = [&](const QString& text, bool chinese) {
+            const NameMatcher matcher(parseQuery(text), false, NameMatcher::spellingFor(chinese));
+            return searchNames(index, matcher, {.limit = 10}, pool, {}).totalMatches;
+        };
+        QCOMPARE(count(u"图书馆h"_s, false), std::size_t {1});
+        QCOMPARE(count(u"h2o"_s, true), std::size_t {2});
+        QCOMPARE(count(u"\"图书馆\""_s, true), std::size_t {1});
+        QVERIFY(accel->chineseNames.empty());
+        QCOMPARE(count(u"图书馆h2o"_s, true), std::size_t {2});
+        QVERIFY(!accel->chineseNames.empty());
+        QCOMPARE(count(u"图书馆h2o"_s, false), std::size_t {1});
+        QCOMPARE(count(u"圖書館h2o"_s, true), std::size_t {2});
+    }
+
     void searchWhileTrimming()
     {
         FileIndex index;
@@ -364,7 +393,7 @@ private slots:
         const auto alwaysCancelled = [] { return true; };
         {
             const auto lock = index.readLock();
-            QVERIFY(!ws::ensureSearchAccelNames(index, *accel, pool, true, true, alwaysCancelled));
+            QVERIFY(!ws::ensureSearchAccelNames(index, *accel, pool, true, true, false, alwaysCancelled));
             QVERIFY(!ws::ensureSearchAccelExt(index, *accel, pool, alwaysCancelled));
             QVERIFY(!ws::ensureSearchAccelEntries(index, *accel, pool, alwaysCancelled));
         }
@@ -375,7 +404,7 @@ private slots:
 
         {
             const auto lock = index.readLock();
-            QVERIFY(ws::ensureSearchAccelNames(index, *accel, pool, true, true, {}));
+            QVERIFY(ws::ensureSearchAccelNames(index, *accel, pool, true, true, false, {}));
             QVERIFY(ws::ensureSearchAccelExt(index, *accel, pool, {}));
             QVERIFY(ws::ensureSearchAccelEntries(index, *accel, pool, {}));
         }
@@ -399,7 +428,7 @@ private slots:
         for (int t = 0; t < 3; ++t) {
             builders.emplace_back([&, t] {
                 const auto lock = index.readLock();
-                const bool built = t == 0 ? ws::ensureSearchAccelNames(index, *accel2, pool, true, true, {})
+                const bool built = t == 0 ? ws::ensureSearchAccelNames(index, *accel2, pool, true, true, false, {})
                     : t == 1 ? ws::ensureSearchAccelExt(index, *accel2, pool, {})
                              : ws::ensureSearchAccelEntries(index, *accel2, pool, {});
                 if (!built)

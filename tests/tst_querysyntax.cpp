@@ -1,7 +1,12 @@
+#include "IndexService.h"
+#include "NameFold.h"
 #include "NameSearch.h"
 #include "Query.h"
+#include "SearchEngine.h"
 #include "AppCatalog.h"
 
+#include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
 #include <algorithm>
 
@@ -27,6 +32,60 @@ private slots:
         QTest::newRow("suffix") << u".pdf$"_s << u"report.pdf.bak"_s << false;
         QTest::newRow("whole-name") << u"^readme.md$"_s << u"README.md"_s << true;
         QTest::newRow("prefix-accented") << u"^über"_s << u"Überblick.pdf"_s << true;
+        QTest::newRow("plain-accented") << u"über"_s << u"Überblick.pdf"_s << true;
+        QTest::newRow("plain-latin") << u"lodz manana"_s << u"Łódź MAÑANA.txt"_s << true;
+        QTest::newRow("plain-width") << u"ａB３"_s << u"AＢ3.txt"_s << true;
+        QTest::newRow("plain-combining") << u"resume"_s << u"Re\u0301sume\u0301.pdf"_s << true;
+        QTest::newRow("plain-ligatures") << u"strasse coeur"_s << u"STRAẞE Cœur.pdf"_s << true;
+        QTest::newRow("plain-print-ligatures") << u"office"_s << u"Oﬃce.pdf"_s << true;
+        QTest::newRow("plain-accents") << u"noel senor"_s << u"Noël Señor.pdf"_s << true;
+        QTest::newRow("plain-parent") << u"cafe\\plan"_s << u"Café\\plan.txt"_s << true;
+        QTest::newRow("plain-parent-word") << u"cafe plan"_s << u"Café\\plan.txt"_s << true;
+        QTest::newRow("quoted-accent") << u"\"cafe\""_s << u"Café.pdf"_s << false;
+        QTest::newRow("anchor-accent") << u"^cafe"_s << u"Café.pdf"_s << false;
+        QTest::newRow("negative-accent") << u"pdf !cafe"_s << u"Café.pdf"_s << true;
+        QTest::newRow("glob-accent") << u"cafe*"_s << u"Café.pdf"_s << false;
+        QTest::newRow("superscript") << u"x2"_s << u"x².txt"_s << true;
+        QTest::newRow("superscript-reverse") << u"m²"_s << u"面积m2.txt"_s << true;
+        QTest::newRow("superscript-quoted") << u"\"m2\""_s << u"面积m².txt"_s << false;
+        QTest::newRow("superscript-letter") << u"xn"_s << u"xⁿ.txt"_s << false;
+        QTest::newRow("script-positions") << u"x²"_s << u"x₂.txt"_s << false;
+        QTest::newRow("script-circle") << u"x②"_s << u"x².txt"_s << false;
+        QTest::newRow("superscript-sign") << u"10-3"_s << u"10⁻³.txt"_s << false;
+        QTest::newRow("circled-one") << u"步骤1"_s << u"步骤①.pdf"_s << true;
+        QTest::newRow("circled-reverse") << u"第㉑章"_s << u"第２１章.pdf"_s << true;
+        QTest::newRow("circled-mixed") << u"cafe10"_s << u"Café⑩.txt"_s << true;
+        QTest::newRow("circled-parent") << u"步骤10\\图纸"_s << u"步骤⑩\\图纸.txt"_s << true;
+        QTest::newRow("circled-quoted") << u"\"步骤1\""_s << u"步骤①.txt"_s << false;
+        QTest::newRow("circled-not-tens") << u"第1"_s << u"第⑩章.pdf"_s << false;
+        QTest::newRow("circled-not-units") << u"1章"_s << u"㉑章.pdf"_s << false;
+        QTest::newRow("circled-not-year") << u"①"_s << u"2021.pdf"_s << false;
+        QTest::newRow("circled-neighbors") << u"❷"_s << u"步骤①②③.pdf"_s << true;
+        QTest::newRow("ordinary-still-substring") << u"1"_s << u"2021.pdf"_s << true;
+        QTest::newRow("no-circled-letters") << u"abc"_s << u"ⓐbc.txt"_s << false;
+        QTest::newRow("subscript") << u"h2o"_s << u"H₂O.txt"_s << true;
+        QTest::newRow("subscript-reverse") << u"H₂O"_s << u"Ｈ２Ｏ.txt"_s << true;
+        QTest::newRow("no-width-syntax") << u"！test"_s << u"test.txt"_s << false;
+        QTest::newRow("no-mark-stripping-in-kana") << u"かき"_s << u"か\u3099き.pdf"_s << false;
+        QTest::newRow("kana-hiragana") << u"さくら"_s << u"サクラ写真.jpg"_s << true;
+        QTest::newRow("kana-katakana") << u"サクラ"_s << u"さくら写真.jpg"_s << true;
+        QTest::newRow("kana-mixed") << u"東京ノート"_s << u"東京のーと.pdf"_s << true;
+        QTest::newRow("kana-halfwidth") << u"がっこう"_s << u"ｶﾞｯｺｳ.pdf"_s << true;
+        QTest::newRow("kana-halfwidth-reverse") << u"ﾊﾟｰﾃｨｰ"_s << u"ぱーてぃー.txt"_s << true;
+        QTest::newRow("kana-composed") << u"ガイド"_s << u"か\u3099いと\u3099.txt"_s << true;
+        QTest::newRow("kana-decomposed") << u"う\u3099ぁ"_s << u"ヴァイオリン.txt"_s << true;
+        QTest::newRow("kana-small") << u"つ"_s << u"ッ.txt"_s << false;
+        QTest::newRow("kana-voiced") << u"か"_s << u"ガ.txt"_s << false;
+        QTest::newRow("kana-retain-mark") << u"か"_s << u"か\u3099.txt"_s << false;
+        QTest::newRow("kana-retain-half-mark") << u"ｶ"_s << u"ｶﾞ.txt"_s << false;
+        QTest::newRow("kana-semi-voiced") << u"ば"_s << u"ﾊﾟ.txt"_s << false;
+        QTest::newRow("kana-long-vowel") << u"こひ"_s << u"コーヒー.txt"_s << false;
+        QTest::newRow("kana-quoted") << u"\"かたかな\""_s << u"カタカナ.txt"_s << false;
+        QTest::newRow("kana-exclusion") << u"txt !さくら"_s << u"サクラ.txt"_s << true;
+        QTest::newRow("kana-parent") << u"がぞう\\春"_s << u"ｶﾞｿﾞｳ\\春.jpg"_s << true;
+        QTest::newRow("kana-no-romaji") << u"sakura"_s << u"サクラ.txt"_s << false;
+        QTest::newRow("kana-no-kanji") << u"さくら"_s << u"桜.jpg"_s << false;
+        QTest::newRow("no-script-swap") << u"abc"_s << u"аbc.txt"_s << false; // Cyrillic а
         QTest::newRow("suffix-negated-cyrillic") << u"!отчёт$"_s << u"ИТОГОВЫЙ ОТЧЁТ"_s << false;
         QTest::newRow("no-pinyin-anchor") << u"^baogao"_s << u"报告.md"_s << false;
         QTest::newRow("regex") << u"regex:^IMG_\\d+\\.(jpg|png)$"_s << u"img_012.PNG"_s << true;
@@ -206,6 +265,301 @@ private slots:
         app.prepare();
         const auto found = searchApps({app}, query, NameMatcher(query), {});
         QCOMPARE(found.size(), std::size_t(1));
+    }
+
+    void latinInIndexAndApps()
+    {
+        FileIndex index;
+        const auto root = index.addRoot("T:");
+        index.add(root, "Straße.pdf", 0);
+        const auto literal = index.add(root, "Strasse.pdf", 0);
+        index.add(root, "ＳＴＲＡＳＳＥ.pdf", 0);
+        WorkerPool pool(2);
+        const auto lock = index.readLock();
+        const auto search = [&](const QString& text, bool fuzzy = false) {
+            return searchNames(index, NameMatcher(parseQuery(text), fuzzy), {.limit = 20}, pool, {});
+        };
+        QCOMPARE(search(u"\"strass\""_s).totalMatches, 1u);
+        const auto found = search(u"strasse"_s);
+        QCOMPARE(found.totalMatches, 3u);
+        QCOMPARE(found.hits.front().id, literal);
+        QCOMPARE(search(u"\"strasse\""_s).totalMatches, 1u);
+        QCOMPARE(search(u"straße"_s).totalMatches, 3u);
+        QCOMPARE(search(u"strasse pdf"_s).totalMatches, 3u);
+        QCOMPARE(search(u"strasse"_s, true).totalMatches, 3u);
+        auto filtered = parseQuery(u"pdf"_s);
+        filtered.conditions = parseConditions({u"strasse"_s});
+        QCOMPARE(searchNames(index, NameMatcher(filtered), {}, pool, {}).totalMatches, 1u);
+        QCOMPARE(search(u"strasse !straße"_s).totalMatches, 2u);
+        QCOMPARE(search(u"strasse ext:pdf"_s).totalMatches, 3u);
+
+        AppInfo app;
+        app.name = u"Straße"_s;
+        app.id = u"test.street"_s;
+        app.target = u"T:\\street.exe"_s;
+        app.prepare();
+        const auto query = parseQuery(u"strasse"_s);
+        QCOMPARE(searchApps({app}, query, NameMatcher(query), {}).size(), 1u);
+    }
+
+    void circledNumbers()
+    {
+        FileIndex index;
+        const auto root = index.addRoot("T:");
+        const auto plain = index.add(root, "步骤10.pdf", 0);
+        const auto circled = index.add(root, "步骤⑩.pdf", 0);
+        index.add(root, "步骤①.pdf", 0);
+        index.add(root, "步骤㉑.pdf", 0);
+        WorkerPool pool(2);
+        const auto lock = index.readLock();
+        const auto search = [&](const QString& text) {
+            return searchNames(index, NameMatcher(parseQuery(text)), {.limit = 20}, pool, {});
+        };
+        // Typing a second digit can introduce a new hit absent from the prefix cache.
+        QCOMPARE(search(u"步骤1"_s).totalMatches, 2u);
+        const auto ten = search(u"步骤10"_s);
+        QCOMPARE(ten.totalMatches, 2u);
+        QCOMPARE(ten.hits.front().id, plain);
+        const auto reverse = search(u"步骤⑩"_s);
+        QCOMPARE(reverse.totalMatches, 2u);
+        QCOMPARE(reverse.hits.front().id, circled);
+        QCOMPARE(search(u"步骤①"_s).totalMatches, 1u);
+        QCOMPARE(search(u"1"_s).totalMatches, 2u);
+        QCOMPARE(search(u"10"_s).totalMatches, 2u);
+        QCOMPARE(search(u"\"步骤10\""_s).totalMatches, 1u);
+        QCOMPARE(search(u"步骤10 !⑩"_s).totalMatches, 1u);
+        QCOMPARE(search(u"步骤１"_s).totalMatches, 2u);
+        QCOMPARE(search(u"步骤１０"_s).totalMatches, 2u);
+
+        AppInfo app;
+        app.name = u"绘图助手⑩"_s;
+        app.id = u"test.drawing"_s;
+        app.target = u"T:\\drawing.exe"_s;
+        app.prepare();
+        const auto query = parseQuery(u"绘图助手10"_s);
+        QCOMPARE(searchApps({app}, query, NameMatcher(query), {}).size(), 1u);
+    }
+
+    void circledNumberSpellings()
+    {
+        const QString symbols = u"⓪①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳㉑㉒㉓㉔㉕㉖㉗㉘㉙㉚㉛㉜㉝㉞㉟㊱㊲㊳㊴㊵㊶㊷㊸㊹㊺㊻㊼㊽㊾㊿"_s;
+        const auto check = [](QChar c, int number) {
+            const QString plain = u"第%1章"_s.arg(number);
+            const QString circled = u"第%1章"_s.arg(c);
+            QVERIFY2(NameMatcher(parseQuery(plain)).matchName(circled.toStdString()) >= 0, qPrintable(circled));
+            QVERIFY2(NameMatcher(parseQuery(circled)).matchName(plain.toStdString()) >= 0, qPrintable(plain));
+            const auto span = namefold::span(circled, QString::number(number));
+            QVERIFY(span && span->first == 1 && span->second == 1);
+        };
+        QCOMPARE(symbols.size(), 51);
+        for (int i = 0; i < symbols.size(); ++i)
+            check(symbols[i], i);
+        check(u'⓿', 0);
+        for (int i = 0; i < 10; ++i) {
+            for (char16_t first : {u'❶', u'➀', u'➊', u'⓵'})
+                check(QChar(static_cast<char16_t>(first + i)), i + 1);
+            check(QChar(static_cast<char16_t>(u'⓫' + i)), i + 11);
+        }
+    }
+
+    void scriptDigits()
+    {
+        FileIndex index;
+        const auto root = index.addRoot("T:");
+        index.add(root, "x⁰¹²³⁴⁵⁶⁷⁸⁹.pdf", 0);
+        index.add(root, "x₀₁₂₃₄₅₆₇₈₉.pdf", 0);
+        const auto plain = index.add(root, "x0123456789.pdf", 0);
+        WorkerPool pool(2);
+        const auto lock = index.readLock();
+        const auto hits = searchNames(index, NameMatcher(parseQuery(u"x0123456789"_s)), {}, pool, {});
+        QCOMPARE(hits.totalMatches, 3u);
+        QCOMPARE(hits.hits.front().id, plain);
+        QCOMPARE(namefold::span(u"水 H₂O", u"h2o"), (std::pair<qsizetype, qsizetype> {2, 3}));
+    }
+
+    void chineseSpellings()
+    {
+        FileIndex index;
+        const auto root = index.addRoot("T:");
+        const auto original = index.add(root, "项目报告.pdf", 0);
+        const auto traditional = index.add(root, "項目報告.pdf", 0);
+        index.add(root, "項目报告.pdf", 0);
+        index.add(root, "項目Café².txt", 0);
+        WorkerPool pool(2);
+        const auto lock = index.readLock();
+        using Mode = NameMatcher::Spelling;
+        const auto search = [&](const QString& text, Mode mode = NameMatcher::Spelling::Chinese) {
+            return searchNames(index, NameMatcher(parseQuery(text), false, mode), {.limit = 20}, pool, {});
+        };
+        QCOMPARE(search(u"项目报告"_s, Mode::Flexible).totalMatches, 1u);
+        const auto simplified = search(u"项目报告"_s);
+        QCOMPARE(simplified.totalMatches, 3u);
+        QCOMPARE(simplified.hits.front().id, original);
+        const auto reverse = search(u"項目報告"_s);
+        QCOMPARE(reverse.totalMatches, 3u);
+        QCOMPARE(reverse.hits.front().id, traditional);
+        QCOMPARE(search(u"项目報告"_s).totalMatches, 3u);
+        QCOMPARE(search(u"\"项目报告\""_s).totalMatches, 1u);
+        QCOMPARE(search(u"项目 报告 !項目"_s).totalMatches, 1u);
+        QCOMPARE(search(u"项目c"_s, Mode::Flexible).totalMatches, 0u);
+        QCOMPARE(search(u"项目cafe2"_s).totalMatches, 1u);
+        QCOMPARE(search(u"项目cafe2"_s, Mode::Flexible).totalMatches, 0u);
+        QCOMPARE(search(u"项目报告"_s, Mode::Flexible).totalMatches, 1u);
+        QCOMPARE(search(u"项目报告 ext:pdf"_s).totalMatches, 3u);
+        QCOMPARE(search(u"项目报告 | 未知"_s).totalMatches, 3u);
+        const NameMatcher path(parseQuery(u"档案\\后台"_s), false, Mode::Chinese);
+        QVERIFY(path.matchPath(u"T:\\檔案\\後臺.txt"_s, false) >= 0);
+        QCOMPARE(namefold::span(u"📁項目Café²", u"项目cafe2", true), (std::pair<qsizetype, qsizetype> {2, 7}));
+        AppInfo app;
+        app.name = u"圖書館"_s;
+        app.id = u"test.library"_s;
+        app.target = u"T:\\library.exe"_s;
+        app.prepare();
+        const auto query = parseQuery(u"图书馆"_s);
+        QVERIFY(searchApps({app}, query, NameMatcher(query), {}).empty());
+        QCOMPARE(searchApps({app}, query, NameMatcher(query, false, Mode::Chinese), {}).size(), 1u);
+    }
+
+    void chineseSearchRequest()
+    {
+        QVERIFY(homophoneQueries(parseQuery(u"\"图书馆\""_s)).empty());
+        const auto guesses = homophoneQueries(parseQuery(u"\"图书馆\" 年度报高"_s));
+        QVERIFY(!guesses.empty());
+        QCOMPARE(guesses.front().terms.front().text, std::string("图书馆"));
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        IndexService::Options options;
+        options.content.enabled = false;
+        IndexService service(dir.filePath(u"index"_s), options);
+        {
+            const auto index = service.index();
+            const auto lock = index->writeLock();
+            const auto root = index->addRoot("T:");
+            index->add(root, "图书馆.pdf", 0);
+            index->add(root, "圖書館.pdf", 0);
+        }
+        SearchEngine engine(&service);
+        QSignalSpy spy(&engine, &SearchEngine::resultsReady);
+        for (const bool enabled : {false, true, false}) {
+            SearchEngine::Request request;
+            request.scope = Scope::Files;
+            request.text = u"图书馆"_s;
+            request.matchChineseVariants = enabled;
+            spy.clear();
+            engine.submit(std::move(request));
+            QVERIFY(!spy.isEmpty() || spy.wait(5000));
+            const auto rows = spy.first().at(1).value<SearchResults>();
+            QCOMPARE(rows.size(), enabled ? 2u : 1u);
+            QCOMPARE(rows.front().name, u"图书馆.pdf"_s);
+        }
+    }
+
+    void distinctVariants()
+    {
+        FileIndex index;
+        const auto root = index.addRoot("T:");
+        for (const auto name : {"发", "發", "髮", "x2", "x²", "x₂", "x②"})
+            index.add(root, name, 0);
+        WorkerPool pool(2);
+        const auto lock = index.readLock();
+        const auto count = [&](const QString& text) {
+            const NameMatcher matcher(parseQuery(text), false, NameMatcher::Spelling::Chinese);
+            return searchNames(index, matcher, {}, pool, {}).totalMatches;
+        };
+        QCOMPARE(count(u"发"_s), 3u);
+        QCOMPARE(count(u"髮"_s), 2u);
+        QCOMPARE(count(u"發"_s), 2u);
+        QCOMPARE(count(u"x2"_s), 4u);
+        QCOMPARE(count(u"x²"_s), 2u);
+        QCOMPARE(count(u"x₂"_s), 2u);
+        QCOMPARE(count(u"x②"_s), 2u);
+        QCOMPARE(namefold::span(u"發发", u"髮", true), (std::pair<qsizetype, qsizetype> {1, 1}));
+        QCOMPARE(namefold::span(u"x₂x2", u"x²"), (std::pair<qsizetype, qsizetype> {2, 2}));
+    }
+
+    void kanaInIndexAndApps()
+    {
+        FileIndex index;
+        const auto root = index.addRoot("T:");
+        const auto original = index.add(root, "がいど.pdf", 0);
+        index.add(root, "ガイド.pdf", 0);
+        index.add(root, "ｶﾞｲﾄﾞ.pdf", 0);
+        index.add(root, "か\u3099いと\u3099.pdf", 0);
+        index.add(root, "かいど.pdf", 0);
+        WorkerPool pool(2);
+        const auto lock = index.readLock();
+        const auto search = [&](const QString& text) {
+            return searchNames(index, NameMatcher(parseQuery(text)), {.limit = 20}, pool, {});
+        };
+        QCOMPARE(search(u"か"_s).totalMatches, 1u);
+        QCOMPARE(search(u"か\u3099"_s).totalMatches, 4u);
+        QCOMPARE(search(u"ｶ"_s).totalMatches, 1u);
+        QCOMPARE(search(u"ｶﾞ"_s).totalMatches, 4u);
+        const auto hits = search(u"がいど"_s);
+        QCOMPARE(hits.totalMatches, 4u);
+        QCOMPARE(hits.hits.front().id, original);
+        QCOMPARE(search(u"\"がいど\""_s).totalMatches, 1u);
+        QCOMPARE(search(u"ガイド ext:pdf"_s).totalMatches, 4u);
+        QCOMPARE(search(u"がいど !ガイド"_s).totalMatches, 3u);
+
+        AppInfo app;
+        app.name = u"ｶﾞｲﾄﾞ"_s;
+        app.id = u"test.guide"_s;
+        app.target = u"T:\\guide.exe"_s;
+        app.prepare();
+        const auto query = parseQuery(u"がいど"_s);
+        QCOMPARE(searchApps({app}, query, NameMatcher(query), {}).size(), 1u);
+    }
+
+    void kanaVoicing()
+    {
+        // Cross-check the half-width spelling table and its legal sound marks
+        // against Qt on individual syllables, never normalize a whole path.
+        for (char16_t base = u'ｦ'; base <= u'ﾝ'; ++base) {
+            for (char16_t sound : {char16_t {}, u'ﾞ', u'ﾟ'}) {
+                QString half {QChar(base)};
+                if (sound)
+                    half += QChar(sound);
+                const auto full = half.normalized(QString::NormalizationForm_KC);
+                if (full.size() != 1)
+                    continue;
+                QCOMPARE(namefold::queryKey(half.toStdString()), full.toStdString());
+                const auto span = namefold::span(half, full);
+                QVERIFY(span && span->first == 0 && span->second == half.size());
+            }
+        }
+        // The automatic fallback must not undo the syllable boundary check.
+        const NameMatcher autoMatch(parseQuery(u"ｶｲﾄ"_s), true);
+        QVERIFY(autoMatch.matchName("ｶﾞｲﾄﾞ") < 0);
+        QVERIFY(autoMatch.matchName("ｶｲﾄﾞ") < 0);
+        QVERIFY(autoMatch.matchName("ｶｲﾄ") >= 0);
+        QVERIFY(NameMatcher(parseQuery(u"かいと"_s), true).matchName("かいと\u3099") < 0);
+        QVERIFY(NameMatcher(parseQuery(u"fz:ｶｲﾄ"_s)).matchName("ｶﾞｲﾄﾞ") >= 0);
+    }
+
+    void spellingHighlightOffsets()
+    {
+        const auto check = [](QStringView name, QStringView term, QStringView marked) {
+            const auto span = namefold::span(name, term);
+            QVERIFY(span.has_value());
+            QCOMPARE(name.sliced(span->first, span->second), marked);
+        };
+        check(u"🗺 Straße.pdf", u"strasse", u"Straße");
+        check(u"Straße.pdf", u"ss", u"ß");
+        check(u"Łódź Re\u0301sume\u0301.pdf", u"resume", u"Re\u0301sume\u0301");
+        check(u"東京 ＡＢＣ３", u"abc3", u"ＡＢＣ３");
+        check(u"Œuvre.txt", u"oe", u"Œ");
+        check(u"Oﬃce.txt", u"ffi", u"ﬃ");
+        check(u"Strasse.pdf", u"straße", u"Strasse");
+        check(u"🗂 第㉑章.pdf", u"21", u"㉑");
+        check(u"第２１章.pdf", u"㉑", u"２１");
+        check(u"⑩、①", u"1", u"①");
+        check(u"2021 - 1", u"①", u"1");
+        check(u"①②③", u"❷", u"②");
+        check(u"🗾 ｶﾞｲﾄﾞ.pdf", u"がいど", u"ｶﾞｲﾄﾞ");
+        check(u"東京 は\u309aん", u"パン", u"は\u309aん");
+        check(u"ｶﾞとカ", u"か", u"カ");
+        check(u"ガイド", u"ｶﾞｲﾄﾞ", u"ガイド");
     }
 
     void invalidQueries()
