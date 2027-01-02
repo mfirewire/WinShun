@@ -78,15 +78,18 @@ Window {
     // As many rows as fit between the window's top and the bottom of the screen
     // (with the caption over the rows found elsewhere, when it is among them).
     readonly property int fitRows: Math.max(minRows, Math.min(maxRows,
-                                            Math.floor((placement.room - chromeHeight - captionRoom - (fullHeight ? 0 : detailSpace)) / rowHeight)))
+                                            Math.floor((placement.room - chromeHeight - captionRoom - (fullHeight ? 0 : detailReserve)) / rowHeight)))
     // Rows whose title is the payload (a translation, a sum: a plugin's row
     // that only copies, ResultModel.copyTexts) and one of them cut short by
     // its line (GitHub #117): the list gets a text area (detailBlock) under
-    // the rows, tall enough for the longest of them, and it shows the text of
-    // the current row when that is one. So the window changes its height only
-    // when the results change, not as the selection moves. The rows keep
-    // their one height; the area is budgeted in fitRows (within the screen),
-    // or, at the taskbar, takes room from the list.
+    // the rows, but only while the current row is one of those, tall enough
+    // for that row's own text (clamped to the budget below, capped at six
+    // lines). So the window's height follows the selection; an unselected
+    // long row leaves no blank area under the rows. The budget (fitRows,
+    // roomWanted) still reserves the longest such row, so moving the
+    // selection never changes the row count or retriggers placement. The
+    // rows keep their one height; at the taskbar the area takes room from
+    // the list instead.
     property var copyTexts: [] // per row, "" for any other
     function refreshCopyTexts() { copyTexts = panel ? [] : launcher.results.copyTexts() }
     Connections {
@@ -117,11 +120,33 @@ Window {
         }
         return best
     }
-    // What the area shows: the current row's text; empty on any other row.
-    readonly property string detailText: detailLongest.length === 0 ? "" : (copyTexts[boxList.currentIndex] || "")
-    readonly property int detailSpace: detailLongest.length === 0 ? 0
-                                       : fullHeight ? Math.min(detailBlock.wanted, Math.max(0, (listRows - 1) * rowHeight))
-                                       : detailBlock.wanted
+    // The current row's payload text, if it is one of those rows. The apps
+    // grid leaves boxList.currentIndex stale, so it is suppressed there too.
+    readonly property string detailCurrent:
+        (panel || clipboardBelow || appsMode) ? "" : (copyTexts[boxList.currentIndex] || "")
+    // What the area shows: the current row's text, only when its own line
+    // cuts it short; empty on any other row, and on a short payload row
+    // whose title is already whole.
+    readonly property string detailText:
+        detailCurrent.length > 0 && detailMetrics.advanceWidth(detailCurrent) > detailLine
+            ? detailCurrent : ""
+    // The budget: what the longest such row wants, as before, feeding only
+    // fitRows and roomWanted. Its line height comes from its own measure:
+    // detailBlock's follows the current row, which may measure empty.
+    readonly property int detailReserve: detailLongest.length === 0 ? 0
+        : Math.ceil(Math.min(detailReserveMeasure.contentHeight,
+                             detailBlock.maxLines
+                             * (detailReserveMeasure.lineCount > 0
+                                    ? detailReserveMeasure.contentHeight / detailReserveMeasure.lineCount
+                                    : detailReserveMeasure.font.pixelSize * 1.4)))
+          + 2 * detailBlock.pad + 1
+    // What the area takes: the current row's height, clamped to the budget
+    // (a narrower text can still wrap taller than the widest one). A shown
+    // text is over the line, so the longest exists and the budget is not 0.
+    readonly property int detailSpace: detailText.length === 0 ? 0
+                                       : fullHeight ? Math.min(detailBlock.wanted, detailReserve,
+                                                               Math.max(0, (listRows - 1) * rowHeight))
+                                       : Math.min(detailBlock.wanted, detailReserve)
     // Typed in a folder's window, its own rows first (GitHub #110): the rows
     // found elsewhere start here (Launcher.results.elsewhereRow; -1: none),
     // under a caption between the rows (ElsewhereCaption, the list's section
@@ -577,7 +602,7 @@ Window {
         target: window.placement
         property: "roomWanted"
         value: window.chromeHeight + window.maxRows * window.rowHeight + window.captionHeight
-               + window.headingHeight + window.detailSpace
+               + window.headingHeight + window.detailReserve
     }
 
     onClipboardBelowChanged: closeContextMenu()
@@ -2385,8 +2410,18 @@ Window {
                 Component.onCompleted: window.frame.addControl(boxScrollBar)
             }
 
-            TextEdit { // measures the longest text at the area's width (detailBlock.wanted)
+            TextEdit { // measures the current row's text at the area's width (detailBlock.wanted)
                 id: detailMeasure
+                visible: false
+                width: listArea.width - 40
+                text: window.detailText
+                wrapMode: TextEdit.Wrap
+                textFormat: TextEdit.PlainText
+                font.pixelSize: Theme.uiTitle
+            }
+
+            TextEdit { // measures the longest text at the area's width (detailReserve, the budget)
+                id: detailReserveMeasure
                 visible: false
                 width: listArea.width - 40
                 text: window.detailLongest
@@ -2400,8 +2435,8 @@ Window {
                 readonly property int pad: 10
                 readonly property int maxLines: 6
                 readonly property real lineHeight: detailMeasure.lineCount > 0 ? detailMeasure.contentHeight / detailMeasure.lineCount : detailMeasure.font.pixelSize * 1.4
-                // What the longest text wants, whole logical pixels: the divider, its padding and up to maxLines lines.
-                readonly property int wanted: window.detailLongest.length === 0 ? 0
+                // What the current row's text wants, whole logical pixels: the divider, its padding and up to maxLines lines.
+                readonly property int wanted: window.detailText.length === 0 ? 0
                                               : Math.ceil(Math.min(detailMeasure.contentHeight, maxLines * lineHeight)) + 2 * pad + 1
                 anchors.left: parent.left
                 anchors.right: parent.right
