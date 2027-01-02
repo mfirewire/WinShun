@@ -724,14 +724,14 @@ private slots:
     {
         QTemporaryDir dir;
         FileIndex files;
-        files.addRoot(dir.path(), VolumeKind::Local);
+        const EntryId root = files.addRoot(dir.path().toStdString());
         const auto doc = [&](const char* name) {
             const QString path = dir.filePath(QString::fromLatin1(name));
             QFile file(path);
             if (!file.open(QIODevice::WriteOnly) || file.write("x") != 1)
                 return kNoEntry;
             file.close();
-            return files.addPath(path);
+            return files.add(root, name, 0);
         };
         const EntryId txt = doc("a.txt");
         const EntryId ascii = doc("b.docx");
@@ -745,7 +745,7 @@ private slots:
         const doctext::DocText asciiText {"quarterly report\n", {}, {}, false};
         const doctext::DocText tradText {u"圖書館\n"_s.toStdString(), {}, {}, false};
         doctext::DocText sheetText {u"圖書館\n"_s.toStdString(), {}, {}, true};
-        sheetText.sheets.push_back(doctext::SheetText {"Sheet1", 1, 1, {}});
+        sheetText.sheets.push_back("Sheet1");
         QVERIFY(index.add(txt, grams::ofPhrase(u"笔记"_s), false, 1, 0));
         QVERIFY(index.add(ascii, grams::ofPhrase(u"quarterly"_s), false, 2, 0, ContentIndex::packText(asciiText)));
         QVERIFY(index.add(trad, grams::ofPhrase(u"圖書館"_s), false, 3, 0, ContentIndex::packText(tradText)));
@@ -866,21 +866,21 @@ private slots:
     {
         QTemporaryDir dir;
         FileIndex files;
-        files.addRoot(dir.path(), VolumeKind::Local);
+        const EntryId root = files.addRoot(dir.path().toStdString());
         const auto doc = [&](const char* name) {
             const QString path = dir.filePath(QString::fromLatin1(name));
             QFile file(path);
             if (!file.open(QIODevice::WriteOnly) || file.write("x") != 1)
                 return kNoEntry;
             file.close();
-            return files.addPath(path);
+            return files.add(root, name, 0);
         };
         const EntryId sheet = doc("book.xlsx");
         const EntryId ascii = doc("a.docx");
         const EntryId txt = doc("a.txt");
         QVERIFY(sheet != kNoEntry && ascii != kNoEntry && txt != kNoEntry);
         doctext::DocText sheetText {u"圖書館\n尾部\n"_s.toStdString(), {}, {}, false};
-        sheetText.sheets.push_back(doctext::SheetText {"Sheet1", 2, 1, {}});
+        sheetText.sheets.push_back("Sheet1");
         const doctext::DocText asciiText {"quarterly report\n", {}, {}, false};
         ContentIndex index(dir.path());
         QVERIFY(index.add(sheet, grams::ofPhrase(u"圖書館"_s), false, 4, 0, ContentIndex::packText(sheetText)));
