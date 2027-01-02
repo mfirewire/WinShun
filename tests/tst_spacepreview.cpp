@@ -189,6 +189,41 @@ private slots:
         QCOMPARE(keys.key('C', false, c, 2050), kSwallow);
     }
 
+    // Ctrl+A over a text preview is the preview's (GitHub #755): all of
+    // its text, not Explorer's files; then Ctrl+C copies that pick.
+    void selectAllTheTextShown()
+    {
+        Keys keys;
+        Context c = upOverFiles();
+        c.ctrl = true;
+        QCOMPARE(keys.key('A', true, c, 1000), kPass); // no text to take: Explorer's
+        c.hasText = true;
+        QCOMPARE(keys.key('A', true, c, 2000), (Decision {Act::SelectAll, true}));
+        QCOMPARE(keys.key('A', true, c, 2033), kSwallow); // held: once for one press
+        QCOMPARE(keys.key('A', false, c, 2100), kSwallow); // its release goes with it
+        c.textPicked = true; // all of it picked now
+        QCOMPARE(keys.key('C', true, c, 3000), (Decision {Act::Copy, true}));
+        QCOMPARE(keys.key('C', false, c, 3050), kSwallow);
+        // Shift or Alt (Caps Lock held counts there) with it: Explorer's.
+        Context shifted = c;
+        shifted.shift = true;
+        QCOMPARE(keys.key('A', true, shifted, 4000), kPass);
+        Context alted = c;
+        alted.altOrWin = true;
+        QCOMPARE(keys.key('A', true, alted, 5000), kPass);
+        // Not up: Explorer's, text or none.
+        Context down = onFiles();
+        down.ctrl = true;
+        down.hasText = true;
+        QCOMPARE(keys.key('A', true, down, 6000), kPass);
+        // Not on the files: the rename box keeps it.
+        Context elsewhere;
+        elsewhere.showing = true;
+        elsewhere.ctrl = true;
+        elsewhere.hasText = true;
+        QCOMPARE(keys.key('A', true, elsewhere, 7000), kPass);
+    }
+
     void letsGoOfAFileItHoldsBeforeDeleteOrRename()
     {
         Keys keys;

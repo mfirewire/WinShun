@@ -43,6 +43,20 @@ Item {
         anchors.fill: parent
         anchors.topMargin: memberBar.visible ? memberBar.height : 0
 
+    // Ctrl+A took the whole text (FilePreview.selectAll): draw it whole,
+    // the rows and blocks off the screen with the rest.
+    Connections {
+        target: body.preview
+        function onSelectAllRequested() {
+            if (lines.shown && lines.count > 0)
+                lines.pick(0, 0, lines.count - 1, body.preview.lineAt(lines.count - 1).length)
+            else if (hex.shown && hexList.count > 0)
+                hexList.pick(0, 0, hexList.count - 1, body.preview.hexRowAt(hexList.count - 1).length)
+            else if (markdown.shown)
+                markdown.showAllPick()
+        }
+    }
+
     Loader {
         anchors.fill: parent
         anchors.margins: 8
@@ -446,6 +460,7 @@ Item {
                 mouse.accepted = false
                 return
             }
+            body.preview.markTextInteracted() // Ctrl+A is the preview's from here
             const at = lines.pointAt(mouse.x, mouse.y)
             if (at)
                 lines.pick(at.row, at.pos, at.row, at.pos)
@@ -476,6 +491,24 @@ Item {
                                                                      lines.contentY + (picker.lastY < 0 ? -step : step)))
                 picker.extend()
             }
+        }
+    }
+    // The pointer in the text, for Ctrl+A (FilePreview.setPointerInText):
+    // an overlay the face's own size, never the ListView itself (a handler
+    // there may land in its content). The scroll bar's strip is not the
+    // text: the right margin leaves it out, and the bar stays above.
+    Item {
+        objectName: "previewTextHover"
+        property var capturedPreview: null
+        Component.onCompleted: capturedPreview = body.preview
+        Component.onDestruction: if (capturedPreview) capturedPreview.setPointerInText(FilePreview.LinesFace, false)
+        visible: lines.shown
+        anchors.fill: lines
+        anchors.rightMargin: 14
+        HoverHandler {
+            enabled: lines.shown
+            cursorShape: Qt.IBeamCursor // as the picker under it
+            onHoveredChanged: body.preview.setPointerInText(FilePreview.LinesFace, hovered)
         }
     }
     ListScrollBar {
@@ -759,6 +792,7 @@ Item {
                     mouse.accepted = false
                     return
                 }
+                body.preview.markTextInteracted()
                 const at = hexList.pointAt(mouse.x, mouse.y)
                 if (at)
                     hexList.pick(at.row, at.pos, at.row, at.pos)
@@ -788,6 +822,20 @@ Item {
                                                                           hexList.contentY + (hexPicker.lastY < 0 ? -step : step)))
                     hexPicker.extend()
                 }
+            }
+        }
+        Item {
+            objectName: "previewHexHover"
+            property var capturedPreview: null
+            Component.onCompleted: capturedPreview = body.preview
+            Component.onDestruction: if (capturedPreview) capturedPreview.setPointerInText(FilePreview.HexFace, false)
+            visible: hex.shown
+            anchors.fill: hexList
+            anchors.rightMargin: 14 // the scroll bar's strip, as the lines'
+            HoverHandler {
+                enabled: hex.shown
+                cursorShape: Qt.IBeamCursor
+                onHoveredChanged: body.preview.setPointerInText(FilePreview.HexFace, hovered)
             }
         }
         ListScrollBar {
@@ -1092,6 +1140,19 @@ Item {
             focusBlock = 0
             focusPos = 0
             body.preview.setMarkdownSelection(0, 0, 0, 0)
+        }
+        // All of it drawn picked (Ctrl+A): the fields alone, the C++ pick
+        // already standing. Never pick(): it writes the first and last
+        // blocks' slices back, and a last block off the screen would write
+        // an empty slice over its words. The focus past every block's end;
+        // a delegate takes no more than its length (pickTo).
+        function showAllPick() {
+            anchorBlock = 0
+            anchorPos = 0
+            anchorHeadText = ""
+            anchorTailText = ""
+            focusBlock = Math.max(0, count - 1)
+            focusPos = 2147483647
         }
         function setAnchor(aBlock: int, aPos: int) {
             const item = itemAtIndex(aBlock)
@@ -1417,6 +1478,7 @@ Item {
                 mouse.accepted = false
                 return
             }
+            body.preview.markTextInteracted()
             pressX = lastX = mouse.x
             pressY = lastY = mouse.y
             dragging = false
@@ -1464,6 +1526,20 @@ Item {
                                                                        markdown.contentY + (mdPicker.lastY < 0 ? -step : step)))
                 mdPicker.extend()
             }
+        }
+    }
+    Item {
+        objectName: "previewMarkdownHover"
+        property var capturedPreview: null
+        Component.onCompleted: capturedPreview = body.preview
+        Component.onDestruction: if (capturedPreview) capturedPreview.setPointerInText(FilePreview.MarkdownFace, false)
+        visible: markdown.shown
+        anchors.fill: markdown // right of the outline rail: the rail is not the text
+        anchors.rightMargin: 14
+        HoverHandler {
+            enabled: markdown.shown
+            cursorShape: mdPicker.cursorShape // a link's hand, the text's I-beam
+            onHoveredChanged: body.preview.setPointerInText(FilePreview.MarkdownFace, hovered)
         }
     }
     ListScrollBar {

@@ -200,6 +200,16 @@ Window {
                 height: 32
                 Component.onCompleted: window.frame.addControl(pdfTextButton)
             }
+            CopyAllButton {
+                id: copyAllButton
+                dpr: window.dpr
+                preview: window.preview
+                width: 32
+                height: 32
+                glyphSize: 16
+                onCopyRequested: window.preview.copyAllText()
+                Component.onCompleted: window.frame.addControl(copyAllButton)
+            }
             // As large as the screen lets it be, and back (a double click on
             // the header too): the launcher's names stay in sight beside it.
             FlatButton {

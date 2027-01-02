@@ -69,6 +69,7 @@ QuickLook::QuickLook(QString stateFile, QObject* parent)
     });
     connect(m_preview.get(), &FilePreview::contentChanged, this, &QuickLook::stateChanged);
     connect(m_preview.get(), &FilePreview::selectionChanged, this, &QuickLook::stateChanged);
+    connect(m_preview.get(), &FilePreview::selectableChanged, this, &QuickLook::stateChanged);
     connect(m_preview.get(), &FilePreview::closedByUser, this, &QuickLook::close);
     connect(m_preview.get(), &FilePreview::openRequested, this, [this](const QString& path) {
         close();
@@ -88,6 +89,11 @@ bool QuickLook::isShowing() const
 bool QuickLook::hasTextPicked() const
 {
     return m_preview->isOpen() && m_preview->hasSelection();
+}
+
+bool QuickLook::hasSelectableText() const
+{
+    return m_preview->hasSelectableText(); // open and ours, or false there
 }
 
 bool QuickLook::holdsFile() const
@@ -120,6 +126,9 @@ void QuickLook::key(spacepreview::Act act, HWND root, HWND tab, unsigned vk)
     case spacepreview::Act::Follow:
         if (isShowing())
             QTimer::singleShot(kAfterKey, this, &QuickLook::look);
+        break;
+    case spacepreview::Act::SelectAll:
+        m_preview->selectAll();
         break;
     case spacepreview::Act::Copy:
         if (const QString text = m_preview->selectedText(); !text.isEmpty())

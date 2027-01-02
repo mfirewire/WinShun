@@ -58,6 +58,7 @@ public:
 
     bool isShowing() const; // up, or about to be
     bool hasTextPicked() const;
+    bool hasSelectableText() const; // Ctrl+A takes its text whole (GitHub #755)
     bool holdsFile() const; // a video or a document: the file is still open
 
     bool hint() const { return m_hint; }
@@ -70,7 +71,7 @@ public:
     void recordIgnored(const QString& why, QJsonObject details = {});
 
 signals:
-    void stateChanged(); // isShowing, hasTextPicked or holdsFile
+    void stateChanged(); // isShowing, hasTextPicked, holdsFile or hasSelectableText
     void hintChanged();
     void turnOffRequested();
     void openRequested(const QString& path); // 打开 in the window

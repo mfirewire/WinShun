@@ -1002,12 +1002,12 @@ jobs:
           }
           Write-Host 'pin-history subset C2 (tst_pinhistory) ok: 6 passed, 0 failed, 0 skipped'
 
-      # Space-preview subset SP2 (tst_spacepreview, upstream #831/#875):
-      # the whole suite runs here, not the gate (pure key logic,
-      # headless). Totals are exactly 17 passed / 0 failed / 0 skipped:
-      # fifteen functions with no data rows, plus QtTest counting
-      # initTestCase/cleanupTestCase as PASS even when the file does not
-      # define them (15 + 2).
+      # Space-preview subset SP2 (tst_spacepreview, upstream #831/#875;
+      # CA1 adds Ctrl+A, upstream #755): the whole suite runs here, not
+      # the gate (pure key logic, headless). Totals are exactly 18 passed
+      # / 0 failed / 0 skipped: sixteen functions with no data rows, plus
+      # QtTest counting initTestCase/cleanupTestCase as PASS even when the
+      # file does not define them (16 + 2).
       - name: Space-preview subset SP2 (tst_spacepreview)
         shell: pwsh
         run: |
@@ -1019,10 +1019,10 @@ jobs:
           Write-Host $body
           if ($code -ne 0) { throw "tst_spacepreview subset exited $code" }
           if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_spacepreview subset output' }
-          if ([int]$Matches[1] -ne 17 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
-            throw "tst_spacepreview subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 17/0/0"
+          if ([int]$Matches[1] -ne 18 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_spacepreview subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 18/0/0"
           }
-          Write-Host 'space-preview subset SP2 (tst_spacepreview) ok: 17 passed, 0 failed, 0 skipped'
+          Write-Host 'space-preview subset SP2 (tst_spacepreview) ok: 18 passed, 0 failed, 0 skipped'
 
       # Hex preview subset HX1 (tst_hexpreview, upstream #895): the whole
       # suite runs here, not the gate (suffix table, 16/8-byte rows,

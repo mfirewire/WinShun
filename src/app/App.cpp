@@ -4231,7 +4231,7 @@ void App::tellTypingPreview()
 {
     if (m_typing)
         m_typing->setPreview(m_quickLook && m_quickLook->isShowing(), m_quickLook && m_quickLook->hasTextPicked(),
-            m_quickLook && m_quickLook->holdsFile());
+            m_quickLook && m_quickLook->holdsFile(), m_quickLook && m_quickLook->hasSelectableText());
 }
 
 // 关掉空格预览, pressed under a preview.

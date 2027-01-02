@@ -10,6 +10,7 @@
 #include <QQuickTextDocument>
 #include <QQuickWindow>
 #include <QRect>
+#include <QSet>
 #include <QSize>
 #include <QStringList>
 #include <QStringListModel>
@@ -214,6 +215,11 @@ class FilePreview : public QObject {
     Q_PROPERTY(bool pdfThumbnails READ pdfThumbnails NOTIFY pdfThumbnailsChanged FINAL)
     // Text: the row the view begins at (the page its user was at); -1: the first.
     Q_PROPERTY(int startRow READ startRow NOTIFY contentChanged FINAL)
+    // Ctrl+A / 复制全部 (GitHub #755): the face shown has text to take whole
+    // (the lines, the laid-out blocks, the hex dump), and all of it is the
+    // pick now. Their own signal: contentChanged would reset the view.
+    Q_PROPERTY(bool hasSelectableText READ hasSelectableText NOTIFY selectableChanged FINAL)
+    Q_PROPERTY(bool allSelected READ allSelected NOTIFY selectionChanged FINAL)
 
 public:
     // Audio: played as a Video is, its cover (imageUrl, if it has one) and
@@ -228,6 +234,11 @@ public:
     // StaysLocked: it could not be unblocked.
     enum Plain { Formatted, NoHandler, HandlerFailed, FromInternet, StaysLocked };
     Q_ENUM(Plain)
+    // A text face the pointer can be in (setPointerInText): PreviewBody's
+    // overlays report by face, so one face's overlay letting go cannot clear
+    // the next face's report when they change places under a still pointer.
+    enum TextFace { LinesFace, MarkdownFace, HexFace };
+    Q_ENUM(TextFace)
 
     struct Item {
         QString path; // the file; a plugin's row with none of its own: that row's (winshun-plugin:…)
@@ -330,6 +341,30 @@ public:
     Q_INVOKABLE void setSelection(int fromRow, int fromPos, int toRow, int toPos);
     Q_INVOKABLE QString selectedText() const;
     bool hasSelection() const { return !m_picked.isEmpty() || m_selFromRow != m_selToRow || m_selFromPos != m_selToPos; }
+    // All of the text shown, taken whole (Ctrl+A, GitHub #755): the lines
+    // first to last, the laid-out blocks' plain words joined, the hex dump's
+    // rows -- what is loaded and shown, never the file read again. False
+    // when the face has none (a picture, a table for now, QuickLook's or
+    // Seer's window instead of ours): the key then stays its owner's.
+    // selectAllRequested tells PreviewBody to draw the whole pick.
+    bool hasSelectableText() const;
+    bool allSelected() const;
+    Q_INVOKABLE bool selectAll();
+    Q_INVOKABLE QString allText() const;
+    Q_INVOKABLE bool copyAllText() const; // 复制全部: allText to the clipboard; false: none
+    Q_INVOKABLE bool copySelection() const; // the pick to the clipboard; false: none
+    // Whether Ctrl+A is the preview's to take (the hosts ask): its user has
+    // clicked or dragged in the text (markTextInteracted, kept until a host
+    // clears it -- a row moved to, words typed, another target clicked), or
+    // the pointer rests in the text face now (setPointerInText, by face).
+    // A pick alone does not count: cleared of the click, Ctrl+A is the
+    // list's again even while the pick still shows.
+    Q_INVOKABLE void markTextInteracted() { m_textInteracted = true; }
+    Q_INVOKABLE void setPointerInText(TextFace face, bool hovered);
+    Q_INVOKABLE bool textInteracted() const { return m_textInteracted || pointerInText(); }
+    bool pointerInText() const { return !m_pointerFaces.isEmpty(); }
+    bool interactedWithText() const { return m_textInteracted; } // the click alone, for the launcher's gate
+    Q_INVOKABLE void clearTextInteracted() { m_textInteracted = false; }
     bool markdown() const { return m_kind == Text && !m_markdownDoc.blocks.empty() && m_firstMarkRow < 0; }
     bool markdownRendered() const { return markdown() && (m_structDocument || !s_markdownSource); }
     bool structDocument() const { return m_structDocument; }
@@ -369,7 +404,7 @@ public:
     QAbstractItemModel* archiveRows() { return &m_archive; }
     QString archiveSummary() const { return m_archiveFrames.isEmpty() ? QString() : m_archiveFrames.last().summary; }
     QString archiveNote() const { return m_archiveFrames.isEmpty() ? QString() : m_archiveFrames.last().note; }
-    Q_INVOKABLE void toggleArchiveFolder(int row) { m_archive.toggle(row); }
+    Q_INVOKABLE void toggleArchiveFolder(int row);
     int archiveMember() const
     {
         const ArchiveFrame* frame = archiveContext();
@@ -434,7 +469,7 @@ public:
     bool subtitle() const { return m_subtitle; }
     QAbstractItemModel* previewRows() { return &m_previewRows; }
     Q_INVOKABLE void toggleRows();
-    Q_INVOKABLE void togglePreviewRow(int row) { m_previewRows.toggle(row); }
+    Q_INVOKABLE void togglePreviewRow(int row);
     // The sound file shown would not play (no decoder for it here, or it is
     // damaged): what is known of it instead, the handler a click away. The
     // engine is the QML item's (AudioPreview), so it says so from there.
@@ -504,7 +539,9 @@ signals:
     void markdownOutlineChanged();
     void slowChanged();
     void enlargedChanged();
-    void selectionChanged(); // text picked, or none any more (hasSelection)
+    void selectionChanged(); // text picked, or none any more (hasSelection, allSelected)
+    void selectableChanged(); // hasSelectableText may be another now
+    void selectAllRequested(); // selectAll took it: PreviewBody draws the whole pick
     void closedByUser();
     void openRequested(const QString& path); // 打开: the launcher opens it, as Enter would
 
@@ -668,6 +705,10 @@ private:
     QUrl m_markdownBase;
     bool m_structDocument = false; // m_markdownDoc is a document's structure, not a Markdown file's
     QString m_picked; // setPickedText
+    bool m_allPicked = false; // the pick is all of it (selectAll on a picked face)
+    bool m_selectingAll = false; // selectAll is setting that pick: setPickedText keeps m_allPicked
+    bool m_textInteracted = false; // clicked or dragged in the text (markTextInteracted)
+    QSet<TextFace> m_pointerFaces; // text faces the pointer rests in now, by face
     static inline bool s_markdownSource = false;
     static inline std::function<void(bool)> s_keepMarkdownSource;
     static inline bool s_pdfThumbnails = true;

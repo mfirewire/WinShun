@@ -782,6 +782,7 @@ bool TypeToSearch::handlePreviewKey(UINT vk, bool press)
         now.others = vk == VK_SPACE && !now.showing && extpreview::othersRunning();
         now.textPicked = (state & kPreviewTextPicked) != 0;
         now.holdsFile = (state & kPreviewHoldsFile) != 0;
+        now.hasText = (state & kPreviewHasText) != 0;
     }
     const spacepreview::Decision decision = m_previewKeys.key(vk, press, now, nowMs);
     if (decision.act != spacepreview::Act::None) {

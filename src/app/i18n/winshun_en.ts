@@ -1785,6 +1785,21 @@
     </message>
 </context>
 <context>
+    <name>CopyAllButton</name>
+    <message>
+        <source>复制全部</source>
+        <translation>Copy all</translation>
+    </message>
+    <message>
+        <source>复制全部已显示内容</source>
+        <translation>Copy all shown content</translation>
+    </message>
+    <message>
+        <source>已复制</source>
+        <translation>Copied</translation>
+    </message>
+</context>
+<context>
     <name>CopyLinkButton</name>
     <message>
         <source>复制下载地址</source>

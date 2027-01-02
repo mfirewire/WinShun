@@ -29,6 +29,7 @@ Item {
     property bool compact: false
     readonly property real naturalHeight: content.implicitHeight + meta.implicitHeight + 34
     signal copyRequested(string text, bool remember) // one of a colour's notations, a picture's words
+    signal textPressed() // its own text taken up: Ctrl+A is no longer the file preview's
     // A link (GitHub #573): the page it leads to above its address, as
     // Clipboard.preview read it, and a button that opens it.
     readonly property bool isLink: kind === 1 && !masked
@@ -377,6 +378,10 @@ Item {
                     textDocument: body.textDocument
                     factor: 1.15
                 }
+                PointHandler {
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    onActiveChanged: if (active) preview.textPressed()
+                }
             }
 
             FlatButton { // a link: opened where links open (the menu's 在浏览器中打开)
@@ -529,6 +534,10 @@ Item {
                     selectionColor: Theme.textSelection
                     selectedTextColor: Theme.text
                     font.pixelSize: preview.metrics.uiBody
+                    PointHandler {
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        onActiveChanged: if (active) preview.textPressed()
+                    }
                 }
             }
 
@@ -648,6 +657,13 @@ Item {
                 TextLineSpacing {
                     textDocument: fileText.textDocument
                     factor: 1.15
+                }
+                PointHandler {
+                    // Not while the file preview stands over this text:
+                    // a click there is the preview's own.
+                    enabled: !preview.fileShown
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    onActiveChanged: if (active) preview.textPressed()
                 }
             }
             Text {

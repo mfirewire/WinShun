@@ -9019,6 +9019,175 @@ void checkFileGallery(Launcher& launcher, IndexService& index, SystemCatalog& pl
                     check(filePreview.selectedText().isEmpty(), "the pick stayed after the preview closed");
                 }
             }
+            // Ctrl+A and copy-all in the preview's text (GitHub #755, CA1):
+            // lines, Markdown (rendered and source), hex; the box first,
+            // then the preview the pointer rests in; Alt with it is the
+            // rows', as it was. The panel's and clipboard's buttons and
+            // the structured faces are the device list's (CA2 for those).
+            {
+                const auto showFile = [&](const QString& name, const QByteArray& content) -> QQuickWindow* {
+                    QFile file(temporary.filePath(name));
+                    if (!file.open(QIODevice::WriteOnly))
+                        return nullptr;
+                    file.write(content);
+                    file.close();
+                    const QString native = QDir::toNativeSeparators(file.fileName());
+                    timeout.restart();
+                    for (;;) {
+                        if (!filePreview.isShowing(native))
+                            filePreview.show({.path = native, .name = name});
+                        pump(10);
+                        if (timeout.elapsed() >= 5000)
+                            break;
+                        if (filePreview.isShowing(native) && !filePreview.reading()
+                            && filePreview.kind() != FilePreview::Loading) {
+                            pump(200);
+                            if (filePreview.isShowing(native))
+                                break;
+                        }
+                    }
+                    return qobject_cast<QQuickWindow*>(filePreview.window());
+                };
+                const auto sendKey = [&](int code, Qt::KeyboardModifiers modifiers) {
+                    QKeyEvent down(QEvent::KeyPress, code, modifiers);
+                    QKeyEvent up(QEvent::KeyRelease, code, modifiers);
+                    QCoreApplication::sendEvent(window, &down);
+                    QCoreApplication::sendEvent(window, &up);
+                    pump(60);
+                };
+                // Lines: all of them, the ones off the screen too.
+                QQuickWindow* shown = showFile(u"lines.txt"_s, [] {
+                    QByteArray text;
+                    for (int i = 1; i <= 600; ++i)
+                        text += "line " + QByteArray::number(i) + " of the preview text\n";
+                    return text;
+                }());
+                auto* copyAll = shown ? visualNamed(shown->contentItem(), u"previewCopyAll"_s) : nullptr;
+                check(filePreview.hasSelectableText() && copyAll && copyAll->isVisible(),
+                    "a text preview offers no copy-all");
+                check(filePreview.selectAll() && filePreview.allSelected()
+                        && filePreview.selectedText() == filePreview.allText()
+                        && filePreview.selectedText().contains(u"line 600"_s),
+                    "Ctrl+A in the lines did not take them all, off-screen too");
+                auto* lines = shown ? visualNamed(shown->contentItem(), u"previewTextLines"_s) : nullptr;
+                check(lines && lines->property("toRow").toInt() == lines->property("count").toInt() - 1,
+                    "the lines' pick does not reach the last line on the screen");
+                // The button copies what is shown, whole.
+                if (copyAll && shown) {
+                    const QPointF at = copyAll->mapToScene(QPointF(copyAll->width() / 2, copyAll->height() / 2));
+                    QMouseEvent press(QEvent::MouseButtonPress, at, shown->mapToGlobal(at.toPoint()),
+                        Qt::LeftButton, Qt::LeftButton, {});
+                    QMouseEvent release(QEvent::MouseButtonRelease, at, shown->mapToGlobal(at.toPoint()),
+                        Qt::LeftButton, {}, {});
+                    QCoreApplication::sendEvent(shown, &press);
+                    QCoreApplication::sendEvent(shown, &release);
+                    pump(60);
+                }
+                check(QGuiApplication::clipboard()->text() == filePreview.allText(),
+                    "copy-all did not copy all of the shown text");
+                // A long line in pieces is one line again.
+                shown = showFile(u"longline.txt"_s, QByteArray(5000, 'a') + "\nsecond line\n");
+                check(filePreview.selectAll()
+                        && filePreview.selectedText() == QString(5000, u'a') + u"\nsecond line"_s,
+                    "a long line's pieces were not joined back into one line");
+                // Nothing to take: no button, no swallow.
+                shown = showFile(u"empty.txt"_s, {});
+                copyAll = shown ? visualNamed(shown->contentItem(), u"previewCopyAll"_s) : nullptr;
+                check(!filePreview.hasSelectableText() && !filePreview.selectAll()
+                        && (!copyAll || !copyAll->isVisible()),
+                    "an empty text still offers copy-all");
+                shown = showFile(u"blank.txt"_s, "\n");
+                check(!filePreview.hasSelectableText() && !filePreview.selectAll(),
+                    "a single empty line is offered whole");
+                // Markdown rendered: every block, the last off the screen
+                // too (a pick by the screen's slice would lose it).
+                QByteArray markdown = "# Title\n\nFirst paragraph.\n\n";
+                for (int i = 0; i < 60; ++i)
+                    markdown += "Filler paragraph " + QByteArray::number(i) + ".\n\n";
+                markdown += "- one\n- two\n\nLast paragraph here.\n";
+                shown = showFile(u"all.md"_s, markdown);
+                check(filePreview.hasSelectableText() && filePreview.selectAll() && filePreview.allSelected()
+                        && filePreview.selectedText() == filePreview.allText()
+                        && filePreview.selectedText().startsWith(u"Title\nFirst paragraph."_s)
+                        && filePreview.selectedText().endsWith(u"Last paragraph here."_s),
+                    "Ctrl+A in rendered Markdown did not take every block");
+                auto* rendered = shown ? visualNamed(shown->contentItem(), u"previewMarkdown"_s) : nullptr;
+                check(rendered && rendered->property("toBlock").toInt() == rendered->property("count").toInt() - 1,
+                    "the Markdown pick does not reach the last block on the screen");
+                // Its source: the lines as written.
+                filePreview.toggleMarkdownSource();
+                pump(200);
+                check(filePreview.selectAll() && filePreview.selectedText().startsWith(u"# Title"_s)
+                        && filePreview.selectedText().contains(u"- one"_s),
+                    "Ctrl+A in Markdown's source did not take the lines as written");
+                filePreview.toggleMarkdownSource();
+                pump(200);
+                // A rule and nothing else: nothing to take.
+                shown = showFile(u"rule.md"_s, "---\n");
+                check(!filePreview.hasSelectableText() && !filePreview.selectAll(),
+                    "a Markdown rule alone is offered whole");
+                // Hex: every row shown.
+                QByteArray binary;
+                for (int i = 0; i < 4096; ++i)
+                    binary += char(i & 0xFF);
+                shown = showFile(u"bytes.bin"_s, binary);
+                check(filePreview.kind() == FilePreview::Hex && filePreview.hasSelectableText()
+                        && filePreview.selectAll() && filePreview.allSelected()
+                        && filePreview.selectedText() == filePreview.allText()
+                        && filePreview.selectedText().count(u'\n') > 100,
+                    "Ctrl+A in the hex did not take every row");
+                // The gate: the pointer resting in the text, the box first.
+                shown = showFile(u"lines.txt"_s, [] {
+                    QByteArray text;
+                    for (int i = 1; i <= 600; ++i)
+                        text += "line " + QByteArray::number(i) + " of the preview text\n";
+                    return text;
+                }());
+                lines = shown ? visualNamed(shown->contentItem(), u"previewTextLines"_s) : nullptr;
+                auto* field = visualNamed(window->contentItem(), u"panelSearchField"_s);
+                if (lines && shown) {
+                    const QPointF at = lines->mapToScene(QPointF(150, 60));
+                    QMouseEvent move(QEvent::MouseMove, at, shown->mapToGlobal(at.toPoint()),
+                        Qt::NoButton, Qt::NoButton, {});
+                    QCoreApplication::sendEvent(shown, &move);
+                    pump(120);
+                }
+                check(filePreview.pointerInText(), "the pointer resting in the text is not known");
+                launcher.clearPreviewTextInteracted();
+                launcher.clearSelection();
+                if (field) {
+                    field->forceActiveFocus();
+                    QMetaObject::invokeMethod(field, "deselect");
+                }
+                pump(60);
+                sendKey(Qt::Key_A, Qt::ControlModifier);
+                check(field && field->property("selectedText").toString().length()
+                            == field->property("length").toInt()
+                        && !filePreview.allSelected(),
+                    "the first Ctrl+A was not the box's own words");
+                sendKey(Qt::Key_A, Qt::ControlModifier);
+                check(filePreview.allSelected() && launcher.results()->selectedCount() == 0,
+                    "the second Ctrl+A was not the preview's text");
+                // Alt with it: the rows', never the preview's.
+                filePreview.setSelection(0, 0, 0, 0);
+                launcher.clearPreviewTextInteracted();
+                sendKey(Qt::Key_A, Qt::ControlModifier | Qt::AltModifier);
+                check(!filePreview.allSelected() && launcher.results()->selectedCount() > 0,
+                    "Alt+Ctrl+A took the preview, or not the rows");
+                launcher.clearSelection();
+                // Another file under the still pointer: still in its text.
+                shown = showFile(u"longline.txt"_s, QByteArray(5000, 'a') + "\nsecond line\n");
+                pump(150);
+                check(filePreview.pointerInText(),
+                    "the pointer left the text when the file under it changed");
+                // And into Markdown under the same still pointer.
+                shown = showFile(u"all.md"_s, markdown);
+                pump(150);
+                check(filePreview.pointerInText(),
+                    "the pointer left the text when the face under it changed");
+                filePreview.close();
+                say(u"preview Ctrl+A: lines, Markdown and hex whole, copy-all, the box first, Alt the rows'"_s);
+            }
             // Drawings and layered pictures (GitHub #297): an Illustrator
             // file by its PDF part, a Photoshop one by its flattened picture,
             // drawn in the document reader's process and shown as pictures
@@ -12828,6 +12997,30 @@ bool checkClipboardFilePreview(QQmlEngine* engine, const QDir& output)
     settle(window);
     check(shownAsFile() && waitFor([&] { return preview->kind() == FilePreview::Text; }, 5000),
         "the copied file did not show again");
+    // Ctrl+A and copy-all (GitHub #755, CA1): the button is there for the
+    // text (not clicked: it would copy, and the native clipboard is not
+    // this fixture's to touch); Ctrl+A is the entries' until the text is
+    // taken up, then the preview's, entries unpicked.
+    settle(window);
+    auto* copyAll = visualNamed(window->contentItem(), u"previewCopyAll"_s);
+    check(preview->hasSelectableText() && copyAll && copyAll->isVisible(),
+        "the copied text file offers no copy-all");
+    const auto sendKey = [&](int code, Qt::KeyboardModifiers modifiers) {
+        QKeyEvent down(QEvent::KeyPress, code, modifiers);
+        QKeyEvent up(QEvent::KeyRelease, code, modifiers);
+        QCoreApplication::sendEvent(window, &down);
+        QCoreApplication::sendEvent(window, &up);
+        settle(window);
+    };
+    sendKey(Qt::Key_A, Qt::ControlModifier);
+    check(page->property("selectedCount").toInt() == 3 && !preview->allSelected(),
+        "Ctrl+A took the preview before its text was taken up");
+    clipboard.clearSelection();
+    preview->markTextInteracted();
+    sendKey(Qt::Key_A, Qt::ControlModifier);
+    check(preview->allSelected() && preview->selectedText() == preview->allText()
+            && page->property("selectedCount").toInt() == 0,
+        "Ctrl+A did not take the preview's text once it was taken up");
     clipboard.setSeen(false); // put away (or left behind the display process's window)
     check(!preview->isOpen(), "the file stays open with the window away");
     check(!watcher.running(), "fixture must never start the native clipboard writer");

@@ -1033,6 +1033,19 @@ public:
     Q_INVOKABLE void previewPointerMoved();
     // Ctrl+C with text picked in the preview: true when it was copied.
     Q_INVOKABLE bool copyPreviewSelection();
+    // Ctrl+A for the preview's text (GitHub #755), the same preview
+    // copyPreviewSelection reads: it takes the key when its user clicked
+    // or dragged in the text (kept until cleared, whatever the box holds),
+    // or while the pointer rests in the text and the box is empty or all
+    // selected (`fieldReady`) and no rows are picked (`rowsPicked`).
+    // Main.qml keeps the rest of the guard (composition, the apps row, a
+    // hint). selectAllPreviewText: the whole text picked, true when taken.
+    Q_INVOKABLE bool previewTakesSelectAll(bool fieldReady, bool rowsPicked);
+    Q_INVOKABLE bool selectAllPreviewText();
+    // The click in the text is spent (a row moved to or clicked, words
+    // typed, the scope changed): both previews, lest the panel's outlive
+    // the floating one's closing and take Ctrl+A again.
+    Q_INVOKABLE void clearPreviewTextInteracted();
     Q_INVOKABLE bool closePreview();
     bool panelPreviewOpen() const { return m_panelPreviewOpen; }
     Q_INVOKABLE void closePanelPreview();
@@ -1505,6 +1518,9 @@ private:
     // The search panel's details on show (内容, the panel, the pane open):
     // their 预览 tab is the preview there, never a window beside them (GitHub #224).
     bool detailsShown() const;
+    // The preview Ctrl+C and Ctrl+A read: the floating one while it is
+    // open, else the panel's (copyPreviewSelection's choice).
+    FilePreview* previewForKeys() const;
     void showPanelPreview(const FilePreview::Item& item);
     void hidePanelPreview();
     void handOverPreview(); // the preview window into the details' 预览 tab, and back out of them

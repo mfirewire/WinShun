@@ -184,7 +184,15 @@ Item {
     // the rows from the anchor (where the range started) to here.
     property int selectionAnchor: -1
     readonly property int selectedCount: clipboard.items.selectedCount
+    // The click in the file preview's text is spent (Ctrl+A, GitHub #755):
+    // a row moved to or clicked, words typed, another category, another
+    // text taken up. The pointer resting in it still counts on its own.
+    function clearPreviewTextInteracted() {
+        if (clipboard.filePreview)
+            clipboard.filePreview.clearTextInteracted()
+    }
     function moveSelection(delta) {
+        clearPreviewTextInteracted()
         pointerKeys.keysMoved() // the keys are for this row now, not one under a pointer left where it was
         if (list.count > 0) {
             list.currentIndex = Math.max(0, Math.min(list.count - 1, list.currentIndex + delta))
@@ -208,6 +216,7 @@ Item {
         list.reveal(index)
     }
     function extendSelection(delta) {
+        clearPreviewTextInteracted()
         pointerKeys.keysMoved()
         if (list.count > 0)
             selectTo(Math.max(0, Math.min(list.count - 1, list.currentIndex + delta)), false)
@@ -270,14 +279,17 @@ Item {
             ? numberHints.offsetOf(event) : -1
         const row = offset >= 0 ? shownRows.rowOf(offset + 1) : -1
         if (offset >= 0 && (event.modifiers & Qt.ShiftModifier)) {
-            if (row >= 0 && !event.isAutoRepeat)
+            if (row >= 0 && !event.isAutoRepeat) {
+                clearPreviewTextInteracted()
                 toggleRow(row)
+            }
             return true
         }
         const escTaken = !numberHints.jumpedOnOpen
         numberHints.leave()
         if (offset >= 0) {
             if (row >= 0 && !event.isAutoRepeat) {
+                clearPreviewTextInteracted()
                 list.currentIndex = row
                 if (selectedCount > 0 && clipboard.items.isSelected(row)) {
                     clipboard.paste(row, false)
@@ -546,6 +558,11 @@ Item {
         }
     }
 
+    Connections {
+        target: page.clipboard
+        function onCategoryChanged() { page.clearPreviewTextInteracted() }
+    }
+
     readonly property ContextMenu contextMenu: menuLoader.item
     readonly property bool menuOpen: contextMenu !== null && contextMenu.opened
     property int menuCategory: -1 // >= 0: the menu is a category tab's
@@ -737,6 +754,7 @@ Item {
         if (((numberModifier >= 0 && !others) || heldNumber) && event.key >= Qt.Key_1 && event.key <= Qt.Key_9) {
             const row = shownRows.rowOf(event.key - Qt.Key_0)
             if (row >= 0 && (heldNumber || numberUsable(event.key - Qt.Key_0))) {
+                clearPreviewTextInteracted()
                 list.currentIndex = row
                 if (clipboard.holding) { // its hotkey held: picked, letting go pastes it (GitHub #539)
                     clipboard.clearSelection()
@@ -842,6 +860,16 @@ Item {
                     return
                 break
             }
+            // Then the file preview's text (GitHub #755), when it was
+            // clicked in or the pointer rests in it -- never with entries
+            // picked, whose Ctrl+C copies them, not the preview. The
+            // field's own words and a shortcut of the user's came first,
+            // as ever; the entries are next.
+            if (!(event.modifiers & Qt.MetaModifier) && fileView.shown && selectedCount === 0
+                    && clipboard.filePreview && clipboard.filePreview.hasSelectableText
+                    && clipboard.filePreview.textInteracted()
+                    && clipboard.filePreview.selectAll())
+                break
             if (clipboard.selectAll() === 0)
                 return
             selectionAnchor = -1
@@ -1133,6 +1161,7 @@ Item {
                 }
                 onTextChanged: {
                     if (page.syncingSearch) return
+                    page.clearPreviewTextInteracted() // typed: the field and list have the keys
                     if (page.findingGroup) page.groupQuery = text
                     else page.clipboard.query = text
                 }
@@ -1528,6 +1557,7 @@ Item {
                                 hoverLeaveTimer.restart()
                         }
                         onClicked: (index, modifiers) => {
+                            page.clearPreviewTextInteracted()
                             previewClickTimer.stop()
                             page.clearHover()
                             const ctrl = (modifiers & Qt.ControlModifier) !== 0
@@ -1656,6 +1686,7 @@ Item {
                     visible: page.previewOpen && !page.findingGroup
                     onCopyRequested: (text, remember) => page.clipboard.copyText(text, remember)
                     onOpenLinkRequested: page.clipboard.trigger(page.previewIndex, Clipboard.OpenLink)
+                    onTextPressed: page.clearPreviewTextInteracted()
                     pictureZoomable: true
                     pictureViewed: page.pictureViewOpen
                     onPictureClicked: page.togglePictureView()

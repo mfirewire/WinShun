@@ -6719,15 +6719,47 @@ void Launcher::previewPointerMoved()
         m_preview->postponeHandler();
 }
 
+FilePreview* Launcher::previewForKeys() const
+{
+    if (m_preview && m_preview->isOpen())
+        return m_preview;
+    if (m_panelPreviewOpen || (detailsShown() && m_contentPane->tab() == ContentPane::PreviewTab))
+        return m_contentPane->filePreview();
+    return nullptr;
+}
+
 bool Launcher::copyPreviewSelection()
 {
-    const QString text = m_preview && m_preview->isOpen() ? m_preview->selectedText()
-        : (m_panelPreviewOpen || (detailsShown() && m_contentPane->tab() == ContentPane::PreviewTab))
-            ? m_contentPane->filePreview()->selectedText() : QString();
+    FilePreview* preview = previewForKeys();
+    const QString text = preview ? preview->selectedText() : QString();
     if (text.isEmpty())
         return false;
     copyText(text);
     return true;
+}
+
+bool Launcher::previewTakesSelectAll(bool fieldReady, bool rowsPicked)
+{
+    FilePreview* preview = previewForKeys();
+    if (!preview || !preview->hasSelectableText()) // QuickLook's or Seer's window: not ours to take
+        return false;
+    if (preview->interactedWithText())
+        return true; // clicked in it: Ctrl+A is its until a host clears that
+    return preview->pointerInText() && fieldReady && !rowsPicked;
+}
+
+bool Launcher::selectAllPreviewText()
+{
+    FilePreview* preview = previewForKeys();
+    return preview && preview->selectAll();
+}
+
+void Launcher::clearPreviewTextInteracted()
+{
+    if (m_preview)
+        m_preview->clearTextInteracted();
+    if (m_contentPane && m_contentPane->filePreview())
+        m_contentPane->filePreview()->clearTextInteracted();
 }
 
 void Launcher::setPreviewWanted(bool on)

@@ -266,6 +266,7 @@ set(qml_files
     qml/MarkdownOutlineButton.qml
     qml/PdfPreview.qml
     qml/PdfTextButton.qml
+    qml/CopyAllButton.qml
     qml/SpreadsheetButton.qml
     qml/HexButton.qml
     qml/PdfThumbnailsButton.qml

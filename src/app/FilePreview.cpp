@@ -1804,6 +1804,7 @@ FilePreview::FilePreview(QString imageScheme, bool embedded, QObject* parent)
         extpreview::close(*m_external);
         extpreview::passOver(*m_external);
         m_external.reset();
+        showReading(); // the old kind and lines are not a face on the screen
         load(m_item);
     });
 }
@@ -1924,6 +1925,12 @@ void FilePreview::show(const Item& item)
                 m_external = engine;
                 m_externalSince.start();
                 m_item = item;
+                // Their window, not ours: no pick, no Ctrl+A gate, no
+                // 复制全部 stands on the face that was here before.
+                setSelection(0, 0, 0, 0);
+                m_textInteracted = false;
+                m_pointerFaces.clear();
+                emit selectableChanged();
                 if (!known)
                     m_externalCheck.start();
                 return;
@@ -1939,22 +1946,149 @@ void FilePreview::show(const Item& item)
 void FilePreview::setSelection(int fromRow, int fromPos, int toRow, int toPos)
 {
     const bool had = hasSelection();
+    const bool hadAll = allSelected();
     m_picked.clear();
+    m_allPicked = false; // a row pick is the whole of it only as the rows say (allSelected)
     m_selFromRow = fromRow;
     m_selFromPos = fromPos;
     m_selToRow = toRow;
     m_selToPos = toPos;
-    if (hasSelection() != had)
+    if (hasSelection() != had || allSelected() != hadAll)
         emit selectionChanged();
 }
 
 void FilePreview::setPickedText(const QString& text)
 {
     const bool had = hasSelection();
+    const bool hadAll = allSelected();
+    if (!m_selectingAll)
+        m_allPicked = false; // an ordinary pick, not selectAll's
     m_picked = text;
     m_picked.replace(QChar::ParagraphSeparator, u'\n').replace(QChar::LineSeparator, u'\n').remove(QChar::ObjectReplacementCharacter);
-    if (hasSelection() != had)
+    if (hasSelection() != had || allSelected() != hadAll)
         emit selectionChanged();
+}
+
+void FilePreview::setPointerInText(TextFace face, bool hovered)
+{
+    if (hovered)
+        m_pointerFaces.insert(face);
+    else
+        m_pointerFaces.remove(face);
+}
+
+// The face shown has text to take whole, and some is there: allText()
+// non-empty, said cheaply. The lines: a row with words, or more than one
+// row (their joining newline is text too); one empty row is nothing. The
+// laid-out blocks: a block with plain words (a rule, a picture with no alt
+// is nothing). The dump: a byte. Every other face, for now: no.
+bool FilePreview::hasSelectableText() const
+{
+    if (!m_open || m_external)
+        return false;
+    if (markdownRendered()) {
+        for (const markdownpreview::Block& block : m_markdownDoc.blocks) {
+            if (!block.plain.isEmpty())
+                return true;
+        }
+        return false;
+    }
+    if (m_kind == Text) {
+        const QStringList rows = m_lines.stringList();
+        if (rows.size() > 1)
+            return true;
+        return rows.size() == 1 && !rows.first().isEmpty();
+    }
+    if (m_kind == Hex)
+        return m_hex.byteCount() > 0;
+    return false;
+}
+
+bool FilePreview::allSelected() const
+{
+    if (!hasSelectableText())
+        return false;
+    if (markdownRendered())
+        return m_allPicked;
+    // The lines and the dump: the pick runs from the first row's start to
+    // the last row's end, whichever way it was dragged.
+    const bool forward = m_selFromRow < m_selToRow || (m_selFromRow == m_selToRow && m_selFromPos <= m_selToPos);
+    const int firstRow = forward ? m_selFromRow : m_selToRow;
+    const int firstPos = forward ? m_selFromPos : m_selToPos;
+    const int lastRow = forward ? m_selToRow : m_selFromRow;
+    const int lastPos = forward ? m_selToPos : m_selFromPos;
+    if (firstRow != 0 || firstPos != 0)
+        return false;
+    if (m_kind == Hex) {
+        const int rows = m_hex.rowCount();
+        return rows > 0 && lastRow == rows - 1 && lastPos == m_hex.rowText(rows - 1).size();
+    }
+    const QStringList rows = m_lines.stringList();
+    return !rows.isEmpty() && lastRow == rows.size() - 1 && lastPos == rows.last().size();
+}
+
+QString FilePreview::allText() const
+{
+    if (!hasSelectableText())
+        return {};
+    if (markdownRendered()) {
+        // As a drag across every block joins them (setMarkdownSelection):
+        // each block's plain words, the empty ones left out. A picture's
+        // alt, a structured document's [图片] and the truncation note are
+        // plain words of their blocks, and go with the rest, as shown.
+        QStringList parts;
+        parts.reserve(static_cast<qsizetype>(m_markdownDoc.blocks.size()));
+        for (const markdownpreview::Block& block : m_markdownDoc.blocks) {
+            if (!block.plain.isEmpty())
+                parts.append(block.plain);
+        }
+        return parts.join(u'\n');
+    }
+    if (m_kind == Hex)
+        return m_hex.allText();
+    const QStringList rows = m_lines.stringList();
+    return rows.isEmpty() ? QString() : textRange(0, 0, static_cast<int>(rows.size()) - 1, static_cast<int>(rows.last().size()));
+}
+
+bool FilePreview::selectAll()
+{
+    if (!hasSelectableText())
+        return false;
+    if (markdownRendered()) {
+        const bool hadAll = allSelected();
+        m_selectingAll = true;
+        setPickedText(allText());
+        m_selectingAll = false;
+        m_allPicked = true;
+        if (!hadAll)
+            emit selectionChanged(); // setPickedText spoke before m_allPicked stood
+    } else if (m_kind == Hex) {
+        const int rows = m_hex.rowCount();
+        setSelection(0, 0, rows - 1, static_cast<int>(m_hex.rowText(rows - 1).size()));
+    } else {
+        const QStringList rows = m_lines.stringList();
+        setSelection(0, 0, static_cast<int>(rows.size()) - 1, static_cast<int>(rows.last().size()));
+    }
+    emit selectAllRequested(); // PreviewBody draws it; with none there, the pick still stands
+    return true;
+}
+
+bool FilePreview::copyAllText() const
+{
+    const QString text = allText();
+    if (text.isEmpty())
+        return false;
+    QGuiApplication::clipboard()->setText(text);
+    return true;
+}
+
+bool FilePreview::copySelection() const
+{
+    const QString text = selectedText();
+    if (text.isEmpty())
+        return false;
+    QGuiApplication::clipboard()->setText(text);
+    return true;
 }
 
 void FilePreview::setMarkdownSelection(int fromBlock, int fromPos, int toBlock, int toPos,
@@ -2059,6 +2193,7 @@ void FilePreview::toggleMarkdownSource()
         if (inst && (inst == this || inst->markdown())) {
             inst->setSelection(0, 0, 0, 0);
             emit inst->contentChanged();
+            emit inst->selectableChanged(); // the source's lines, or the blocks, take whole now
         }
     }
 }
@@ -2074,6 +2209,7 @@ void FilePreview::setMarkdownSource(bool source, std::function<void(bool)> keep)
             if (inst && inst->markdown()) {
                 inst->setSelection(0, 0, 0, 0);
                 emit inst->contentChanged();
+                emit inst->selectableChanged();
             }
         }
     }
@@ -2193,13 +2329,20 @@ QString FilePreview::selectedText() const
     const int lastPos = forward ? m_selToPos : m_selFromPos;
     if (m_kind == Hex) // the dump's rows, picked as a text file's are (#895)
         return m_hex.textRange(firstRow, firstPos, lastRow, lastPos);
+    return textRange(firstRow, firstPos, lastRow, lastPos);
+}
+
+// The lines from one row position to a later one, as in the file: pieces
+// of one long line joined again (a piece after the first has no number).
+QString FilePreview::textRange(int firstRow, int firstPos, int lastRow, int lastPos) const
+{
     const QStringList rows = m_lines.stringList();
     QString text;
     for (int row = std::max(firstRow, 0); row <= lastRow && row < rows.size(); ++row) {
         if (row > firstRow && lineNumberAt(row) > 0)
             text += u'\n';
         const int from = row == firstRow ? firstPos : 0;
-        const int to = row == lastRow ? lastPos : rows[row].size();
+        const int to = row == lastRow ? lastPos : static_cast<int>(rows[row].size());
         text += rows[row].mid(from, to - from);
     }
     return text;
@@ -2245,9 +2388,12 @@ void FilePreview::follow(const std::optional<Item>& item)
         emit archiveMemberChanged();
         m_message = tr("这一行没有可预览的文件");
         m_summary.clear();
+        m_textInteracted = false;
+        m_pointerFaces.clear(); // a message is not a text face
         m_slowTimer.stop();
         setWaiting(false);
         emit contentChanged();
+        emit selectableChanged();
         return;
     }
     if (!m_item.same(*item))
@@ -2311,11 +2457,14 @@ void FilePreview::close()
     m_markdownDoc = {};
     m_structDocument = false;
     setSelection(0, 0, 0, 0);
+    m_textInteracted = false;
+    m_pointerFaces.clear();
     m_images->set({}, {});
     m_images->clearStruct(); // a structured document's pixels go with its preview
     m_imageUrl.clear();
     setWaiting(false);
     emit contentChanged();
+    emit selectableChanged();
     m_images->dropBefore();
 }
 
@@ -2477,8 +2626,24 @@ QStringList FilePreview::sheetNames() const
 
 void FilePreview::showSheet(int sheet)
 {
-    if (m_workbook && sheet >= 0 && sheet < std::ssize(m_workbook->sheets))
+    if (m_workbook && sheet >= 0 && sheet < std::ssize(m_workbook->sheets)) {
         m_table->previewSheet(m_workbook, sheet, m_delimited);
+        emit selectableChanged(); // another sheet's rows are the ones shown
+    }
+}
+
+void FilePreview::togglePreviewRow(int row)
+{
+    m_previewRows.toggle(row);
+    setSelection(0, 0, 0, 0); // folded or opened: a pick no longer matches the rows shown
+    emit selectableChanged(); // the rows shown are another set now
+}
+
+void FilePreview::toggleArchiveFolder(int row)
+{
+    m_archive.toggle(row);
+    setSelection(0, 0, 0, 0);
+    emit selectableChanged();
 }
 
 void FilePreview::showFontFace(int face)
@@ -2556,6 +2721,9 @@ void FilePreview::forgetClosedExternal()
     m_open = false;
     m_external.reset();
     m_item = {};
+    m_textInteracted = false;
+    m_pointerFaces.clear();
+    emit selectableChanged(); // m_open went false with no word said before
 }
 
 bool FilePreview::foregroundIsOurs() const
@@ -2704,6 +2872,7 @@ void FilePreview::stepArchiveMember(int step)
         m_summary = outer.headerSummary;
         loadMember(next); // says the member changed, of the outer frame now
         emit contentChanged(); // what the list holds is the outer archive's again
+        emit selectableChanged();
         return;
     }
     loadMember(next);
@@ -2743,6 +2912,7 @@ void FilePreview::closeArchiveMember()
     m_markdownDoc = {};
     m_structDocument = false;
     setSelection(0, 0, 0, 0);
+    m_textInteracted = false; // back to the list: the member's text is gone
     m_images->set({}, {});
     m_images->clearStruct();
     m_imageUrl.clear();
@@ -2759,6 +2929,7 @@ void FilePreview::closeArchiveMember()
         m_summary = outer.headerSummary;
         emit archiveMemberChanged();
         emit contentChanged();
+        emit selectableChanged();
         m_archiveScrollY = outer.contentY;
         ++m_archiveScrollSerial;
         emit archiveScrollSerialChanged();
@@ -2769,6 +2940,7 @@ void FilePreview::closeArchiveMember()
         m_summary = top.headerSummary;
         emit archiveMemberChanged();
         emit contentChanged();
+        emit selectableChanged();
     }
     m_images->dropBefore();
 }
@@ -4379,6 +4551,10 @@ void FilePreview::apply(quint64 generation, std::shared_ptr<Loaded> loaded)
     m_structDocument = loaded->structDocument;
     ++m_revision;
     setSelection(0, 0, 0, 0);
+    // New content: the click that was in the old text is spent. The
+    // pointer is not cleared: resting in the face still, it is in the new
+    // text too, and no hover word comes for a pointer that never moved.
+    m_textInteracted = false;
     if (loaded->workbook) {
         m_workbook = std::move(loaded->workbook);
         m_table = std::make_unique<ContentTableModel>();
@@ -4476,6 +4652,7 @@ void FilePreview::apply(quint64 generation, std::shared_ptr<Loaded> loaded)
     // be this file's at this file's size (the picture before it, which may
     // have stayed until now, is no longer the provider's to give).
     emit contentChanged();
+    emit selectableChanged();
     m_images->dropBefore();
     QSize wanted;
     if (m_kind == Picture || m_kind == Video)
@@ -4493,6 +4670,7 @@ void FilePreview::showReading()
     m_hexMode = false;
     m_hex.clear();
     setSelection(0, 0, 0, 0);
+    m_textInteracted = false; // the old face is gone; the pointer's word stands
     m_shown = m_item;
     m_kind = Loading;
     closePages();
@@ -4505,6 +4683,7 @@ void FilePreview::showReading()
     m_summary.clear();
     m_facts.clear();
     emit contentChanged();
+    emit selectableChanged();
 }
 
 // ---- the window --------------------------------------------------------------------

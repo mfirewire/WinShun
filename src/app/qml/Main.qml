@@ -679,6 +679,7 @@ Window {
     function selectionMoved() {
         spaceTogglesPreview = true
         previewHoverTimer.stop()
+        window.launcher.clearPreviewTextInteracted() // the keys are the rows' again
     }
     function extendSelection(delta) {
         selectionMoved()
@@ -1087,6 +1088,7 @@ Window {
             return
         }
         if (isNumberChord(event) && searchBar.composition.length === 0) {
+            window.launcher.clearPreviewTextInteracted()
             window.launcher.pressNumber(event.key - Qt.Key_0)
             event.accepted = true
             return
@@ -1361,6 +1363,22 @@ Window {
                 return
             break
         case Qt.Key_A:
+            // Ctrl+A in the preview's text first (GitHub #755): clicked or
+            // dragged in it, it is the preview's until the rows or the box
+            // are taken up again; the pointer resting in it, once the box
+            // is empty or all selected and no rows are picked. Alt or Win
+            // with it is never the preview's (the rows keep their old Alt
+            // behaviour below).
+            if (ctrl && !shift && !(event.modifiers & (Qt.AltModifier | Qt.MetaModifier))
+                    && searchBar.composition.length === 0 && homeIndex < 0 && hintIndex < 0
+                    && window.launcher.previewTakesSelectAll(
+                        searchBar.field.length === 0
+                            || searchBar.field.selectedText.length === searchBar.field.length,
+                        selectedCount > 0)
+                    && window.launcher.selectAllPreviewText()) {
+                pointerKeys.keysMoved() // the keys are at work, not a row under the pointer
+                break
+            }
             // Ctrl+A: the words in the box first, as in any box; once they
             // are all selected (or there are none, or rows are picked
             // already), every row (website feedback ff46a6f0), as the
@@ -1555,12 +1573,16 @@ Window {
             window.openKeyboardContextMenu(system)
         }
         function onQueryChanged() {
+            window.launcher.clearPreviewTextInteracted() // typing again: the box and rows have the keys
             window.galleryNavigation = false
             pointerKeys.keysMoved() // typed: Enter is for the rows it brings, not one under a pointer moved before
             nameTip.dismiss() // typed: the keys go to the field, not handleKey
             boxBar.syncQuery()
             if (window.panelPage)
                 window.panelPage.searchBar.syncQuery()
+        }
+        function onScopeChanged() {
+            window.launcher.clearPreviewTextInteracted()
         }
         function onPanelChanged() { // the other bar has the keyboard now, the words as they were
             Qt.callLater(window.refreshCopyTexts)
@@ -1706,6 +1728,7 @@ Window {
         onActivated: window.launcher.adjustUiSize(0)
     }
     function rowClicked(index, modifiers) {
+        window.launcher.clearPreviewTextInteracted()
         spaceTogglesPreview = true
         window.launcher.chooseRow(index)
         const ctrl = (modifiers & Qt.ControlModifier) !== 0
@@ -2480,6 +2503,13 @@ Window {
                         selectedTextColor: Theme.accentText
                         font.pixelSize: Theme.uiTitle
                         onTextChanged: deselect()
+                        // Picking here is taking up another text: Ctrl+A
+                        // is no longer the preview's (passive: the pick
+                        // itself is the TextEdit's).
+                        PointHandler {
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            onActiveChanged: if (active) window.launcher.clearPreviewTextInteracted()
+                        }
                     }
                 }
             }

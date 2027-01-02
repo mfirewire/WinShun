@@ -108,6 +108,7 @@ Item {
                - (hexButton.visible ? hexButton.width + 6 : 0)
                - (pdfThumbsButton.visible ? pdfThumbsButton.width + 6 : 0)
                - (mdOutlineButton.visible ? mdOutlineButton.width + 6 : 0)
+               - (copyAllButton.visible ? copyAllButton.width + 6 : 0)
         visible: text.length > 0
         text: view.filePreview.summary
         textFormat: Text.PlainText
@@ -124,8 +125,9 @@ Item {
         height: 24
         glyphSize: 14
         anchors.right: pdfThumbsButton.visible ? pdfThumbsButton.left
-            : pdfTextButton.visible ? pdfTextButton.left : parent.right
-        anchors.rightMargin: pdfThumbsButton.visible || pdfTextButton.visible ? 2 : view.padding - 4
+            : pdfTextButton.visible ? pdfTextButton.left
+            : copyAllButton.visible ? copyAllButton.left : parent.right
+        anchors.rightMargin: pdfThumbsButton.visible || pdfTextButton.visible || copyAllButton.visible ? 2 : view.padding - 4
         anchors.verticalCenter: summary.verticalCenter
     }
     PdfThumbnailsButton {
@@ -136,8 +138,9 @@ Item {
         width: 24
         height: 24
         glyphSize: 14
-        anchors.right: pdfTextButton.visible ? pdfTextButton.left : parent.right
-        anchors.rightMargin: pdfTextButton.visible ? 2 : view.padding - 4
+        anchors.right: pdfTextButton.visible ? pdfTextButton.left
+            : copyAllButton.visible ? copyAllButton.left : parent.right
+        anchors.rightMargin: pdfTextButton.visible || copyAllButton.visible ? 2 : view.padding - 4
         anchors.verticalCenter: summary.verticalCenter
     }
     SpreadsheetButton {
@@ -147,8 +150,8 @@ Item {
         width: 24
         height: 24
         glyphSize: 14
-        anchors.right: parent.right
-        anchors.rightMargin: view.padding - 4
+        anchors.right: copyAllButton.visible ? copyAllButton.left : parent.right
+        anchors.rightMargin: copyAllButton.visible ? 2 : view.padding - 4
         anchors.verticalCenter: summary.verticalCenter
     }
     HexButton {
@@ -158,8 +161,9 @@ Item {
         width: 24
         height: 24
         glyphSize: 14
-        anchors.right: spreadsheetButton.visible ? spreadsheetButton.left : parent.right
-        anchors.rightMargin: spreadsheetButton.visible ? 2 : view.padding - 4
+        anchors.right: spreadsheetButton.visible ? spreadsheetButton.left
+            : copyAllButton.visible ? copyAllButton.left : parent.right
+        anchors.rightMargin: spreadsheetButton.visible || copyAllButton.visible ? 2 : view.padding - 4
         anchors.verticalCenter: summary.verticalCenter
     }
     PdfTextButton {
@@ -169,9 +173,22 @@ Item {
         width: 24
         height: 24
         glyphSize: 14
+        anchors.right: copyAllButton.visible ? copyAllButton.left : parent.right
+        anchors.rightMargin: copyAllButton.visible ? 2 : view.padding - 4
+        anchors.verticalCenter: summary.verticalCenter
+    }
+    CopyAllButton {
+        id: copyAllButton
+        dpr: Screen.devicePixelRatio
+        preview: view.filePreview
+        width: 24
+        height: 24
+        glyphSize: 14
         anchors.right: parent.right
         anchors.rightMargin: view.padding - 4
         anchors.verticalCenter: summary.verticalCenter
+        // As Ctrl+C here: a new entry, not straight to the clipboard.
+        onCopyRequested: view.host.copyText(view.filePreview.allText(), true)
     }
     HoverHandler { id: pointer }
     PreviewBody {
@@ -181,7 +198,10 @@ Item {
         anchors.right: parent.right
         anchors.top: summary.visible ? summary.bottom : header.bottom
         anchors.bottom: parent.bottom
-        anchors.topMargin: 4
+        // No summary: the buttons' row stands under the header, and the
+        // body leaves it its room (28 and the margin) instead of running
+        // under it.
+        anchors.topMargin: summary.visible ? 4 : (copyAllButton.visible ? 32 : 4)
         preview: view.filePreview
         dpr: Screen.devicePixelRatio
         padding: view.padding
