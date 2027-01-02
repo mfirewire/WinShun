@@ -2358,7 +2358,8 @@ void App::applySettings(bool initial)
     const bool toolsPolicyChanged = pluginsListChanged
         || changed([](const Settings& s) {
             return std::tie(s.clipboard, s.contentSearch, s.contentExtensions, s.contentMaxSizeMB,
-                s.contentDocuments, s.contentInLowPriority, s.excludedTypes, s.excludedFileNames, s.kindOrder);
+                s.contentDocuments, s.contentInLowPriority, s.excludedTypes, s.excludedFileNames, s.kindOrder,
+                s.matchChineseVariants);
         });
 
     applyFolderMenu(); // before the listener, which tells it double clicks
@@ -2424,6 +2425,7 @@ void App::applySettings(bool initial)
     m_launcher->setTabEntersFavoriteFolder(m_settings.tabEntersFavoriteFolder);
     m_launcher->setSearchKinds(m_settings.searchApps, m_settings.searchSystem);
     m_launcher->setSearchWindows(m_settings.searchWindows);
+    m_launcher->setMatchChineseVariants(m_settings.matchChineseVariants);
     m_launcher->setRegexMode(m_settings.regexMode);
     m_launcher->setFuzzyMode(m_settings.fuzzyMode);
     m_launcher->setFolderTyping(m_settings.folderTyping);
@@ -6761,6 +6763,7 @@ void App::applyDialogs()
     if (m_dialogBar) {
         m_dialogBar->setRecordHistory(m_settings.recordHistory);
         m_dialogBar->setFuzzyMode(m_settings.fuzzyMode);
+        m_dialogBar->setMatchChineseVariants(m_settings.matchChineseVariants);
         m_dialogBar->setApps(m_apps.get());
         m_dialogBar->setExcludedFiles(m_settings.excludedTypes, m_settings.excludedFileNames);
         m_dialogBar->setKinds(m_settings.namedFileTypes(), m_settings.folderKeyword, m_settings.quickFilters);
@@ -10706,6 +10709,7 @@ toolkit::Policy App::pluginToolsPolicy() const
     policy.excludedTypes = m_settings.excludedTypes;
     policy.excludedFileNames = m_settings.excludedFileNames;
     policy.kindOrder = m_settings.resultKindOrder();
+    policy.matchChineseVariants = m_settings.matchChineseVariants;
     return policy;
 }
 

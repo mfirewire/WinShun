@@ -1766,6 +1766,7 @@ void ToolHost::searchFiles(const std::shared_ptr<Call>& call)
     }
 
     SearchEngine::Request request;
+    request.matchChineseVariants = m_policy.matchChineseVariants;
     request.text = query;
     request.scope = kind == u"folders" ? Scope::Folders : Scope::Files;
     // The engine returns the folders that match along with the files, kept
@@ -1850,6 +1851,7 @@ void ToolHost::searchContent(const std::shared_ptr<Call>& call)
         folders.push_back(folder.path);
 
     SearchEngine::Request request;
+    request.matchChineseVariants = m_policy.matchChineseVariants;
     request.text = query;
     request.scope = Scope::Content;
     request.regex = regex;

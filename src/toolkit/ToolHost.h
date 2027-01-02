@@ -63,6 +63,7 @@ struct Policy {
     QStringList excludedTypes; // file types left out of searches, as the launcher's (Settings::excludedTypes)
     QStringList excludedFileNames; // ... and file names (Settings::excludedFileNames)
     KindOrder kindOrder = KindOrder::FilesFirst;
+    bool matchChineseVariants = true; // 简繁体互认, as the launcher's setting (default on)
 
     bool operator==(const Policy&) const = default;
 };

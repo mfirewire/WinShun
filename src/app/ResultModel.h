@@ -161,7 +161,7 @@ public:
     // worked out yet counts for nothing.
     Q_INVOKABLE qreal widestText(const QString& column, const QFont& font, int maxRows = 5000) const;
 
-    void assign(SearchResults items, QStringList highlights, QStringList fuzzyHighlights = {}); // changes only the rows that differ
+    void assign(SearchResults items, QStringList highlights, QStringList fuzzyHighlights = {}, bool matchChineseVariants = true); // changes only the rows that differ
     void update(int row, const SearchResult& item);
     void append(const SearchResults& items);
     void insert(int row, const SearchResult& item);
@@ -227,6 +227,7 @@ private:
     int m_elsewhereRow = -1;
     QString m_startPath; // the Launcher's, for the rows of the query it was set with
     SearchResults m_items;
+    bool m_matchChineseVariants = true; // assign() is authoritative
     QStringList m_highlights;
     QStringList m_fuzzyHighlights;
     QColor m_highlightColor {0x00, 0x5F, 0xB8};

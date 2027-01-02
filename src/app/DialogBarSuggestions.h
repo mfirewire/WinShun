@@ -273,7 +273,7 @@ struct AppPrograms {
     QStringList names;
 };
 inline AppPrograms appPrograms(const AppList& apps, const QString& words, const QStringList& extensions, FuzzyMode fuzzy, int most,
-    const QString& onlyIn = {}, bool matchChineseVariants = false) // NF2: DialogBar passes the setting (default on)
+    const QString& onlyIn = {}, bool matchChineseVariants = true)
 {
     AppPrograms found;
     if (words.trimmed().isEmpty() || extensions.isEmpty() || most <= 0)

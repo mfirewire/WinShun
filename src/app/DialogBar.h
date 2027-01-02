@@ -197,6 +197,7 @@ public:
     void setRecordHistory(bool on);
     void historyCleared(); // Settings cleared History: refresh cached recent folders
     void refreshSuggestions(); // reload open folders, favorites, clipboard and recent in the background
+    void setMatchChineseVariants(bool on) { m_matchChineseVariants = on; }
     void setFuzzyMode(const QString& mode) { m_fuzzyMode = fuzzyModeFromName(mode); }
     // The installed apps: beside a dialog that takes programs, an app's name
     // finds its program (dialogbar::appPrograms, GitHub #569).
@@ -416,6 +417,7 @@ private:
     bool m_inFront = false; // m_dialog (or the bar) is in front
     bool m_dragged = false; // m_dialog is being moved or sized by its frame
     bool m_recordHistory = true;
+    bool m_matchChineseVariants = true; // wire: default on
     FuzzyMode m_fuzzyMode = FuzzyMode::Fallback;
     AppCatalog* m_apps = nullptr;
     int m_appPrograms = 0; // the first rows are apps' programs, tagged with the apps' names

@@ -111,6 +111,11 @@
 |---|---|
 | `报告 2024` | 名字里同时有“报告”和“2024”，顺序不限 |
 | `ndbg`、`niandubaogao` | 拼音首字母、全拼 |
+| `cafe`、`strasse`、`abc3` | 找到 `Café`、`Straße`、`ＡＢＣ３`，反过来也行。加引号可保留拼写区别 |
+| `步骤1`、`步骤10` | 分别找到 `步骤①`、`步骤⑩`。圈号按完整数字匹配，搜 `1` 不会把 `⑩` 算进去 |
+| `H2O`、`m2` | 找到 `H₂O`、`m²`。直接输入上下标时保留两者的区别 |
+| `图书馆`、`圖書館` | 名称默认互搜；可在「设置 › 结果列表 › 显示与预览 › 附加搜索源与匹配模式」关闭「简繁体互认」 |
+| `がいど`、`ガイド`、`ｶﾞｲﾄﾞ` | 平假名、片假名、半角片假名互认，保留浊音、半浊音和大小假名的区别 |
 | `"年度 报告"` | 引号里的当成一个整体 |
 | `!草稿` | 不要名字里有“草稿”的 |
 | `*.pdf`、`ext:pdf,docx` | 按扩展名找 |
@@ -319,6 +324,11 @@ All keys: [docs/features.en.md](docs/features.en.md#keys).
 |---|---|
 | `report 2024` | Names with both words, in any order |
 | `ndbg`, `niandubaogao` | Pinyin initials or full pinyin |
+| `cafe`, `strasse`, `abc3` | Find `Café`, `Straße`, and `ＡＢＣ３` in either direction. Use quotes to keep spellings distinct |
+| `Step1`, `Step10` | Find `Step①` and `Step⑩` respectively. A circled number matches as a unit, so `1` skips `⑩` |
+| `H2O`, `m2` | Find `H₂O` and `m²`. Explicit superscripts and subscripts stay distinct |
+| `图书馆`, `圖書館` | Either spelling finds the other in names by default; **Match Simplified and Traditional Chinese** in Settings turns it off |
+| `がいど`, `ガイド`, `ｶﾞｲﾄﾞ` | Search across hiragana, katakana and half-width katakana. Voicing and small kana stay distinct |
 | `"annual report"` | The exact phrase |
 | `!draft` | Leaves out names with “draft” |
 | `*.pdf`, `ext:pdf,docx` | By extension |

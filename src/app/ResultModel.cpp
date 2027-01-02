@@ -9,7 +9,9 @@
 #include "FileIconProvider.h"
 #include "FuzzyMatch.h"
 #include "KeyChord.h"
+#include "Kana.h"
 #include "MarkPlace.h"
+#include "NameFold.h"
 #include "ThumbnailProvider.h"
 #include "PathText.h"
 #include "Pinyin.h"
@@ -86,9 +88,10 @@ struct CompiledHighlightTerm {
     bool explicitFuzzy = false;
     bool eligibleAutoFuzzy = false;
     bool canWordInitials = false;
+    bool chinese = false;
 };
 
-std::vector<CompiledHighlightTerm> compileHighlightTerms(const QStringList& terms, const QStringList& fuzzyTerms)
+std::vector<CompiledHighlightTerm> compileHighlightTerms(const QStringList& terms, const QStringList& fuzzyTerms, bool chinese)
 {
     QStringList longestFirst = terms;
     std::ranges::stable_sort(longestFirst, std::ranges::greater {}, &QString::size);
@@ -111,6 +114,7 @@ std::vector<CompiledHighlightTerm> compileHighlightTerms(const QStringList& term
             .explicitFuzzy = explicitFuzzy,
             .eligibleAutoFuzzy = eligibleAutoFuzzy,
             .canWordInitials = canWordInitials,
+            .chinese = chinese && std::ranges::any_of(term, [](QChar c) { return pinyin::isHan(c.unicode()); }),
         });
     }
     return out;
@@ -141,11 +145,20 @@ elide::Ranges compiledNameMatches(const QString& name, const std::vector<Compile
     for (const CompiledHighlightTerm& c : terms) {
         const bool explicitFuzzy = useFuzzy && c.explicitFuzzy;
         const qsizetype i = placeToMark(name, c.term, ranges);
-        if (i >= 0) {
-            ranges.append({i, c.term.size()});
+        if (i >= 0 && (explicitFuzzy || !kana::splits(name, i + c.term.size()))) {
+            qsizetype end = i + c.term.size();
+            while (end < name.size() && name[end].combiningClass() != 0)
+                ++end;
+            ranges.append({i, end - i});
             continue;
         }
         if (!explicitFuzzy) {
+            if (useFuzzy) {
+                if (const auto span = namefold::span(name, c.term, c.chinese)) {
+                    ranges.append(*span);
+                    continue;
+                }
+            }
             if (c.pinyinMatcher.valid()) {
                 if (const auto span = c.pinyinMatcher.findUtf16(nameView)) {
                     ranges.append({static_cast<qsizetype>(span->start), static_cast<qsizetype>(span->length)});
@@ -173,10 +186,13 @@ elide::Ranges compiledNameMatches(const QString& name, const std::vector<Compile
 // Whether a name has a term (see compiledNameMatches).
 bool compiledNameHas(const QString& name, const CompiledHighlightTerm& c, bool rowFuzzy, std::string& utf8Name)
 {
-    if (name.contains(c.term, Qt::CaseInsensitive))
+    const auto pos = name.indexOf(c.term, 0, Qt::CaseInsensitive);
+    if (pos >= 0 && (c.explicitFuzzy || !kana::splits(name, pos + c.term.size())))
         return true;
     if (c.explicitFuzzy)
         return !fuzzy::highlightRanges(name, c.term).isEmpty();
+    if (namefold::span(name, c.term, c.chinese))
+        return true;
     if (c.pinyinMatcher.valid() && c.pinyinMatcher.findUtf16(wtf8::view(name)).has_value())
         return true;
     return rowFuzzy && passesAutoFuzzyCompiled(name, c, utf8Name);
@@ -198,10 +214,18 @@ elide::Ranges compiledFolderMatches(
         bool found = false;
         for (qsizetype i = folder.indexOf(c.term, 0, Qt::CaseInsensitive); i >= 0;
             i = folder.indexOf(c.term, i + c.term.size(), Qt::CaseInsensitive)) {
+            if (!c.explicitFuzzy && kana::splits(folder, i + c.term.size()))
+                continue;
             ranges.append({i, c.term.size()});
             found = true;
         }
-        if (found || !c.pinyinMatcher.valid())
+        if (found)
+            continue;
+        if (const auto span = namefold::span(folder, c.term, c.chinese)) {
+            ranges.append(*span);
+            continue;
+        }
+        if (!c.pinyinMatcher.valid())
             continue;
         for (qsizetype from = 0; from < folder.size();) {
             qsizetype to = folder.indexOf(u'\\', from);
@@ -1011,7 +1035,7 @@ QString ResultModel::highlightedHtml(const QString& text, const QVariantList& ma
     return elide::highlighted(text, std::move(ranges), color, elide::boldWeight(weight));
 }
 
-void ResultModel::assign(SearchResults items, QStringList highlights, QStringList fuzzyHighlights)
+void ResultModel::assign(SearchResults items, QStringList highlights, QStringList fuzzyHighlights, bool matchChineseVariants)
 {
     if (m_folderSizes && !m_sizesKept) m_folderSizes->reset();
     m_cachedNow = QDateTime::currentDateTime();
@@ -1020,11 +1044,13 @@ void ResultModel::assign(SearchResults items, QStringList highlights, QStringLis
     const int newCount = static_cast<int>(items.size());
     const int common = std::min(oldCount, newCount);
 
-    const bool highlightsChanged = highlights != m_highlights || fuzzyHighlights != m_fuzzyHighlights;
+    const bool highlightsChanged = highlights != m_highlights || fuzzyHighlights != m_fuzzyHighlights
+        || m_matchChineseVariants != matchChineseVariants;
     if (highlightsChanged) {
         m_highlights = std::move(highlights);
         m_fuzzyHighlights = std::move(fuzzyHighlights);
-        m_cache->terms = compileHighlightTerms(m_highlights, m_fuzzyHighlights);
+        m_matchChineseVariants = matchChineseVariants;
+        m_cache->terms = compileHighlightTerms(m_highlights, m_fuzzyHighlights, m_matchChineseVariants);
     }
 
     // Rows present before and after: overwrite only those whose item changed.

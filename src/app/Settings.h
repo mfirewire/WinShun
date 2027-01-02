@@ -361,6 +361,7 @@ struct Settings {
     // and switches; off, it finds names and content only (SearchEngine::Request).
     bool searchApps = true;
     bool searchSystem = true;
+    bool matchChineseVariants = true; // wire: default on (upstream: off)
     // 全部 also lists the windows that are open, to switch to (已打开);
     // off for who types a program's name to start it anew (GitHub #591).
     // Only with searchApps.

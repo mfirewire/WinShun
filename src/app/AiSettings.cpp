@@ -247,6 +247,7 @@ std::vector<Entry> buildCatalog()
     add(entry({"Results/SearchSystem", QT_TRANSLATE_NOOP("AiSettings", "搜索系统设置"), "results", 1}, &Settings::searchSystem));
     add(entry({"Results/RegexMode", QT_TRANSLATE_NOOP("AiSettings", "正则模式"), "results", 1}, &Settings::regexMode));
     add(entry({"Results/FuzzyMode", QT_TRANSLATE_NOOP("AiSettings", "模糊匹配（FZF）"), "results", 1}, &Settings::fuzzyMode));
+    add(entry({"Results/MatchChineseVariants", QT_TRANSLATE_NOOP("AiSettings", "简繁体互认"), "results", 1}, &Settings::matchChineseVariants));
     add(entry({"Results/ShowModified", QT_TRANSLATE_NOOP("AiSettings", "显示修改日期"), "results", 1}, &Settings::showModified));
     add(entry({"Results/ShowModifiedTime", QT_TRANSLATE_NOOP("AiSettings", "较早的日期也显示时间"), "results", 1}, &Settings::showModifiedTime));
     add(entry({"Results/ShowFileSize", QT_TRANSLATE_NOOP("AiSettings", "显示文件大小"), "results", 1}, &Settings::showFileSize));

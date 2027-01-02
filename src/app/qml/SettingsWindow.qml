@@ -5498,6 +5498,21 @@ Window {
                 }
 
                 SettingRow {
+                    title: qsTr("简繁体互认")
+                    keywords: qsTr("简体;繁体;简繁;繁简;中文;汉字;匹配").split(";")
+                    description: qsTr("搜名称时，“图书馆”和“圖書館”都能找到对方")
+                    tip: qsTr("只匹配名称，不转换文件内容。比如“发”也能找到“發”和“髮”。只找原字就加双引号。")
+
+                    ToggleSwitch {
+                        objectName: "chineseVariantsSwitch"
+                        dpr: window.dpr
+                        checked: window.editor.matchChineseVariants
+                        Accessible.name: qsTr("简繁体互认")
+                        onToggled: (on) => window.editor.matchChineseVariants = on
+                    }
+                }
+
+                SettingRow {
                     title: qsTr("模糊匹配（FZF）")
                     keywords: qsTr("模糊;跳字;fzf;fuzzy;subsequence;缩写;匹配;关闭").split(";")
                     description: qsTr("按字符顺序跳字查找（如 nsrch 找 NameSearch.cpp、vcode 找 Visual Studio Code）；与现有搜索语法独立，可随时关闭")

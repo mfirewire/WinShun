@@ -908,6 +908,17 @@ void Launcher::setSearchKinds(bool apps, bool places)
         m_shownStale = true;
 }
 
+void Launcher::setMatchChineseVariants(bool on)
+{
+    if (m_matchChineseVariants == on)
+        return;
+    m_matchChineseVariants = on;
+    if (m_window && m_window->isVisible())
+        search();
+    else
+        m_shownStale = true;
+}
+
 void Launcher::setRegexMode(bool on)
 {
     if (on == m_regexMode)
@@ -1834,6 +1845,7 @@ void Launcher::searchLeftOut(const QString& kind)
         m_unconfirmed.clear();
     }
     SearchEngine::Request request;
+    request.matchChineseVariants = m_matchChineseVariants;
     request.rankBy = rankBy();
     request.preferredTypes = m_preferredTypes;
     request.excludedTypes = m_excludedTypes;
@@ -3332,7 +3344,7 @@ void Launcher::showApps()
                     rows.push_back(ws::appResult((*apps)[i]));
             } else if (const ParsedQuery query = parseQuery(text, regexTerms()); query.error.isEmpty()) {
                 const FuzzyMode appFuzzy = regexTerms() ? FuzzyMode::Off : fuzzyModeFromName(m_fuzzyMode);
-                const NameMatcher matcher(query, appFuzzy == FuzzyMode::On);
+                const NameMatcher matcher(query, appFuzzy == FuzzyMode::On, NameMatcher::spellingFor(m_matchChineseVariants));
                 const QSet<std::size_t> among(chosen.cbegin(), chosen.cend());
                 const QStringList history = m_recordHistory ? m_history->ranked(text, now) : QStringList();
                 const History::Affinities affinities
@@ -3508,7 +3520,8 @@ bool Launcher::matchesShownRows() const
                                    && contentTypesKey() == m_shownContentTypes))
         && (!text.isEmpty() || (m_startList == m_shownStartList && m_favoriteGroup == m_shownFavoriteGroup))
         && panelKey() == m_shownPanelKey
-        && typingKey() == m_shownTyping && regexTerms() == m_shownRegex && m_fuzzyMode == m_shownFuzzyMode
+        && typingKey() == m_shownTyping && m_matchChineseVariants == m_shownChineseVariants
+        && regexTerms() == m_shownRegex && m_fuzzyMode == m_shownFuzzyMode
         && (m_scope != Apps || m_appsView == m_shownAppsView);
 }
 
@@ -3687,6 +3700,7 @@ void Launcher::search(bool more)
     }
 
     SearchEngine::Request request;
+    request.matchChineseVariants = m_matchChineseVariants;
     request.text = nameText();
     if (const auto files = commandFiles()) {
         request.commandPath = files->command.path;
@@ -3858,7 +3872,7 @@ void Launcher::showRows(SearchResults rows, QStringList highlights, QStringList 
         m_tileRows = tileRows;
         emit tileRowsChanged(); // before the rows: the list counts them out as it takes these
     }
-    m_results.assign(std::move(rows), std::move(highlights), std::move(fuzzyHighlights));
+    m_results.assign(std::move(rows), std::move(highlights), std::move(fuzzyHighlights), m_matchChineseVariants);
     m_shownText = searchText();
     m_shownScope = m_scope;
     m_shownExtensions = fileExtensions();
@@ -3878,6 +3892,7 @@ void Launcher::showRows(SearchResults rows, QStringList highlights, QStringList 
     m_shownTyping = typingKey();
     m_shownRegex = regexTerms();
     m_shownFuzzyMode = m_fuzzyMode;
+    m_shownChineseVariants = m_matchChineseVariants;
     m_haveResults = true;
     m_shownStale = false;
     m_historyDirty = false;
@@ -3951,6 +3966,7 @@ bool Launcher::suggestsPaths() const
 void Launcher::searchSuggestedPaths()
 {
     SearchEngine::Request request;
+    request.matchChineseVariants = m_matchChineseVariants;
     request.text = m_keyword->words.trimmed();
     request.scope = m_keyword->suggest == u"folders" ? ws::Scope::Folders : ws::Scope::Files;
     request.kindOrder = m_kindOrder;
@@ -4151,6 +4167,7 @@ QString Launcher::contentNeedle() const
 SearchEngine::Request Launcher::contentRequest() const
 {
     SearchEngine::Request request;
+    request.matchChineseVariants = m_matchChineseVariants;
     request.text = m_scope == Content ? searchText() : contentNeedle();
     request.scope = ws::Scope::Content;
     request.regex = m_regexMode; // every word an expression, on the files' text (GitHub #295)
@@ -5086,7 +5103,7 @@ void Launcher::sortShownPanel(const QString& currentPath)
     for (int i = 0; i < m_results.count(); ++i)
         rows.push_back(*m_results.at(i));
     std::stable_sort(rows.begin(), rows.end(), [&](const auto& a, const auto& b) { return resultColumnLess(a, b, m_panelSort); });
-    m_results.assign(std::move(rows), ws::parseQuery(searchText(), regexTerms()).highlights);
+    m_results.assign(std::move(rows), ws::parseQuery(searchText(), regexTerms()).highlights, {}, m_matchChineseVariants);
     if (!kept.isEmpty())
         emit panelRowRestored(m_results.indexOf(kept));
 }
