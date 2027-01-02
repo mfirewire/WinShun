@@ -54,9 +54,10 @@ public:
     DocExtractor(const DocExtractor&) = delete;
     DocExtractor& operator=(const DocExtractor&) = delete;
 
-    // Bytes of UTF-8 per document. Their text is limited rather than their
-    // size (ContentSizeLimits::Document): most of a large one is pictures.
+    // UTF-8 bytes, independent of the original file size (ContentSizeLimits).
+    // A workbook can repeat a single shared string in millions of cells.
     static constexpr std::size_t kMaxText = 16u << 20;
+    static constexpr std::size_t kMaxWorkbookText = 64u << 20;
 
     // One member of an archive, as listArchive named it: its path and its
     // index in the list. The *MemberFile faces below read that member in

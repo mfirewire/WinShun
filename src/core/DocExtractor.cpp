@@ -24,9 +24,8 @@ constexpr auto kPageTime = 20s; // for one page to be drawn: one of a great many
 // A ceiling, not a reservation: a PDF page with a huge drawing can take over
 // a gigabyte while it is read (seen: 1.2 GB for a 94 MB manual).
 constexpr std::uint64_t kMaxProcessMemory = 2ull << 30;
-// The longest answer: the text, and its places and sheet names at their most.
-constexpr std::uint64_t kMaxPayload
-    = DocExtractor::kMaxText + doctext::kMaxPlaces * 12 + doctext::kMaxSheets * (2 + 0xFFFF) + 64;
+// In addition to the text: places, sheet names and the serialized header.
+constexpr std::uint64_t kMaxMetadata = doctext::kMaxPlaces * 12 + doctext::kMaxSheets * (2 + 0xFFFF) + 64;
 
 // How long a file may take: more for a larger one (a PDF of hundreds of pages).
 std::chrono::milliseconds timeFor(std::uint64_t size)
@@ -585,37 +584,82 @@ DocExtractor::Result DocExtractor::extractImpl(
     // archive it came out of as well.
     const std::uint64_t held = extractproto::kMaxMemberBytes
         + (member->count == 2 ? extractproto::kMaxMemberBytes : 0);
-    const bool alone = m_alone > 0 && held >= m_alone;
-    if (alone && !takeAlone(cancelled)) {
-        result.retry = true;
-        return result;
-    }
+    // The first pass is as it was: alone only when this instance has an
+    // alone limit the held bytes reach (the preview's has none). A
+    // truncated workbook's second pass is always alone and ends the
+    // reader, as a large file's is; aloneHeld is set only once the flag
+    // is really held, and the guard reads it by reference, so a second
+    // pass that takes it late still releases it, and one cancelled
+    // while waiting releases nothing of another's.
+    bool aloneHeld = false;
     const struct Alone {
         DocExtractor* extractor;
-        bool on;
+        const bool& on;
         ~Alone()
         {
             if (on)
                 extractor->releaseAlone();
         }
-    } aloneTaken {this, alone};
-    std::string payload;
-    extractproto::Status status = extractproto::Status::Failed;
-    if (!ask(opened->file.get(), opened->size, extractproto::kRequestMagic | extractproto::kMemberFlag, kMaxText,
-            kMaxPayload, alone, memberTime(opened->size, *member, extractproto::kMaxMemberBytes), opened->size,
-            cancelled, status,
-            payload, result.retry, memberTail(*member, 0, false)))
-        return result;
-    result.status = status;
-    result.large = status == extractproto::Status::TooLarge;
-    if (status == extractproto::Status::Ok) {
-        auto text = doctext::deserialize(payload, kMaxText);
-        if (text)
-            result.text = std::move(*text);
-        else
-            result.status = extractproto::Status::Failed;
+    } aloneTaken {this, aloneHeld};
+    const auto read = [&](std::size_t limit, bool endAfter, Result& out) {
+        std::string payload;
+        extractproto::Status status = extractproto::Status::Failed;
+        bool retry = false;
+        if (!ask(opened->file.get(), opened->size, extractproto::kRequestMagic | extractproto::kMemberFlag, limit,
+                limit + kMaxMetadata, endAfter, memberTime(opened->size, *member, extractproto::kMaxMemberBytes),
+                opened->size, cancelled, status, payload, retry, memberTail(*member, 0, false))) {
+            out.retry = retry;
+            return false;
+        }
+        out.status = status;
+        out.large = status == extractproto::Status::TooLarge;
+        out.retry = retry;
+        if (status == extractproto::Status::Ok) {
+            auto text = doctext::deserialize(payload, limit);
+            if (text)
+                out.text = std::move(*text);
+            else
+                out.status = extractproto::Status::Failed;
+        }
+        return true;
+    };
+    if (m_alone > 0 && held >= m_alone) {
+        if (!takeAlone(cancelled)) {
+            result.retry = true;
+            return result;
+        }
+        aloneHeld = true;
     }
-    return result;
+    if (!read(kMaxText, aloneHeld, result))
+        return result;
+    if (result.status != extractproto::Status::Ok || !result.text.truncated || result.text.sheets.empty())
+        return result;
+    // A workbook member cut at kMaxText is read again at the workbook
+    // limit: the reader takes the member and parses it afresh, each pass
+    // with its own memberTime. Only an Ok answer that deserializes
+    // replaces the first pass; a cancelled wait, a cancelled or failed
+    // ask, or any other status keeps the first pass as it stands, with
+    // retry false -- it was tried, and opening it again tries again.
+    if (cancelled && cancelled()) {
+        result.retry = false;
+        return result;
+    }
+    if (!aloneHeld) {
+        if (!takeAlone(cancelled)) {
+            result.retry = false;
+            return result;
+        }
+        aloneHeld = true;
+    }
+    Result more;
+    more.large = result.large;
+    if (!read(kMaxWorkbookText, true, more) || more.status != extractproto::Status::Ok) {
+        result.retry = false;
+        return result;
+    }
+    more.large = result.large;
+    more.retry = false;
+    return more;
 }
 
 bool DocExtractor::ask(HANDLE file, std::uint64_t fileSize, std::uint32_t magic, std::uint64_t argument,
@@ -1278,40 +1322,52 @@ DocExtractor::RowsResult DocExtractor::rowsImpl(std::wstring_view path, rowsprot
 
 DocExtractor::Result DocExtractor::extract(HANDLE file, std::uint64_t size, const std::function<bool()>& cancelled)
 {
-    Result result;
-    // A large one waits for the one being read, before it takes a process.
-    const bool alone = m_alone > 0 && size >= m_alone;
-    if (alone && !takeAlone(cancelled)) {
-        result.retry = true;
-        return result;
-    }
-    const struct Alone {
+    struct Alone {
         DocExtractor* extractor;
-        bool on;
+        bool on = false;
         ~Alone()
         {
             if (on)
                 extractor->releaseAlone();
         }
-    } aloneTaken {this, alone};
-    std::string payload;
-    extractproto::Status status = extractproto::Status::Failed;
-    // A large one's process is ended: it would keep much of what it took
-    // (179 MB after a 46 MB PDF) while it reads the next ones. A fresh one
-    // is quick: a small document read in a process of its own took 29 ms at
-    // the median.
-    if (!ask(file, size, extractproto::kRequestMagic, kMaxText, kMaxPayload, alone, timeFor(size), size, cancelled,
-            status, payload, result.retry))
+    } alone {this};
+    const auto read = [&](std::size_t limit, bool large) {
+        Result result;
+        // Wait before acquiring a process. End it after a large read so its
+        // private memory isn't kept for the next file (179 MB after a
+        // 46 MB PDF); a fresh one is quick: a small document read in a
+        // process of its own took 29 ms at the median.
+        if (large) {
+            if ((cancelled && cancelled()) || (!alone.on && !takeAlone(cancelled))) {
+                result.retry = true;
+                return result;
+            }
+            alone.on = true;
+        }
+        std::string payload;
+        if (!ask(file, size, extractproto::kRequestMagic, limit, limit + kMaxMetadata, large, timeFor(size), size,
+                cancelled, result.status, payload, result.retry))
+            return result;
+        if (result.status == extractproto::Status::Ok) {
+            if (auto text = doctext::deserialize(payload, limit))
+                result.text = std::move(*text);
+            else
+                result.status = extractproto::Status::Failed;
+        }
         return result;
-    result.status = status;
-    if (status == extractproto::Status::Ok) {
-        auto text = doctext::deserialize(payload, kMaxText);
-        if (text)
-            result.text = std::move(*text);
-        else
-            result.status = extractproto::Status::Failed;
-    }
-    return result;
+    };
+
+    Result first = read(kMaxText, m_alone > 0 && size >= m_alone);
+    if (!first.text.truncated || first.text.sheets.empty())
+        return first;
+
+    // The file may be tiny on disk. Only a truncated workbook needs a
+    // second pass, even for handle-only requests (e.g. a network share).
+    // Keep the marked prefix if the larger read runs out of time or memory.
+    Result more = read(kMaxWorkbookText, true);
+    if (more.retry || more.status == extractproto::Status::Ok)
+        return more;
+    return first;
 }
 
 } // namespace ws

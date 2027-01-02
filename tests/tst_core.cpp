@@ -19271,6 +19271,93 @@ private slots:
         QVERIFY(restored.textOf(5) == a);
     }
 
+    void largeWorkbookSearch()
+    {
+        // A tiny zip can hold much more than 16 MiB of searchable text. Use
+        // repeated references to one string, as Excel does in a dense table.
+        std::string sheet = "<worksheet><sheetData>";
+        for (int i = 0; i < 2654; ++i)
+            sheet += R"(<row><c t="s"><v>0</v></c></row>)";
+        sheet += R"(<row r="38417"><c t="s"><v>1</v></c></row></sheetData></worksheet>)";
+        const QByteArray bytes = makeZip({
+            {"_rels/.rels", R"(<Relationships><Relationship Id="r" Type="x/officeDocument" Target="xl/workbook.xml"/></Relationships>)"},
+            {"xl/workbook.xml", R"(<workbook xmlns:r="r"><sheets><sheet name="明细" r:id="a"/><sheet name="汇总" r:id="b"/></sheets></workbook>)"},
+            {"xl/_rels/workbook.xml.rels", R"(<Relationships><Relationship Id="a" Type="x/worksheet" Target="a.xml"/>)"
+                R"(<Relationship Id="b" Type="x/worksheet" Target="b.xml"/><Relationship Id="s" Type="x/sharedStrings" Target="s.xml"/></Relationships>)"},
+            {"xl/s.xml", "<sst><si><t>" + std::string(16384, 'x') + "</t></si><si><t>尾部合同</t></si></sst>"},
+            {"xl/a.xml", sheet},
+            {"xl/b.xml", R"(<worksheet><sheetData><row r="2"><c t="inlineStr"><is><t>末表金额</t></is></c></row></sheetData></worksheet>)"}});
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile file(dir.filePath(u"明细.xlsx"_s));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(bytes), bytes.size());
+        file.close();
+        DocExtractor extractor(1, DocExtractor::Priority::Background, 16u << 20);
+        const auto read = ContentIndexer::readFile(QDir::toNativeSeparators(file.fileName()).toStdWString(),
+            1 << 20, [] { return false; }, &extractor);
+        QCOMPARE(read.outcome, ContentIndexer::Outcome::Indexed);
+        QVERIFY(read.document);
+        QVERIFY(!read.document->truncated);
+        ContentIndex content(dir.path());
+        QVERIFY(content.add(1, read.keys, false, read.stamp, 0, read.text));
+        QCOMPARE(matchesOf(content, u"尾部合同"_s), std::vector<EntryId> {1});
+        QCOMPARE(matchesOf(content, u"末表金额"_s), std::vector<EntryId> {1});
+        const auto cached = content.textOf(1);
+        QVERIFY(cached && cached->text.ends_with("尾部合同\n末表金额\n"));
+        QCOMPARE(doctext::locate(*cached, 2655).number, 38417u);
+        QCOMPARE(doctext::locate(*cached, 2656).sheet, std::string("汇总"));
+    }
+
+    void largeWorkbookMemberText()
+    {
+        // The same workbook as an archive member: its text face reads past
+        // 16 MiB too, the tail row reachable and the truncation mark gone.
+        // A truncated member that is not a workbook gets no second pass:
+        // its tail stays unread and the mark stays.
+        std::string sheet = "<worksheet><sheetData>";
+        for (int i = 0; i < 1100; ++i)
+            sheet += R"(<row><c t="s"><v>0</v></c></row>)";
+        sheet += R"(<row><c t="s"><v>1</v></c></row></sheetData></worksheet>)";
+        const QByteArray book = makeZip({
+            {"_rels/.rels", R"(<Relationships><Relationship Id="r" Type="x/officeDocument" Target="xl/workbook.xml"/></Relationships>)"},
+            {"xl/workbook.xml", R"(<workbook xmlns:r="r"><sheets><sheet name="明细" r:id="a"/></sheets></workbook>)"},
+            {"xl/_rels/workbook.xml.rels", R"(<Relationships><Relationship Id="a" Type="x/worksheet" Target="a.xml"/>)" R"(<Relationship Id="s" Type="x/sharedStrings" Target="s.xml"/></Relationships>)"},
+            {"xl/s.xml", "<sst><si><t>" + std::string(16384, 'x') + "</t></si><si><t>成员尾部</t></si></sst>"},
+            {"xl/a.xml", sheet}});
+        std::string plain;
+        for (int i = 0; i < 1100; ++i)
+            plain += std::string(16384, 'y') + '\n';
+        plain += "成员尾部\n";
+        const QByteArray bytes = makeZip({
+            {"big.xlsx", std::string(book.constData(), static_cast<std::size_t>(book.size()))},
+            {"long.txt", plain}});
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile file(dir.filePath(u"members.zip"_s));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(bytes), bytes.size());
+        file.close();
+        const std::wstring path = QDir::toNativeSeparators(file.fileName()).toStdWString();
+        const auto ref = [](const char* name, std::uint32_t index) {
+            DocExtractor::MemberChain chain;
+            chain.refs[0] = {name, index};
+            return chain;
+        };
+        DocExtractor extractor(1, DocExtractor::Priority::Normal);
+        const DocExtractor::Result member = extractor.extractMemberFile(path, ref("big.xlsx", 0), {});
+        QCOMPARE(member.status, extractproto::Status::Ok);
+        QVERIFY(!member.text.sheets.empty());
+        QVERIFY(!member.text.truncated);
+        QVERIFY(member.text.text.size() > DocExtractor::kMaxText);
+        QVERIFY(member.text.text.ends_with("成员尾部\n"));
+        const DocExtractor::Result text = extractor.extractMemberFile(path, ref("long.txt", 1), {});
+        QCOMPARE(text.status, extractproto::Status::Ok);
+        QVERIFY(text.text.sheets.empty());
+        QVERIFY(text.text.truncated);
+        QVERIFY(text.text.text.find("成员尾部") == std::string::npos);
+    }
+
     void docExtractorSandbox()
     {
         if (!QFile::exists(QString::fromStdWString(DocExtractor::programPath())))

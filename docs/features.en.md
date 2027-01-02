@@ -75,6 +75,7 @@ On a fresh install the search bar beside Open / Save dialogs, the folder menu an
 
 ## Full-text search
 
+- **Large Excel files**. WinShun searches up to 64 MiB of extracted UTF-8 text across all sheets in a workbook (other documents: 16 MiB), and a workbook inside an archive gets the same limit on its text face. The document size setting applies to the original file; a compressed `.xlsx` can hold much more text than its file size suggests.
 - **Content details pane**: the `Ctrl+E` panel offers Summary, Hits, Text, native Preview and Report tabs. Read all available matches, refine hits and context, inspect Excel sheets with real row numbers, and copy, print or export text, CSV, HTML and XLSX. Full counts run on request; partial results are labelled. While the pane is open, a click on a file only selects it (the pane follows) and a double-click or `Enter` opens it; `F11` fills the screen with the panel, and again puts it back (0.33.0).
 - **How many files** (0.51.0, #476): in **Content**, the panel's footer says how many files hold the words: “N files found so far…” while the scan goes on, “N files in all” when it is done, “N files listed, scroll down for more” when scrolling brings more.
 - **What**: the **Content** scope searches inside txt, md, logs, source code and **Word, Excel, PowerPoint, PDF, WPS and RTF** files, showing the page, slide or sheet and row. **EPUB** e-books are read too (title, authors and text in the book's own order; not mobi or azw3, and not a book with copy protection on its text).

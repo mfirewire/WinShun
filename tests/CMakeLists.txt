@@ -1219,6 +1219,7 @@ qt_add_executable(tst_core tst_core.cpp)
 # has no /GL to pack them): C1128 stopped the whole Debug build.
 target_compile_options(tst_core PRIVATE /bigobj)
 target_link_libraries(tst_core PRIVATE wscore wsextract miniz Qt6::Test)
+add_dependencies(tst_core WinShunExtract) # its workbook cases run the real extractor
 
 qt_add_executable(tst_activity tst_activity.cpp ${PROJECT_SOURCE_DIR}/src/app/ActivityText.cpp
     ${PROJECT_SOURCE_DIR}/src/app/platform/ProcessUsage.cpp)
