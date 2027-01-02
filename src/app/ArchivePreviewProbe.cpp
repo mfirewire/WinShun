@@ -2,6 +2,7 @@
 
 #include "ArchiveRows.h"
 #include "FilePreview.h"
+#include "platform/ExplorerSelection.h"
 #include "WindowFrame.h"
 
 #include <QBuffer>
@@ -16,12 +17,16 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QScreen>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <miniz.h>
+#include <shobjidl.h>
+#include <windows.h>
+#include <wrl/client.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -999,6 +1004,69 @@ bool checkArchivePreview(QQmlEngine* engine, const QDir& output, const QString& 
     check(look.archiveMember() == -1 && look.archiveMemberCount() == 0,
         u"another file shown: the member is gone before it loads"_s);
 
+    // Explorer's entry, past Explorer itself: an item naming a member of
+    // the archive at path opens that member in the list's place, the
+    // polling follow of the same item never drags a return to the list
+    // back to it, another member reloads, and a name the list cannot
+    // prove unique lands on the list with why. A member of a file that
+    // is not an archive kind is a message, never that file's own face.
+    const QString entryZip = zips + u"/entry.zip"_s;
+    check(writeZipData(entryZip,
+              {{u"notes.txt"_s, QByteArrayLiteral("first notes\n")},
+                  {u"notes.txt"_s, QByteArrayLiteral("second notes\n")},
+                  {u"sub/unique.txt"_s, QByteArrayLiteral("unique member\n")},
+                  {u"other.txt"_s, QByteArrayLiteral("another member\n")}}),
+        u"made the entry zip"_s);
+    const auto showEntry = [&](const QString& archive, const QString& member) {
+        const QString native = QDir::toNativeSeparators(archive);
+        look.show({.path = native, .name = QFileInfo(archive).fileName(), .archiveMember = member});
+        waitMember();
+        return FilePreview::Item {.path = native, .name = QFileInfo(archive).fileName(), .archiveMember = member};
+    };
+    const FilePreview::Item uniqueItem = showEntry(entryZip, u"sub\\unique.txt"_s);
+    check(look.kind() == FilePreview::Text && look.archiveMember() >= 0
+            && look.archiveMemberName() == u"unique.txt"_s && look.name() == u"unique.txt"_s
+            && look.lineAt(0) == u"unique member"_s,
+        u"an entry naming a member opens it: kind %1 member %2 line %3"_s.arg(look.kind())
+            .arg(look.archiveMember())
+            .arg(look.lineAt(0)));
+    look.closeArchiveMember();
+    wait(100);
+    check(look.kind() == FilePreview::Archive && look.archiveMember() == -1
+            && look.name() == u"entry.zip"_s,
+        u"back to the list, its title the archive's again: "_s + look.name());
+    look.follow(uniqueItem);
+    wait(500);
+    window->grabWindow();
+    check(look.kind() == FilePreview::Archive && look.archiveMember() == -1,
+        u"the same item followed does not drag the list back to the member"_s);
+    look.follow(FilePreview::Item {.path = uniqueItem.path, .name = uniqueItem.name,
+        .archiveMember = u"other.txt"_s});
+    waitMember();
+    check(look.kind() == FilePreview::Text && look.archiveMemberName() == u"other.txt"_s
+            && look.lineAt(0) == u"another member"_s,
+        u"another member followed reloads to it: "_s + look.lineAt(0));
+    showEntry(entryZip, u"notes.txt"_s);
+    check(look.kind() == FilePreview::Archive && look.archiveMember() == -1
+            && (look.archiveNote().contains(u"无法唯一确定"_s) || look.archiveNote().contains(u"uniquely"_s)),
+        u"a name twice over lands on the list, saying why: "_s + look.archiveNote());
+    showEntry(entryZip, u"gone.txt"_s);
+    check(look.kind() == FilePreview::Archive && look.archiveMember() == -1
+            && (look.archiveNote().contains(u"没能在清单里找到"_s)
+                || look.archiveNote().contains(u"not found in the list"_s)),
+        u"a name not in the list lands on the list, saying why: "_s + look.archiveNote());
+    const QString ancestor = zips + u"/ancestor.xlsx"_s;
+    {
+        QFile out(ancestor);
+        check(out.open(QIODevice::WriteOnly) && out.write(docxBytes()) > 0, u"made the spreadsheet ancestor"_s);
+    }
+    showEntry(ancestor, u"sheet.txt"_s);
+    check(look.kind() == FilePreview::Message
+            && (look.message().contains(u"暂不支持在压缩包内预览"_s)
+                || look.message().contains(u"inside an archive is not supported"_s)),
+        u"a member of a non-archive ancestor is a message, not its table: "_s + look.message());
+    grab(u"archive-entry.png"_s);
+
     // The empty one.
     showFile(empty);
     check(look.kind() == FilePreview::Message, u"an empty zip says so"_s);
@@ -1026,6 +1094,85 @@ bool checkArchivePreview(QQmlEngine* engine, const QDir& output, const QString& 
         grab(u"archive-gbk.png"_s);
         showFile(fixture(u"files.tar.gz"_s));
         check(look.kind() == FilePreview::Archive, u"a .tar.gz"_s);
+        // Explorer's entry against the fixtures: a cut list proves no
+        // name unique, a locked member lands on its facts, and describe()
+        // itself against the shell namespace (skipped, not failed, where
+        // the namespace will not answer -- the device run is the judge).
+        showEntry(fixture(u"cut-short.zip"_s), u"notes\\Read Me.TXT"_s);
+        check(look.kind() == FilePreview::Archive && look.archiveMember() == -1
+                && (look.archiveNote().contains(u"无法唯一确定"_s)
+                    || look.archiveNote().contains(u"uniquely"_s)),
+            u"a cut list opens no member by name: "_s + look.archiveNote());
+        showEntry(fixture(u"locked-files.7z"_s), u"notes\\会议纪要.md"_s);
+        check(look.kind() == FilePreview::Facts && look.archiveMember() >= 0
+                && (look.facts().join(u' ').contains(u"加了密码"_s)
+                    || look.facts().join(u' ').contains(u"password"_s)),
+            u"a locked member by entry is its facts: "_s + look.facts().join(u' '));
+        {
+            const HRESULT com = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            const auto comGuard = qScopeGuard([com] {
+                if (SUCCEEDED(com))
+                    ::CoUninitialize();
+            });
+            if (com == RPC_E_CHANGED_MODE) {
+                qInfo() << "skip: describe() -- COM already initialised another way";
+            } else {
+                const QString named = zips + u"/资料 2026.zip"_s;
+                check(QFile::copy(fixture(u"names-utf8.zip"_s), named), u"copied the names zip for describe"_s);
+                const QString plain = zips + u"/plain.txt"_s;
+                {
+                    QFile out(plain);
+                    out.open(QIODevice::WriteOnly);
+                    out.write("plain\n");
+                }
+                const QString zipFolder = zips + u"/not-an-archive.zip"_s;
+                QDir().mkpath(zipFolder);
+                const auto describePath = [](const QString& parsing) {
+                    Microsoft::WRL::ComPtr<IShellItem> item;
+                    const std::wstring wide = QDir::toNativeSeparators(parsing).toStdWString();
+                    if (FAILED(::SHCreateItemFromParsingName(wide.c_str(), nullptr, IID_PPV_ARGS(&item))) || !item)
+                        return std::optional<explorerselection::Item>();
+                    return std::optional<explorerselection::Item>(explorerselection::describe(item.Get()));
+                };
+                const QString nativeNamed = QDir::toNativeSeparators(named);
+                for (const QString& member : {u"notes\\Read Me.TXT"_s, u"notes\\会议纪要.md"_s}) {
+                    const auto described = describePath(named + u"/"_s + member);
+                    if (!described) {
+                        qInfo() << "skip: describe() of" << member << "-- the shell namespace would not make it";
+                        continue;
+                    }
+                    check(QString::fromStdWString(described->path).compare(nativeNamed, Qt::CaseInsensitive) == 0
+                            && described->archiveMember == member.toStdWString() && !described->folder,
+                        u"describe() of a member: "_s + member + u" -> "_s
+                            + QString::fromStdWString(described->archiveMember));
+                }
+                if (const auto described = describePath(named + u"/notes"_s)) {
+                    check(QString::fromStdWString(described->path).compare(nativeNamed, Qt::CaseInsensitive) == 0
+                            && described->archiveMember.empty() && !described->folder,
+                        u"describe() of a folder in the archive is the archive alone"_s);
+                } else {
+                    qInfo() << "skip: describe() of a folder in the archive -- no shell item";
+                }
+                if (const auto described = describePath(plain)) {
+                    check(described->archiveMember.empty() && !described->folder
+                            && QString::fromStdWString(described->path)
+                                   .compare(QDir::toNativeSeparators(plain), Qt::CaseInsensitive)
+                                == 0,
+                        u"describe() of a plain file is itself"_s);
+                } else {
+                    qInfo() << "skip: describe() of a plain file -- no shell item";
+                }
+                if (const auto described = describePath(zipFolder)) {
+                    check(described->archiveMember.empty() && described->folder
+                            && QString::fromStdWString(described->path)
+                                   .compare(QDir::toNativeSeparators(zipFolder), Qt::CaseInsensitive)
+                                == 0,
+                        u"describe() of a folder named *.zip is the folder"_s);
+                } else {
+                    qInfo() << "skip: describe() of a folder named *.zip -- no shell item";
+                }
+            }
+        }
     }
     look.close();
     check(look.archiveRows()->rowCount() == 0, u"closed: the rows are let go"_s);

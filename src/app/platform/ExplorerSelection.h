@@ -6,13 +6,22 @@
 #include <optional>
 #include <string>
 
+struct IShellItem;
+
 namespace ws::explorerselection {
 
 struct Item {
-    std::wstring path; // on disk; empty for what is not (a phone's files, the inside of a zip, 此电脑 on the desktop)
+    std::wstring path; // on disk; empty for what is not (a phone's files, 此电脑 on the desktop)
     std::wstring name; // as Explorer shows it
     bool folder = false; // a folder, not a zip file that opens like one
+    std::wstring archiveMember; // relative parsing name inside path's archive, never a path to open on disk
 };
+
+// The item as a preview takes it: a file or folder on disk as itself; a
+// virtual child of an archive (Explorer's compressed folders) as the
+// archive on disk with the member's name inside it; a folder inside an
+// archive as the archive alone. Anything else virtual keeps an empty path.
+Item describe(IShellItem* chosen);
 
 // What is selected in an Explorer tab, a Directory Opus file display, or
 // (no window) on the desktop: the item with the focus when several are (Opus

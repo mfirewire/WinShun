@@ -265,6 +265,7 @@ void QuickLook::looked(quint64 session, std::optional<explorerselection::Item> i
         if (shown.name.isEmpty()) // a drive, or nothing on disk
             shown.name = QString::fromStdWString(item->name);
         shown.isDir = item->folder;
+        shown.archiveMember = QString::fromStdWString(item->archiveMember);
         if (shown.path.isEmpty())
             shown.message = tr("“%1”不是电脑上的文件，没法预览").arg(shown.name);
         if (m_waiting) {

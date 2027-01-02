@@ -251,11 +251,16 @@ public:
         QString message;
         // The words searched for, marked in a text file's lines (GitHub #291).
         QStringList words;
+        // Path inside path's archive (Explorer's virtual entry), never a
+        // file-system path; empty: path itself.
+        QString archiveMember;
         bool inPlace() const { return text || !message.isEmpty(); }
         bool same(const Item& other) const
         {
+            // The member exactly: two members differing only in case are
+            // two members, and moving between them in Explorer reloads.
             return path.compare(other.path, Qt::CaseInsensitive) == 0 && text == other.text && message == other.message
-                && words == other.words;
+                && words == other.words && archiveMember == other.archiveMember;
         }
     };
 

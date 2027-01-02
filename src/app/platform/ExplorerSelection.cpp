@@ -3,6 +3,7 @@
 #include "ComCallLimit.h"
 #include "FileManagers.h"
 #include "FolderViewHit.h"
+#include "JumpTargets.h"
 
 #include <ole2.h> // before exdisp.h: WIN32_LEAN_AND_MEAN keeps it out of windows.h
 
@@ -169,12 +170,52 @@ std::optional<Item> Reader::read(HWND tab)
     const ComPtr<IShellItem> chosen = chosenIn(view.Get());
     if (!chosen)
         return std::nullopt;
+    return describe(chosen.Get());
+}
+
+Item describe(IShellItem* chosen)
+{
     Item item;
-    item.path = nameOf(chosen.Get(), SIGDN_FILESYSPATH);
-    item.name = nameOf(chosen.Get(), SIGDN_NORMALDISPLAY);
+    item.path = nameOf(chosen, SIGDN_FILESYSPATH);
+    item.name = nameOf(chosen, SIGDN_NORMALDISPLAY);
     SFGAOF attributes = 0;
-    if (SUCCEEDED(chosen->GetAttributes(SFGAO_FOLDER | SFGAO_STREAM, &attributes)))
+    if (SUCCEEDED(chosen->GetAttributes(SFGAO_FOLDER | SFGAO_STREAM | SFGAO_FILESYSTEM, &attributes)))
         item.folder = (attributes & SFGAO_FOLDER) && !(attributes & SFGAO_STREAM);
+    if (!item.path.empty() && (attributes & SFGAO_FILESYSTEM))
+        return item; // on disk as itself: a file, a folder, a zip file, a folder named *.zip
+
+    // A virtual child -- inside a compressed folder, as Explorer shows
+    // one: walk up to the physical file it lives in instead of guessing
+    // from a displayed (possibly hidden) extension. The member's name is
+    // only ever a key to look up in that file's list, never a path.
+    ComPtr<IShellItem> current = chosen;
+    std::wstring relative;
+    for (int depth = 0; depth < 64; ++depth) {
+        const std::wstring part = nameOf(current.Get(), SIGDN_PARENTRELATIVEPARSING);
+        if (part.empty() || part == L"." || part == L".." || part.find_first_of(L"\\/:") != std::wstring::npos)
+            break;
+        relative = relative.empty() ? part : part + L'\\' + relative;
+        ComPtr<IShellItem> parent;
+        if (FAILED(current->GetParent(&parent)) || !parent)
+            break;
+        if (const std::wstring path = nameOf(parent.Get(), SIGDN_FILESYSPATH); !path.empty()) {
+            // Asked by its share when the drive letter is not this
+            // process's (run as administrator, without the user's network
+            // drives), and the mapped path is the one kept, so the
+            // archive can be opened from here too.
+            const std::wstring mapped = jumptargets::destination(path, false);
+            const DWORD flags = ::GetFileAttributesW(mapped.c_str());
+            if (flags != INVALID_FILE_ATTRIBUTES && !(flags & FILE_ATTRIBUTE_DIRECTORY)) {
+                item.path = mapped;
+                if (item.folder)
+                    item.folder = false; // a folder in the archive: its list is the whole of it
+                else
+                    item.archiveMember = std::move(relative);
+            }
+            break; // the first ancestor on disk decides, file or not
+        }
+        current = std::move(parent);
+    }
     return item;
 }
 

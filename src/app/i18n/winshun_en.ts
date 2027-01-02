@@ -13569,6 +13569,18 @@ Content index: %5</translation>
         <source>压缩包里没有文件</source>
         <translation>Nothing in this archive</translation>
     </message>
+    <message>
+        <source>无法唯一确定压缩包内的文件，请在清单中选择</source>
+        <translation>Cannot tell uniquely which file in this archive it is; choose it in the list</translation>
+    </message>
+    <message>
+        <source>没能在清单里找到这个文件，请在清单中选择</source>
+        <translation>This file was not found in the list; choose it in the list</translation>
+    </message>
+    <message>
+        <source>暂不支持在压缩包内预览此类文件</source>
+        <translation>Previewing this kind of file inside an archive is not supported yet</translation>
+    </message>
     <message numerus="yes">
         <source>%n 项</source>
         <translation>

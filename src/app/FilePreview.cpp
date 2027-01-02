@@ -875,6 +875,9 @@ struct FilePreview::Loaded : HexSide {
     QString archiveNote;
     QList<ArchiveMemberInfo> archiveMembers; // Archive: its file rows, for a click (empty: a folder's tree)
     int archiveMember = -1; // a member's face: which member it is (-1: a file's own)
+    // A member to open once its list lands (Explorer's entry): its place
+    // in archiveMembers, -1: none.
+    int archiveOpenMember = -1;
     // An archive member's own list, to be put over the outer list as a
     // frame of its own (archiveMember: the member it is, in the outer
     // list); archiveDepth: the level this face belongs to (0: no archive,
@@ -1915,7 +1918,10 @@ bool FilePreview::isShowing(const QString& path) const
 
 void FilePreview::show(const Item& item)
 {
-    if (!m_builtInOnly && !item.inPlace()) { // QuickLook and Seer show files only
+    // QuickLook and Seer show files only -- and a member entry is never
+    // theirs: handed the archive, they would preview the archive itself,
+    // not the member that was chosen in it.
+    if (!m_builtInOnly && !item.inPlace() && item.archiveMember.isEmpty()) {
         if (const std::optional<extpreview::Engine> engine = extpreview::running()) {
             if (m_open && !m_external)
                 close(); // ours, opened while none ran
@@ -2381,6 +2387,12 @@ void FilePreview::follow(const std::optional<Item>& item)
     if (!m_open)
         return;
     if (m_external) {
+        // Into an archive in Explorer while theirs is up: the member is
+        // ours alone (show() never hands it over), so it comes back here.
+        if (item && !item->archiveMember.isEmpty()) {
+            show(*item);
+            return;
+        }
         // As QuickLook does on Explorer's selection: the next file, while it is up.
         if (item && !item->inPlace() && m_item.path.compare(item->path, Qt::CaseInsensitive) != 0
             && extpreview::switchTo(*m_external, item->path))
@@ -2561,7 +2573,7 @@ void FilePreview::toggleTable()
 
 void FilePreview::toggleHandler()
 {
-    if (!m_open || m_external || m_reading || !m_switchable || archiveMember() >= 0)
+    if (!m_open || m_external || m_reading || !m_switchable || archiveMember() >= 0 || !m_item.archiveMember.isEmpty())
         return; // a member has no handler face: it is not a file
     if (m_handlerMode) {
         m_audioFailedFor.clear(); // a sound file is tried again on its own face
@@ -3639,6 +3651,12 @@ void FilePreview::load(const Item& item, LoadMode mode)
     // one that did is no mode at all.
     if (mode == LoadMode::PagesText || mode == LoadMode::LeavePagesText)
         mode = LoadMode::Default;
+    // An archive member entry (Explorer's) takes its archive's list and
+    // then the member's own face, which loadMember settles: no mode of
+    // the archive file's own (its table, its handler, its dump) is the
+    // member's, and the hex sides kept for the file are dropped below.
+    if (!item.archiveMember.isEmpty() && mode != LoadMode::Follow)
+        mode = LoadMode::Default;
     const quint64 generation = ++m_generation;
     // Another file (or this one again, on a toggle): the member bar goes
     // now, not when the new face lands (detachArchive). The old face's
@@ -3828,6 +3846,20 @@ void FilePreview::load(const Item& item, LoadMode mode)
             };
             constexpr DWORD kNotHere = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
             const bool cloudOnly = (data.dwFileAttributes & kNotHere) != 0;
+            if (!item.archiveMember.isEmpty() && (isDir || !isArchive(suffix))) {
+                // A member of something that is not an archive kind: no
+                // face of the ancestor file's may stand in for it (a
+                // spreadsheet ancestor's table least of all), and a
+                // cloud-only one is not downloaded for it. Settled before
+                // any face is asked for, so the message carries no
+                // switch to another face.
+                loaded->kind = Message;
+                loaded->message = QCoreApplication::translate("ws::FilePreview", "暂不支持在压缩包内预览此类文件");
+                summary.removeAll(QString());
+                loaded->summary = summary.join(u"  \u00b7  "_s);
+                deliver();
+                return;
+            }
             const FaceFlags flags = faceFlags(suffix, textTypes, cloudOnly, isDir);
             loaded->delimited = flags.delimited;
             const bool sqlite = flags.sqlite;
@@ -4162,6 +4194,57 @@ void FilePreview::load(const Item& item, LoadMode mode)
                         loaded->archiveNote = std::move(face.loaded.archiveNote);
                         loaded->archiveMembers = std::move(face.loaded.archiveMembers);
                         loaded->archiveDepth = 1;
+                        if (!item.archiveMember.isEmpty() && loaded->kind == Archive) {
+                            // Explorer's entry names a member and nothing
+                            // else: it is opened only when the list
+                            // proves it is the one member of that name.
+                            // A cut list, a name twice over, a member the
+                            // tree's cap left out of the member table --
+                            // none of them is guessed at; the list shows
+                            // with why, and the member is chosen there.
+                            // Written after the copy above, which would
+                            // otherwise overwrite the note and drop the
+                            // member to open.
+                            const auto guard = [&loaded](const char* why) {
+                                const QString note = QCoreApplication::translate("ws::FilePreview", why);
+                                loaded->archiveNote = loaded->archiveNote.isEmpty()
+                                    ? note
+                                    : note + u"  \u00b7  "_s + loaded->archiveNote;
+                            };
+                            if (listed.list.cut != archiveproto::Cut::None) {
+                                guard("无法唯一确定压缩包内的文件，请在清单中选择");
+                            } else {
+                                int matches = 0;
+                                std::size_t at = 0;
+                                for (std::size_t i = 0; i < listed.list.members.size(); ++i) {
+                                    const archiveproto::Member& member = listed.list.members[i];
+                                    if (!member.folder
+                                        && QString::fromUtf8(member.path.data(),
+                                               static_cast<qsizetype>(member.path.size()))
+                                            == item.archiveMember) {
+                                        ++matches;
+                                        at = i;
+                                    }
+                                }
+                                if (matches == 0) {
+                                    guard("没能在清单里找到这个文件，请在清单中选择");
+                                } else if (matches > 1) {
+                                    guard("无法唯一确定压缩包内的文件，请在清单中选择");
+                                } else {
+                                    int place = -1;
+                                    for (int i = 0; i < loaded->archiveMembers.size(); ++i) {
+                                        if (loaded->archiveMembers[i].index == at) {
+                                            place = i;
+                                            break;
+                                        }
+                                    }
+                                    if (place < 0)
+                                        guard("无法唯一确定压缩包内的文件，请在清单中选择");
+                                    else
+                                        loaded->archiveOpenMember = place;
+                                }
+                            }
+                        }
                         done = true;
                     } else {
                         archiveWhy = std::move(face.why);
@@ -4689,6 +4772,12 @@ void FilePreview::apply(quint64 generation, std::shared_ptr<Loaded> loaded)
         showWindow(wanted);
     if (m_kind == Handler)
         startHandlerOnceStayed(generation, loaded->handler);
+    // Explorer's entry: the list has landed and its frame stands, so the
+    // member it named opens in the list's place, as a click on its row
+    // would -- a locked or over-long member on its facts, which say why.
+    // The window already stands at the list's size; the member keeps it.
+    if (loaded->archiveOpenMember >= 0)
+        loadMember(loaded->archiveOpenMember);
 }
 
 void FilePreview::showReading()
