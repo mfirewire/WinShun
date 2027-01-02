@@ -382,8 +382,8 @@ jobs:
           # tst_svg is build-only too (SVG preview): its whole suite runs
           # in the subset step below (offscreen QtSvg, the real extractor
           # in its sandbox twenty drawings over -- the spike's criteria
-          # as pins), not the gate; Totals pinned exact 13/0/0
-          # (11 functions + init/cleanup).
+          # as pins), not the gate; Totals pinned exact 15/0/0
+          # (13 functions + init/cleanup).
           # tst_contentmerge is build-only too (CM1, upstream #899
           # content merge): its whole suite runs in the subset step
           # below, not the gate; Totals pinned exact 4/0/0.
@@ -1052,7 +1052,7 @@ jobs:
       # a Chinese-text gradient drawing twenty times over (a cold process
       # each, times printed), a missing qoffscreen is reported rather
       # than aborting, and the stripping/verification, sizes and pixels
-      # are asserted. Totals are exactly 13/0/0 (11 functions + 2).
+      # are asserted. Totals are exactly 15/0/0 (13 functions + 2).
       - name: SVG preview subset (tst_svg)
         shell: pwsh
         run: |
@@ -1066,10 +1066,10 @@ jobs:
           Write-Host $body
           if ($code -ne 0) { throw "tst_svg subset exited $code" }
           if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_svg subset output' }
-          if ([int]$Matches[1] -ne 13 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
-            throw "tst_svg subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 13/0/0"
+          if ([int]$Matches[1] -ne 15 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_svg subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 15/0/0"
           }
-          Write-Host 'svg preview subset (tst_svg) ok: 13 passed, 0 failed, 0 skipped'
+          Write-Host 'svg preview subset (tst_svg) ok: 15 passed, 0 failed, 0 skipped'
 
       # Content merge subset CM1 (tst_contentmerge, upstream #899): the
       # whole suite runs here, not the gate (duplicate fingerprints

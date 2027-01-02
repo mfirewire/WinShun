@@ -23,4 +23,6 @@ private slots:
     void sandboxDrawsRepeatedly();
     void constructedInputsStayLinear();
     void qmlFacesWired();
+    void fontFallbackRewrite();
+    void fontFallbackRenders();
 };

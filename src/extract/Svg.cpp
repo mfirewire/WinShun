@@ -6,6 +6,8 @@
 
 #include <QByteArray>
 #include <QCoreApplication>
+#include <QFont>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QImage>
 #include <QPainter>
@@ -16,6 +18,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <string>
+#include <vector>
 
 namespace ws::extract {
 namespace {
@@ -77,6 +81,73 @@ bool ensureGuiApplication(const QString& dir)
     return true;
 }
 
+// The font environment a drawing with text is drawn in. The offscreen
+// platform enumerates the system font folder with FreeType and no
+// generic-family mapping, so a family it cannot find -- a comma list
+// taken whole, a generic name, a missing family, or no family at all,
+// which is the common shape -- falls to the first family enumerated,
+// a narrow display face on a stock Windows, its glyphs stretched.
+// Named picks are put in its place: substitutions for the generic and
+// commonly missing names, the application and painter font for the
+// unspecified text, and SvgText's rewrite of the declarations
+// themselves (the only one of the three that can read a list).
+// Built once, on the first drawing that has text; a drawing without
+// (<text, or a namespaced :text; a <use> of a text definition carries
+// the definition's own <text) skips the layer whole, enumeration and
+// all, and does not build the cache for a later one.
+struct FontLayer {
+    bool built = false;
+    std::vector<std::string> families;
+    svgtext::FontPicks picks;
+    QFont font; // the sans pick with the CJK sans behind it
+};
+
+bool hasText(std::string_view text)
+{
+    const auto containsCI = [text](std::string_view needle) {
+        if (text.size() < needle.size())
+            return false;
+        for (std::size_t i = 0; i + needle.size() <= text.size(); ++i) {
+            std::size_t j = 0;
+            while (j < needle.size()
+                && (text[i + j] >= 'A' && text[i + j] <= 'Z'
+                        ? static_cast<char>(text[i + j] - 'A' + 'a')
+                        : text[i + j])
+                    == needle[j])
+                ++j;
+            if (j == needle.size())
+                return true;
+        }
+        return false;
+    };
+    return containsCI("<text") || containsCI(":text");
+}
+
+FontLayer& fontLayer()
+{
+    static FontLayer layer;
+    if (layer.built)
+        return layer;
+    layer.built = true;
+    for (const QString& family : QFontDatabase::families())
+        layer.families.push_back(family.toStdString());
+    layer.picks = svgtext::fontPicks(layer.families);
+    for (const auto& [name, targets] : svgtext::fontSubstitutions(layer.picks, layer.families)) {
+        QStringList list;
+        for (const std::string& target : targets)
+            list.push_back(QString::fromStdString(target));
+        if (!list.isEmpty())
+            QFont::insertSubstitutions(QString::fromStdString(name), list);
+    }
+    layer.font = QGuiApplication::font();
+    QStringList chain {QString::fromStdString(layer.picks.sans)};
+    if (!layer.picks.cjkSans.empty())
+        chain.push_back(QString::fromStdString(layer.picks.cjkSans));
+    layer.font.setFamilies(chain);
+    QGuiApplication::setFont(layer.font);
+    return layer;
+}
+
 Status statusFor(SvgReason reason)
 {
     switch (reason) {
@@ -128,12 +199,21 @@ Status renderSvg(Source& source, std::uint32_t largest, SvgPicture& out, std::st
         height = std::max(1u, static_cast<std::uint32_t>(std::round(height * scale)));
     }
 
+    // Text drawings get the named font layer (above); the rewrite is
+    // of the prepared text only, the file's own source face untouched.
+    const bool text = hasText(prepared.text);
+    std::string drawn = prepared.text;
+    if (text) {
+        const FontLayer& layer = fontLayer();
+        drawn = svgtext::applyFontFallback(prepared.text, layer.families, layer.picks);
+    }
+
     QSvgRenderer renderer;
     // Not AssumeTrustedSource: QtSvg's own limits for what it does not
     // know stay on, behind the stripping and the sandbox's caps. Said
     // outright, not left to a default the environment can move.
     renderer.setOptions(QtSvg::DisableAnimations);
-    if (!renderer.load(QByteArray(prepared.text.data(), static_cast<qsizetype>(prepared.text.size())))
+    if (!renderer.load(QByteArray(drawn.data(), static_cast<qsizetype>(drawn.size())))
         || !renderer.isValid()) {
         out.header.reason = SvgReason::NotSvg;
         return Status::Broken;
@@ -174,6 +254,8 @@ Status renderSvg(Source& source, std::uint32_t largest, SvgPicture& out, std::st
     image.fill(Qt::transparent);
     {
         QPainter painter(&image);
+        if (text)
+            painter.setFont(fontLayer().font);
         painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
         if (slice)
             painter.setClipRect(QRectF(0, 0, width, height));

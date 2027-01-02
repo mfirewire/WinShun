@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 // An .svg made safe and sized for drawing (Svg.cpp, in WinShunExtract.exe):
 // the text half of it, with no Qt in it, so it can be checked on its own.
@@ -65,5 +67,55 @@ struct Prepared {
 // `bytes` is the whole file (at most extractproto::kSvgMaxBytes, checked
 // here too). Never throws on what the file holds.
 Prepared prepare(std::string_view bytes);
+
+// Font fallback for drawing. QtSvg takes a comma-separated font-family
+// list whole as one family name and maps no generic family, so a list, a
+// generic name, a missing family, or no family at all all land on
+// whatever family the font database enumerates first -- a narrow display
+// face on a stock Windows Fonts directory, not a text face. The drawing
+// side therefore enumerates the families it has, picks the faces below
+// from them, and rewrites every font declaration in the prepared text to
+// the single family it resolves to (plus a default family on the root,
+// for text that names none). All of that deciding is here, Qt-free, so
+// it can be checked against a made-up family list; the drawing side only
+// enumerates, installs the substitutions, and sets its default font.
+struct FontPicks {
+    std::string sans; // never empty: a literal "Arial" when nothing is usable
+    std::string serif; // the sans pick when no serif preference is present
+    std::string mono; // likewise
+    std::string cursive; // likewise
+    std::string fantasy; // likewise
+    std::string cjkSans; // empty when no CJK preference is present
+    std::string cjkSerif; // likewise
+};
+
+// The picks for an enumerated family list (UTF-8 names, as the font
+// database spells them): the first preference present for each kind, in
+// the database's own spelling. Matching is ASCII case-insensitive and
+// exact beyond ASCII.
+FontPicks fontPicks(const std::vector<std::string>& families);
+
+// The substitution pairs to install beside the rewrite, in a fixed
+// order: generic families, common missing aliases, preference families
+// that are absent (each to its kind's pick), and Chinese family names.
+// Empty targets are filtered out and a pair left with none is omitted;
+// the drawing side inserts every pair as given (a substitution only
+// decides where a missing family lands, so a pair whose target is
+// present is harmless).
+std::vector<std::pair<std::string, std::vector<std::string>>> fontSubstitutions(
+    const FontPicks& picks, const std::vector<std::string>& families);
+
+// `text` with its font declarations resolved against `families` and
+// `picks`: each font-family declaration (presentation attribute, style
+// attribute, <style> content, and the family part of a font: shorthand)
+// becomes the one family it resolves to, and the root gains a
+// font-family of the sans pick when it has none. Input contract: `text`
+// is prepare()'s output -- already stripped and verified -- and the
+// fallback safety of the rewrite rests on that. The output is verified
+// again with the same scan prepare() uses; should it not clear, the
+// input is returned unchanged, so the rewrite can lose the font fix but
+// never the boundary.
+std::string applyFontFallback(std::string_view text, const std::vector<std::string>& families,
+    const FontPicks& picks);
 
 } // namespace ws::svgtext

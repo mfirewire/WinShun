@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -496,6 +497,46 @@ std::size_t tagEnd(std::string_view text, std::size_t from)
         }
     }
     return text.size();
+}
+
+// The root element: the first element in the text, past comments and
+// processing instructions (a <!...> that is neither is skipped whole).
+// `at` is npos when there is none; `end` is just past its '>', or the
+// end of the text when the tag never closes. prepare() judges whether
+// it is an <svg>; the font rewrite reuses the same finding so the two
+// cannot disagree about which tag is the root.
+struct RootTag {
+    std::size_t at = std::string_view::npos;
+    std::size_t end = 0;
+};
+
+RootTag findRoot(std::string_view text)
+{
+    for (std::size_t i = 0; i < text.size();) {
+        const std::size_t lt = text.find('<', i);
+        if (lt == std::string_view::npos)
+            break;
+        if (text.compare(lt, 4, "<!--") == 0) {
+            const std::size_t close = text.find("-->", lt + 4);
+            if (close == std::string_view::npos)
+                break;
+            i = close + 3;
+            continue;
+        }
+        if (text.compare(lt, 2, "<?") == 0) {
+            const std::size_t close = text.find("?>", lt + 2);
+            if (close == std::string_view::npos)
+                break;
+            i = close + 2;
+            continue;
+        }
+        if (text.compare(lt, 2, "<!") == 0) {
+            i = tagEnd(text, lt + 2);
+            continue;
+        }
+        return {lt, tagEnd(text, lt + 1)};
+    }
+    return {};
 }
 
 // The next occurrence of one character, remembered between searches
@@ -1260,6 +1301,1391 @@ std::string numberText(double v)
     return out;
 }
 
+// ---- font fallback ----------------------------------------------------------------
+// The deciding half of the header's font note. A declaration value is
+// resolved in two passes over its comma-separated candidates, so the
+// list keeps its meaning: first a generic family (to its pick) or a
+// family that is actually present (in the database's spelling), then --
+// only when nothing in the list is present -- a known alias to the face
+// it stands for, and failing all that the sans pick. An alias therefore
+// never beats a later candidate that is installed. The scanner that
+// finds declarations is context-aware and single-pass: it rewrites only
+// inside tags and <style> content, never visible text, script, comments
+// or CDATA outside <style>, because this layer is about appearance and
+// may not corrupt what the drawing says. Candidates are attacker-shaped
+// input, so family lookup is a binary search over a sorted vector (no
+// hash table to collide), a value over 8 KiB or over 64 candidates
+// resolves straight to the sans pick, and a replacement name is written
+// only when it is plain letters, digits, spaces, hyphens, underscores
+// and non-ASCII bytes, at most 64 bytes -- nothing that could spell a
+// reference back into the text.
+
+int compareLower(std::string_view a, std::string_view b)
+{
+    const std::size_t common = std::min(a.size(), b.size());
+    for (std::size_t i = 0; i < common; ++i) {
+        const char x = lower(a[i]);
+        const char y = lower(b[i]);
+        if (x != y)
+            return x < y ? -1 : 1;
+    }
+    return a.size() == b.size() ? 0 : a.size() < b.size() ? -1 : 1;
+}
+
+// The enumerated families, sorted for binary search. The sort is stable,
+// so among spellings that differ only in ASCII case the one enumerated
+// first is the canonical one handed back.
+struct FamilyIndex {
+    std::vector<std::string> sorted;
+
+    explicit FamilyIndex(const std::vector<std::string>& families) : sorted(families)
+    {
+        std::ranges::stable_sort(sorted, [](const std::string& a, const std::string& b) {
+            return compareLower(a, b) < 0;
+        });
+    }
+
+    const std::string* find(std::string_view name) const
+    {
+        std::size_t lo = 0;
+        std::size_t hi = sorted.size();
+        while (lo < hi) {
+            const std::size_t mid = lo + (hi - lo) / 2;
+            const int order = compareLower(sorted[mid], name);
+            if (order < 0)
+                lo = mid + 1;
+            else if (order > 0)
+                hi = mid;
+            else {
+                std::size_t first = mid;
+                while (first > 0 && compareLower(sorted[first - 1], name) == 0)
+                    --first;
+                return &sorted[first];
+            }
+        }
+        return nullptr;
+    }
+};
+
+bool usableFamily(std::string_view name)
+{
+    if (name.empty() || name.size() > 64)
+        return false;
+    for (const char c : name) {
+        const auto byte = static_cast<unsigned char>(c);
+        if (byte >= 0x80 || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+            || c == ' ' || c == '-' || c == '_')
+            continue;
+        return false;
+    }
+    return true;
+}
+
+// Preference groups in FontPicks order: sans, serif, mono, cursive,
+// fantasy, cjkSans, cjkSerif. Arial leads the sans group because SVG
+// authors write to Arial/Helvetica metrics; the .ttc CJK faces are
+// listed first for the machines that do enumerate them, with the
+// single-file SimHei/FangSong/KaiTi as the usual landing place.
+const std::vector<std::vector<std::string_view>>& preferenceGroups()
+{
+    static const std::vector<std::vector<std::string_view>> groups {
+        {"Arial", "Segoe UI", "Tahoma", "Verdana", "DejaVu Sans"},
+        {"Times New Roman", "Georgia", "DejaVu Serif"},
+        {"Consolas", "Courier New", "Cascadia Mono", "DejaVu Sans Mono"},
+        {"Comic Sans MS", "Segoe Print", "Segoe Script"},
+        {"Impact", "Papyrus"},
+        {"Microsoft YaHei UI", "Microsoft YaHei", "SimHei", "DengXian", "Noto Sans CJK SC",
+            "Source Han Sans SC"},
+        {"SimSun", "FangSong", "KaiTi", "Noto Serif CJK SC", "Source Han Serif SC"},
+    };
+    return groups;
+}
+
+const std::string& pickOf(const FontPicks& picks, std::size_t group)
+{
+    switch (group) {
+    case 0:
+        return picks.sans;
+    case 1:
+        return picks.serif;
+    case 2:
+        return picks.mono;
+    case 3:
+        return picks.cursive;
+    case 4:
+        return picks.fantasy;
+    case 5:
+        return picks.cjkSans;
+    default:
+        return picks.cjkSerif;
+    }
+}
+
+// One row of the shared alias table: what a name stands for. `targets`
+// is the substitution list (the pick, then its CJK companion where one
+// applies); `primary` is the single family a rewritten declaration
+// resolves to. Generic families resolve in the first pass, the rest in
+// the second, which is what keeps an alias behind an installed family.
+struct AliasEntry {
+    std::string key;
+    std::vector<std::string> targets;
+    std::string primary;
+    bool generic = false;
+};
+
+// The table in substitution order: generic families, common missing
+// aliases, absent preference families, Chinese family names. The
+// rewrite reads the same rows, so the two cannot drift apart.
+std::vector<AliasEntry> aliasTable(const FontPicks& picks, const FamilyIndex& families)
+{
+    std::vector<AliasEntry> table;
+    const auto add = [&table](std::string key, std::vector<std::string> targets, std::string primary,
+                         bool generic = false) {
+        table.push_back({std::move(key), std::move(targets), std::move(primary), generic});
+    };
+    const std::vector<std::string> sansChain {picks.sans, picks.cjkSans};
+    const std::vector<std::string> serifChain {picks.serif, picks.cjkSerif};
+    for (const std::string_view name : {"sans-serif", "ui-sans-serif", "ui-rounded", "system-ui"})
+        add(std::string(name), sansChain, picks.sans, true);
+    for (const std::string_view name : {"serif", "ui-serif"})
+        add(std::string(name), serifChain, picks.serif, true);
+    for (const std::string_view name : {"monospace", "ui-monospace"})
+        add(std::string(name), {picks.mono, picks.cjkSans}, picks.mono, true);
+    add("cursive", {picks.cursive, picks.cjkSerif}, picks.cursive, true);
+    add("fantasy", {picks.fantasy}, picks.fantasy, true);
+    add("fangsong", {picks.cjkSerif}, picks.cjkSerif, true);
+    add("math", serifChain, picks.serif, true);
+    // Colour emoji faces are barely reachable through this renderer;
+    // the sans chain at least draws the text around them.
+    add("emoji", sansChain, picks.sans, true);
+
+    add("Helvetica", sansChain, picks.sans);
+    add("Helvetica Neue", sansChain, picks.sans);
+    add("Times", serifChain, picks.serif);
+    add("Courier", {picks.mono, picks.cjkSans}, picks.mono);
+    add("Sans Serif", sansChain, picks.sans); // the offscreen default's own name
+    // The dialog pseudo-families mean Tahoma where there is one.
+    const std::string* tahoma = families.find("Tahoma");
+    const std::string shell = tahoma ? *tahoma : picks.sans;
+    add("MS Shell Dlg", {shell}, shell);
+    add("MS Shell Dlg 2", {shell}, shell);
+
+    const auto& groups = preferenceGroups();
+    for (std::size_t group = 0; group < groups.size(); ++group)
+        for (const std::string_view name : groups[group])
+            if (!families.find(name))
+                add(std::string(name), {pickOf(picks, group)}, pickOf(picks, group));
+
+    // Chinese names, for the machines whose .ttc faces are not
+    // enumerated under either spelling. A substitution only decides
+    // where a missing family lands, so a present one is not taken over.
+    add("微软雅黑", {picks.cjkSans}, picks.cjkSans);
+    add("宋体", {picks.cjkSerif}, picks.cjkSerif);
+    add("黑体", {picks.cjkSans}, picks.cjkSans);
+    add("楷体", {picks.cjkSerif}, picks.cjkSerif);
+    add("仿宋", {picks.cjkSerif}, picks.cjkSerif);
+    add("等线", {picks.cjkSans}, picks.cjkSans);
+    return table;
+}
+
+// A candidate as it is matched: CSS escapes and XML character
+// references decoded, so a family spelled either way still names
+// itself. Comments are not stripped here on purpose: a value carrying
+// one ("Arial /*c*/") then matches nothing and lands on the next
+// candidate or the sans pick -- a safe landing, recorded as a residual
+// rather than parsed around.
+std::string decodeName(std::string_view raw)
+{
+    std::string out;
+    out.reserve(raw.size());
+    for (std::size_t i = 0; i < raw.size();) {
+        if (raw[i] == '&') {
+            const std::size_t semiAt = raw.substr(i, std::min<std::size_t>(13, raw.size() - i)).find(';');
+            if (semiAt != std::string_view::npos) {
+                const std::string_view body = raw.substr(i + 1, semiAt - 1);
+                std::uint32_t cp = 0;
+                bool decoded = true;
+                if (body.starts_with("#x") || body.starts_with("#X")) {
+                    if (body.size() == 2)
+                        decoded = false;
+                    for (const char c : body.substr(2)) {
+                        cp <<= 4;
+                        if (c >= '0' && c <= '9')
+                            cp |= static_cast<std::uint32_t>(c - '0');
+                        else if (c >= 'a' && c <= 'f')
+                            cp |= static_cast<std::uint32_t>(c - 'a' + 10);
+                        else if (c >= 'A' && c <= 'F')
+                            cp |= static_cast<std::uint32_t>(c - 'A' + 10);
+                        else
+                            decoded = false;
+                    }
+                } else if (body.starts_with('#')) {
+                    if (body.size() == 1)
+                        decoded = false;
+                    for (const char c : body.substr(1)) {
+                        if (c < '0' || c > '9')
+                            decoded = false;
+                        else
+                            cp = cp * 10 + static_cast<std::uint32_t>(c - '0');
+                    }
+                } else if (body == "amp") {
+                    cp = '&';
+                } else if (body == "lt") {
+                    cp = '<';
+                } else if (body == "gt") {
+                    cp = '>';
+                } else if (body == "quot") {
+                    cp = '"';
+                } else if (body == "apos") {
+                    cp = '\'';
+                } else {
+                    decoded = false;
+                }
+                if (decoded) {
+                    appendUtf8(out, cp == 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF) ? 0xFFFD : cp);
+                    i += semiAt + 1;
+                    continue;
+                }
+            }
+        }
+        if (raw[i] == '\\' && i + 1 < raw.size()) {
+            std::size_t j = i + 1;
+            std::uint32_t cp = 0;
+            int digits = 0;
+            while (j < raw.size() && digits < 6) {
+                const char c = raw[j];
+                int digit = -1;
+                if (c >= '0' && c <= '9')
+                    digit = c - '0';
+                else if (c >= 'a' && c <= 'f')
+                    digit = c - 'a' + 10;
+                else if (c >= 'A' && c <= 'F')
+                    digit = c - 'A' + 10;
+                if (digit < 0)
+                    break;
+                cp = cp * 16 + static_cast<std::uint32_t>(digit);
+                ++j;
+                ++digits;
+            }
+            if (digits > 0) {
+                if (j < raw.size() && isSpace(raw[j])) {
+                    if (raw[j] == '\r' && j + 1 < raw.size() && raw[j + 1] == '\n')
+                        ++j;
+                    ++j; // one space ends a CSS escape
+                }
+                appendUtf8(out, cp == 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF) ? 0xFFFD : cp);
+                i = j;
+                continue;
+            }
+            if (raw[j] == '\n' || raw[j] == '\r') {
+                i = j + 1; // a line continuation names nothing
+                continue;
+            }
+            out += raw[j]; // an escaped character stands for itself
+            i = j + 1;
+            continue;
+        }
+        out += raw[i++];
+    }
+    return out;
+}
+
+std::string collapseSpaces(std::string_view raw)
+{
+    std::string out;
+    out.reserve(raw.size());
+    for (const char c : raw) {
+        if (isSpace(c)) {
+            if (!out.empty() && out.back() != ' ')
+                out += ' ';
+        } else {
+            out += c;
+        }
+    }
+    if (!out.empty() && out.back() == ' ')
+        out.pop_back();
+    return out;
+}
+
+struct Candidate {
+    std::string name;
+    bool quoted = false; // a quoted generic or keyword is a family name, not the generic
+};
+
+Candidate normalisedCandidate(std::string_view raw)
+{
+    const std::string_view value = trimmed(raw);
+    Candidate out;
+    if (value.size() >= 2 && (value.front() == '"' || value.front() == '\'') && value.back() == value.front()) {
+        out.quoted = true;
+        out.name = collapseSpaces(decodeName(value.substr(1, value.size() - 2)));
+    } else {
+        out.name = collapseSpaces(decodeName(value));
+    }
+    return out;
+}
+
+// Picks as the rewrite can use them: a name that could not be written
+// back plainly is no pick, and the sans pick falls back to the literal
+// name rather than leaving a declaration empty. fontPicks() output
+// needs neither step; this guards a caller-built set.
+FontPicks effectivePicks(FontPicks picks)
+{
+    const auto usableOr = [](std::string& pick, const char* fallback) {
+        if (!usableFamily(pick))
+            pick = fallback;
+    };
+    usableOr(picks.sans, "Arial");
+    usableOr(picks.serif, "");
+    usableOr(picks.mono, "");
+    usableOr(picks.cursive, "");
+    usableOr(picks.fantasy, "");
+    usableOr(picks.cjkSans, "");
+    usableOr(picks.cjkSerif, "");
+    return picks;
+}
+
+struct FontContext {
+    const FamilyIndex& families;
+    FontPicks picks; // effective: every name usable, sans never empty
+    std::vector<AliasEntry> aliases;
+    std::vector<const AliasEntry*> aliasesByKey; // the same rows, sorted for binary search
+
+    FontContext(const FamilyIndex& index, const FontPicks& given)
+        : families(index), picks(effectivePicks(given)), aliases(aliasTable(picks, index))
+    {
+        aliasesByKey.reserve(aliases.size());
+        for (const AliasEntry& entry : aliases)
+            aliasesByKey.push_back(&entry);
+        std::ranges::stable_sort(aliasesByKey, [](const AliasEntry* a, const AliasEntry* b) {
+            return compareLower(a->key, b->key) < 0;
+        });
+    }
+
+    const AliasEntry* aliasFor(std::string_view name) const
+    {
+        std::size_t lo = 0;
+        std::size_t hi = aliasesByKey.size();
+        while (lo < hi) {
+            const std::size_t mid = lo + (hi - lo) / 2;
+            const int order = compareLower(aliasesByKey[mid]->key, name);
+            if (order < 0)
+                lo = mid + 1;
+            else if (order > 0)
+                hi = mid;
+            else
+                return aliasesByKey[mid];
+        }
+        return nullptr;
+    }
+};
+
+bool cssWideKeyword(std::string_view name)
+{
+    return equalCI(name, "inherit") || equalCI(name, "unset") || equalCI(name, "initial")
+        || equalCI(name, "revert") || equalCI(name, "revert-layer");
+}
+
+// A family list resolved to the one family it lands on. Always a
+// usable name: the sans pick is the floor.
+std::string resolveFamilyList(std::string_view value, const FontContext& context)
+{
+    if (value.size() > 8192)
+        return context.picks.sans;
+    // Split on commas that are neither quoted nor parenthesised (a
+    // var() fallback's comma is its own). A comma spelled as a
+    // character reference does not split here; decoded afterwards it
+    // makes the candidate match nothing, the recorded residual.
+    std::vector<Candidate> candidates;
+    std::size_t begin = 0;
+    char quote = 0;
+    int parens = 0;
+    const auto take = [&](std::size_t end) {
+        Candidate candidate = normalisedCandidate(value.substr(begin, end - begin));
+        if (!candidate.name.empty())
+            candidates.push_back(std::move(candidate));
+    };
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        const char c = value[i];
+        if (quote) {
+            if (c == '\\')
+                ++i;
+            else if (c == quote)
+                quote = 0;
+        } else if (c == '"' || c == '\'') {
+            quote = c;
+        } else if (c == '\\') {
+            ++i; // an escaped comma is part of the name
+        } else if (c == '(') {
+            ++parens;
+        } else if (c == ')') {
+            parens = std::max(0, parens - 1);
+        } else if (c == ',' && parens == 0) {
+            take(i);
+            begin = i + 1;
+        }
+    }
+    take(value.size());
+    if (candidates.size() > 64)
+        return context.picks.sans;
+
+    // First pass: a generic family to its pick, a present family to
+    // itself. An empty pick is a miss, not an empty declaration, and a
+    // present family whose spelling could not be written back plainly
+    // is skipped rather than spliced into the text.
+    for (const Candidate& candidate : candidates) {
+        if (!candidate.quoted) {
+            if (cssWideKeyword(candidate.name))
+                continue; // in a list it names no family
+            if (const AliasEntry* alias = context.aliasFor(candidate.name); alias && alias->generic) {
+                if (usableFamily(alias->primary))
+                    return alias->primary;
+                continue;
+            }
+        }
+        if (const std::string* present = context.families.find(candidate.name)) {
+            if (usableFamily(*present))
+                return *present;
+            continue;
+        }
+    }
+    // Second pass: known aliases, in list order.
+    for (const Candidate& candidate : candidates) {
+        if (const AliasEntry* alias = context.aliasFor(candidate.name);
+            alias && !alias->generic && usableFamily(alias->primary))
+            return alias->primary;
+    }
+    return context.picks.sans;
+}
+
+bool wholeVar(std::string_view value)
+{
+    const std::string_view v = trimmed(value);
+    if (v.size() < 5 || !equalCI(v.substr(0, 4), "var("))
+        return false;
+    int parens = 0;
+    char quote = 0;
+    for (std::size_t i = 3; i < v.size(); ++i) {
+        const char c = v[i];
+        if (quote) {
+            if (c == '\\')
+                ++i;
+            else if (c == quote)
+                quote = 0;
+        } else if (c == '"' || c == '\'') {
+            quote = c;
+        } else if (c == '(') {
+            ++parens;
+        } else if (c == ')' && --parens == 0) {
+            return i == v.size() - 1;
+        }
+    }
+    return false;
+}
+
+// A whole font-family value resolved, or nothing when it is to be left
+// as written: var() (the renderer settles it, or ignores it onto the
+// inherited face) and inherit/unset away from the root, where mapping
+// them to the sans pick would cut the inheritance they ask for. On the
+// root there is nothing to inherit, and leaving them would also block
+// the root injection, so there they resolve to the sans pick. The
+// CSS-wide keywords and var() count only as the whole value, unquoted.
+std::optional<std::string> resolveDeclaration(std::string_view value, const FontContext& context, bool root)
+{
+    if (value.size() > 8192)
+        return context.picks.sans;
+    if (trimmed(value).empty())
+        return context.picks.sans;
+    if (wholeVar(value))
+        return std::nullopt;
+    const Candidate whole = normalisedCandidate(value);
+    if (!whole.quoted) {
+        if (equalCI(whole.name, "inherit") || equalCI(whole.name, "unset")) {
+            if (root)
+                return context.picks.sans;
+            return std::nullopt;
+        }
+        if (equalCI(whole.name, "initial") || equalCI(whole.name, "revert")
+            || equalCI(whole.name, "revert-layer"))
+            return context.picks.sans;
+    }
+    return resolveFamilyList(value, context);
+}
+
+struct FontEdit {
+    std::size_t begin = 0;
+    std::size_t end = 0;
+    std::string replacement;
+};
+
+// A tag read as a tag: its qualified name and each attribute's name and
+// value span, so an attribute value that merely mentions font-family=
+// is never mistaken for the attribute, and a namespaced x:font-family
+// is not the presentation attribute.
+struct TagAttr {
+    std::string_view name;
+    bool hasValue = false;
+    bool quoted = false;
+    std::size_t valueBegin = 0;
+    std::size_t valueEnd = 0;
+};
+
+struct Tag {
+    std::string_view qualifiedName;
+    std::string localName; // lower-case, after the last ':'
+    std::vector<TagAttr> attrs;
+    std::size_t end = 0; // just past '>', or the end of the text
+    bool closed = false;
+    bool selfClosing = false;
+    std::size_t gtAt = 0;
+    std::size_t slashAt = 0; // the self-closing '/', when there is one
+};
+
+bool nameStart(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+        || static_cast<unsigned char>(c) >= 0x80;
+}
+
+// `lt` at the '<' of an opening tag whose name starts at lt + 1.
+Tag parseTag(std::string_view text, std::size_t lt)
+{
+    Tag tag;
+    std::size_t i = lt + 1;
+    const std::size_t nameBegin = i;
+    while (i < text.size()
+        && (isNameChar(text[i]) || text[i] == '.' || text[i] == ':' || static_cast<unsigned char>(text[i]) >= 0x80))
+        ++i;
+    tag.qualifiedName = text.substr(nameBegin, i - nameBegin);
+    std::string_view local = tag.qualifiedName;
+    if (const std::size_t colon = local.rfind(':'); colon != std::string_view::npos)
+        local = local.substr(colon + 1);
+    for (const char c : local)
+        tag.localName += lower(c);
+    tag.end = text.size();
+    while (i < text.size()) {
+        while (i < text.size() && isSpace(text[i]))
+            ++i;
+        if (i >= text.size())
+            break;
+        if (text[i] == '>') {
+            tag.closed = true;
+            tag.gtAt = i;
+            tag.end = i + 1;
+            return tag;
+        }
+        if (text[i] == '/') {
+            if (i + 1 < text.size() && text[i + 1] == '>') {
+                tag.closed = true;
+                tag.selfClosing = true;
+                tag.slashAt = i;
+                tag.gtAt = i + 1;
+                tag.end = i + 2;
+                return tag;
+            }
+            ++i; // a stray slash names no attribute
+            continue;
+        }
+        const std::size_t attrBegin = i;
+        while (i < text.size() && !isSpace(text[i]) && text[i] != '=' && text[i] != '>' && text[i] != '/'
+            && text[i] != '<')
+            ++i;
+        TagAttr attr;
+        attr.name = text.substr(attrBegin, i - attrBegin);
+        if (attr.name.empty()) {
+            ++i; // a stray character: step over it, read no attribute
+            continue;
+        }
+        while (i < text.size() && isSpace(text[i]))
+            ++i;
+        if (i < text.size() && text[i] == '=') {
+            ++i;
+            while (i < text.size() && isSpace(text[i]))
+                ++i;
+            attr.hasValue = true;
+            if (i < text.size() && (text[i] == '"' || text[i] == '\'')) {
+                const char quote = text[i];
+                const std::size_t close = text.find(quote, i + 1);
+                attr.quoted = true;
+                attr.valueBegin = i + 1;
+                if (close == std::string_view::npos) {
+                    attr.valueEnd = text.size();
+                    i = text.size();
+                } else {
+                    attr.valueEnd = close;
+                    i = close + 1;
+                }
+            } else {
+                attr.valueBegin = i;
+                while (i < text.size() && !isSpace(text[i]) && text[i] != '>')
+                    ++i;
+                attr.valueEnd = i;
+                // The self-closing slash is not the value's.
+                if (attr.valueEnd > attr.valueBegin && text[attr.valueEnd - 1] == '/'
+                    && attr.valueEnd < text.size() && text[attr.valueEnd] == '>')
+                    --attr.valueEnd;
+                i = attr.valueEnd;
+            }
+        }
+        tag.attrs.push_back(attr);
+    }
+    return tag;
+}
+
+// A closing tag for the qualified name, exactly: </svg:style> closes
+// <svg:style>, </style> does not. Case is not exact, matching how the
+// opening name was recognised.
+bool closeTagAt(std::string_view text, std::size_t at, std::string_view qualifiedName)
+{
+    if (text.compare(at, 2, "</") != 0)
+        return false;
+    const std::size_t nameAt = at + 2;
+    if (nameAt + qualifiedName.size() > text.size()
+        || !equalCI(text.substr(nameAt, qualifiedName.size()), qualifiedName))
+        return false;
+    const std::size_t after = nameAt + qualifiedName.size();
+    return after >= text.size() || isSpace(text[after]) || text[after] == '>' || text[after] == '/';
+}
+
+bool identChar(char c)
+{
+    return isNameChar(c) || c == '\\' || static_cast<unsigned char>(c) >= 0x80;
+}
+
+// Whitespace and CSS comments skipped between a property name and its
+// colon. In <style> content a comment that holds the element's end (or
+// another XML construct) is not skipped over: the XML layer ends the
+// element there whatever the CSS says, so the match fails and the
+// scanner meets the construct itself. Returns npos on such a failure
+// or an unterminated comment.
+std::size_t skipCssBlanks(std::string_view text, std::size_t at, std::size_t bound,
+    std::string_view styleName)
+{
+    std::size_t i = at;
+    for (;;) {
+        while (i < bound && isSpace(text[i]))
+            ++i;
+        if (i + 1 >= bound || text[i] != '/' || text[i + 1] != '*')
+            return i;
+        std::size_t j = i + 2;
+        bool closed = false;
+        while (j < bound) {
+            if (!styleName.empty() && text[j] == '<'
+                && (closeTagAt(text, j, styleName) || text.compare(j, 9, "<![CDATA[") == 0
+                    || text.compare(j, 4, "<!--") == 0 || text.compare(j, 2, "<?") == 0))
+                return std::string_view::npos;
+            if (text[j] == '*' && j + 1 < bound && text[j + 1] == '/') {
+                closed = true;
+                j += 2;
+                break;
+            }
+            ++j;
+        }
+        if (!closed)
+            return std::string_view::npos;
+        i = j;
+    }
+}
+
+struct Property {
+    bool shorthand = false; // font: rather than font-family:
+    std::size_t valueBegin = 0; // just past the colon
+};
+
+// A font-family: or font: property at `at`, where the caller has
+// already established a declaration starts (so the name's left boundary
+// is structural and a selector's .font-family or #font-family, a custom
+// --font-family, or a longer my-font-family never reaches here). The
+// name is ASCII case-insensitive; its right side must not run on into
+// a longer name (font-family-x, font-size).
+std::optional<Property> matchProperty(std::string_view text, std::size_t at, std::size_t bound,
+    std::string_view styleName)
+{
+    const auto colonAfter = [&](std::size_t nameEnd) -> std::optional<std::size_t> {
+        if (nameEnd < bound && identChar(text[nameEnd]))
+            return std::nullopt;
+        const std::size_t colon = skipCssBlanks(text, nameEnd, bound, styleName);
+        if (colon == std::string_view::npos || colon >= bound || text[colon] != ':')
+            return std::nullopt;
+        return colon + 1;
+    };
+    if (at + 11 <= bound && equalCI(text.substr(at, 11), "font-family")) {
+        if (const auto value = colonAfter(at + 11))
+            return Property {false, *value};
+        return std::nullopt;
+    }
+    if (at + 4 <= bound && equalCI(text.substr(at, 4), "font")) {
+        if (const auto value = colonAfter(at + 4))
+            return Property {true, *value};
+    }
+    return std::nullopt;
+}
+
+enum class ValueEnd { Semicolon, BraceClose, BraceOpen, Boundary, End };
+
+struct ValueSpan {
+    std::size_t at = 0; // where the value stops
+    ValueEnd kind = ValueEnd::End;
+};
+
+// Where a declaration value stops: a ';' or the block's '}' outside
+// strings, comments and parentheses. A '{' first means this was a
+// nested selector wearing a declaration's shape (.a{font-family:hover{}})
+// and the caller leaves it alone. In <style> content an XML construct
+// -- the element's end, a CDATA or comment boundary -- stops the value
+// as a boundary the rewrite does not cross; inside CDATA only its own
+// end does, since </style> there is CSS text. In a style attribute the
+// value simply runs to the attribute's end or its ';'.
+ValueSpan scanValue(std::string_view text, std::size_t at, std::size_t bound, std::string_view styleName,
+    bool inCdata)
+{
+    char quote = 0;
+    bool comment = false;
+    int parens = 0;
+    for (std::size_t i = at; i < bound; ++i) {
+        if (!styleName.empty()) {
+            if (inCdata) {
+                if (text.compare(i, 3, "]]>") == 0)
+                    return {i, ValueEnd::Boundary};
+            } else if (text[i] == '<'
+                && (closeTagAt(text, i, styleName) || text.compare(i, 9, "<![CDATA[") == 0
+                    || text.compare(i, 4, "<!--") == 0 || text.compare(i, 2, "<?") == 0)) {
+                return {i, ValueEnd::Boundary};
+            }
+        }
+        const char c = text[i];
+        if (comment) {
+            if (c == '*' && i + 1 < bound && text[i + 1] == '/') {
+                comment = false;
+                ++i;
+            }
+        } else if (quote) {
+            if (c == '\\')
+                ++i;
+            else if (c == quote || c == '\n' || c == '\r')
+                quote = 0;
+        } else if (c == '/' && i + 1 < bound && text[i + 1] == '*') {
+            comment = true;
+            ++i;
+        } else if (c == '"' || c == '\'') {
+            quote = c;
+        } else if (c == '(') {
+            ++parens;
+        } else if (c == ')') {
+            parens = std::max(0, parens - 1);
+        } else if (parens == 0 && c == ';') {
+            return {i, ValueEnd::Semicolon};
+        } else if (parens == 0 && !styleName.empty() && c == '}') {
+            return {i, ValueEnd::BraceClose};
+        } else if (parens == 0 && !styleName.empty() && c == '{') {
+            return {i, ValueEnd::BraceOpen};
+        }
+    }
+    return {bound, ValueEnd::End};
+}
+
+// The '!' of a trailing !important in [begin, end), or npos. The flag
+// itself is left in the text; only the value before it is resolved.
+std::size_t importantAt(std::string_view text, std::size_t begin, std::size_t end)
+{
+    char quote = 0;
+    bool comment = false;
+    int parens = 0;
+    for (std::size_t i = begin; i < end; ++i) {
+        const char c = text[i];
+        if (comment) {
+            if (c == '*' && i + 1 < end && text[i + 1] == '/') {
+                comment = false;
+                ++i;
+            }
+            continue;
+        }
+        if (quote) {
+            if (c == '\\')
+                ++i;
+            else if (c == quote || c == '\n' || c == '\r')
+                quote = 0;
+            continue;
+        }
+        if (c == '/' && i + 1 < end && text[i + 1] == '*') {
+            comment = true;
+            ++i;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            quote = c;
+            continue;
+        }
+        if (c == '(')
+            ++parens;
+        else if (c == ')')
+            parens = std::max(0, parens - 1);
+        else if (c == '!' && parens == 0) {
+            std::size_t j = skipCssBlanks(text, i + 1, end, {});
+            if (j != std::string_view::npos && j + 9 <= end && equalCI(text.substr(j, 9), "important")) {
+                j = skipCssBlanks(text, j + 9, end, {});
+                if (j == end)
+                    return i;
+            }
+        }
+    }
+    return std::string_view::npos;
+}
+
+struct CssToken {
+    std::size_t begin = 0;
+    std::size_t end = 0;
+    bool comment = false;
+};
+
+// Whitespace-separated tokens of a shorthand value, with strings,
+// parentheses and comments kept whole: calc(1px + 2px) is one token,
+// and a comment is a token of its own so one standing in the family
+// part keeps the candidate from matching, as in a plain declaration.
+std::vector<CssToken> shorthandTokens(std::string_view text, std::size_t begin, std::size_t end)
+{
+    std::vector<CssToken> tokens;
+    std::size_t i = begin;
+    while (i < end) {
+        while (i < end && isSpace(text[i]))
+            ++i;
+        if (i >= end)
+            break;
+        CssToken token;
+        token.begin = i;
+        if (text.compare(i, 2, "/*") == 0) {
+            const std::size_t close = text.find("*/", i + 2);
+            token.end = close == std::string_view::npos || close + 2 > end ? end : close + 2;
+            token.comment = true;
+            tokens.push_back(token);
+            i = token.end;
+            continue;
+        }
+        char quote = 0;
+        int parens = 0;
+        while (i < end) {
+            const char c = text[i];
+            if (quote) {
+                if (c == '\\')
+                    ++i;
+                else if (c == quote || c == '\n' || c == '\r')
+                    quote = 0;
+            } else if (c == '"' || c == '\'') {
+                quote = c;
+            } else if (c == '(') {
+                ++parens;
+            } else if (c == ')') {
+                parens = std::max(0, parens - 1);
+            } else if (parens == 0 && (isSpace(c) || text.compare(i, 2, "/*") == 0)) {
+                break;
+            }
+            ++i;
+        }
+        token.end = std::min(i, end);
+        tokens.push_back(token);
+    }
+    return tokens;
+}
+
+bool lengthUnit(std::string_view unit)
+{
+    static const std::vector<std::string_view> units {
+        "px", "pt", "pc", "in", "cm", "mm", "q", "em", "rem", "ex", "rex", "ch", "rch", "cap", "rcap",
+        "ic", "ric", "lh", "rlh", "vw", "vh", "vi", "vb", "vmin", "vmax", "svw", "svh", "svi", "svb",
+        "svmin", "svmax", "lvw", "lvh", "lvi", "lvb", "lvmin", "lvmax", "dvw", "dvh", "dvi", "dvb",
+        "dvmin", "dvmax", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax",
+    };
+    for (const std::string_view known : units)
+        if (equalCI(unit, known))
+            return true;
+    return false;
+}
+
+struct SizeWord {
+    bool size = false;
+    bool zero = false; // a zero length or percentage: no size at all
+    std::size_t slash = std::string_view::npos; // '/' before a line-height, within the token
+};
+
+// Whether a shorthand token is the size word: a length or percentage
+// with a real unit (10deg is an angle, not a size), an absolute-size
+// keyword, or larger/smaller, each optionally carrying /line-height.
+// The word is read at parenthesis depth zero by construction, so a
+// length inside calc() never qualifies.
+SizeWord sizeWord(std::string_view token)
+{
+    SizeWord out;
+    char quote = 0;
+    int parens = 0;
+    std::size_t headEnd = token.size();
+    for (std::size_t i = 0; i < token.size(); ++i) {
+        const char c = token[i];
+        if (quote) {
+            if (c == '\\')
+                ++i;
+            else if (c == quote)
+                quote = 0;
+        } else if (c == '"' || c == '\'') {
+            quote = c;
+        } else if (c == '(') {
+            ++parens;
+        } else if (c == ')') {
+            parens = std::max(0, parens - 1);
+        } else if (c == '/' && parens == 0) {
+            out.slash = i;
+            headEnd = i;
+            break;
+        }
+    }
+    const std::string_view head = token.substr(0, headEnd);
+    for (const std::string_view keyword :
+        {"xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large", "larger", "smaller"})
+        if (equalCI(head, keyword)) {
+            out.size = true;
+            return out;
+        }
+    std::size_t i = 0;
+    bool digits = false;
+    bool nonzero = false;
+    while (i < head.size() && head[i] >= '0' && head[i] <= '9') {
+        digits = true;
+        nonzero = nonzero || head[i] != '0';
+        ++i;
+    }
+    if (i < head.size() && head[i] == '.') {
+        ++i;
+        while (i < head.size() && head[i] >= '0' && head[i] <= '9') {
+            digits = true;
+            nonzero = nonzero || head[i] != '0';
+            ++i;
+        }
+    }
+    if (!digits)
+        return out;
+    // An exponent, only where digits follow it: 12em and 12ex keep
+    // their units, 1.2e1px is a length.
+    if (i < head.size() && (head[i] == 'e' || head[i] == 'E')) {
+        std::size_t j = i + 1;
+        if (j < head.size() && (head[j] == '+' || head[j] == '-'))
+            ++j;
+        if (j < head.size() && head[j] >= '0' && head[j] <= '9') {
+            while (j < head.size() && head[j] >= '0' && head[j] <= '9')
+                ++j;
+            i = j;
+        }
+    }
+    const std::string_view unit = head.substr(i);
+    if (unit == "%" || lengthUnit(unit)) {
+        out.size = nonzero;
+        out.zero = !nonzero;
+    } else if (unit.empty() && !nonzero) {
+        out.zero = true; // font:0 Arial
+    }
+    return out;
+}
+
+bool functionToken(std::string_view token, std::string_view name)
+{
+    return token.size() > name.size() && equalCI(token.substr(0, name.size()), name)
+        && token[name.size()] == '(';
+}
+
+// One CSS declaration's value in [valueBegin, valueEnd): a font-family
+// list resolved whole, or a font shorthand whose family part alone is
+// resolved and whose prefix is left byte for byte. A shorthand with no
+// size word (a system-font keyword, a calc() size, a zero size), a
+// calc()/var() line-height, or no family part is left as written: the
+// renderer settles or ignores it onto the inherited face, and guessing
+// at its grammar would risk the declarations that do parse.
+void rewriteDeclaration(std::string_view text, std::size_t valueBegin, std::size_t valueEnd, bool shorthand,
+    bool root, const FontContext& context, std::vector<FontEdit>& edits)
+{
+    std::size_t coreLimit = valueEnd;
+    if (const std::size_t bang = importantAt(text, valueBegin, valueEnd); bang != std::string_view::npos)
+        coreLimit = bang;
+    std::size_t coreBegin = valueBegin;
+    while (coreBegin < coreLimit && isSpace(text[coreBegin]))
+        ++coreBegin;
+    std::size_t coreEnd = coreLimit;
+    while (coreEnd > coreBegin && isSpace(text[coreEnd - 1]))
+        --coreEnd;
+    if (!shorthand) {
+        if (coreBegin >= coreEnd) {
+            edits.push_back({valueBegin, valueBegin, context.picks.sans});
+            return;
+        }
+        if (const auto resolved = resolveDeclaration(text.substr(coreBegin, coreEnd - coreBegin), context, root))
+            edits.push_back({coreBegin, coreEnd, *resolved});
+        return;
+    }
+
+    const std::vector<CssToken> tokens = shorthandTokens(text, coreBegin, coreEnd);
+    std::size_t at = 0;
+    SizeWord size;
+    bool found = false;
+    for (; at < tokens.size(); ++at) {
+        const CssToken& token = tokens[at];
+        if (token.comment)
+            continue;
+        const std::string_view word = text.substr(token.begin, token.end - token.begin);
+        if (functionToken(word, "calc") || functionToken(word, "var"))
+            return; // a computed size or a substituted shorthand: not read here
+        size = sizeWord(word);
+        if (size.zero)
+            return;
+        if (size.size) {
+            found = true;
+            break;
+        }
+        // Style, variant, weight and stretch words before the size are
+        // not interpreted; only the size word's shape is recognised.
+    }
+    if (!found)
+        return;
+    std::size_t family = at + 1;
+    const auto lineHeightIsComputed = [&](std::string_view word) {
+        return functionToken(word, "calc") || functionToken(word, "var");
+    };
+    if (size.slash != std::string_view::npos) {
+        const CssToken& token = tokens[at];
+        const std::string_view after = text.substr(token.begin + size.slash + 1,
+            token.end - token.begin - size.slash - 1);
+        if (!after.empty()) {
+            if (lineHeightIsComputed(after))
+                return;
+        } else {
+            if (family >= tokens.size())
+                return;
+            const CssToken& height = tokens[family];
+            if (lineHeightIsComputed(text.substr(height.begin, height.end - height.begin)))
+                return;
+            ++family; // the line-height word, spaced from its slash
+        }
+    } else if (family < tokens.size() && text[tokens[family].begin] == '/') {
+        const CssToken& slash = tokens[family];
+        const std::string_view after = text.substr(slash.begin + 1, slash.end - slash.begin - 1);
+        if (!after.empty()) {
+            if (lineHeightIsComputed(after))
+                return;
+            ++family;
+        } else {
+            ++family;
+            if (family >= tokens.size())
+                return;
+            const CssToken& height = tokens[family];
+            if (lineHeightIsComputed(text.substr(height.begin, height.end - height.begin)))
+                return;
+            ++family;
+        }
+    }
+    if (family >= tokens.size())
+        return;
+    bool onlyComments = true;
+    for (std::size_t i = family; i < tokens.size(); ++i)
+        onlyComments = onlyComments && tokens[i].comment;
+    if (onlyComments)
+        return; // no family part to resolve
+    const std::size_t familyBegin = tokens[family].begin;
+    const std::string resolved = coreEnd - coreBegin > 8192
+        ? context.picks.sans
+        : resolveFamilyList(text.substr(familyBegin, coreEnd - familyBegin), context);
+    edits.push_back({familyBegin, coreEnd, resolved});
+}
+
+// Declarations in a style attribute's value. A property counts only
+// where a declaration starts -- the value's head or after a ';' outside
+// strings, comments and parentheses -- which is the same boundary
+// discipline as <style> content, minus the braces.
+void rewriteStyleAttribute(std::string_view text, std::size_t begin, std::size_t end, bool root,
+    const FontContext& context, std::vector<FontEdit>& edits)
+{
+    bool atStart = true;
+    char quote = 0;
+    bool comment = false;
+    int parens = 0;
+    for (std::size_t i = begin; i < end;) {
+        const char c = text[i];
+        if (comment) {
+            if (c == '*' && i + 1 < end && text[i + 1] == '/') {
+                comment = false;
+                i += 2;
+            } else {
+                ++i;
+            }
+            continue;
+        }
+        if (quote) {
+            if (c == '\\')
+                i += 2;
+            else {
+                if (c == quote || c == '\n' || c == '\r')
+                    quote = 0;
+                ++i;
+            }
+            continue;
+        }
+        if (c == '/' && i + 1 < end && text[i + 1] == '*') {
+            comment = true;
+            i += 2;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            quote = c;
+            atStart = false;
+            ++i;
+            continue;
+        }
+        if (c == '(') {
+            ++parens;
+            atStart = false;
+            ++i;
+            continue;
+        }
+        if (c == ')') {
+            parens = std::max(0, parens - 1);
+            atStart = false;
+            ++i;
+            continue;
+        }
+        if (parens == 0 && c == ';') {
+            atStart = true;
+            ++i;
+            continue;
+        }
+        if (isSpace(c)) {
+            ++i;
+            continue;
+        }
+        if (atStart && parens == 0 && (c == 'f' || c == 'F')) {
+            if (const auto property = matchProperty(text, i, end, {})) {
+                const ValueSpan value = scanValue(text, property->valueBegin, end, {}, false);
+                rewriteDeclaration(text, property->valueBegin, value.at, property->shorthand, root, context,
+                    edits);
+                i = value.at;
+                atStart = false;
+                continue;
+            }
+        }
+        atStart = false;
+        ++i;
+    }
+}
+
+// <style> content from `begin`, returning just past the closing tag (or
+// the end of the text). Termination follows the XML layer, not the CSS:
+// a </style> inside a CSS string or comment still ends the element,
+// exactly as the renderer cuts it, while one inside CDATA or an XML
+// comment does not. Declarations count only inside braces, where a
+// declaration starts, so selectors are never rewritten; @media and
+// other nesting simply raise the depth. CDATA content is CSS and is
+// rewritten; XML comments and instructions are skipped whole.
+std::size_t rewriteStyleContent(std::string_view text, std::size_t begin, std::string_view qualifiedName,
+    const FontContext& context, std::vector<FontEdit>& edits)
+{
+    int depth = 0;
+    bool atStart = false;
+    char quote = 0;
+    bool comment = false;
+    bool cdata = false;
+    bool xmlComment = false;
+    bool instruction = false;
+    int parens = 0;
+    std::size_t i = begin;
+    while (i < text.size()) {
+        if (xmlComment) {
+            if (text.compare(i, 3, "-->") == 0) {
+                xmlComment = false;
+                i += 3;
+            } else {
+                ++i;
+            }
+            continue;
+        }
+        if (instruction) {
+            if (text.compare(i, 2, "?>") == 0) {
+                instruction = false;
+                i += 2;
+            } else {
+                ++i;
+            }
+            continue;
+        }
+        if (cdata) {
+            if (text.compare(i, 3, "]]>") == 0) {
+                cdata = false;
+                i += 3;
+                continue;
+            }
+        } else if (text[i] == '<') {
+            if (closeTagAt(text, i, qualifiedName))
+                return tagEnd(text, i + 2);
+            if (text.compare(i, 9, "<![CDATA[") == 0) {
+                cdata = true;
+                i += 9;
+                continue;
+            }
+            if (text.compare(i, 4, "<!--") == 0) {
+                xmlComment = true;
+                i += 4;
+                continue;
+            }
+            if (text.compare(i, 2, "<?") == 0) {
+                instruction = true;
+                i += 2;
+                continue;
+            }
+        }
+        const char c = text[i];
+        if (comment) {
+            if (c == '*' && i + 1 < text.size() && text[i + 1] == '/') {
+                comment = false;
+                i += 2;
+            } else {
+                ++i;
+            }
+            continue;
+        }
+        if (quote) {
+            if (c == '\\')
+                i += 2;
+            else {
+                if (c == quote || c == '\n' || c == '\r')
+                    quote = 0;
+                ++i;
+            }
+            continue;
+        }
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            comment = true;
+            i += 2;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            quote = c;
+            atStart = false;
+            ++i;
+            continue;
+        }
+        if (c == '(') {
+            ++parens;
+            atStart = false;
+            ++i;
+            continue;
+        }
+        if (c == ')') {
+            parens = std::max(0, parens - 1);
+            atStart = false;
+            ++i;
+            continue;
+        }
+        if (parens == 0 && c == '{') {
+            ++depth;
+            atStart = true;
+            ++i;
+            continue;
+        }
+        if (parens == 0 && c == '}') {
+            depth = std::max(0, depth - 1);
+            atStart = true;
+            ++i;
+            continue;
+        }
+        if (parens == 0 && c == ';') {
+            atStart = true;
+            ++i;
+            continue;
+        }
+        if (isSpace(c)) {
+            ++i;
+            continue;
+        }
+        if (atStart && depth >= 1 && parens == 0 && (c == 'f' || c == 'F')) {
+            if (const auto property = matchProperty(text, i, text.size(), qualifiedName)) {
+                const ValueSpan value = scanValue(text, property->valueBegin, text.size(), qualifiedName, cdata);
+                if (value.kind == ValueEnd::BraceOpen || value.kind == ValueEnd::Boundary) {
+                    // A nested selector, or a value the XML layer cuts
+                    // across: leave it, and let the scanner meet the
+                    // brace or construct itself. Jumping there keeps
+                    // the pass linear however often the shape repeats.
+                    i = value.at;
+                    atStart = false;
+                    continue;
+                }
+                rewriteDeclaration(text, property->valueBegin, value.at, property->shorthand, false, context,
+                    edits);
+                i = value.at;
+                atStart = false;
+                continue;
+            }
+        }
+        atStart = false;
+        ++i;
+    }
+    return text.size();
+}
+
+// Script content is not read at all: straight to its closing tag, with
+// CDATA and XML comments stepped over as the XML layer steps over them
+// (a </script> inside either does not end the element; one inside a
+// script string does, as it does for the renderer).
+std::size_t skipScriptContent(std::string_view text, std::size_t begin, std::string_view qualifiedName)
+{
+    bool cdata = false;
+    bool xmlComment = false;
+    bool instruction = false;
+    std::size_t i = begin;
+    while (i < text.size()) {
+        if (xmlComment) {
+            if (text.compare(i, 3, "-->") == 0) {
+                xmlComment = false;
+                i += 3;
+            } else {
+                ++i;
+            }
+            continue;
+        }
+        if (instruction) {
+            if (text.compare(i, 2, "?>") == 0) {
+                instruction = false;
+                i += 2;
+            } else {
+                ++i;
+            }
+            continue;
+        }
+        if (cdata) {
+            if (text.compare(i, 3, "]]>") == 0) {
+                cdata = false;
+                i += 3;
+            } else {
+                ++i;
+            }
+            continue;
+        }
+        if (text[i] == '<') {
+            if (closeTagAt(text, i, qualifiedName))
+                return tagEnd(text, i + 2);
+            if (text.compare(i, 9, "<![CDATA[") == 0) {
+                cdata = true;
+                i += 9;
+                continue;
+            }
+            if (text.compare(i, 4, "<!--") == 0) {
+                xmlComment = true;
+                i += 4;
+                continue;
+            }
+            if (text.compare(i, 2, "<?") == 0) {
+                instruction = true;
+                i += 2;
+                continue;
+            }
+        }
+        ++i;
+    }
+    return text.size();
+}
+
 } // namespace
 
 Prepared prepare(std::string_view bytes)
@@ -1332,36 +2758,10 @@ Prepared prepare(std::string_view bytes)
         return out;
     }
 
-    // The root element: the first element in the file, past comments and
-    // processing instructions, and it must be <svg>.
-    std::size_t rootAt = std::string::npos;
-    std::size_t rootEnd = 0;
-    for (std::size_t i = 0; i < text.size();) {
-        const std::size_t lt = text.find('<', i);
-        if (lt == std::string::npos)
-            break;
-        if (text.compare(lt, 4, "<!--") == 0) {
-            const std::size_t close = text.find("-->", lt + 4);
-            if (close == std::string::npos)
-                break;
-            i = close + 3;
-            continue;
-        }
-        if (text.compare(lt, 2, "<?") == 0) {
-            const std::size_t close = text.find("?>", lt + 2);
-            if (close == std::string::npos)
-                break;
-            i = close + 2;
-            continue;
-        }
-        if (text.compare(lt, 2, "<!") == 0) {
-            i = tagEnd(text, lt + 2);
-            continue;
-        }
-        rootAt = lt;
-        rootEnd = tagEnd(text, lt + 1);
-        break;
-    }
+    // The root element, and it must be <svg>.
+    const RootTag root = findRoot(text);
+    const std::size_t rootAt = root.at;
+    const std::size_t rootEnd = root.end;
     if (rootAt == std::string::npos || !equalCI(std::string_view(text).substr(rootAt + 1, 3), "svg")
         || (rootAt + 4 < text.size() && isNameChar(text[rootAt + 4]))) {
         out.reason = SvgReason::NotSvg;
@@ -1618,6 +3018,192 @@ Prepared prepare(std::string_view bytes)
 
     out.text = std::move(text);
     out.reason = SvgReason::None;
+    return out;
+}
+
+FontPicks fontPicks(const std::vector<std::string>& families)
+{
+    const FamilyIndex index(families);
+    const auto& groups = preferenceGroups();
+    const auto firstPresent = [&index](const std::vector<std::string_view>& group) -> std::string {
+        for (const std::string_view name : group)
+            if (const std::string* present = index.find(name))
+                return *present;
+        return {};
+    };
+    FontPicks picks;
+    picks.cjkSans = firstPresent(groups[5]);
+    picks.cjkSerif = firstPresent(groups[6]);
+    picks.sans = firstPresent(groups[0]);
+    if (picks.sans.empty())
+        // A present CJK face beats a literal name that is not there
+        // and would land on the first enumerated family again; with
+        // neither, the literal is the floor and no worse than today.
+        picks.sans = picks.cjkSans.empty() ? "Arial" : picks.cjkSans;
+    // The other kinds fall back to the resolved sans pick, never to an
+    // absent literal: rewriting a generic family to a family that is
+    // not there would put it back on the first enumerated face.
+    const auto orSans = [&picks, &firstPresent, &groups](std::size_t group) {
+        std::string pick = firstPresent(groups[group]);
+        return pick.empty() ? picks.sans : pick;
+    };
+    picks.serif = orSans(1);
+    picks.mono = orSans(2);
+    picks.cursive = orSans(3);
+    picks.fantasy = orSans(4);
+    return picks;
+}
+
+std::vector<std::pair<std::string, std::vector<std::string>>> fontSubstitutions(const FontPicks& picks,
+    const std::vector<std::string>& families)
+{
+    const FamilyIndex index(families);
+    std::vector<std::pair<std::string, std::vector<std::string>>> out;
+    for (const AliasEntry& entry : aliasTable(picks, index)) {
+        std::vector<std::string> targets;
+        for (const std::string& target : entry.targets) {
+            if (target.empty())
+                continue;
+            bool seen = false;
+            for (const std::string& kept : targets)
+                seen = seen || equalCI(kept, target);
+            if (!seen)
+                targets.push_back(target);
+        }
+        if (!targets.empty())
+            out.emplace_back(entry.key, std::move(targets));
+    }
+    return out;
+}
+
+std::string applyFontFallback(std::string_view text, const std::vector<std::string>& families,
+    const FontPicks& picks)
+{
+    const FamilyIndex index(families);
+    const FontContext context(index, picks);
+    const RootTag root = findRoot(text);
+    // The root prepare() settled on, judged the same way: an <svg>
+    // opening (a namespace prefix after it is prepare()'s business,
+    // already settled). Only that tag takes the injected default and
+    // the root reading of inherit.
+    const bool rootIsSvg = root.at != std::string_view::npos
+        && equalCI(text.substr(root.at + 1, std::min<std::size_t>(3, text.size() - root.at - 1)), "svg")
+        && (root.at + 4 >= text.size() || !isNameChar(text[root.at + 4]));
+
+    std::vector<FontEdit> edits;
+    for (std::size_t i = 0; i < text.size();) {
+        const std::size_t lt = text.find('<', i);
+        if (lt == std::string_view::npos)
+            break;
+        i = lt;
+        if (text.compare(i, 4, "<!--") == 0) {
+            const std::size_t close = text.find("-->", i + 4);
+            i = close == std::string_view::npos ? text.size() : close + 3;
+            continue;
+        }
+        if (text.compare(i, 9, "<![CDATA[") == 0) {
+            const std::size_t close = text.find("]]>", i + 9);
+            i = close == std::string_view::npos ? text.size() : close + 3;
+            continue;
+        }
+        if (text.compare(i, 2, "<?") == 0) {
+            const std::size_t close = text.find("?>", i + 2);
+            i = close == std::string_view::npos ? text.size() : close + 2;
+            continue;
+        }
+        if (text.compare(i, 2, "</") == 0 || text.compare(i, 2, "<!") == 0) {
+            i = tagEnd(text, i + 2);
+            continue;
+        }
+        if (i + 1 >= text.size() || !nameStart(text[i + 1])) {
+            ++i; // a stray '<' in text names no element
+            continue;
+        }
+        const Tag tag = parseTag(text, i);
+        const bool isRoot = rootIsSvg && i == root.at;
+        for (const TagAttr& attr : tag.attrs) {
+            if (!attr.hasValue)
+                continue;
+            if (equalCI(attr.name, "font-family")) {
+                const std::string_view value = text.substr(attr.valueBegin, attr.valueEnd - attr.valueBegin);
+                if (const auto resolved = resolveDeclaration(value, context, isRoot)) {
+                    // An unquoted value gains quotes: a family name
+                    // with a space would otherwise split into further
+                    // attributes.
+                    edits.push_back({attr.valueBegin, attr.valueEnd,
+                        attr.quoted ? *resolved : "\"" + *resolved + "\""});
+                }
+            } else if (equalCI(attr.name, "style")) {
+                const std::size_t editsBefore = edits.size();
+                rewriteStyleAttribute(text, attr.valueBegin, attr.valueEnd, isRoot, context, edits);
+                if (!attr.quoted && edits.size() > editsBefore) {
+                    // Same split as an unquoted font-family value: a
+                    // resolved family with a space (Times New Roman)
+                    // would end the unquoted style value mid-name and
+                    // leave the rest as further attributes, so the
+                    // whole value gains quotes -- the quote character
+                    // the value does not already carry, if either.
+                    const std::string_view value
+                        = text.substr(attr.valueBegin, attr.valueEnd - attr.valueBegin);
+                    const char quote = value.find('"') == std::string_view::npos ? '"'
+                        : value.find('\'') == std::string_view::npos          ? '\''
+                                                                               : '\0';
+                    if (quote != '\0') {
+                        edits.push_back({attr.valueBegin, attr.valueBegin, std::string(1, quote)});
+                        edits.push_back({attr.valueEnd, attr.valueEnd, std::string(1, quote)});
+                    }
+                }
+            }
+        }
+        i = tag.end;
+        if (!tag.closed || tag.selfClosing)
+            continue;
+        if (tag.localName == "style")
+            i = rewriteStyleContent(text, i, tag.qualifiedName, context, edits);
+        else if (tag.localName == "script")
+            i = skipScriptContent(text, i, tag.qualifiedName);
+    }
+
+    // The default family on the root, for text that names none: the
+    // presentation attribute is the weakest word in the cascade, so
+    // every declaration of the drawing's own still overrides it, and it
+    // only settles the wholly unspecified chain. The root is re-read
+    // here rather than trusted from the scan, and an existing
+    // font-family attribute in any case -- even a valueless one, even
+    // duplicated -- blocks the injection: a second attribute of the
+    // name would fail the whole drawing's parse, the one regression
+    // this layer must not introduce. A namespaced x:font-family is not
+    // that attribute and does not block it. An unclosed root tag takes
+    // no injection; the renderer fails it as written.
+    if (rootIsSvg) {
+        const Tag tag = parseTag(text, root.at);
+        bool hasFamily = false;
+        for (const TagAttr& attr : tag.attrs)
+            hasFamily = hasFamily || equalCI(attr.name, "font-family");
+        if (!hasFamily && tag.closed) {
+            const std::size_t at = tag.selfClosing ? tag.slashAt : tag.gtAt;
+            edits.push_back({at, at, " font-family=\"" + context.picks.sans + "\""});
+        }
+    }
+
+    if (edits.empty())
+        return std::string(text);
+    std::ranges::stable_sort(edits, [](const FontEdit& a, const FontEdit& b) { return a.begin < b.begin; });
+    std::string out;
+    out.reserve(text.size());
+    std::size_t at = 0;
+    for (const FontEdit& edit : edits) {
+        if (edit.begin < at)
+            continue; // overlapping the last edit kept: the plainer text stands
+        out.append(text.substr(at, edit.begin - at));
+        out += edit.replacement;
+        at = edit.end;
+    }
+    out.append(text.substr(at));
+    // The second lock: what leaves here clears the same verification
+    // prepare() applied, or the verified input leaves instead.
+    if (!verified(out))
+        return std::string(text);
     return out;
 }
 

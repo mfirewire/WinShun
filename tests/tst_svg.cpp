@@ -11,7 +11,11 @@
 #include "Svg.h"
 #include "SvgText.h"
 
+#include <QCryptographicHash>
 #include <QDir>
+#include <QFontDatabase>
+#include <QProcess>
+#include <QProcessEnvironment>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
@@ -23,7 +27,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <functional>
+#include <string>
+#include <vector>
 
 using namespace ws;
 using extractproto::SvgLogicalKind;
@@ -746,6 +753,400 @@ void SvgTest::qmlFacesWired()
     // divided by it (that shrank the squares as zoom grew and
     // repainted millions of them a frame while panning).
     QVERIFY(body.contains(QRegularExpression(QStringLiteral("readonly property real cell: 10\\s*\\r?\\n"))));
+}
+
+void SvgTest::fontFallbackRewrite()
+{
+    // Qt-free, against a made-up font list: what a declaration resolves
+    // to is pinned row by row, whatever fonts the runner happens to
+    // have. Segoe UI and the YaHei/SimSun .ttc families are absent on
+    // purpose -- that is the shape the fallback exists for.
+    const std::vector<std::string> families = {"Arial", "Tahoma", "Times New Roman", "Consolas",
+        "SimHei", "FangSong", "My Custom Font", "Comic Sans MS", "Impact"};
+    const svgtext::FontPicks picks = svgtext::fontPicks(families);
+    QCOMPARE(picks.sans, std::string("Arial"));
+    QCOMPARE(picks.serif, std::string("Times New Roman"));
+    QCOMPARE(picks.mono, std::string("Consolas"));
+    QCOMPARE(picks.cursive, std::string("Comic Sans MS"));
+    QCOMPARE(picks.fantasy, std::string("Impact"));
+    QCOMPARE(picks.cjkSans, std::string("SimHei")); // YaHei not enumerated: the .ttf that is
+    QCOMPARE(picks.cjkSerif, std::string("FangSong"));
+
+    // Picks with nothing to pick from: sans falls to the CJK sans
+    // before the literal name, the other generics to the sans pick
+    // (never an uninstalled literal, which would land on the first
+    // enumerated family again), the CJK picks empty.
+    const svgtext::FontPicks bare = svgtext::fontPicks({});
+    QCOMPARE(bare.sans, std::string("Arial"));
+    QCOMPARE(bare.serif, std::string("Arial"));
+    QCOMPARE(bare.mono, std::string("Arial"));
+    QVERIFY(bare.cjkSans.empty() && bare.cjkSerif.empty());
+    QCOMPARE(svgtext::fontPicks({"SimHei"}).sans, std::string("SimHei"));
+    QCOMPARE(svgtext::fontPicks({"ARIAL"}).sans, std::string("ARIAL")); // enumerated spelling
+
+    // The substitution table, pair by pair.
+    const auto subs = svgtext::fontSubstitutions(picks, families);
+    const auto subFor = [&subs](const std::string& name) {
+        for (const auto& [key, value] : subs)
+            if (key == name)
+                return value;
+        return std::vector<std::string> {"<absent>"};
+    };
+    QCOMPARE(subFor("sans-serif"), (std::vector<std::string> {"Arial", "SimHei"}));
+    QCOMPARE(subFor("serif"), (std::vector<std::string> {"Times New Roman", "FangSong"}));
+    QCOMPARE(subFor("monospace"), (std::vector<std::string> {"Consolas", "SimHei"}));
+    QCOMPARE(subFor("cursive"), (std::vector<std::string> {"Comic Sans MS", "FangSong"}));
+    QCOMPARE(subFor("fantasy"), (std::vector<std::string> {"Impact"}));
+    QCOMPARE(subFor("fangsong"), (std::vector<std::string> {"FangSong"}));
+    QCOMPARE(subFor("Helvetica"), (std::vector<std::string> {"Arial", "SimHei"}));
+    QCOMPARE(subFor("Times"), (std::vector<std::string> {"Times New Roman", "FangSong"}));
+    QCOMPARE(subFor("Courier"), (std::vector<std::string> {"Consolas", "SimHei"}));
+    QCOMPARE(subFor("Sans Serif"), (std::vector<std::string> {"Arial", "SimHei"}));
+    QCOMPARE(subFor("MS Shell Dlg"), (std::vector<std::string> {"Tahoma"})); // Tahoma enumerated
+    QCOMPARE(subFor("Georgia"), (std::vector<std::string> {"Times New Roman"})); // absent preference
+    QCOMPARE(subFor("SimSun"), (std::vector<std::string> {"FangSong"}));
+    QCOMPARE(subFor(QStringLiteral("微软雅黑").toStdString()), (std::vector<std::string> {"SimHei"}));
+    QCOMPARE(subFor(QStringLiteral("宋体").toStdString()), (std::vector<std::string> {"FangSong"}));
+    bool shellSans = false;
+    for (const auto& [key, value] : svgtext::fontSubstitutions(bare, {})) {
+        QVERIFY2(!value.empty(), key.c_str());
+        if (key == "MS Shell Dlg")
+            shellSans = value == std::vector<std::string> {"Arial"}; // no Tahoma: the sans pick
+    }
+    QVERIFY(shellSans);
+
+    const auto rewritten = [&families, &picks](const std::string& svg) {
+        return svgtext::applyFontFallback(svg, families, picks);
+    };
+    // The root carries a sentinel installed family: retained as-is,
+    // it blocks the root injection, whose font-family="Arial" would
+    // otherwise mask every Arial-target row below.
+    const auto declares = [&rewritten](const std::string& body, const std::string& want) {
+        return rewritten("<svg viewBox=\"0 0 10 10\" font-family=\"My Custom Font\">" + body + "</svg>")
+                   .find(want)
+            != std::string::npos;
+    };
+    // Two passes: an installed family later in the list beats an alias
+    // earlier; an alias beats nothing.
+    QVERIFY(declares(R"(<text font-family="Tahoma, Arial">x</text>)", R"(font-family="Tahoma")"));
+    QVERIFY(declares(R"(<text font-family="NoSuchFamily123, Tahoma">x</text>)", R"(font-family="Tahoma")"));
+    QVERIFY(declares(R"(<text font-family="Helvetica, Tahoma">x</text>)", R"(font-family="Tahoma")"));
+    QVERIFY(declares(R"(<text font-family="Segoe UI, Tahoma">x</text>)", R"(font-family="Tahoma")"));
+    QVERIFY(declares(R"(<text font-family="Helvetica, NoSuchFamily123">x</text>)", R"(font-family="Arial")"));
+    QVERIFY(declares(R"(<text font-family="Helvetica, serif">x</text>)", R"(font-family="Times New Roman")"));
+    QVERIFY(declares("<text font-family=\"" + QStringLiteral("微软雅黑").toStdString() + ", Tahoma\">x</text>",
+        R"(font-family="Tahoma")"));
+    QVERIFY(declares(R"(<text font-family="NoSuchFamily123">x</text>)", R"(font-family="Arial")"));
+    QVERIFY(declares(R"(<text font-family="">x</text>)", R"(font-family="Arial")"));
+    QVERIFY(declares(R"(<text font-family="sans-serif">x</text>)", R"(font-family="Arial")"));
+    QVERIFY(declares(R"(<text font-family="SERIF">x</text>)", R"(font-family="Times New Roman")"));
+    QVERIFY(declares(R"(<text font-family="monospace">x</text>)", R"(font-family="Consolas")"));
+    QVERIFY(declares(R"(<text font-family="cursive">x</text>)", R"(font-family="Comic Sans MS")"));
+    QVERIFY(declares(R"(<text font-family="fantasy">x</text>)", R"(font-family="Impact")"));
+    QVERIFY(declares(R"(<text font-family="fangsong">x</text>)", R"(font-family="FangSong")"));
+    QVERIFY(declares(R"(<text font-family="My Custom Font">x</text>)", R"(<text font-family="My Custom Font">)"));
+    QVERIFY(declares(R"(<text font-family="tahoma">x</text>)", R"(font-family="Tahoma")"));
+    QVERIFY(declares(R"(<text font-family="inherit">x</text>)", R"(font-family="inherit")"));
+    QVERIFY(declares(R"(<text font-family="unset">x</text>)", R"(font-family="unset")"));
+    QVERIFY(declares(R"(<text font-family="initial">x</text>)", R"(font-family="Arial")"));
+    QVERIFY(declares(R"(<text font-family="revert-layer">x</text>)", R"(font-family="Arial")"));
+    QVERIFY(declares(R"(<text font-family="var(--x)">x</text>)", R"(font-family="var(--x)")"));
+    QVERIFY(declares(R"(<text font-family="inherit, Arial">x</text>)", R"(font-family="Arial")"));
+    QVERIFY(declares(R"(<text font-family="'serif'">x</text>)", R"(font-family="Arial")")); // quoted: a family name, not the generic
+    QVERIFY(declares(R"(<text style="font-family:'serif'">x</text>)", "font-family:Arial"));
+    QVERIFY(declares(R"(<text font-family="&quot;serif&quot;">x</text>)", R"(font-family="Arial")")); // reference-spelled quotes: no match, sans
+    QVERIFY(declares(R"(<text font-family="Arial /*c*/, Tahoma">x</text>)", R"(font-family="Tahoma")"));
+    QVERIFY(declares(R"(<text font-family="Arial&#44; Tahoma">x</text>)", R"(font-family="Arial")"));
+    QVERIFY(declares(R"(<text font-family=Tahoma/>)", R"(font-family="Tahoma"/>)"));
+    // An unquoted style value gains quotes whole when a declaration in
+    // it is rewritten: the resolved name's spaces must not split the
+    // value into further attributes.
+    QVERIFY(declares(R"(<text style=font-family:serif>x</text>)",
+        R"(style="font-family:Times New Roman")"));
+    QVERIFY(declares(R"(<text style=font-family:>x</text>)", R"(style="font-family:Arial")"));
+    QVERIFY(declares(R"(<text style=font-family:'serif'>x</text>)", R"(style="font-family:Arial")"));
+    QVERIFY(declares(R"(<text style=font-family:"serif">x</text>)", R"(style='font-family:Arial')"));
+    QVERIFY(declares(R"(<text style="font-family: NoSuchFamily123, Tahoma !important">x</text>)",
+        "font-family: Tahoma !important"));
+    QVERIFY(declares(R"(<style>.a{font-family:serif}</style><text class="a">x</text>)",
+        "font-family:Times New Roman"));
+    QVERIFY(declares(R"(<style>@media all{.a{FONT-FAMILY : monospace}}</style><text class="a">x</text>)",
+        "FONT-FAMILY : Consolas"));
+    QVERIFY(declares(R"(<svg:style>.a{font-family:serif}</svg:style><text class="a">x</text>)",
+        "font-family:Times New Roman"));
+    QVERIFY(declares(R"(<style><![CDATA[.a{font-family:serif}]]></style><text class="a">x</text>)",
+        "font-family:Times New Roman"));
+    // The font shorthand: only the family part is rewritten.
+    QVERIFY(declares(R"(<text style="font: italic bold 12px/1.5 NoSuchFamily123, Arial">x</text>)",
+        "font: italic bold 12px/1.5 Arial"));
+    QVERIFY(declares(R"(<text style="font: oblique 10deg 12px Tahoma">x</text>)",
+        "font: oblique 10deg 12px Tahoma"));
+    QVERIFY(declares(R"(<text style="font:12px / 1.5 NoSuchFamily123, Tahoma">x</text>)",
+        "font:12px / 1.5 Tahoma"));
+    QVERIFY(declares(R"(<text style="font:12PX NoSuchFamily123, Tahoma">x</text>)", "font:12PX Tahoma"));
+    QVERIFY(declares(R"(<text style="font:LARGE NoSuchFamily123, Tahoma">x</text>)", "font:LARGE Tahoma"));
+    QVERIFY(declares(R"(<text style="font:menu">x</text>)", "font:menu"));
+    QVERIFY(declares(R"(<text style="font:calc(12px) Tahoma">x</text>)", "font:calc(12px) Tahoma"));
+    QVERIFY(declares(R"(<text style="font:12px/calc(1.5) Tahoma">x</text>)", "font:12px/calc(1.5) Tahoma"));
+
+    // Root injection, and never a second font-family attribute (that
+    // would fail the whole load).
+    QVERIFY(rewritten(R"(<svg viewBox="0 0 10 10"><text>x</text></svg>)")
+                .find(R"(<svg viewBox="0 0 10 10" font-family="Arial">)")
+        != std::string::npos);
+    QVERIFY(rewritten(R"(<svg viewBox="0 0 10 10" FONT-FAMILY="serif"><text>x</text></svg>)")
+                .find(R"(font-family="Arial")")
+        == std::string::npos);
+    QVERIFY(rewritten(R"(<svg viewBox="0 0 10 10" style="fill:red"><text>x</text></svg>)")
+                .find(R"(font-family="Arial")")
+        != std::string::npos);
+    QVERIFY(rewritten(R"(<svg viewBox="0 0 10 10"/>)").find(R"(font-family="Arial"/>)") != std::string::npos);
+    QVERIFY(rewritten(R"(<svg viewBox="0 0 10 10" font-family="inherit"><text>x</text></svg>)")
+                .find(R"(font-family="Arial")")
+        != std::string::npos); // root inherit has no parent
+    QVERIFY(rewritten(R"(<svg viewBox="0 0 10 10" style="font-family:unset"><text>x</text></svg>)")
+                .find("font-family:Arial")
+        != std::string::npos);
+    QCOMPARE(rewritten(R"(<svg viewBox="0 0 10 10")"), std::string(R"(<svg viewBox="0 0 10 10")"));
+
+    // Nothing that is not a declaration is rewritten.
+    const std::string kept = rewritten(
+        R"(<svg viewBox="0 0 10 10"><title>font-family:serif</title><text data-note="font-family:serif">font-family:serif</text>)"
+        R"(<!-- font-family:serif --><script>var s="font-family:serif";</script>)"
+        R"(<style>.font-family:hover{fill:red}.a{content:"font-family:serif";--font-family:serif;my-font-family:serif}</style></svg>)");
+    QVERIFY(kept.find(R"(<title>font-family:serif</title>)") != std::string::npos);
+    QVERIFY(kept.find(R"(data-note="font-family:serif")") != std::string::npos);
+    QVERIFY(kept.find(R"(>font-family:serif</text>)") != std::string::npos);
+    QVERIFY(kept.find("<!-- font-family:serif -->") != std::string::npos);
+    QVERIFY(kept.find(R"(<script>var s="font-family:serif";</script>)") != std::string::npos);
+    QVERIFY(kept.find(R"(.font-family:hover{fill:red})") != std::string::npos);
+    QVERIFY(kept.find(R"(content:"font-family:serif")") != std::string::npos);
+    QVERIFY(kept.find("--font-family:serif") != std::string::npos);
+    QVERIFY(kept.find("my-font-family:serif") != std::string::npos);
+    QVERIFY(declares(R"(<style>.a{.font-family:hover{fill:red}}</style><text>x</text>)",
+        ".a{.font-family:hover{fill:red}}"));
+    QVERIFY(declares(R"(<text x:font-family="serif">x</text>)", R"(x:font-family="serif")"));
+
+    // More of the plan's rows: quoted comma family, escaped and
+    // character-reference spellings, name boundaries, style shapes.
+    QVERIFY(declares(R"(<text font-family="'No, Such', Tahoma">x</text>)", R"(font-family="Tahoma")"));
+    QVERIFY(declares(R"(<text font-family="Taho\6d a">x</text>)", R"(font-family="Tahoma")"));
+    QVERIFY(declares(R"(<text font-family="Taho&#109;a">x</text>)", R"(font-family="Tahoma")"));
+    QVERIFY(declares(R"(<text font-family="Arial /*c*/">x</text>)", R"(<text font-family="Arial">)"));
+    QVERIFY(declares(R"(<text font-family="MS Shell Dlg">x</text>)", R"(font-family="Tahoma")"));
+    QVERIFY(declares(R"(<style>.a{xfont-family:serif;#font-family:serif;font-family-x:serif}</style><text class="a">x</text>)",
+        "xfont-family:serif;#font-family:serif;font-family-x:serif"));
+    QVERIFY(declares(R"(<text style="xfont-family:serif">x</text>)", "xfont-family:serif"));
+    QVERIFY(declares(R"(<style/><text font-family="serif">x</text>)", R"(font-family="Times New Roman")"));
+    QVERIFY(declares(R"(<style>.a{content:"</style><text font-family="serif">x</text>)",
+        R"(font-family="Times New Roman")"));
+    QVERIFY(declares(R"(<![CDATA[font-family:serif]]><text font-family="serif">x</text>)",
+        "<![CDATA[font-family:serif]]>"));
+    QCOMPARE(bare.cursive, std::string("Arial"));
+    QCOMPARE(bare.fantasy, std::string("Arial"));
+    // An empty CJK pick is a miss, never an empty declaration.
+    QVERIFY(svgtext::applyFontFallback(R"(<svg viewBox="0 0 10 10"><text font-family="fangsong">x</text></svg>)",
+                {}, bare)
+                .find(R"(font-family="Arial")")
+        != std::string::npos);
+    // Substitution order is pinned, not only membership.
+    QCOMPARE(subs.front().first, std::string("sans-serif"));
+    QVERIFY(subs.size() > 10 && subs[1].first == "ui-sans-serif");
+    // Safety: a hostile enumerated family is skipped, a stripped
+    // @font-face does not come back, and verified input stays verified
+    // in shape (no external reference is introduced by the rewrite).
+    const std::vector<std::string> hostile = {"Arial", "Evil\" href=\"http://example.invalid/"};
+    const std::string safe = svgtext::applyFontFallback(
+        R"(<svg viewBox="0 0 10 10"><text font-family="Evil&quot; href=&quot;http://example.invalid/">x</text></svg>)",
+        hostile, svgtext::fontPicks(hostile));
+    QVERIFY(safe.find(R"(<text font-family="Arial">)") != std::string::npos);
+    const svgtext::Prepared prepared = svgtext::prepare(
+        R"(<svg viewBox="0 0 10 10"><style>@font-face{font-family:x;src:url(evil.woff)}</style><text>x</text></svg>)");
+    QCOMPARE(prepared.reason, SvgReason::None);
+    const std::string after = rewritten(prepared.text);
+    QVERIFY(after.find("@font-face") == std::string::npos);
+    QVERIFY(after.find("evil.woff") == std::string::npos);
+    QVERIFY(after.find("http") == std::string::npos);
+
+    // Constructed inputs stay linear through the rewrite too.
+    const auto repeated = [](const char* piece, int times) {
+        std::string out;
+        for (int i = 0; i < times; ++i)
+            out += piece;
+        return out;
+    };
+    for (const std::string& needle : {repeated(R"(<text font-family=")", 20000),
+             repeated("<style", 20000), repeated("<style>{font-family:", 20000),
+             repeated("<!--", 50000), repeated("<![CDATA[", 20000),
+             std::string(R"(<svg><text font-family=")") + repeated("NoSuchFamily123,", 5000)
+                 + R"("x</text></svg>)"}) {
+        QElapsedTimer timer;
+        timer.start();
+        const std::string out = rewritten(needle);
+        QVERIFY(timer.elapsed() < 5000);
+        QVERIFY(out.size() <= needle.size() * 4 + 1024);
+    }
+}
+
+void SvgTest::fontFallbackRenders()
+{
+    // The gate child: a fresh process whose first drawing has no text
+    // (the font layer is skipped whole), then two text drawings that
+    // must still get it built. Hashes only; the parent holds the
+    // references, so nothing here pre-builds the cache in question.
+    if (!qEnvironmentVariable("WS_SVG_GATE_CHILD").isEmpty()) {
+        // Hashes to a file the parent reads: qInfo/pipe capture from
+        // a re-exec'd QtTest child proved empty in the spike run.
+        const QString outPath = qEnvironmentVariable("WS_SVG_GATE_OUT");
+        if (!outPath.isEmpty())
+            std::freopen(outPath.toUtf8().constData(), "w", stdout);
+        const auto hashOf = [](const std::string& svg) {
+            const extract::SvgPicture picture = draw(svg);
+            return QString::fromLatin1(QCryptographicHash::hash(
+                QByteArray(picture.bgra.data(), static_cast<qsizetype>(picture.bgra.size())),
+                QCryptographicHash::Sha256).toHex());
+        };
+        std::printf("gate notext %s\n", qPrintable(hashOf(
+            R"(<svg viewBox="0 0 800 100"><rect width="800" height="100" fill="#00aa00"/></svg>)")));
+        std::printf("gate unspec %s\n", qPrintable(hashOf(
+            R"(<svg viewBox="0 0 800 100"><text x="10" y="50" font-size="32">o n m w W x - Unique</text></svg>)")));
+        std::printf("gate tahoma %s\n", qPrintable(hashOf(
+            R"(<svg viewBox="0 0 800 100"><text x="10" y="50" font-size="32" font-family="NoSuchFamily123, Tahoma">o n m w W x - Unique</text></svg>)")));
+        std::fflush(stdout);
+        return;
+    }
+    // The pins' premise, hard: a changed runner font set is a signal,
+    // not a flake to retry past.
+    const QStringList families = QFontDatabase::families();
+    for (const char* family : {"Arial", "Times New Roman", "Consolas", "Tahoma"})
+        QVERIFY2(families.contains(QString::fromLatin1(family)), family);
+
+    const auto form = [](const std::string& attrs, const std::string& before = "",
+                          const std::string& body = "o n m w W x - Unique") {
+        return draw("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 800 100\">" + before
+            + "<text x=\"10\" y=\"50\" font-size=\"32\" fill=\"#000000\" " + attrs + ">" + body
+            + "</text></svg>");
+    };
+    const extract::SvgPicture arial = form(R"(font-family="Arial")");
+    QCOMPARE(arial.header.reason, SvgReason::None);
+    // Shapes that used to land on the first enumerated family, the
+    // sample's unspecified text first. (Were that family Arial itself
+    // this group could not tell; the non-Arial targets below and the
+    // Qt-free pins carry that.)
+    QCOMPARE(form("").bgra, arial.bgra);
+    QCOMPARE(form(R"(font-family="sans-serif")").bgra, arial.bgra);
+    QCOMPARE(form(R"(font-family="Arial, Helvetica, sans-serif")").bgra, arial.bgra);
+    QCOMPARE(form(R"(font-family="NoSuchFamily123, Arial")").bgra, arial.bgra);
+    QCOMPARE(form(R"(font-family="NoSuchFamily123")").bgra, arial.bgra);
+    QCOMPARE(form(R"(font-family="Helvetica")").bgra, arial.bgra);
+    QCOMPARE(form(R"(class="a")", R"(<style>.a{font-family:NoSuchFamily123, Arial}</style>)").bgra, arial.bgra);
+    QCOMPARE(form(R"(style="font-family:NoSuchFamily123, Arial")").bgra, arial.bgra);
+    const extract::SvgPicture tahoma = form(R"(font-family="Tahoma")");
+    const extract::SvgPicture times = form(R"(font-family="Times New Roman")");
+    const extract::SvgPicture consolas = form(R"(font-family="Consolas")");
+    QCOMPARE(form(R"(font-family="NoSuchFamily123, Tahoma")").bgra, tahoma.bgra);
+    QCOMPARE(form(R"(font-family="NoSuchFamily123, serif")").bgra, times.bgra);
+    QCOMPARE(form(R"(font-family="serif")").bgra, times.bgra);
+    QCOMPARE(form(R"(font-family="monospace")").bgra, consolas.bgra);
+    QVERIFY(tahoma.bgra != arial.bgra); // an installed family is not flattened to Arial
+
+    // The sample's shape: many texts, no font-family anywhere.
+    const auto sampleShape = [](const std::string& rootAttrs) {
+        std::string svg = "<svg viewBox=\"-50 -30 800 450\"" + rootAttrs + ">";
+        for (int i = 0; i < 12; ++i)
+            svg += "<text x=\"0\" y=\"" + std::to_string(i * 30)
+                + "\" font-size=\"20\">o n m w W x - Unique</text>";
+        return draw(svg + "</svg>");
+    };
+    QCOMPARE(sampleShape("").bgra, sampleShape(R"( font-family="Arial")").bgra);
+
+    // In the real sandbox process: the production path (enumerate
+    // under the restricted token, then rewrite) is pinned, not only
+    // this process's. The unspecified/Arial pair alone would converge
+    // even if enumeration failed in the sandbox (the literal Arial
+    // fallback meets the explicit Arial), so a list resolving to
+    // Tahoma -- a face enumeration must actually find -- is pinned
+    // against the explicit Tahoma shape, and Tahoma against Arial.
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    DocExtractor extractor(1, DocExtractor::Priority::Normal);
+    const auto sandboxed = [&dir, &extractor](const QString& name, const std::string& svg) {
+        const QString path = dir.filePath(name);
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly))
+            return std::string();
+        file.write(svg.data(), static_cast<qsizetype>(svg.size()));
+        file.close();
+        const DocExtractor::SvgRendered drawn
+            = extractor.renderSvg(QDir::toNativeSeparators(path).toStdWString(), [] { return false; });
+        return drawn.status == Status::Ok ? drawn.bgra : std::string();
+    };
+    const std::string sandboxUnspec = sandboxed(QStringLiteral("unspec.svg"),
+        R"(<svg viewBox="0 0 800 100"><text x="10" y="50" font-size="32">o n m w W x - Unique</text></svg>)");
+    QVERIFY(!sandboxUnspec.empty());
+    const std::string sandboxArial = sandboxed(QStringLiteral("arial.svg"),
+        R"(<svg viewBox="0 0 800 100"><text x="10" y="50" font-size="32" font-family="Arial">o n m w W x - Unique</text></svg>)");
+    QCOMPARE(sandboxUnspec, sandboxArial);
+    const std::string sandboxTahoma = sandboxed(QStringLiteral("tahoma.svg"),
+        R"(<svg viewBox="0 0 800 100"><text x="10" y="50" font-size="32" font-family="Tahoma">o n m w W x - Unique</text></svg>)");
+    QVERIFY(!sandboxTahoma.empty());
+    QVERIFY(sandboxTahoma != sandboxArial);
+    QCOMPARE(sandboxed(QStringLiteral("list.svg"),
+                 R"(<svg viewBox="0 0 800 100"><text x="10" y="50" font-size="32" font-family="NoSuchFamily123, Tahoma">o n m w W x - Unique</text></svg>)"),
+        sandboxTahoma);
+
+    // The no-text gate, in a child process (above).
+    QProcess child;
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("WS_SVG_GATE_CHILD"), QStringLiteral("1"));
+    const QString gatePath = dir.filePath(QStringLiteral("gate.txt"));
+    env.insert(QStringLiteral("WS_SVG_GATE_OUT"), gatePath);
+    child.setProcessEnvironment(env);
+    child.setProcessChannelMode(QProcess::MergedChannels);
+    child.start(QCoreApplication::applicationFilePath(), {QStringLiteral("fontFallbackRenders")});
+    QVERIFY(child.waitForFinished(60000));
+    QFile gateFile(gatePath);
+    const QString gateOut = gateFile.open(QIODevice::ReadOnly)
+        ? QString::fromUtf8(gateFile.readAll()) : QString();
+    QCOMPARE(child.exitCode(), 0);
+    const auto gateHash = [&gateOut](const char* name) {
+        const QRegularExpressionMatch found = QRegularExpression(
+            QStringLiteral("gate ") + QString::fromLatin1(name) + QStringLiteral(" ([0-9a-f]{64})"))
+                                                 .match(gateOut);
+        return found.hasMatch() ? found.captured(1) : QString();
+    };
+    const auto hashOf = [](const extract::SvgPicture& picture) {
+        return QString::fromLatin1(QCryptographicHash::hash(
+            QByteArray(picture.bgra.data(), static_cast<qsizetype>(picture.bgra.size())),
+            QCryptographicHash::Sha256).toHex());
+    };
+    QCOMPARE(gateHash("notext"), hashOf(draw(R"(<svg viewBox="0 0 800 100"><rect width="800" height="100" fill="#00aa00"/></svg>)")));
+    QCOMPARE(gateHash("unspec"), hashOf(form("")));
+    QCOMPARE(gateHash("tahoma"), hashOf(tahoma));
+
+    // Chinese: unspecified text reaches a real CJK face, told from
+    // tofu by two different strings drawing differently (a .notdef
+    // box is the same box for every character).
+    std::vector<std::string> familyNames;
+    for (const QString& family : families)
+        familyNames.push_back(family.toStdString());
+    const svgtext::FontPicks picks = svgtext::fontPicks(familyNames);
+    if (picks.cjkSans.empty()) {
+        QVERIFY(picks.cjkSans.empty());
+        qWarning("fontFallbackRenders: no CJK family enumerated; the Chinese shape is not "
+                 "discriminated on this runner. Families: %s",
+            qPrintable(families.join(QStringLiteral("|"))));
+    } else {
+        const std::string zh = QStringLiteral("中文测试").toStdString();
+        const std::string zhAlt = QStringLiteral("汉字测验").toStdString();
+        const extract::SvgPicture pickForm = form("font-family=\"" + picks.cjkSans + "\"", "", zh);
+        QVERIFY(pickForm.bgra != form("font-family=\"" + picks.cjkSans + "\"", "", zhAlt).bgra);
+        const extract::SvgPicture unspecZh = form("", "", zh);
+        QVERIFY(unspecZh.bgra != form("", "", zhAlt).bgra); // not tofu
+        // No exact equality with pickForm: the engine's own fallback
+        // may settle on another real CJK family, which is not a
+        // failure; not-tofu above is the criterion.
+    }
 }
 
 QTEST_MAIN(SvgTest)
