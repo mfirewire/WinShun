@@ -16918,14 +16918,17 @@ private slots:
     void contentStaleStoredText()
     {
         QTemporaryDir dir;
-        ContentIndex index(dir.path());
         const doctext::DocText stored {u"圖書館 café\n"_s.toStdString(), {}, {}, false};
-        QVERIFY(index.add(10, grams::ofPhrase(u"圖書館"_s), false, 42, 0, ContentIndex::packText(stored)));
-        std::vector<EntryId> ids(16, kNoEntry);
-        std::iota(ids.begin(), ids.end(), EntryId {0});
-        std::vector<std::uint64_t> segments;
-        std::vector<char> saved = index.serialize(ids, segments);
-        saved[0] = 9; // a v9 state: grams unfolded, text kept
+        std::vector<char> saved;
+        {
+            ContentIndex index(dir.path());
+            QVERIFY(index.add(10, grams::ofPhrase(u"圖書館"_s), false, 42, 0, ContentIndex::packText(stored)));
+            std::vector<EntryId> ids(16, kNoEntry);
+            std::iota(ids.begin(), ids.end(), EntryId {0});
+            std::vector<std::uint64_t> segments;
+            saved = index.serialize(ids, segments);
+            saved[0] = 9; // a v9 state: grams unfolded, text kept
+        } // one index at a time in a directory: its text file is not write-shared
         ContentIndex upgraded(dir.path());
         QVERIFY(upgraded.restore(saved, 16));
         QVERIFY(upgraded.storedCheck(10));
@@ -17134,11 +17137,14 @@ private slots:
         ContentIndex older(dir.path());
         QVERIFY(older.restore(saved, 3));
         QVERIFY(older.takeChanged());
-        // Only the empty documents are read again (which were too large
-        // was not recorded before v8); a live document keeps its state.
+        // The empty documents are read again (which of them were too
+        // large was not recorded before v8), and so are the live ones:
+        // before v11 their grams were not folded. Neither live document
+        // has a stored text to confirm from.
         QCOMPARE(older.documents()[0].need, ContentIndex::Need::Read);
-        QCOMPARE(older.documents()[1].need, ContentIndex::Need::None);
-        QCOMPARE(older.documents()[2].need, ContentIndex::Need::None);
+        QCOMPARE(older.documents()[1].need, ContentIndex::Need::Read);
+        QCOMPARE(older.documents()[2].need, ContentIndex::Need::Read);
+        QVERIFY(!older.documents()[1].storedCheck && !older.documents()[2].storedCheck);
         QVERIFY(older.lookup(u"报告"_s).large.empty());
         saved[0] = 6;
         QVERIFY(!ContentIndex(dir.filePath(u"older"_s)).restore(saved, 3)); // older still: not read

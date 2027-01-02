@@ -741,79 +741,89 @@ private slots:
         const EntryId large = doc("f.txt");
         QVERIFY(txt != kNoEntry && ascii != kNoEntry && trad != kNoEntry && sheet != kNoEntry);
         QVERIFY(empty != kNoEntry && large != kNoEntry);
-        ContentIndex index(dir.path());
         const doctext::DocText asciiText {"quarterly report\n", {}, {}, false};
         const doctext::DocText tradText {u"圖書館\n"_s.toStdString(), {}, {}, false};
         doctext::DocText sheetText {u"圖書館\n"_s.toStdString(), {}, {}, true};
         sheetText.sheets.push_back("Sheet1");
-        QVERIFY(index.add(txt, grams::ofPhrase(u"笔记"_s), false, 1, 0));
-        QVERIFY(index.add(ascii, grams::ofPhrase(u"quarterly"_s), false, 2, 0, ContentIndex::packText(asciiText)));
-        QVERIFY(index.add(trad, grams::ofPhrase(u"圖書館"_s), false, 3, 0, ContentIndex::packText(tradText)));
-        QVERIFY(index.add(sheet, grams::ofPhrase(u"圖書館"_s), false, 4, 0, ContentIndex::packText(sheetText)));
-        QVERIFY(index.add(empty, {}, true, 5, 0));
-        QVERIFY(index.add(large, {}, true, 6, 0, {}, true)); // empty, too large: stands
         std::vector<EntryId> ids(files.slotCount());
         std::iota(ids.begin(), ids.end(), EntryId {0});
-        std::vector<std::uint64_t> segments;
-        std::vector<char> saved = index.serialize(ids, segments);
-        saved[0] = 9;
+        std::vector<char> saved;
+        {
+            ContentIndex index(dir.path());
+            QVERIFY(index.add(txt, grams::ofPhrase(u"笔记"_s), false, 1, 0));
+            QVERIFY(index.add(ascii, grams::ofPhrase(u"quarterly"_s), false, 2, 0, ContentIndex::packText(asciiText)));
+            QVERIFY(index.add(trad, grams::ofPhrase(u"圖書館"_s), false, 3, 0, ContentIndex::packText(tradText)));
+            QVERIFY(index.add(sheet, grams::ofPhrase(u"圖書館"_s), false, 4, 0, ContentIndex::packText(sheetText)));
+            QVERIFY(index.add(empty, {}, true, 5, 0));
+            QVERIFY(index.add(large, {}, true, 6, 0, {}, true)); // empty, too large: stands
+            std::vector<std::uint64_t> segments;
+            saved = index.serialize(ids, segments);
+            saved[0] = 9;
+        } // one index at a time in a directory: its text file is not write-shared
 
-        ContentIndex upgraded(dir.path());
-        QVERIFY(upgraded.restore(saved, files.slotCount(), &files));
-        QVERIFY(upgraded.takeChanged());
-        const auto needOf = [](const ContentIndex& c, EntryId id) {
-            for (const auto& d : c.documents()) {
-                if (d.entry == id)
-                    return d.need;
+        {
+            ContentIndex upgraded(dir.path());
+            QVERIFY(upgraded.restore(saved, files.slotCount(), &files));
+            QVERIFY(upgraded.takeChanged());
+            const auto needOf = [](const ContentIndex& c, EntryId id) {
+                for (const auto& d : c.documents()) {
+                    if (d.entry == id)
+                        return d.need;
+                }
+                return ContentIndex::Need::None;
+            };
+            QCOMPARE(needOf(upgraded, txt), ContentIndex::Need::Read);
+            QVERIFY(!upgraded.storedCheck(txt)); // no stored text to confirm from
+            for (const EntryId id : {ascii, trad, sheet}) {
+                QCOMPARE(needOf(upgraded, id), ContentIndex::Need::Read);
+                QVERIFY(upgraded.storedCheck(id));
             }
-            return ContentIndex::Need::None;
-        };
-        QCOMPARE(needOf(upgraded, txt), ContentIndex::Need::Read);
-        QVERIFY(!upgraded.storedCheck(txt)); // no stored text to confirm from
-        for (const EntryId id : {ascii, trad, sheet}) {
-            QCOMPARE(needOf(upgraded, id), ContentIndex::Need::Read);
-            QVERIFY(upgraded.storedCheck(id));
-        }
-        QCOMPARE(needOf(upgraded, empty), ContentIndex::Need::None);
-        QCOMPARE(needOf(upgraded, large), ContentIndex::Need::None);
-        // A flagged document is a forced candidate whatever its grams say.
-        const ContentIndex::Lookup lookup = upgraded.lookup(u"图书馆"_s);
-        QVERIFY(lookup.usable && !lookup.decisive);
-        QCOMPARE(lookup.stale, (std::vector<EntryId> {ascii, trad, sheet})); // every flagged one
-        QVERIFY(!upgraded.knows(trad));
-        QCOMPARE(upgraded.docStamp(trad), std::optional<std::uint32_t> {3});
-        const std::optional<doctext::DocText> kept = upgraded.textOf(trad);
-        QVERIFY(kept && kept->text == tradText.text);
+            QCOMPARE(needOf(upgraded, empty), ContentIndex::Need::None);
+            QCOMPARE(needOf(upgraded, large), ContentIndex::Need::None);
+            // A flagged document is a forced candidate whatever its grams say.
+            const ContentIndex::Lookup lookup = upgraded.lookup(u"图书馆"_s);
+            QVERIFY(lookup.usable && !lookup.decisive);
+            QCOMPARE(lookup.stale, (std::vector<EntryId> {ascii, trad, sheet})); // every flagged one
+            QVERIFY(!upgraded.knows(trad));
+            QCOMPARE(upgraded.docStamp(trad), std::optional<std::uint32_t> {3});
+            const std::optional<doctext::DocText> kept = upgraded.textOf(trad);
+            QVERIFY(kept && kept->text == tradText.text);
 
-        upgraded.beginReads();
-        const std::uint64_t sequence = upgraded.changeSequence();
-        QVERIFY(upgraded.refoldStored(ascii, 2, sequence) == ContentIndex::StoredCheck::Confirmed);
-        QVERIFY(upgraded.knows(ascii));
-        QVERIFY(upgraded.refoldStored(trad, 99, sequence) == ContentIndex::StoredCheck::Changed);
-        QVERIFY(upgraded.storedCheck(trad)); // still owed, at its own stamp
-        QVERIFY(upgraded.refoldStored(trad, 3, sequence) == ContentIndex::StoredCheck::Refolded);
-        QVERIFY(upgraded.knows(trad));
-        // A workbook cut at the old cap is read again, not confirmed.
-        QVERIFY(upgraded.refoldStored(sheet, 4, sequence) == ContentIndex::StoredCheck::NeedsRead);
-        QVERIFY(upgraded.storedCheck(sheet));
-        upgraded.endReads();
-        // Refolded, the other spelling is found through the grams alone.
-        QVERIFY(upgraded.lookup(u"图书馆"_s).stale == std::vector<EntryId> {sheet});
-        const doctext::DocText full {u"圖書館\n尾部內容\n"_s.toStdString(), {}, {}, false};
-        QVERIFY(upgraded.add(sheet, grams::ofPhrase(u"尾部內容"_s, true), false, 4, 0,
-            ContentIndex::packText(full)));
-        QVERIFY(!upgraded.storedCheck(sheet));
+            upgraded.beginReads();
+            const std::uint64_t sequence = upgraded.changeSequence();
+            QVERIFY(upgraded.refoldStored(ascii, 2, sequence) == ContentIndex::StoredCheck::Confirmed);
+            QVERIFY(upgraded.knows(ascii));
+            QVERIFY(upgraded.refoldStored(trad, 99, sequence) == ContentIndex::StoredCheck::Changed);
+            QVERIFY(upgraded.storedCheck(trad)); // still owed, at its own stamp
+            QVERIFY(upgraded.refoldStored(trad, 3, sequence) == ContentIndex::StoredCheck::Refolded);
+            QVERIFY(upgraded.knows(trad));
+            // A workbook cut at the old cap is read again, not confirmed.
+            QVERIFY(upgraded.refoldStored(sheet, 4, sequence) == ContentIndex::StoredCheck::NeedsRead);
+            QVERIFY(upgraded.storedCheck(sheet));
+            upgraded.endReads();
+            // Refolded, the other spelling is found through the grams alone.
+            QVERIFY(upgraded.lookup(u"图书馆"_s).stale == std::vector<EntryId> {sheet});
+            const doctext::DocText full {u"圖書館\n尾部內容\n"_s.toStdString(), {}, {}, false};
+            QVERIFY(upgraded.add(sheet, grams::ofPhrase(u"尾部內容"_s, true), false, 4, 0,
+                ContentIndex::packText(full)));
+            QVERIFY(!upgraded.storedCheck(sheet));
+        }
 
         // The flag survives a restart: saved as v11 before its check, a
         // document comes back still flagged.
-        ContentIndex pending(dir.path());
-        QVERIFY(pending.restore(saved, files.slotCount(), &files));
-        std::vector<std::uint64_t> pendingSegments;
-        const std::vector<char> savedPending = pending.serialize(ids, pendingSegments);
-        QCOMPARE(int(savedPending[0]), 11);
-        ContentIndex restarted(dir.path());
-        QVERIFY(restarted.restore(savedPending, files.slotCount(), &files));
-        QVERIFY(restarted.storedCheck(trad));
+        std::vector<char> savedPending;
+        {
+            ContentIndex pending(dir.path());
+            QVERIFY(pending.restore(saved, files.slotCount(), &files));
+            std::vector<std::uint64_t> pendingSegments;
+            savedPending = pending.serialize(ids, pendingSegments);
+            QCOMPARE(int(savedPending[0]), 11);
+        }
+        {
+            ContentIndex restarted(dir.path());
+            QVERIFY(restarted.restore(savedPending, files.slotCount(), &files));
+            QVERIFY(restarted.storedCheck(trad));
+        }
 
         // A stored text lost from its file: the check gives the document
         // back to an ordinary read.
@@ -882,15 +892,18 @@ private slots:
         doctext::DocText sheetText {u"圖書館\n尾部\n"_s.toStdString(), {}, {}, false};
         sheetText.sheets.push_back("Sheet1");
         const doctext::DocText asciiText {"quarterly report\n", {}, {}, false};
-        ContentIndex index(dir.path());
-        QVERIFY(index.add(sheet, grams::ofPhrase(u"圖書館"_s), false, 4, 0, ContentIndex::packText(sheetText)));
-        QVERIFY(index.add(ascii, grams::ofPhrase(u"quarterly"_s), false, 2, 0, ContentIndex::packText(asciiText)));
-        QVERIFY(index.add(txt, grams::ofPhrase(u"笔记"_s), false, 1, 0));
         std::vector<EntryId> ids(files.slotCount());
         std::iota(ids.begin(), ids.end(), EntryId {0});
-        std::vector<std::uint64_t> segments;
-        std::vector<char> saved = index.serialize(ids, segments);
-        saved[0] = 10;
+        std::vector<char> saved;
+        {
+            ContentIndex index(dir.path());
+            QVERIFY(index.add(sheet, grams::ofPhrase(u"圖書館"_s), false, 4, 0, ContentIndex::packText(sheetText)));
+            QVERIFY(index.add(ascii, grams::ofPhrase(u"quarterly"_s), false, 2, 0, ContentIndex::packText(asciiText)));
+            QVERIFY(index.add(txt, grams::ofPhrase(u"笔记"_s), false, 1, 0));
+            std::vector<std::uint64_t> segments;
+            saved = index.serialize(ids, segments);
+            saved[0] = 10;
+        } // one index at a time in a directory: its text file is not write-shared
 
         ContentIndex upgraded(dir.path());
         QVERIFY(upgraded.restore(saved, files.slotCount(), &files));
