@@ -99,6 +99,10 @@
         <translation>Match Simplified and Traditional Chinese</translation>
     </message>
     <message>
+        <source>内容异形互认</source>
+        <translation>Match variant spellings in file contents</translation>
+    </message>
+    <message>
         <source>模糊匹配（FZF）</source>
         <translation>Fuzzy matching (FZF)</translation>
     </message>
@@ -6994,8 +6998,24 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Find 图书馆 and 圖書館 with either spelling</translation>
     </message>
     <message>
-        <source>只匹配名称，不转换文件内容。比如“发”也能找到“發”和“髮”。只找原字就加双引号。</source>
-        <translation>Applies to names only. For example, 发 also finds 發 and 髮. Use double quotes to keep spellings distinct.</translation>
+        <source>名称和正文都认（正文还须「内容异形互认」开着）。比如“发”也能找到“發”和“髮”。只找原字就加双引号。</source>
+        <translation>Applies to names and file contents (contents also need “Match variant spellings in file contents” on). For example, 发 also finds 發 and 髮. Use double quotes to keep spellings distinct.</translation>
+    </message>
+    <message>
+        <source>内容异形互认</source>
+        <translation>Match variant spellings in file contents</translation>
+    </message>
+    <message>
+        <source>内容;正文;异形;重音;简繁;匹配</source>
+        <translation>content;contents;text;variant;spelling;accent;match</translation>
+    </message>
+    <message>
+        <source>搜正文时，“cafe”和“café”、“m2”和“m²”都能找到对方</source>
+        <translation>Find cafe and café, m2 and m², with either spelling in file contents</translation>
+    </message>
+    <message>
+        <source>默认开启。关掉后正文只按原拼写找，名称不受影响。正文简繁还须「简繁体互认」开着。加双引号的词始终按原样找。</source>
+        <translation>On by default. Off, contents match only as typed; names are unaffected. Simplified and Traditional in contents also need “Match Simplified and Traditional Chinese” on. Quoted words always match as typed.</translation>
     </message>
     <message>
         <source>模糊匹配（FZF）</source>

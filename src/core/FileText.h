@@ -48,6 +48,28 @@ struct Result {
     std::shared_ptr<const doctext::DocText> structured;
 };
 
+// A document awaiting the content index's v11 stored-text check: may its
+// stored text be used, or must the file be read? Only for such documents
+// (ContentIndex::storedCheck, Lookup::stale); a current document's text is
+// used as it always was, with no stat. The stamp is the document's
+// (ContentIndex::docStamp): a local file's own size and time, a remote
+// file's as listed -- the two are never compared across.
+enum class StoredUse {
+    Stored, // the stamp stands: search the stored text, open nothing
+    Read, // changed: read the file itself
+    Deferred, // changed, and this search reads nothing new (contentIndexedOnly)
+    LeftOut, // changed and not to be read here (remote, or a cloud placeholder)
+};
+struct StoredQuery {
+    std::uint32_t docStamp = 0;
+    bool remote = false;
+    std::uint32_t listingStamp = 0; // remote: the stamp as listed now
+    std::wstring_view path; // local: statted, never opened (no cloud recall)
+    bool contentIndexedOnly = false;
+    bool verify = false; // detail views: a flagged document is judged the same either way
+};
+StoredUse storedUse(const StoredQuery& query);
+
 struct Sources {
     std::shared_ptr<const FileIndex> index; // may be null
     std::shared_ptr<const ContentIndex> content; // may be null

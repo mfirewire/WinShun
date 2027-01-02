@@ -1852,6 +1852,7 @@ void ToolHost::searchContent(const std::shared_ptr<Call>& call)
 
     SearchEngine::Request request;
     request.matchChineseVariants = m_policy.matchChineseVariants;
+    request.matchContentVariants = m_policy.matchContentVariants;
     request.text = query;
     request.scope = Scope::Content;
     request.regex = regex;

@@ -5501,7 +5501,7 @@ Window {
                     title: qsTr("简繁体互认")
                     keywords: qsTr("简体;繁体;简繁;繁简;中文;汉字;匹配").split(";")
                     description: qsTr("搜名称时，“图书馆”和“圖書館”都能找到对方")
-                    tip: qsTr("只匹配名称，不转换文件内容。比如“发”也能找到“發”和“髮”。只找原字就加双引号。")
+                    tip: qsTr("名称和正文都认（正文还须「内容异形互认」开着）。比如“发”也能找到“發”和“髮”。只找原字就加双引号。")
 
                     ToggleSwitch {
                         objectName: "chineseVariantsSwitch"
@@ -5509,6 +5509,21 @@ Window {
                         checked: window.editor.matchChineseVariants
                         Accessible.name: qsTr("简繁体互认")
                         onToggled: (on) => window.editor.matchChineseVariants = on
+                    }
+                }
+
+                SettingRow {
+                    title: qsTr("内容异形互认")
+                    keywords: qsTr("内容;正文;异形;重音;简繁;匹配").split(";")
+                    description: qsTr("搜正文时，“cafe”和“café”、“m2”和“m²”都能找到对方")
+                    tip: qsTr("默认开启。关掉后正文只按原拼写找，名称不受影响。正文简繁还须「简繁体互认」开着。加双引号的词始终按原样找。")
+
+                    ToggleSwitch {
+                        objectName: "contentVariantsSwitch"
+                        dpr: window.dpr
+                        checked: window.editor.matchContentVariants
+                        Accessible.name: qsTr("内容异形互认")
+                        onToggled: (on) => window.editor.matchContentVariants = on
                     }
                 }
 

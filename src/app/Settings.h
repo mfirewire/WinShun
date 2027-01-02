@@ -362,6 +362,7 @@ struct Settings {
     bool searchApps = true;
     bool searchSystem = true;
     bool matchChineseVariants = true; // wire: default on (upstream: off)
+    bool matchContentVariants = true; // 内容异形互认: other spellings in file contents, default on
     // 全部 also lists the windows that are open, to switch to (已打开);
     // off for who types a program's name to start it anew (GitHub #591).
     // Only with searchApps.

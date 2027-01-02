@@ -353,6 +353,7 @@ public:
         std::uint8_t order = kKnown; // Order: files read before, then the user's own, others, hidden, crowded ones
         bool crowded = false; // in a crowded folder (read last but with WINSHUN_CROWDED=0)
         std::size_t volume = 0; // in the volumes plan() was given
+        bool storedCheck = false; // confirm from the stored text first (ContentIndex::refoldStored); stamp is the document's
         bool operator==(const Work&) const = default;
     };
     // What a pass does: the files to read or check, in the order they are

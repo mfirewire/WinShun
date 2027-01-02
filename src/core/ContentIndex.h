@@ -314,6 +314,11 @@ public:
         // limit goes up (markEmptyChanged), and a search counts them as left
         // out rather than opening them.
         std::vector<EntryId> large;
+        // Of known, the entries still awaiting the v11 stored-text check
+        // (kStoredCheck), ascending: forced candidates, their grams not yet
+        // folded, so a search goes by their stored text (stamp permitting)
+        // and decisive is false while any of them is known.
+        std::vector<EntryId> stale;
     };
     // For files that have what the pattern looks for (as ContentScanner
     // finds it), anywhere: the grams of its words, and of the text its
@@ -327,8 +332,13 @@ public:
     }
     Lookup lookup(const QString& phrase) const { return lookup(std::span(&phrase, 1)); }
     bool knows(EntryId entry) const; // its content is known (as Lookup::known)
-    // The stamp (stampOf) its file had when that content was read; none: not known.
+    // The stamp (stampOf) its file had when that content was read; none: not
+    // known. A document awaiting the stored-text check answers too: its
+    // stored text is what a search goes by until the check settles it.
     std::optional<std::uint32_t> docStamp(EntryId entry) const;
+    // Its document awaits the v11 stored-text check (refoldStored): dirty,
+    // with its text kept, not yet confirmed against the file's stamp.
+    bool storedCheck(EntryId entry) const;
 
     // While a content search runs, the indexer waits: both would open files.
     class SearchGuard {
@@ -368,6 +378,7 @@ public:
         EntryId entry;
         Need need;
         std::uint32_t stamp; // size and time of the file when it was read
+        bool storedCheck = false; // need is Read, but the stored text may settle it (refoldStored)
     };
     // Documents that are not dead, ascending by entry.
     std::vector<DocInfo> documents() const;
@@ -383,6 +394,21 @@ public:
     std::uint64_t epoch() const noexcept { return m_epoch.load(); }
     void retire(std::span<const EntryId> entries); // no longer to be indexed
     void confirm(EntryId entry); // checked: the file is unchanged
+    // The v11 upgrade's check of a document whose text is kept: the file
+    // still has `currentStamp` (the caller's own stamp of it now: size and
+    // time as the document's stamp was taken, local or as listed), so the
+    // stored text is the file's. What came of it:
+    enum class StoredCheck : std::uint8_t {
+        Confirmed, // nothing in the text folds: the grams stand, the document is current
+        Refolded, // grams recomputed from the stored text, folded; current, the file unread
+        NeedsRead, // a truncated workbook: read the file again (64 MiB now), still flagged
+        Changed, // the stamp is not the document's, or it changed meanwhile: left as it was
+        TextLost, // the stored text cannot be read back: unflagged, dirty, read the file
+        Failed, // no room for the folded grams: still flagged, try again later
+    };
+    // Inside beginReads/endReads, `sequence` taken before the file was
+    // statted for `currentStamp`, so a write meanwhile is not confirmed away.
+    StoredCheck refoldStored(EntryId entry, std::uint32_t currentStamp, std::uint64_t sequence);
 
     // Reads are bracketed so that a change reported while a file is being
     // read leaves its new document dirty.
@@ -415,7 +441,8 @@ public:
 
     // ---- documents' text ----------------------------------------------------------
     static QByteArray packText(const doctext::DocText& text);
-    // The text kept with the entry's document, if the document is current:
+    // The text kept with the entry's document, if the document is current
+    // (or awaiting the stored-text check: the caller answers for the stamp):
     // empty when there is nothing to find in the file (no text, too large,
     // not readable); none when no text was kept (or could not be read back).
     std::optional<doctext::DocText> textOf(EntryId entry) const;

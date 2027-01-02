@@ -135,6 +135,22 @@ private slots:
             QCOMPARE(restored.matchChineseVariants, enabled);
         }
     }
+    void contentVariantPreference()
+    {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        ws::Settings::useProfile(profile.path());
+        ws::Settings settings;
+        settings.load();
+        QVERIFY(settings.matchContentVariants); // default on
+        for (const bool enabled : {true, false}) {
+            settings.matchContentVariants = enabled;
+            QVERIFY(settings.saveChecked());
+            ws::Settings restored;
+            restored.load();
+            QCOMPARE(restored.matchContentVariants, enabled);
+        }
+    }
     void fuzzyModePreference()
     {
         QTemporaryDir profile;

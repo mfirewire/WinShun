@@ -73,7 +73,8 @@ Matches find(std::shared_ptr<const Document> text, const std::vector<ContentNeed
     std::vector<const ContentNeedle*> wanted;
     for (const ContentNeedle& needle : needles) {
         const bool listed = std::ranges::any_of(wanted, [&](const ContentNeedle* w) {
-            return w->regex == needle.regex && w->text.compare(needle.text, needle.regex ? Qt::CaseSensitive : Qt::CaseInsensitive) == 0;
+            return w->regex == needle.regex && w->quoted == needle.quoted
+                && w->text.compare(needle.text, needle.regex ? Qt::CaseSensitive : Qt::CaseInsensitive) == 0;
         });
         if (!needle.text.isEmpty() && !listed) {
             wanted.push_back(&needle);

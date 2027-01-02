@@ -2317,7 +2317,7 @@ int runContentIndexBench(const ws::FileIndex& index, QStringList args)
             const ws::TextEncoding encoding = ws::ContentScanner::detect(
                 std::string_view(t).substr(0, ws::ContentScanner::kChunkBytes), &bom);
             const double detectMs = static_cast<double>(one.nsecsElapsed()) / 1e6;
-            ws::grams::Collector collector(encoding, ws::ContentScanner::legacyCodePage());
+            ws::grams::Collector collector(encoding, ws::ContentScanner::legacyCodePage()); // unfolded on purpose: bench/fuzz grams, not production (v11 folds)
             for (std::size_t at = bom; at < t.size(); at += ws::ContentScanner::kChunkBytes)
                 collector.feed(t.data() + at, std::min(ws::ContentScanner::kChunkBytes, t.size() - at));
             const double fedMs = static_cast<double>(one.nsecsElapsed()) / 1e6;

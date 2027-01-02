@@ -981,6 +981,7 @@ public:
     // … and the windows that are open (Settings::searchWindows, GitHub #591).
     void setSearchWindows(bool on);
     void setMatchChineseVariants(bool on);
+    void setMatchContentVariants(bool on);
     // A chip of the strip: kFoldersChip (文件夹), -1 (不限), or a kind
     // (fileTypes); in 文件 (or 文件夹) from any scope.
     static constexpr int kFoldersChip = -2;
@@ -1754,6 +1755,8 @@ private:
     bool m_searchApps = true;
     bool m_matchChineseVariants = true; // wire: default on (upstream: off)
     bool m_shownChineseVariants = true;
+    bool m_matchContentVariants = true; // 内容异形互认, default on
+    bool m_shownContentVariants = true;
     bool m_searchWindows = true; // with m_searchApps: the open windows too (GitHub #591)
     bool m_searchPlaces = true;
     bool m_regexMode = false;

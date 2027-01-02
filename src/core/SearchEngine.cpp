@@ -9,6 +9,7 @@
 #include "Crawler.h"
 #include "DocExtractor.h"
 #include "Documents.h"
+#include "FileText.h"
 #include "IndexService.h"
 #include "FolderSize.h"
 #include "NameSearch.h"
@@ -3035,6 +3036,7 @@ void SearchEngine::runContentSearch(const Job& job)
         FileTime modified; // knownTime: 0 when not known
         bool remote = false; // on a share or in WSL: its text as indexed, the file never opened (GitHub #114)
         bool fresh = false; // Request::contentIndexedOnly, and read all the same: written lately (kFresh*)
+        bool stale = false; // awaiting the v11 stored-text check (Lookup::stale): stamp judged by the worker
     };
     using ContentSet = SearchEngine::ContentSet;
     const ContentSet set = request.contentSet;
@@ -3151,6 +3153,8 @@ void SearchEngine::runContentSearch(const Job& job)
             const auto first = static_cast<EntryId>(c << FileIndex::kChunkBits);
             auto k = static_cast<std::size_t>(std::lower_bound(lookup.known.begin(), lookup.known.end(), first,
                 [](std::uint32_t known, EntryId id) { return (known & ~kMatch) < id; }) - lookup.known.begin());
+            auto staleAt = static_cast<std::size_t>(
+                std::lower_bound(lookup.stale.begin(), lookup.stale.end(), first) - lookup.stale.begin());
             const auto entries = index->scanChunk(c);
             for (std::size_t i = 0; i < entries.size(); ++i) {
                 const EntryScan& e = entries[i];
@@ -3223,6 +3227,9 @@ void SearchEngine::runContentSearch(const Job& job)
                 bool likely = false;
                 while (k < lookup.known.size() && (lookup.known[k] & ~kMatch) < id)
                     ++k;
+                while (staleAt < lookup.stale.size() && lookup.stale[staleAt] < id)
+                    ++staleAt;
+                const bool stale = staleAt < lookup.stale.size() && lookup.stale[staleAt] == id;
                 // On a share or in WSL, written to since it was read (another
                 // size or time as listed; read again a while later,
                 // ShareContent::kReadAgain): what the index has is not the
@@ -3276,7 +3283,7 @@ void SearchEngine::runContentSearch(const Job& job)
                 }
                 const std::uint8_t priority = priorityOf(e, id, inProfile);
                 found[c].push_back({id, static_cast<std::uint8_t>(likely ? priority : 4 + priority), indexed,
-                    byTime ? sortTime(index->modified(id), until) : FileTime {0}, remote});
+                    byTime ? sortTime(index->modified(id), until) : FileTime {0}, remote, false, stale});
             }
         });
         if (isStale(job.id))
@@ -3339,7 +3346,8 @@ void SearchEngine::runContentSearch(const Job& job)
             [](const Candidate& a, const Candidate& b) { return a.order < b.order; });
     }
 
-    const ContentScanner scanner(pattern);
+    const ContentScanner scanner(pattern, ContentScanner::legacyCodePage(),
+        {request.matchContentVariants, request.matchChineseVariants});
     const std::int64_t now = QDateTime::currentSecsSinceEpoch();
     // Before the reads, gone once they are done. Not for a part read this
     // once: the index is to stay as it is about those files (see ContentSet).
@@ -3482,14 +3490,46 @@ void SearchEngine::runContentSearch(const Job& job)
                             match = scanText(*text);
                             if (match && document)
                                 location = doctext::locate(*text, static_cast<std::uint32_t>(match->line));
+                        } else if (candidate.stale) {
+                            // Its stored text is gone: not searched, and
+                            // counted so, not silently passed over.
+                            std::lock_guard lock(largeMutex);
+                            ++leftOut.remote;
                         }
                     } else if (document) {
                         // Its text as the index keeps it; else read now (not
                         // indexed yet, changed since, or on a volume not
                         // followed), and kept for next time if it can be.
-                        std::optional<doctext::DocText> text
-                            = candidate.indexed ? content->textOf(candidate.id) : std::nullopt;
-                        if (!text && request.contentIndexedOnly) {
+                        std::optional<doctext::DocText> text;
+                        bool storedLeftOut = false;
+                        if (candidate.stale) {
+                            // Awaiting the v11 check: the stored text only
+                            // while the file still has the document's stamp
+                            // (exact, statted here where the path is known);
+                            // changed, the file itself is read below, or
+                            // deferred where this search reads nothing new.
+                            const std::optional<std::uint32_t> stamp = content->docStamp(candidate.id);
+                            const filetext::StoredUse use = stamp
+                                ? filetext::storedUse(
+                                      {*stamp, false, 0, path, request.contentIndexedOnly, false})
+                                : filetext::StoredUse::Read;
+                            if (use == filetext::StoredUse::Stored)
+                                text = content->textOf(candidate.id);
+                            else if (use == filetext::StoredUse::Deferred) {
+                                std::lock_guard lock(largeMutex);
+                                ++leftOut.deferred;
+                                storedLeftOut = true; // counted: not read below either
+                            } else if (use == filetext::StoredUse::LeftOut) {
+                                std::lock_guard lock(largeMutex);
+                                ++leftOut.unreadable; // a cloud placeholder, changed
+                                storedLeftOut = true;
+                            }
+                        } else if (candidate.indexed) {
+                            text = content->textOf(candidate.id);
+                        }
+                        if (!text && storedLeftOut) {
+                            // Counted above.
+                        } else if (!text && request.contentIndexedOnly) {
                             // A missing/corrupt cache is not permission to
                             // parse documents during an automatic search.
                             std::lock_guard lock(largeMutex);

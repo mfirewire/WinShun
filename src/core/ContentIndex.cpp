@@ -44,7 +44,13 @@ constexpr std::size_t kOrderTail = 1024;
 // 7: texts shared by documents, segment files v5 (contents ordered by bisection);
 // 8: documents too large for the size limit flagged (kLarge; a 7 is read, its empty documents dirty)
 // 9: legacy doc/dot/wps/wpt/xls/xlt/et/ett documents re-read once (RTF/MHTML/Word-XML/Word-95 fixes)
-constexpr std::uint32_t kStateVersion = 9; // same as upstream: no lean-only bump
+// 10: upstream's: workbooks re-read once for the 64 MiB text, grams as they were
+// 11: grams folded to the common spelling (cafe for café, 图书馆 for 圖書館), and
+//     workbooks to 64 MiB: every live document of an older state is read or
+//     confirmed once (kStoredCheck). Lean's own number: a 10 written here would
+//     be read by upstream as its 10 and silently miss, so it is skipped, and
+//     an older version reading an 11 refuses it and rebuilds instead.
+constexpr std::uint32_t kStateVersion = 11;
 constexpr std::uint32_t kReadableVersion = 7; // the oldest state restore() still reads
 // The text file is rewritten once texts no document has take more than
 // this, and more than the others.
@@ -60,6 +66,11 @@ constexpr std::uint8_t kUnsure = 0x08; // may have changed unseen: compare its s
 // With kEmpty: the file had more bytes than the size limit (Lookup::large).
 // Of the empty documents, these alone may hold something once the limit goes up.
 constexpr std::uint8_t kLarge = 0x10;
+// With kLive and kDirty, from the v11 upgrade: the document's text is kept
+// and its grams are not folded yet; the indexer confirms it against the
+// file's stamp instead of reading the file (refoldStored). Until then a
+// search goes by the stored text, never by the grams (Lookup::stale).
+constexpr std::uint8_t kStoredCheck = 0x20;
 
 bool isDead(std::uint8_t state) noexcept
 {
@@ -82,6 +93,13 @@ bool isLegacyDocExtension(std::string_view name, std::size_t extLength) noexcept
 bool isCurrent(std::uint8_t state) noexcept
 {
     return !isDead(state) && (state & (kDirty | kUnsure)) == 0;
+}
+
+// Awaiting the v11 stored-text check: not current, but its stored text may
+// be searched once the file's stamp is found unchanged (Lookup::stale).
+bool isStoredCheck(std::uint8_t state) noexcept
+{
+    return (state & kBase) == kLive && (state & (kDirty | kStoredCheck)) == (kDirty | kStoredCheck);
 }
 
 // 96 bits of the SHA-256 of some bytes.
@@ -2076,7 +2094,7 @@ std::optional<doctext::DocText> ContentIndex::textOf(EntryId entry) const
     {
         std::shared_lock lock(m_mutex);
         const DocId d = findDoc(entry);
-        if (d == kNoDoc || !isCurrent(m_docState[d]))
+        if (d == kNoDoc || (!isCurrent(m_docState[d]) && !isStoredCheck(m_docState[d])))
             return std::nullopt;
         if ((m_docState[d] & kBase) == kEmpty)
             return doctext::DocText {};
@@ -2235,9 +2253,16 @@ std::optional<std::uint32_t> ContentIndex::docStamp(EntryId entry) const
 {
     std::shared_lock lock(m_mutex);
     const DocId d = findDoc(entry);
-    if (d == kNoDoc || !isCurrent(m_docState[d]))
+    if (d == kNoDoc || (!isCurrent(m_docState[d]) && !isStoredCheck(m_docState[d])))
         return std::nullopt;
     return m_docStamp[d];
+}
+
+bool ContentIndex::storedCheck(EntryId entry) const
+{
+    std::shared_lock lock(m_mutex);
+    const DocId d = findDoc(entry);
+    return d != kNoDoc && isStoredCheck(m_docState[d]);
 }
 
 namespace {
@@ -2299,7 +2324,7 @@ ContentIndex::Contents ContentIndex::contentsWith(const RegexNeed& need) const
     case RegexNeed::Kind::Any:
         break;
     case RegexNeed::Kind::Literal:
-        out = contentsWithAll(grams::ofPhrase(need.text));
+        out = contentsWithAll(grams::ofPhrase(need.text, true)); // folded, as the Collector records
         break;
     case RegexNeed::Kind::All:
         for (const RegexNeed& part : need.parts) {
@@ -2345,8 +2370,8 @@ ContentIndex::Lookup ContentIndex::lookup(const ContentPattern& pattern) const
                 continue;
             const ContentNeedle& needle = pattern.needles[n];
             if (!needle.regex) {
-                std::ranges::copy(grams::ofPhrase(needle.text), std::back_inserter(keys));
-                decisive = decisive && grams::decides(needle.text);
+                std::ranges::copy(grams::ofPhrase(needle.text, true), std::back_inserter(keys));
+                decisive = decisive && grams::decides(needle.text, true);
                 continue;
             }
             decisive = false; // the expression is yet to be run
@@ -2386,7 +2411,17 @@ ContentIndex::Lookup ContentIndex::lookup(const ContentPattern& pattern) const
     out.known.reserve(m_order.size() + m_orderTail.size());
     forEachOrdered([&](DocId d) {
         const EntryId entry = m_docEntry[d];
-        if (!isCurrent(m_docState[d]) || entry >= Lookup::kMatch)
+        if (entry >= Lookup::kMatch)
+            return;
+        if (isStoredCheck(m_docState[d])) {
+            // Its grams are not folded yet: never ruled out by them, and not
+            // decisive either. The stored text decides (the caller checks
+            // the file's stamp first).
+            out.known.push_back(entry | Lookup::kMatch);
+            out.stale.push_back(entry);
+            return;
+        }
+        if (!isCurrent(m_docState[d]))
             return;
         const ContentId c = m_docContent[d];
         const bool match = c != kNoContent && ((bits[c >> 6] >> (c & 63)) & 1);
@@ -2394,6 +2429,8 @@ ContentIndex::Lookup ContentIndex::lookup(const ContentPattern& pattern) const
         if (m_docState[d] & kLarge)
             out.large.push_back(entry);
     });
+    if (!out.stale.empty())
+        out.decisive = false;
     return out;
 }
 
@@ -2534,7 +2571,9 @@ std::vector<ContentIndex::DocInfo> ContentIndex::documents() const
     std::shared_lock lock(m_mutex);
     std::vector<DocInfo> out;
     out.reserve(m_order.size() + m_orderTail.size());
-    forEachOrdered([&](DocId d) { out.push_back({m_docEntry[d], needOf(m_docState[d]), m_docStamp[d]}); });
+    forEachOrdered([&](DocId d) {
+        out.push_back({m_docEntry[d], needOf(m_docState[d]), m_docStamp[d], isStoredCheck(m_docState[d])});
+    });
     return out;
 }
 
@@ -2544,7 +2583,7 @@ std::vector<ContentIndex::DocInfo> ContentIndex::documentsOf(std::span<const Ent
     std::vector<DocInfo> out;
     for (const EntryId e : entries) {
         if (const DocId d = findDoc(e); d != kNoDoc)
-            out.push_back({e, needOf(m_docState[d]), m_docStamp[d]});
+            out.push_back({e, needOf(m_docState[d]), m_docStamp[d], isStoredCheck(m_docState[d])});
     }
     return out;
 }
@@ -2581,6 +2620,133 @@ void ContentIndex::confirm(EntryId entry)
         m_docState[d] &= static_cast<std::uint8_t>(~kUnsure);
         m_changed = true;
     }
+}
+
+ContentIndex::StoredCheck ContentIndex::refoldStored(EntryId entry, std::uint32_t currentStamp, std::uint64_t sequence)
+{
+    // The stored text, as it stands now; read and folded without the lock.
+    std::shared_ptr<TextFile> file;
+    TextRef ref {};
+    std::optional<grams::Fingerprint> print; // of the packed text, when known
+    bool haveRef = false;
+    {
+        std::shared_lock lock(m_mutex);
+        const DocId d = findDoc(entry);
+        if (d == kNoDoc)
+            return StoredCheck::Changed;
+        if (!isStoredCheck(m_docState[d])) {
+            // Settled meanwhile (another worker, a search's intake): current
+            // at this stamp is the confirmation that was asked for.
+            return isCurrent(m_docState[d]) && m_docStamp[d] == currentStamp ? StoredCheck::Confirmed
+                                                                               : StoredCheck::Changed;
+        }
+        if (m_docStamp[d] != currentStamp)
+            return StoredCheck::Changed; // written to since: the usual read
+        if (const auto it = m_texts.find(d); it != m_texts.end() && m_textFile) {
+            file = m_textFile;
+            ref = it->second;
+            haveRef = true;
+            if (const auto use = m_textUses.find(ref.offset); use != m_textUses.end())
+                print = use->second.print;
+        }
+    }
+    const auto textLost = [&] {
+        std::unique_lock lock(m_mutex);
+        if (const DocId d = findDoc(entry);
+            d != kNoDoc && isStoredCheck(m_docState[d]) && m_docStamp[d] == currentStamp) {
+            m_docState[d] &= static_cast<std::uint8_t>(~kStoredCheck); // dirty stays: read the file
+            m_changed = true;
+        }
+        return StoredCheck::TextLost;
+    };
+    if (!haveRef)
+        return textLost();
+    QByteArray packed;
+    if (!file->read(ref.offset, ref.bytes, packed))
+        return textLost();
+    const QByteArray bytes = qUncompress(packed);
+    const std::optional<doctext::DocText> text = doctext::deserialize(
+        std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())),
+        std::numeric_limits<std::size_t>::max());
+    if (!text)
+        return textLost();
+    if (text->truncated && !text->sheets.empty())
+        return StoredCheck::NeedsRead; // a workbook cut at 16 MiB: read it at 64 MiB
+    const bool folds = namefold::mayFold(text->text, true);
+    std::vector<grams::Key> keys;
+    std::optional<grams::Fingerprint> keysPrint;
+    if (folds) {
+        grams::Collector collector(TextEncoding::Utf8, ContentScanner::legacyCodePage(), true);
+        collector.feed(text->text.data(), text->text.size());
+        keys = collector.finish();
+        keysPrint = grams::fingerprint(keys);
+    }
+
+    std::unique_lock lock(m_mutex);
+    if (folds) {
+        // Room for the folded grams first, in its own critical section: the
+        // recheck below and the document it lands must not let go of the
+        // lock between them, and flush() and its wait do. A segment that
+        // cannot be written is not spun on: the room is judged as it stands.
+        for (;;) {
+            if (m_flushing) {
+                m_flushed.wait(lock, [&] { return !m_flushing; });
+                continue;
+            }
+            if (!m_memory.empty() && m_memory.size() + keys.size() > kFlushPairs) {
+                if (!flush(lock))
+                    break;
+                continue;
+            }
+            break;
+        }
+    }
+    // The recheck, and what it settles, under this one lock.
+    const DocId d = findDoc(entry);
+    if (d == kNoDoc || !isStoredCheck(m_docState[d]) || m_docStamp[d] != currentStamp)
+        return StoredCheck::Changed;
+    const auto kept = m_texts.find(d);
+    if (kept == m_texts.end() || kept->second.bytes != ref.bytes)
+        return StoredCheck::Changed; // its text went meanwhile (compactTexts moves it, offset and all)
+    if (print) {
+        const auto use = m_textUses.find(kept->second.offset);
+        if (use == m_textUses.end() || use->second.print != print)
+            return StoredCheck::Changed;
+    }
+    const auto changed = m_changedWhileReading.find(entry);
+    const bool writtenMeanwhile = changed != m_changedWhileReading.end() && changed->second > sequence;
+    if (!folds) {
+        if (writtenMeanwhile)
+            return StoredCheck::Changed; // not confirmed away: the usual read
+        m_docState[d] &= static_cast<std::uint8_t>(~(kDirty | kStoredCheck | kUnsure));
+        m_changed = true;
+        return StoredCheck::Confirmed;
+    }
+    if (m_docEntry.size() >= kMaxIds)
+        return StoredCheck::Failed;
+    ContentId content = keysPrint ? findContent(*keysPrint) : kNoContent;
+    if (keysPrint && content == kNoContent) {
+        if (const auto it = m_memoryContents.find(*keysPrint); it != m_memoryContents.end())
+            content = it->second;
+    }
+    if (!keys.empty() && content == kNoContent) {
+        const std::size_t inMemory = m_memory.size() + (m_writing ? m_writing->size() : 0);
+        if ((inMemory > 0 && inMemory + keys.size() > kMaxMemoryPairs) || m_contentEnd >= kMaxIds)
+            return StoredCheck::Failed; // segments cannot be written: later, still flagged
+        content = m_contentEnd++;
+        if (keysPrint)
+            m_memoryContents.emplace(*keysPrint, content);
+        for (const grams::Key key : keys)
+            m_memory.push_back((key << kIdBits) | content);
+    }
+    // The same stamp and the same packed text, only the grams folded; a
+    // write meanwhile leaves the new document dirty (addDocLocked, `since`).
+    const DocId doc = addDocLocked(entry, kLive, currentStamp, sequence, content);
+    useText(doc, kept->second, print);
+    replaceLocked(entry, doc);
+    if (m_memory.size() >= kFlushPairs)
+        flush(lock); // last: nothing is looked up after, as in add()
+    return StoredCheck::Refolded;
 }
 
 void ContentIndex::beginReads()
@@ -3401,6 +3567,7 @@ bool ContentIndex::compactTexts()
         const auto to = moved.find(ref.offset);
         if (to == moved.end()) {
             m_docState[doc] |= kDirty; // its text could not be read: the file is read again
+            // (a stored-check document keeps its flag; refoldStored finds no text and unflags it)
             continue;
         }
         next.emplace(doc, TextRef {to->second, ref.bytes});
@@ -3588,9 +3755,11 @@ bool ContentIndex::restore(std::span<const char> data, std::size_t entryCount, c
             return false;
         for (DocId d = 0; d < count; ++d) {
             const std::uint8_t state = m_docState[d];
-            if ((state & kBase) > kDead || (state & ~(kBase | kDirty | kUnsure | kLarge))
-                || ((state & kLarge) && (state & kBase) != kEmpty))
-                return false;
+            if ((state & kBase) > kDead
+                || (state & ~(kBase | kDirty | kUnsure | kLarge | (version >= 11 ? kStoredCheck : 0)))
+                || ((state & kLarge) && (state & kBase) != kEmpty)
+                || ((state & kStoredCheck) && !isStoredCheck(state)))
+                return false; // kStoredCheck is v11's, and only on a live dirty document
             if (isDead(state)) {
                 m_docEntry[d] = kNoEntry;
                 m_docContent[d] = kNoContent;
@@ -3598,7 +3767,14 @@ bool ContentIndex::restore(std::span<const char> data, std::size_t entryCount, c
             } else if (m_docEntry[d] >= entryCount
                 || (m_docContent[d] != kNoContent && m_docContent[d] >= contentEnd)) {
                 return false;
-            } else if (version < 8 && (state & kBase) == kEmpty) {
+            } else if (version < 11 && (state & kBase) == kLive) {
+                // The grams are not folded yet (and a workbook's text may be
+                // cut at 16 MiB): read again, or confirmed from the stored
+                // text below where there is one (kStoredCheck). Empty and
+                // too-large documents have no grams to fold and stand.
+                m_docState[d] |= kDirty;
+            }
+            if (version < 8 && (state & kBase) == kEmpty) {
                 // Which of the empty documents were too large was not recorded
                 // yet: their files are opened again (not read: the size
                 // decides), as when the size limit goes up.
@@ -3664,6 +3840,15 @@ bool ContentIndex::restore(std::span<const char> data, std::size_t entryCount, c
             }
             ++use->second.docs;
             m_texts.emplace(doc, TextRef {offset, bytes});
+        }
+        if (version < 11) {
+            // Of the live documents just made dirty, those whose text is
+            // kept are confirmed from it instead of read (refoldStored).
+            for (const auto& [doc, ref] : m_texts) {
+                (void)ref;
+                if ((m_docState[doc] & kBase) == kLive)
+                    m_docState[doc] |= kStoredCheck;
+            }
         }
         const auto prints = r.get<std::uint32_t>();
         if (!r.ok() || prints > texts)

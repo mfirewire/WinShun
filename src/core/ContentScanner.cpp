@@ -196,7 +196,11 @@ ContentScanner::ContentScanner(const ContentPattern& pattern, unsigned ansiCodeP
         if (term.variant) {
             m_variantTerms |= std::uint32_t {1} << (m_terms.size() - 1);
             term.unicodeCase = std::ranges::any_of(text, [this](QChar c) {
-                return needsUnicodeCaseFold(c) && !namefold::isVariant(c, m_options.chinese);
+                // k/K and å/Å too: their other case (K, Å) is no variant
+                // character and no byte finder sees it, so a window holding
+                // only that must not be skipped by the pre-screen.
+                return (needsUnicodeCaseFold(c) && !namefold::isVariant(c, m_options.chinese))
+                    || c == u'k' || c == u'K' || c == u'å' || c == u'Å';
             });
             if (term.unicodeCase)
                 m_unicodeCaseTerms |= std::uint32_t {1} << (m_terms.size() - 1);

@@ -227,7 +227,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     case 5: { // a text file's contents, for the content index, in every encoding
         for (const auto encoding : {ws::TextEncoding::Utf8, ws::TextEncoding::Utf16LE, ws::TextEncoding::Utf16BE,
                  ws::TextEncoding::Ansi}) {
-            ws::grams::Collector collector(encoding, 936);
+            ws::grams::Collector collector(encoding, 936); // unfolded on purpose: bench/fuzz grams, not production (v11 folds)
             for (std::size_t i = 0; i < text.size(); i += 37)
                 collector.feed(text.data() + i, std::min<std::size_t>(37, text.size() - i));
             (void)collector.finish();

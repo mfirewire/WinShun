@@ -57,7 +57,7 @@
 | | 功能 | 一句话说明 |
 |:-:|---|---|
 | 🔍 | [搜文件](docs/使用说明.md#搜文件) | 按名字、拼音、首字母找；本机磁盘、U 盘、NAS 和共享文件夹、WSL 都能搜 |
-| 📄 | [搜文件里的字](docs/使用说明.md#搜文件里的文字) | Word、Excel、PPT、PDF、WPS、RTF、epub 电子书和文本、代码，结果显示命中的那一行；每份 Excel 工作簿最多搜索 64 MiB 提取文字；可以用正则表达式，也能直接写 `*.docx`、`ext:py` 指定只读哪类文件 |
+| 📄 | [搜文件里的字](docs/使用说明.md#搜文件里的文字) | Word、Excel、PPT、PDF、WPS、RTF、epub 电子书和文本、代码，结果显示命中的那一行，正文也认异形拼写（cafe/café、m2/m²、简繁，默认开启，可在设置关闭；加双引号按原样找）；每份 Excel 工作簿最多搜索 64 MiB 提取文字；升级后内容索引会自动重新读取一遍，期间搜索照常、结果渐进变全，降级回旧版会重置内容索引（建议先备份数据目录）；可以用正则表达式，也能直接写 `*.docx`、`ext:py` 指定只读哪类文件 |
 | 🗂️ | [搜索面板](docs/使用说明.md#搜索面板筛选和排序) | `Ctrl+E` 展开：按类型、时间、大小、位置、名称筛选，常用条件可存成一点就用的快捷筛选，按列排序，大图浏览 |
 | 👀 | [预览](docs/使用说明.md#预览文件) | `Alt+P` 看图片、文档、PDF、`.bin` 等二进制文件的只读十六进制视图（前 256 KB、不锁文件，可切信息卡）、压缩包里有什么（点文件直接看图片/文本/表格/文档/PDF 页/邮件/字体等，包中包可列清单看里面一层，不解压到磁盘；资源管理器里双击进压缩包选中文件按空格也直接看包里的文件），展开搜索面板时在面板内并排预览 |
 | 🚀 | [应用和系统设置](docs/使用说明.md#打开应用和系统设置) | 开始菜单里的应用和约 1200 个设置页，`vsc`、`网卡` 都能找到；解压就用的便携软件也能加进来，应用可以起别名；可以加一个把应用排成图标网格的“应用”标签，还能切换已打开的窗口 |
@@ -114,7 +114,7 @@
 | `cafe`、`strasse`、`abc3` | 找到 `Café`、`Straße`、`ＡＢＣ３`，反过来也行。加引号可保留拼写区别 |
 | `步骤1`、`步骤10` | 分别找到 `步骤①`、`步骤⑩`。圈号按完整数字匹配，搜 `1` 不会把 `⑩` 算进去 |
 | `H2O`、`m2` | 找到 `H₂O`、`m²`。直接输入上下标时保留两者的区别 |
-| `图书馆`、`圖書館` | 名称默认互搜；可在「设置 › 结果列表 › 显示与预览 › 附加搜索源与匹配模式」关闭「简繁体互认」 |
+| `图书馆`、`圖書館` | 名称与正文默认互搜；可在「设置 › 结果列表 › 显示与预览 › 附加搜索源与匹配模式」关闭「简繁体互认」（正文还受「内容异形互认」控制） |
 | `がいど`、`ガイド`、`ｶﾞｲﾄﾞ` | 平假名、片假名、半角片假名互认，保留浊音、半浊音和大小假名的区别 |
 | `"年度 报告"` | 引号里的当成一个整体 |
 | `!草稿` | 不要名字里有“草稿”的 |
@@ -270,7 +270,7 @@ WinShun (Win顺, "Windows made smooth"): press `Ctrl` twice and a search box pop
 | | Feature | In one line |
 |:-:|---|---|
 | 🔍 | [File search](docs/features.en.md#file-search) | By name, pinyin or initials; local drives, USB drives, NAS and network shares, WSL |
-| 📄 | [Text inside files](docs/features.en.md#full-text-search) | Word, Excel, PowerPoint, PDF, WPS, RTF, EPUB e-books, text and code, showing the matching line; up to 64 MiB of extracted text is searched per Excel workbook; regular expressions too, and `*.docx` or `ext:py` typed among the words picks which files to read |
+| 📄 | [Text inside files](docs/features.en.md#full-text-search) | Word, Excel, PowerPoint, PDF, WPS, RTF, EPUB e-books, text and code, showing the matching line, and contents match variant spellings too (cafe/café, m2/m², Simplified/Traditional, on by default, switchable in Settings; quoted words match as typed); up to 64 MiB of extracted text is searched per Excel workbook; after upgrading, the content index re-reads files once in the background — search keeps working and results fill in — and downgrading to an older build resets the content index (back up the data folder first); regular expressions too, and `*.docx` or `ext:py` typed among the words picks which files to read |
 | 🗂️ | [Search panel](docs/features.en.md#file-search) | `Ctrl+E` expands it: filter by kind, date, size, folder and name, save your own quick filters, sort by column, large icons |
 | 👀 | [Preview](docs/features.en.md#file-search) | `Alt+P` shows pictures, documents, PDFs, read-only hex dumps for `.bin` and other binary files (first 256 KB, without locking the file, Hex/Info switching) and what is inside an archive (the list only, nothing unpacked) alongside results in the expanded panel |
 | 🚀 | [Apps and settings](docs/features.en.md#apps-and-settings) | Start menu apps and about 1,200 Windows settings pages; portable programs you only unzipped too, and apps under names of your own; an optional Apps tab shows the apps as a grid of icons and switches to open windows |
@@ -327,7 +327,7 @@ All keys: [docs/features.en.md](docs/features.en.md#keys).
 | `cafe`, `strasse`, `abc3` | Find `Café`, `Straße`, and `ＡＢＣ３` in either direction. Use quotes to keep spellings distinct |
 | `Step1`, `Step10` | Find `Step①` and `Step⑩` respectively. A circled number matches as a unit, so `1` skips `⑩` |
 | `H2O`, `m2` | Find `H₂O` and `m²`. Explicit superscripts and subscripts stay distinct |
-| `图书馆`, `圖書館` | Either spelling finds the other in names by default; **Match Simplified and Traditional Chinese** in Settings turns it off |
+| `图书馆`, `圖書館` | Either spelling finds the other in names and contents by default; **Match Simplified and Traditional Chinese** in Settings turns it off (contents also need **Match variant spellings in file contents**) |
 | `がいど`, `ガイド`, `ｶﾞｲﾄﾞ` | Search across hiragana, katakana and half-width katakana. Voicing and small kana stay distinct |
 | `"annual report"` | The exact phrase |
 | `!draft` | Leaves out names with “draft” |

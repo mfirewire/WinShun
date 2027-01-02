@@ -538,7 +538,8 @@ void ContentPane::update(SearchEngine::Request request, const QString& words, co
     QStringList terms;
     for (const ContentNeedle& needle : needles)
         terms.append(needle.text);
-    const bool queryChanged = key != m_key || needles != m_needles;
+    const ContentOptions options {request.matchContentVariants, request.matchChineseVariants};
+    const bool queryChanged = key != m_key || needles != m_needles || options != m_options;
     const bool fileChanged = current != m_subject;
     m_request = std::move(request);
     m_files = std::move(files);
@@ -549,6 +550,7 @@ void ContentPane::update(SearchEngine::Request request, const QString& words, co
         m_subject = current;
         m_terms = terms;
         m_needles = std::move(needles);
+        m_options = options;
         if (queryChanged) {
             m_countGroups.clear();
             m_enabled.assign(m_terms.size(), true);
@@ -641,6 +643,7 @@ void ContentPane::load()
     const auto text = m_subject.text;
     const bool cut = m_subject.cut;
     const auto terms = m_needles;
+    const auto options = m_options;
     const auto enabled = m_enabled;
     const auto filter = m_filter;
     const auto context = m_context;
@@ -648,13 +651,13 @@ void ContentPane::load()
     const auto limit = m_request.contentSizeLimits.of(path.toStdWString());
     if (!m_detailWorker) m_detailWorker = std::make_unique<ComWorker>();
     m_detailFilesCached = !text;
-    m_detailWorker->post([this, state, ticket, sources, path, text, cut, terms, enabled, filter, context, sheet, limit] {
+    m_detailWorker->post([this, state, ticket, sources, path, text, cut, terms, options, enabled, filter, context, sheet, limit] {
         const auto cancel = [&] { return state->generation.load() != ticket; };
         if (cancel()) return;
         // A plugin's text (GitHub #202): lines as a text file's.
         const auto read = text ? Worker::Read {contentdetails::document(plainText(*text, cut), cancel), {}, {}, false}
                                : state->read(path, sources, limit, ticket, true);
-        auto matches = std::make_shared<contentdetails::Matches>(contentdetails::find(read.document, terms, cancel));
+        auto matches = std::make_shared<contentdetails::Matches>(contentdetails::find(read.document, terms, cancel, options));
         auto rows = contentdetails::filter(*matches, enabled, filter, context, sheet, cancel);
         if (cancel()) return;
         QMetaObject::invokeMethod(this, [this, state, ticket, matches, workbook = read.workbook, rows = std::move(rows),
@@ -687,9 +690,9 @@ void ContentPane::showRows()
     m_text.assign(m_matches, std::move(text), m_rows.matches, m_color, m_weight >= 600, refinements);
     if (m_workbook && !m_workbook->sheets.empty()) {
         m_hitTable.assign(m_workbook, m_matches, m_rows.lines, m_rows.matches, m_needles, m_enabled, m_filter,
-            m_sheet, false, m_color, m_weight >= 600, m_headerOverrides, m_userColWidths);
+            m_sheet, false, m_color, m_weight >= 600, m_headerOverrides, m_userColWidths, m_options);
         m_textTable.assign(m_workbook, m_matches, {}, m_rows.matches, m_needles, m_enabled, m_filter,
-            m_sheet, true, m_color, m_weight >= 600, m_headerOverrides, m_userColWidths);
+            m_sheet, true, m_color, m_weight >= 600, m_headerOverrides, m_userColWidths, m_options);
     } else {
         m_hitTable.clear();
         m_textTable.clear();
@@ -1024,12 +1027,13 @@ void ContentPane::buildReport(SearchResults files, bool full, bool complete, boo
     const filetext::Sources sources {m_index ? m_index->index() : nullptr, m_index ? m_index->contentIndex() : nullptr};
     const auto limits = m_request.contentSizeLimits;
     const auto terms = full ? m_auditNeedles : m_needles;
+    const ContentOptions options {m_request.matchContentVariants, m_request.matchChineseVariants};
     const auto leftOut = full ? m_auditLeftOut : ContentLeftOut{};
     const QString query = m_request.text;
     const int radius = m_context;
     emit reportChanged();
     if (!m_reportWorker) m_reportWorker = std::make_unique<ComWorker>();
-    m_reportWorker->post([this, state, ticket, sources, files = std::move(files), limits, terms, query, radius,
+    m_reportWorker->post([this, state, ticket, sources, files = std::move(files), limits, terms, options, query, radius,
                             full, complete, includeFiles, includeMatches, context, leftOut] {
         // Reports own their output. Drop the input even on cancellation, on
         // this same worker before the next report can start.
@@ -1052,7 +1056,7 @@ void ContentPane::buildReport(SearchResults files, bool full, bool complete, boo
         for (const auto& file : files) {
             if (cancel()) return;
             const auto read = state->read(file.path, sources, limits.of(file.path.toStdWString()), ticket);
-            const auto matches = contentdetails::find(read.document, terms, cancel);
+            const auto matches = contentdetails::find(read.document, terms, cancel, options);
             if (cancel()) return;
             if (!read.error.isEmpty()) ++failed;
             if (matches.truncated) ++partial;

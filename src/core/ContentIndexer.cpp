@@ -289,6 +289,7 @@ bool batterySaverOn()
 struct FileStamp {
     std::uint64_t size;
     std::uint32_t stamp;
+    DWORD attributes = 0;
 };
 std::optional<FileStamp> statOf(std::wstring_view path)
 {
@@ -298,7 +299,7 @@ std::optional<FileStamp> statOf(std::wstring_view path)
     const std::int64_t size = (static_cast<std::int64_t>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
     const std::int64_t time
         = (static_cast<std::int64_t>(data.ftLastWriteTime.dwHighDateTime) << 32) | data.ftLastWriteTime.dwLowDateTime;
-    return FileStamp {static_cast<std::uint64_t>(size), ContentIndex::stampOf(size, time)};
+    return FileStamp {static_cast<std::uint64_t>(size), ContentIndex::stampOf(size, time), data.dwFileAttributes};
 }
 
 // Documents that are copies of others, the same bytes ("report (1).pdf", a
@@ -957,8 +958,10 @@ ContentIndexer::Plan ContentIndexer::plan(const FileIndex& index, const ContentI
             const ContentIndex::DocInfo& d = docs[k++];
             if (d.need == ContentIndex::Need::Check)
                 w = {id, true, false, d.stamp};
-            else if (d.need == ContentIndex::Need::Read && !readLately(id))
-                w = {id, false, true, 0};
+            else if (d.need == ContentIndex::Need::Read && !readLately(id)) {
+                w = {id, false, true, d.storedCheck ? d.stamp : 0};
+                w.storedCheck = d.storedCheck;
+            }
             else
                 return;
         } else {
@@ -1555,6 +1558,40 @@ bool ContentIndexer::pass(const Options& options, std::stop_token stop)
             if (*stamp == w.stamp) {
                 m_content->confirm(w.entry);
                 return true;
+            }
+        }
+        if (w.storedCheck) {
+            // The v11 upgrade: confirm from the stored text instead of
+            // reading the file, when it is still the file that was read.
+            // beginReads is the pass's, taken before the workers; the
+            // sequence is taken before the stat, so a write in between is
+            // not confirmed away. The stat opens nothing (no cloud recall).
+            const std::uint64_t sequence = m_content->changeSequence();
+            const std::optional<FileStamp> file = statOf(path);
+            constexpr DWORD kNotHere = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_OFFLINE
+                | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+            if (!file || (file->attributes & kNotHere))
+                return true; // gone, unreachable, a placeholder (or a folder now): never open it, the flag and the stored text stand
+            if (file) {
+                switch (m_content->refoldStored(w.entry, file->stamp, sequence)) {
+                case ContentIndex::StoredCheck::Confirmed:
+                case ContentIndex::StoredCheck::Refolded:
+                    ++added;
+                    return true;
+                case ContentIndex::StoredCheck::Failed:
+                    // No room for the folded grams: cool down as a read
+                    // would, and do not read the file into the same wall
+                    // (nor stop the pass as a full index would).
+                    {
+                        std::lock_guard lock(recentMutex);
+                        m_recentReads[w.entry] = std::chrono::steady_clock::now();
+                    }
+                    return true;
+                case ContentIndex::StoredCheck::NeedsRead:
+                case ContentIndex::StoredCheck::Changed:
+                case ContentIndex::StoredCheck::TextLost:
+                    break; // the usual read below
+                }
             }
         }
         const std::uint64_t since = m_content->changeSequence();
@@ -2262,7 +2299,7 @@ ContentIndexer::FileText ContentIndexer::readFile(std::wstring_view path, std::i
         return out;
     std::size_t bom = 0;
     const TextEncoding encoding = ContentScanner::detect({buffer.data(), n}, &bom);
-    grams::Collector collector(encoding, ContentScanner::legacyCodePage());
+    grams::Collector collector(encoding, ContentScanner::legacyCodePage(), true); // folded grams (v11)
     collector.feed(buffer.data() + bom, n - bom);
     while (n == kChunkBytes) {
         if (cancelled && cancelled())
@@ -2290,7 +2327,7 @@ ContentIndexer::FileText ContentIndexer::extractDocument(HANDLE file, std::uint6
     out.outcome = Outcome::Empty; // nothing to find: no text, a password, damaged, crashed the reader
     if (read.status != extractproto::Status::Ok)
         return out;
-    grams::Collector collector(TextEncoding::Utf8, ContentScanner::legacyCodePage());
+    grams::Collector collector(TextEncoding::Utf8, ContentScanner::legacyCodePage(), true); // folded grams (v11)
     collector.feed(read.text.text.data(), read.text.text.size());
     out.keys = collector.finish();
     out.text = ContentIndex::packText(read.text);
@@ -2312,7 +2349,7 @@ ContentIndexer::FileText ContentIndexer::collectText(std::span<const char> bytes
     const std::size_t head = std::min(bytes.size(), kChunkBytes);
     std::size_t bom = 0;
     const TextEncoding encoding = ContentScanner::detect({bytes.data(), head}, &bom);
-    grams::Collector collector(encoding, ContentScanner::legacyCodePage());
+    grams::Collector collector(encoding, ContentScanner::legacyCodePage(), true); // folded grams (v11)
     collector.feed(bytes.data() + bom, head - bom);
     for (std::size_t at = head; at < bytes.size(); at += kChunkBytes)
         collector.feed(bytes.data() + at, std::min(kChunkBytes, bytes.size() - at));
@@ -2343,7 +2380,7 @@ ContentIndexer::Scanned ContentIndexer::scanFile(std::wstring_view path, std::in
     const auto startCollector = [&] {
         std::size_t bom = 0;
         const TextEncoding encoding = ContentScanner::detect(head, &bom);
-        collector.emplace(encoding, ContentScanner::legacyCodePage());
+        collector.emplace(encoding, ContentScanner::legacyCodePage(), true); // folded grams (v11)
         collector->feed(head.data() + bom, head.size() - bom);
         head.clear();
     };

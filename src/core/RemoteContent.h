@@ -79,6 +79,7 @@ struct Plan {
         EntryId entry;
         bool document = false; // read by the DocExtractor
         bool again = false; // read before, written to since
+        bool storedCheck = false; // confirm from the stored text first (ContentIndex::refoldStored)
     };
     std::vector<File> read; // in the order to read them: written to first, then shallow, documents, hidden, crowded
     std::vector<EntryId> tooLarge;
@@ -199,8 +200,12 @@ private:
     // of them is due, none: none was taken out. Ids pinned.
     std::optional<Clock::duration> holdBack(const Source& source, Plan& todo);
     // `entry` (as listed: `stamp`) could not be read once more; true: that
-    // was the last try (kTries), it is to be recorded as unreadable.
-    bool failed(EntryId entry, std::uint32_t stamp);
+    // was the last try (kTries), it is to be recorded as unreadable. With
+    // `keepStored` (a stored-check confirmation that found no room) the last
+    // try records nothing: the entry stays flagged and searchable from its
+    // stored text, and the failure is kept as a settled entry that planOf
+    // leaves out while the listing stamp stands.
+    bool failed(EntryId entry, std::uint32_t stamp, bool keepStored = false);
     void tell(const Source& source, bool now);
 
     std::wstring m_path;
@@ -215,6 +220,7 @@ private:
         std::uint32_t stamp = 0; // as listed when it failed: written to since, it starts afresh
         int times = 0;
         Clock::time_point again {}; // not before
+        bool settled = false; // keepStored and out of tries: left out until the listing stamp changes
     };
     std::unordered_map<EntryId, Failed> m_failed; // by ids in the same index as m_readAgainAt
     std::weak_ptr<FileIndex> m_readAgainIndex;

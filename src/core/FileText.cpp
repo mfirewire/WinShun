@@ -104,6 +104,26 @@ Result readTextFile(HANDLE file, std::uint64_t size, const std::function<bool()>
 
 } // namespace
 
+StoredUse storedUse(const StoredQuery& query)
+{
+    (void)query.verify; // it tells current documents apart; a flagged one is judged as below either way
+    if (query.remote)
+        return query.docStamp == query.listingStamp ? StoredUse::Stored : StoredUse::LeftOut;
+    WIN32_FILE_ATTRIBUTE_DATA data {};
+    if (!::GetFileAttributesExW(win32::longPath(query.path).c_str(), GetFileExInfoStandard, &data))
+        return query.contentIndexedOnly ? StoredUse::Deferred : StoredUse::Read; // gone or busy: as changed
+    const std::int64_t size = (static_cast<std::int64_t>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
+    const std::int64_t written
+        = (static_cast<std::int64_t>(data.ftLastWriteTime.dwHighDateTime) << 32) | data.ftLastWriteTime.dwLowDateTime;
+    if (ContentIndex::stampOf(size, written) == query.docStamp)
+        return StoredUse::Stored; // a placeholder too: nothing is downloaded
+    if (data.dwFileAttributes
+        & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN
+            | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS))
+        return StoredUse::LeftOut; // changed, and reading it would download it
+    return query.contentIndexedOnly ? StoredUse::Deferred : StoredUse::Read;
+}
+
 Result read(const std::wstring& path, const Sources& sources, std::int64_t maxBytes, const std::function<bool()>& cancelled)
 {
     // Neither read nor write access to begin with: no antivirus scan of a
@@ -145,12 +165,24 @@ Result read(void* file, const std::wstring& path, const Sources& sources, std::i
             // kept only when it is of the file as the index has it now (#114).
             const auto written = (static_cast<std::uint64_t>(data.ftLastWriteTime.dwHighDateTime) << 32)
                 | data.ftLastWriteTime.dwLowDateTime;
-            if (const EntryId id = sources.index->findPath(path); id != kNoEntry
-                && (sources.verifyFileVersion
-                        ? sources.content->docStamp(id) == ContentIndex::stampOf(static_cast<std::int64_t>(size),
-                            static_cast<std::int64_t>(written))
-                        : (!unc::isUnc(path) || sources.content->docStamp(id) == remotecontent::stampOf(*sources.index, id))))
-                kept = sources.content->textOf(id);
+            if (const EntryId id = sources.index->findPath(path); id != kNoEntry) {
+                const bool remote = unc::isUnc(path);
+                const std::optional<std::uint32_t> stamp = sources.content->docStamp(id);
+                // A document awaiting the v11 stored-text check goes by its
+                // stamp in both modes (remote: as listed, even verifying --
+                // its exact stamp never equals the listing's); a current
+                // one as it always did.
+                const bool use = sources.content->storedCheck(id)
+                    ? stamp && storedUse({*stamp, remote, remote ? remotecontent::stampOf(*sources.index, id) : 0,
+                                     path, false, sources.verifyFileVersion})
+                            == StoredUse::Stored
+                    : (sources.verifyFileVersion
+                            ? stamp == ContentIndex::stampOf(static_cast<std::int64_t>(size),
+                                  static_cast<std::int64_t>(written))
+                            : (!remote || stamp == remotecontent::stampOf(*sources.index, id)));
+                if (use)
+                    kept = sources.content->textOf(id);
+            }
         }
         if (kept) {
             result.status = Status::Ok;

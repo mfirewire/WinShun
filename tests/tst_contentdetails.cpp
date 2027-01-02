@@ -642,24 +642,27 @@ private slots:
         QCOMPARE(needOf(upgraded, emptyDoc), ContentIndex::Need::Read);
         QCOMPARE(needOf(upgraded, liveXls), ContentIndex::Need::Read);
         QCOMPARE(needOf(upgraded, emptyWps), ContentIndex::Need::Read);
-        // Too-large files stay clean, and non-legacy formats keep their
-        // saved state: the state version stays at upstream's v9, so no
-        // wholesale re-read happens on upgrade.
+        // The v11 upgrade reads every live document once (folded grams),
+        // whatever its format; too-large files stay clean. None of these
+        // kept a stored text, so none is confirmed from one.
         QCOMPARE(needOf(upgraded, largeDoc), ContentIndex::Need::None);
-        QCOMPARE(needOf(upgraded, liveDocx), ContentIndex::Need::None);
-        QCOMPARE(needOf(upgraded, liveTxt), ContentIndex::Need::None);
+        QCOMPARE(needOf(upgraded, liveDocx), ContentIndex::Need::Read);
+        QCOMPARE(needOf(upgraded, liveTxt), ContentIndex::Need::Read);
+        for (const auto& d : upgraded.documents())
+            QVERIFY(!d.storedCheck);
 
-        // Once re-saved as v9, restoring again does not dirty anything anew.
+        // Once re-saved as v11, restoring again does not dirty anything anew.
         QVERIFY(upgraded.add(liveDoc, gramsOf(u"合同"_s), false, 1, 0));
         QVERIFY(upgraded.add(emptyDoc, gramsOf(u"合同"_s), false, 2, 0));
         QVERIFY(upgraded.add(liveXls, gramsOf(u"表格"_s), false, 4, 0));
         QVERIFY(upgraded.add(emptyWps, gramsOf(u"文档"_s), false, 7, 0));
         QVERIFY(upgraded.add(liveDocx, gramsOf(u"报告"_s), false, 5, 0));
         QVERIFY(upgraded.add(liveTxt, gramsOf(u"笔记"_s), false, 6, 0));
-        std::vector<std::uint64_t> segmentsV9;
-        const std::vector<char> savedV9 = upgraded.serialize(ids, segmentsV9);
+        std::vector<std::uint64_t> segmentsV11;
+        const std::vector<char> savedV11 = upgraded.serialize(ids, segmentsV11);
+        QCOMPARE(int(savedV11[0]), 11);
         ContentIndex again(dir.path());
-        QVERIFY(again.restore(savedV9, files.slotCount(), &files));
+        QVERIFY(again.restore(savedV11, files.slotCount(), &files));
         QVERIFY(!again.takeChanged());
         QCOMPARE(needOf(again, liveDoc), ContentIndex::Need::None);
         QCOMPARE(needOf(again, emptyDoc), ContentIndex::Need::None);
@@ -668,9 +671,9 @@ private slots:
         QCOMPARE(needOf(again, liveDocx), ContentIndex::Need::None);
         QCOMPARE(needOf(again, liveTxt), ContentIndex::Need::None);
     }
-    // v9 stays v9 (same as upstream): restoring a v9 state keeps every
-    // document's saved state, so extraction/encoding fixes reach existing
-    // documents only when the file changes or the index is rebuilt.
+    // A v9 state upgrades to v11 once: live documents are read again for
+    // the folded grams, empty and too-large ones stand, and the re-saved
+    // state is v11 and restores clean.
     void contentIndexV9Upgrade()
     {
         QTemporaryDir dir;
@@ -691,7 +694,7 @@ private slots:
         saved[0] = 9; // v9 snapshot from before the extraction/encoding fixes
         ContentIndex upgraded(dir.path());
         QVERIFY(upgraded.restore(saved, files.slotCount(), &files));
-        QVERIFY(!upgraded.takeChanged()); // same version: nothing to re-save
+        QVERIFY(upgraded.takeChanged()); // upgraded: saved anew as v11
         const auto needOf = [](const ContentIndex& ci, EntryId id) {
             for (const auto& d : ci.documents()) {
                 if (d.entry == id)
@@ -699,18 +702,212 @@ private slots:
             }
             return ContentIndex::Need::None;
         };
-        // Old-calibre data is kept as saved; no wholesale re-read.
-        QCOMPARE(needOf(upgraded, liveTxt), ContentIndex::Need::None);
+        QCOMPARE(needOf(upgraded, liveTxt), ContentIndex::Need::Read); // folded grams, read once
         QCOMPARE(needOf(upgraded, emptyTxt), ContentIndex::Need::None);
         QCOMPARE(needOf(upgraded, largeTxt), ContentIndex::Need::None);
-        std::vector<std::uint64_t> segmentsV9;
-        const std::vector<char> savedV9 = upgraded.serialize(ids, segmentsV9);
-        QCOMPARE(int(savedV9[0]), 9);
+        QVERIFY(upgraded.add(liveTxt, grams::ofPhrase(u"笔记"_s, true), false, 1, 0));
+        std::vector<std::uint64_t> segmentsV11;
+        const std::vector<char> savedV11 = upgraded.serialize(ids, segmentsV11);
+        QCOMPARE(int(savedV11[0]), 11);
         ContentIndex again(dir.path());
-        QVERIFY(again.restore(savedV9, files.slotCount(), &files));
+        QVERIFY(again.restore(savedV11, files.slotCount(), &files));
         QVERIFY(!again.takeChanged());
         QCOMPARE(needOf(again, liveTxt), ContentIndex::Need::None);
         QCOMPARE(needOf(again, emptyTxt), ContentIndex::Need::None);
+    }
+
+    // A v9 state with stored texts upgrades to v11: live documents are
+    // re-read, those with a stored text are confirmed from it where the
+    // stamp stands (grams refolded, no file read), a truncated workbook is
+    // read again for its tail, and the flag survives a restart until then.
+    void contentIndexV11Upgrade()
+    {
+        QTemporaryDir dir;
+        FileIndex files;
+        files.addRoot(dir.path(), VolumeKind::Local);
+        const auto doc = [&](const char* name) {
+            const QString path = dir.filePath(QString::fromLatin1(name));
+            QFile file(path);
+            if (!file.open(QIODevice::WriteOnly) || file.write("x") != 1)
+                return kNoEntry;
+            file.close();
+            return files.addPath(path);
+        };
+        const EntryId txt = doc("a.txt");
+        const EntryId ascii = doc("b.docx");
+        const EntryId trad = doc("c.docx");
+        const EntryId sheet = doc("d.xlsx");
+        const EntryId empty = doc("e.txt");
+        const EntryId large = doc("f.txt");
+        QVERIFY(txt != kNoEntry && ascii != kNoEntry && trad != kNoEntry && sheet != kNoEntry);
+        QVERIFY(empty != kNoEntry && large != kNoEntry);
+        ContentIndex index(dir.path());
+        const doctext::DocText asciiText {"quarterly report\n", {}, {}, false};
+        const doctext::DocText tradText {u"圖書館\n"_s.toStdString(), {}, {}, false};
+        doctext::DocText sheetText {u"圖書館\n"_s.toStdString(), {}, {}, true};
+        sheetText.sheets.push_back(doctext::SheetText {"Sheet1", 1, 1, {}});
+        QVERIFY(index.add(txt, grams::ofPhrase(u"笔记"_s), false, 1, 0));
+        QVERIFY(index.add(ascii, grams::ofPhrase(u"quarterly"_s), false, 2, 0, ContentIndex::packText(asciiText)));
+        QVERIFY(index.add(trad, grams::ofPhrase(u"圖書館"_s), false, 3, 0, ContentIndex::packText(tradText)));
+        QVERIFY(index.add(sheet, grams::ofPhrase(u"圖書館"_s), false, 4, 0, ContentIndex::packText(sheetText)));
+        QVERIFY(index.add(empty, {}, true, 5, 0));
+        QVERIFY(index.add(large, {}, true, 6, 0, {}, true)); // empty, too large: stands
+        std::vector<EntryId> ids(files.slotCount());
+        std::iota(ids.begin(), ids.end(), EntryId {0});
+        std::vector<std::uint64_t> segments;
+        std::vector<char> saved = index.serialize(ids, segments);
+        saved[0] = 9;
+
+        ContentIndex upgraded(dir.path());
+        QVERIFY(upgraded.restore(saved, files.slotCount(), &files));
+        QVERIFY(upgraded.takeChanged());
+        const auto needOf = [](const ContentIndex& c, EntryId id) {
+            for (const auto& d : c.documents()) {
+                if (d.entry == id)
+                    return d.need;
+            }
+            return ContentIndex::Need::None;
+        };
+        QCOMPARE(needOf(upgraded, txt), ContentIndex::Need::Read);
+        QVERIFY(!upgraded.storedCheck(txt)); // no stored text to confirm from
+        for (const EntryId id : {ascii, trad, sheet}) {
+            QCOMPARE(needOf(upgraded, id), ContentIndex::Need::Read);
+            QVERIFY(upgraded.storedCheck(id));
+        }
+        QCOMPARE(needOf(upgraded, empty), ContentIndex::Need::None);
+        QCOMPARE(needOf(upgraded, large), ContentIndex::Need::None);
+        // A flagged document is a forced candidate whatever its grams say.
+        const ContentIndex::Lookup lookup = upgraded.lookup(u"图书馆"_s);
+        QVERIFY(lookup.usable && !lookup.decisive);
+        QCOMPARE(lookup.stale, (std::vector<EntryId> {ascii, trad, sheet})); // every flagged one
+        QVERIFY(!upgraded.knows(trad));
+        QCOMPARE(upgraded.docStamp(trad), std::optional<std::uint32_t> {3});
+        const std::optional<doctext::DocText> kept = upgraded.textOf(trad);
+        QVERIFY(kept && kept->text == tradText.text);
+
+        upgraded.beginReads();
+        const std::uint64_t sequence = upgraded.changeSequence();
+        QVERIFY(upgraded.refoldStored(ascii, 2, sequence) == ContentIndex::StoredCheck::Confirmed);
+        QVERIFY(upgraded.knows(ascii));
+        QVERIFY(upgraded.refoldStored(trad, 99, sequence) == ContentIndex::StoredCheck::Changed);
+        QVERIFY(upgraded.storedCheck(trad)); // still owed, at its own stamp
+        QVERIFY(upgraded.refoldStored(trad, 3, sequence) == ContentIndex::StoredCheck::Refolded);
+        QVERIFY(upgraded.knows(trad));
+        // A workbook cut at the old cap is read again, not confirmed.
+        QVERIFY(upgraded.refoldStored(sheet, 4, sequence) == ContentIndex::StoredCheck::NeedsRead);
+        QVERIFY(upgraded.storedCheck(sheet));
+        upgraded.endReads();
+        // Refolded, the other spelling is found through the grams alone.
+        QVERIFY(upgraded.lookup(u"图书馆"_s).stale == std::vector<EntryId> {sheet});
+        const doctext::DocText full {u"圖書館\n尾部內容\n"_s.toStdString(), {}, {}, false};
+        QVERIFY(upgraded.add(sheet, grams::ofPhrase(u"尾部內容"_s, true), false, 4, 0,
+            ContentIndex::packText(full)));
+        QVERIFY(!upgraded.storedCheck(sheet));
+
+        // The flag survives a restart: saved as v11 before its check, a
+        // document comes back still flagged.
+        ContentIndex pending(dir.path());
+        QVERIFY(pending.restore(saved, files.slotCount(), &files));
+        std::vector<std::uint64_t> pendingSegments;
+        const std::vector<char> savedPending = pending.serialize(ids, pendingSegments);
+        QCOMPARE(int(savedPending[0]), 11);
+        ContentIndex restarted(dir.path());
+        QVERIFY(restarted.restore(savedPending, files.slotCount(), &files));
+        QVERIFY(restarted.storedCheck(trad));
+
+        // A stored text lost from its file: the check gives the document
+        // back to an ordinary read.
+        QTemporaryDir lostDir;
+        std::vector<char> lostSaved;
+        {
+            ContentIndex lost(lostDir.path());
+            QVERIFY(lost.add(10, grams::ofPhrase(u"圖書館"_s), false, 7, 0, ContentIndex::packText(tradText)));
+            std::vector<EntryId> lostIds(16);
+            std::iota(lostIds.begin(), lostIds.end(), EntryId {0});
+            std::vector<std::uint64_t> lostSegments;
+            lostSaved = lost.serialize(lostIds, lostSegments);
+            lostSaved[0] = 9;
+        }
+        for (const QFileInfo& info : QDir(lostDir.path()).entryInfoList(QDir::Files)) {
+            if (!info.fileName().endsWith(u".texts"_s))
+                continue;
+            QFile file(info.filePath());
+            QVERIFY(file.open(QIODevice::ReadWrite));
+            QByteArray bytes = file.readAll();
+            QVERIFY(bytes.size() > 16);
+            bytes[bytes.size() - 1] = char(bytes[bytes.size() - 1] ^ 0x5A);
+            file.seek(0);
+            QCOMPARE(file.write(bytes), qsizetype(bytes.size()));
+            file.close();
+        }
+        ContentIndex lostUpgraded(lostDir.path());
+        QVERIFY(lostUpgraded.restore(lostSaved, 16));
+        QVERIFY(lostUpgraded.storedCheck(10));
+        lostUpgraded.beginReads();
+        QVERIFY(lostUpgraded.refoldStored(10, 7, lostUpgraded.changeSequence())
+            == ContentIndex::StoredCheck::TextLost);
+        lostUpgraded.endReads();
+        QVERIFY(!lostUpgraded.storedCheck(10));
+        QVERIFY(!lostUpgraded.knows(10)); // still owed an ordinary read
+
+        // The flag byte is v11's own: the same state claiming v9 is
+        // refused. (Last: a refused restore deletes unreferenced files.)
+        std::vector<char> refused = savedPending;
+        refused[0] = 9;
+        QVERIFY(std::find(refused.begin(), refused.end(), char(0x24)) != refused.end()); // kDirty|kStoredCheck
+        ContentIndex refusedIndex(dir.path());
+        QVERIFY(!refusedIndex.restore(refused, files.slotCount(), &files));
+    }
+
+    // An upstream v10 state (64 MiB workbooks, grams unfolded) upgrades the
+    // same way, except a workbook whose text was kept whole is confirmed
+    // from it, not read again.
+    void contentIndexV10Upgrade()
+    {
+        QTemporaryDir dir;
+        FileIndex files;
+        files.addRoot(dir.path(), VolumeKind::Local);
+        const auto doc = [&](const char* name) {
+            const QString path = dir.filePath(QString::fromLatin1(name));
+            QFile file(path);
+            if (!file.open(QIODevice::WriteOnly) || file.write("x") != 1)
+                return kNoEntry;
+            file.close();
+            return files.addPath(path);
+        };
+        const EntryId sheet = doc("book.xlsx");
+        const EntryId ascii = doc("a.docx");
+        const EntryId txt = doc("a.txt");
+        QVERIFY(sheet != kNoEntry && ascii != kNoEntry && txt != kNoEntry);
+        doctext::DocText sheetText {u"圖書館\n尾部\n"_s.toStdString(), {}, {}, false};
+        sheetText.sheets.push_back(doctext::SheetText {"Sheet1", 2, 1, {}});
+        const doctext::DocText asciiText {"quarterly report\n", {}, {}, false};
+        ContentIndex index(dir.path());
+        QVERIFY(index.add(sheet, grams::ofPhrase(u"圖書館"_s), false, 4, 0, ContentIndex::packText(sheetText)));
+        QVERIFY(index.add(ascii, grams::ofPhrase(u"quarterly"_s), false, 2, 0, ContentIndex::packText(asciiText)));
+        QVERIFY(index.add(txt, grams::ofPhrase(u"笔记"_s), false, 1, 0));
+        std::vector<EntryId> ids(files.slotCount());
+        std::iota(ids.begin(), ids.end(), EntryId {0});
+        std::vector<std::uint64_t> segments;
+        std::vector<char> saved = index.serialize(ids, segments);
+        saved[0] = 10;
+
+        ContentIndex upgraded(dir.path());
+        QVERIFY(upgraded.restore(saved, files.slotCount(), &files));
+        QVERIFY(upgraded.storedCheck(sheet));
+        QVERIFY(upgraded.storedCheck(ascii));
+        QVERIFY(!upgraded.storedCheck(txt));
+        upgraded.beginReads();
+        const std::uint64_t sequence = upgraded.changeSequence();
+        QVERIFY(upgraded.refoldStored(sheet, 4, sequence) == ContentIndex::StoredCheck::Refolded);
+        QVERIFY(upgraded.refoldStored(ascii, 2, sequence) == ContentIndex::StoredCheck::Confirmed);
+        upgraded.endReads();
+        const ContentIndex::Lookup lookup = upgraded.lookup(u"图书馆"_s);
+        QVERIFY(lookup.stale.empty());
+        bool found = false;
+        for (const std::uint32_t k : lookup.known)
+            found = found || (k & ~ContentIndex::Lookup::kMatch) == sheet;
+        QVERIFY(found);
     }
 
     void contentIndexerDocumentDiagnostics()

@@ -131,8 +131,8 @@ private:
         bool regex = false;
         bool quoted = false;
         bool variant = false; // another spelling of it counts (Options, not quoted, not an expression)
-        // A character only case folding recognises (Ω, not é): folding
-        // leaves it as typed, so no pre-screen sees its other case.
+        // A character only case folding recognises in its other case
+        // (Ω, and k/å against K/Å): no pre-screen sees that case.
         bool unicodeCase = false;
         QRegularExpression expression; // regex
         // The words as bytes, to find them without decoding the file.
@@ -172,7 +172,7 @@ private:
     std::vector<std::uint32_t> m_ways; // ContentPattern::ways
     std::uint32_t m_decodedTerms = 0; // expressions and words that need Unicode case folding
     std::uint32_t m_variantTerms = 0; // words another spelling of which counts
-    std::uint32_t m_unicodeCaseTerms = 0; // variant words a pre-screen cannot see in another case
+    std::uint32_t m_unicodeCaseTerms = 0; // variant words whose other case a pre-screen may not see (Ω, k/K, å/Å)
     std::size_t m_wordOverlap = 0; // bytes of a decoded word that could straddle a long-line cut
     unsigned m_codePage = 0;
     Options m_options;

@@ -403,6 +403,14 @@ void SettingsEditor::setMatchChineseVariants(bool on)
     commit();
 }
 
+void SettingsEditor::setMatchContentVariants(bool on)
+{
+    if (m_settings.matchContentVariants == on)
+        return;
+    m_settings.matchContentVariants = on;
+    commit();
+}
+
 void SettingsEditor::setRegexMode(bool on)
 {
     if (m_settings.regexMode == on)

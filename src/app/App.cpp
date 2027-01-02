@@ -2359,7 +2359,7 @@ void App::applySettings(bool initial)
         || changed([](const Settings& s) {
             return std::tie(s.clipboard, s.contentSearch, s.contentExtensions, s.contentMaxSizeMB,
                 s.contentDocuments, s.contentInLowPriority, s.excludedTypes, s.excludedFileNames, s.kindOrder,
-                s.matchChineseVariants);
+                s.matchChineseVariants, s.matchContentVariants);
         });
 
     applyFolderMenu(); // before the listener, which tells it double clicks
@@ -2426,6 +2426,7 @@ void App::applySettings(bool initial)
     m_launcher->setSearchKinds(m_settings.searchApps, m_settings.searchSystem);
     m_launcher->setSearchWindows(m_settings.searchWindows);
     m_launcher->setMatchChineseVariants(m_settings.matchChineseVariants);
+    m_launcher->setMatchContentVariants(m_settings.matchContentVariants);
     m_launcher->setRegexMode(m_settings.regexMode);
     m_launcher->setFuzzyMode(m_settings.fuzzyMode);
     m_launcher->setFolderTyping(m_settings.folderTyping);
@@ -10710,6 +10711,7 @@ toolkit::Policy App::pluginToolsPolicy() const
     policy.excludedFileNames = m_settings.excludedFileNames;
     policy.kindOrder = m_settings.resultKindOrder();
     policy.matchChineseVariants = m_settings.matchChineseVariants;
+    policy.matchContentVariants = m_settings.matchContentVariants;
     return policy;
 }
 

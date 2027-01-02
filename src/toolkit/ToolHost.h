@@ -64,6 +64,7 @@ struct Policy {
     QStringList excludedFileNames; // ... and file names (Settings::excludedFileNames)
     KindOrder kindOrder = KindOrder::FilesFirst;
     bool matchChineseVariants = true; // 简繁体互认, as the launcher's setting (default on)
+    bool matchContentVariants = true; // 内容异形互认, as the launcher's setting (default on)
 
     bool operator==(const Policy&) const = default;
 };

@@ -919,6 +919,17 @@ void Launcher::setMatchChineseVariants(bool on)
         m_shownStale = true;
 }
 
+void Launcher::setMatchContentVariants(bool on)
+{
+    if (m_matchContentVariants == on)
+        return;
+    m_matchContentVariants = on;
+    if (m_window && m_window->isVisible())
+        search();
+    else
+        m_shownStale = true;
+}
+
 void Launcher::setRegexMode(bool on)
 {
     if (on == m_regexMode)
@@ -1846,6 +1857,7 @@ void Launcher::searchLeftOut(const QString& kind)
     }
     SearchEngine::Request request;
     request.matchChineseVariants = m_matchChineseVariants;
+    request.matchContentVariants = m_matchContentVariants; // the left-out hints below scan content
     request.rankBy = rankBy();
     request.preferredTypes = m_preferredTypes;
     request.excludedTypes = m_excludedTypes;
@@ -3521,6 +3533,7 @@ bool Launcher::matchesShownRows() const
         && (!text.isEmpty() || (m_startList == m_shownStartList && m_favoriteGroup == m_shownFavoriteGroup))
         && panelKey() == m_shownPanelKey
         && typingKey() == m_shownTyping && m_matchChineseVariants == m_shownChineseVariants
+        && m_matchContentVariants == m_shownContentVariants
         && regexTerms() == m_shownRegex && m_fuzzyMode == m_shownFuzzyMode
         && (m_scope != Apps || m_appsView == m_shownAppsView);
 }
@@ -3893,6 +3906,7 @@ void Launcher::showRows(SearchResults rows, QStringList highlights, QStringList 
     m_shownRegex = regexTerms();
     m_shownFuzzyMode = m_fuzzyMode;
     m_shownChineseVariants = m_matchChineseVariants;
+    m_shownContentVariants = m_matchContentVariants;
     m_haveResults = true;
     m_shownStale = false;
     m_historyDirty = false;
@@ -4168,6 +4182,7 @@ SearchEngine::Request Launcher::contentRequest() const
 {
     SearchEngine::Request request;
     request.matchChineseVariants = m_matchChineseVariants;
+    request.matchContentVariants = m_matchContentVariants;
     request.text = m_scope == Content ? searchText() : contentNeedle();
     request.scope = ws::Scope::Content;
     request.regex = m_regexMode; // every word an expression, on the files' text (GitHub #295)
@@ -4273,7 +4288,8 @@ void Launcher::syncContentPane()
         : m_contentScope.words.isEmpty() ? splitContentQuery(searchText(), m_regexMode).words : m_contentScope.words;
     m_contentPane->setContentIndexEnabled(m_contentIndex);
     m_contentPane->update(contentRequest(), words, searchText() + u'\n' + panelKey() + u'\n' + pickKey(m_contentPick)
-            + u'\n' + m_contentFolder, std::move(rows), stale() ? SearchResults{} : paneFiles(m_results.selection()), current,
+            + u'\n' + m_contentFolder + u'\n' + (m_matchContentVariants ? u'1' : u'0')
+            + (m_matchChineseVariants ? u'1' : u'0'), std::move(rows), stale() ? SearchResults{} : paneFiles(m_results.selection()), current,
         m_contentScanned, m_contentTotal, m_scanComplete && !m_moreContent, searching(), m_leftOut, pluginRows);
 }
 

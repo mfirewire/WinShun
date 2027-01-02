@@ -688,10 +688,12 @@ public:
     // The needle's number; none when there are too many already.
     std::optional<std::size_t> plain(const QString& text, bool quoted = false)
     {
-        // One needle per word, quoted or not: the first spelling typed is
-        // the one kept.
+        // One needle per word as typed: a quoted word is literal where its
+        // unquoted twin recognises other spellings, so the two are kept
+        // apart (the first spelling of each is the one kept).
         for (std::size_t i = 0; i < m_out.needles.size(); ++i) {
-            if (!m_out.needles[i].regex && m_out.needles[i].text.compare(text, Qt::CaseInsensitive) == 0)
+            if (!m_out.needles[i].regex && m_out.needles[i].quoted == quoted
+                && m_out.needles[i].text.compare(text, Qt::CaseInsensitive) == 0)
                 return i;
         }
         if (m_out.needles.size() == ContentPattern::kMaxNeedles)

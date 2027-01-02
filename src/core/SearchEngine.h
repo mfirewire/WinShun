@@ -323,6 +323,9 @@ public:
         // work regardless of this mode (except in regex mode).
         FuzzyMode fuzzyMode = FuzzyMode::Off;
         bool matchChineseVariants = true; // wire: default on; every producer overwrites from settings
+        // Content in another spelling too (cafe for café): the master switch,
+        // default on. Simplified/traditional in content needs both switches.
+        bool matchContentVariants = true;
     };
 
     explicit SearchEngine(

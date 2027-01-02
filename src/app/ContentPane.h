@@ -261,6 +261,7 @@ private:
     Subject m_subject; // m_path: its file
     QStringList m_terms; // the texts of m_needles
     std::vector<ContentNeedle> m_needles; // what the search looks for (ContentPattern)
+    ContentOptions m_options {true, true}; // other spellings, as the search had them (both switches)
     std::vector<bool> m_enabled;
     contentdetails::Filter m_filter;
     ContentLines m_hits, m_text;

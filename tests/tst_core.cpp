@@ -164,10 +164,11 @@ template <typename T> void put(std::vector<std::byte>& data, std::size_t offset,
     std::memcpy(data.data() + offset, &value, sizeof value);
 }
 
-// The grams of `bytes`, fed `chunk` bytes at a time.
+// The grams of `bytes`, fed `chunk` bytes at a time, folded as production
+// records them (v11).
 std::vector<grams::Key> gramsOf(const QByteArray& bytes, TextEncoding encoding, std::size_t chunk = 1u << 20)
 {
-    grams::Collector collector(encoding, 936);
+    grams::Collector collector(encoding, 936, true);
     for (qsizetype i = 0; i < bytes.size(); i += static_cast<qsizetype>(chunk))
         collector.feed(bytes.constData() + i, std::min<std::size_t>(chunk, static_cast<std::size_t>(bytes.size() - i)));
     return collector.finish();
@@ -180,7 +181,7 @@ std::vector<grams::Key> gramsOf(const QString& text)
 
 bool hasAll(const std::vector<grams::Key>& keys, const QString& phrase)
 {
-    const std::vector<grams::Key> wanted = grams::ofPhrase(phrase);
+    const std::vector<grams::Key> wanted = grams::ofPhrase(phrase, true);
     return !wanted.empty() && std::includes(keys.begin(), keys.end(), wanted.begin(), wanted.end());
 }
 
@@ -16179,7 +16180,7 @@ private slots:
         QCOMPARE(matches(u"报告 季度|计划"_s), (Ids {10, 20}));
         QCOMPARE(matches(u"only 季度|计划"_s), (Ids {}));
         QCOMPARE(matches(u"中文|没有"_s), (Ids {}));
-        QVERIFY(content.lookup(contentPattern(u"季度|计划"_s)).decisive);
+        QVERIFY(!content.lookup(contentPattern(u"季度|计划"_s)).decisive); // folded: 發/髮 share a gram
         QVERIFY(!usable(u"on|报告"_s)); // "on" may be in any file
         QVERIFY(usable(u"on 报告"_s));
 
@@ -16459,7 +16460,11 @@ private slots:
             collector.feed(latin.constData(), static_cast<std::size_t>(latin.size()));
             const std::vector<grams::Key> latinKeys = collector.finish();
             QVERIFY(hasAll(latinKeys, u"caf"_s) && hasAll(latinKeys, u"_bar"_s) && hasAll(latinKeys, u"rich"_s));
-            QVERIFY(!hasAll(latinKeys, u"cafe"_s) && !hasAll(latinKeys, u"zur"_s));
+            QVERIFY(!hasAll(latinKeys, u"cafe"_s) && !hasAll(latinKeys, u"zur"_s)); // unfolded, as recorded before v11
+            grams::Collector folding(TextEncoding::Ansi, 1252, true);
+            folding.feed(latin.constData(), static_cast<std::size_t>(latin.size()));
+            const std::vector<grams::Key> foldKeys = folding.finish();
+            QVERIFY(hasAll(foldKeys, u"cafe"_s) && hasAll(foldKeys, u"zurich"_s));
         }
 
         QCOMPARE(grams::ofPhrase(u"report 2024"_s).size(), std::size_t {9}); // rep epo por ort "rt " "t 2" " 20" 202 024
@@ -16589,8 +16594,10 @@ private slots:
             }
             if (!namefold::mayFold(sample.toStdString(), true)) {
                 grams::Collector folded(TextEncoding::Utf8, 936, true);
+                grams::Collector plain(TextEncoding::Utf8, 936, false);
                 folded.feed(sample.constData(), static_cast<std::size_t>(sample.size()));
-                QCOMPARE(folded.finish(), gramsOf(sample, TextEncoding::Utf8));
+                plain.feed(sample.constData(), static_cast<std::size_t>(sample.size()));
+                QCOMPARE(folded.finish(), plain.finish());
             }
         }
     }
@@ -16652,10 +16659,10 @@ private slots:
         const QByteArray broken = u"ｶ"_s.toUtf8() + "\xFF" + u"ﾞ"_s.toUtf8();
         QVERIFY(hasFold(foldKeys(broken, TextEncoding::Utf8, 936, 1), u"カ"_s));
         QVERIFY(!hasFold(foldKeys(broken, TextEncoding::Utf8, 936, 1), u"ガ"_s));
-        // Unfolded, the grams are the ones there have always been; a text
-        // with nothing to fold records the same either way.
+        // A text with nothing to fold records the same either way; folded
+        // (as production records since v11), café has cafe's grams.
         QCOMPARE(utf8Keys(u"中文 abc カタカナ"_s), gramsOf(u"中文 abc カタカナ"_s));
-        QVERIFY(!hasAll(gramsOf(u"café"_s), u"cafe"_s));
+        QVERIFY(hasAll(gramsOf(u"café"_s), u"cafe"_s));
 
         // Every substring of a random string keeps its folded grams: the
         // alphabet is the characters that join, fold, drop or break.
@@ -16771,6 +16778,13 @@ private slots:
         // the variant word: the window pre-screen must not skip its window.
         const QString greek = u"ω "_s + QString(200, u'x') + u"\ncafé\n"_s;
         QVERIFY(run(u"Ω cafe"_s, greek.toUtf8(), 936, true, true, 16, 1));
+        // k against K and å against Å, in another chunk than the variant
+        // word: no byte finder or variant test sees those cases, so the
+        // pre-screen must not skip their windows either.
+        const QString kelvin = u"K "_s + QString(200, u'x') + u"\ncafé\n"_s;
+        QVERIFY(run(u"k cafe"_s, kelvin.toUtf8(), 936, true, true, 16, 1));
+        const QString angstrom = u"Å "_s + QString(200, u'x') + u"\ncafé\n"_s;
+        QVERIFY(run(u"å cafe"_s, angstrom.toUtf8(), 936, true, true, 16, 1));
         // Word starts are judged by the common spelling.
         const auto camel = scan(u"eclair"_s, u"readÉclair\n"_s);
         QVERIFY(camel && (camel->wordStarts & 1) != 0);
@@ -16823,14 +16837,14 @@ private slots:
         const auto drained = ContentIndexer::scanFile(bigPath, 0, subscriptScanner, {});
         QVERIFY(drained.match);
         QCOMPARE(drained.text.outcome, ContentIndexer::Outcome::Indexed);
-        grams::Collector whole(TextEncoding::Ansi, 1252);
+        grams::Collector whole(TextEncoding::Ansi, 1252, true); // as scanFile collects (v11)
         whole.feed(big.constData(), static_cast<std::size_t>(big.size()));
         QCOMPARE(drained.text.keys, whole.finish());
         QVERIFY(hasAll(drained.text.keys, u"tailword"_s));
     }
 
     // Quoted words are literal, wherever the quotes stand; a line of code
-    // is literal whole. One needle per word, quoted or not.
+    // is literal whole. A quoted word and its unquoted twin are two needles.
     void contentQuotedLiteral()
     {
         const auto needlesOf = [](const QString& typed) { return contentPattern(typed).needles; };
@@ -16839,13 +16853,120 @@ private slots:
         QVERIFY(needlesOf(u"m\"2\""_s).front().quoted);
         QVERIFY(needlesOf(u"\"m2\"x"_s).front().quoted);
         QVERIFY(needlesOf(u"\"m2"_s).front().quoted); // unclosed
-        QCOMPARE(needlesOf(u"\"m2\" m2"_s).size(), std::size_t {1});
-        QCOMPARE(needlesOf(u"m2 \"m2\""_s).size(), std::size_t {1});
+        // Quoted and unquoted are different needles: one literal, one not.
+        QCOMPARE(needlesOf(u"\"m2\" m2"_s).size(), std::size_t {2});
+        QVERIFY(needlesOf(u"\"m2\" m2"_s)[0].quoted && !needlesOf(u"\"m2\" m2"_s)[1].quoted);
+        QCOMPARE(needlesOf(u"m2 \"m2\""_s).size(), std::size_t {2});
+        QVERIFY(!needlesOf(u"m2 \"m2\""_s)[0].quoted && needlesOf(u"m2 \"m2\""_s)[1].quoted);
+        QCOMPARE(needlesOf(u"m2 m2"_s).size(), std::size_t {1});
         QVERIFY(!needlesOf(u"regex:m2"_s).front().quoted);
         const auto code = needlesOf(u"printf(\"%d\", m2)"_s);
         QVERIFY(!code.empty() && std::ranges::all_of(code, &ContentNeedle::quoted));
         QVERIFY(ContentPattern::allOf({u"m2"_s}).needles.front().quoted == false);
         QVERIFY(ContentPattern::allOf({u"m2"_s}, true).needles.front().quoted);
+    }
+
+    // The two switches (内容异形互认 and 简繁体互认) over content: the master
+    // switch governs every other spelling, simplified/traditional needs
+    // both. The grams are folded whatever the switches say, so the lookup
+    // candidate set does not move with them; the scan decides.
+    void contentVariantSwitches()
+    {
+        const auto scan = [](const QString& typed, const QString& text, bool flexible, bool chinese) {
+            const ContentScanner scanner(contentPattern(typed), 936, {flexible, chinese});
+            const QByteArray bytes = text.toUtf8();
+            qsizetype at = 0;
+            const ContentScanner::ReadFn read = [&](char* buffer, std::size_t capacity) -> std::size_t {
+                const qsizetype n = std::min<qsizetype>(static_cast<qsizetype>(capacity), bytes.size() - at);
+                if (n <= 0)
+                    return 0;
+                std::memcpy(buffer, bytes.constData() + at, static_cast<std::size_t>(n));
+                at += n;
+                return static_cast<std::size_t>(n);
+            };
+            return scanner.scan(read, 4096, {}, [&] {
+                at = 0;
+                return true;
+            });
+        };
+        struct Case {
+            bool flexible;
+            bool chinese;
+            bool latin; // cafe in café, m2 in m²
+            bool han; // 图书馆 in 圖書館
+        };
+        for (const Case c : {Case {true, true, true, true}, Case {true, false, true, false},
+                 Case {false, true, false, false}, Case {false, false, false, false}}) {
+            QCOMPARE(scan(u"cafe"_s, u"le café\n"_s, c.flexible, c.chinese).has_value(), c.latin);
+            QCOMPARE(scan(u"m2"_s, u"area m²\n"_s, c.flexible, c.chinese).has_value(), c.latin);
+            QCOMPARE(scan(u"图书馆"_s, u"圖書館\n"_s, c.flexible, c.chinese).has_value(), c.han);
+            // Quoted stays literal in every combination.
+            QVERIFY(!scan(u"\"m2\""_s, u"area m²\n"_s, c.flexible, c.chinese));
+            QVERIFY(scan(u"\"m2\""_s, u"area m2\n"_s, c.flexible, c.chinese));
+        }
+        // The candidate set is the folded grams' in every combination.
+        QTemporaryDir dir;
+        ContentIndex content(dir.path());
+        QVERIFY(content.add(10, gramsOf(u"圖書館 café"_s), false, 1, 0));
+        QCOMPARE(matchesOf(content, u"图书馆"_s), (std::vector<EntryId> {10}));
+        QCOMPARE(matchesOf(content, u"cafe"_s), (std::vector<EntryId> {10}));
+    }
+
+    // A document awaiting the v11 stored-text check: a forced candidate,
+    // searchable from its stored text while the stamp stands (a remote one
+    // by its listing stamp), read itself once the stamp has moved.
+    void contentStaleStoredText()
+    {
+        QTemporaryDir dir;
+        ContentIndex index(dir.path());
+        const doctext::DocText stored {u"圖書館 café\n"_s.toStdString(), {}, {}, false};
+        QVERIFY(index.add(10, grams::ofPhrase(u"圖書館"_s), false, 42, 0, ContentIndex::packText(stored)));
+        std::vector<EntryId> ids(16, kNoEntry);
+        std::iota(ids.begin(), ids.end(), EntryId {0});
+        std::vector<std::uint64_t> segments;
+        std::vector<char> saved = index.serialize(ids, segments);
+        saved[0] = 9; // a v9 state: grams unfolded, text kept
+        ContentIndex upgraded(dir.path());
+        QVERIFY(upgraded.restore(saved, 16));
+        QVERIFY(upgraded.storedCheck(10));
+        QVERIFY(!upgraded.knows(10)); // not current: the indexer still owes the check
+        QCOMPARE(upgraded.docStamp(10), std::optional<std::uint32_t> {42});
+        const ContentIndex::Lookup lookup = upgraded.lookup(u"图书馆"_s);
+        QVERIFY(lookup.usable && !lookup.decisive);
+        QCOMPARE(lookup.stale, (std::vector<EntryId> {10}));
+        QCOMPARE(matchesOf(upgraded, u"图书馆"_s), (std::vector<EntryId> {10})); // never ruled out by its grams
+        const std::optional<doctext::DocText> text = upgraded.textOf(10);
+        QVERIFY(text && text->text == stored.text);
+
+        // The stamp judgement: remote by the listing, local by the file.
+        using filetext::StoredUse;
+        QVERIFY(filetext::storedUse({42, true, 42, {}, false, false}) == StoredUse::Stored);
+        QVERIFY(filetext::storedUse({42, true, 43, {}, false, true}) == StoredUse::LeftOut);
+        QTemporaryDir files;
+        QFile file(files.filePath(u"a.docx"_s));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write("x") == 1);
+        file.close();
+        const std::wstring path = QDir::toNativeSeparators(file.fileName()).toStdWString();
+        const std::optional<std::uint32_t> stamp = ContentIndexer::stampOf(path);
+        QVERIFY(stamp);
+        QVERIFY(filetext::storedUse({*stamp, false, 0, path, false, false}) == StoredUse::Stored);
+        QVERIFY(filetext::storedUse({*stamp + 1, false, 0, path, false, false}) == StoredUse::Read);
+        QVERIFY(filetext::storedUse({*stamp + 1, false, 0, path, true, false}) == StoredUse::Deferred);
+
+        // Confirmed from the stored text, the grams folded: searchable by
+        // the other spelling through the index alone.
+        upgraded.beginReads();
+        const std::uint64_t sequence = upgraded.changeSequence();
+        QVERIFY(upgraded.refoldStored(10, 43, sequence) == ContentIndex::StoredCheck::Changed);
+        QVERIFY(upgraded.storedCheck(10));
+        QVERIFY(upgraded.refoldStored(10, 42, sequence) == ContentIndex::StoredCheck::Refolded);
+        upgraded.endReads();
+        QVERIFY(!upgraded.storedCheck(10));
+        QVERIFY(upgraded.knows(10));
+        QCOMPARE(matchesOf(upgraded, u"图书馆"_s), (std::vector<EntryId> {10}));
+        QCOMPARE(matchesOf(upgraded, u"cafe"_s), (std::vector<EntryId> {10}));
+        QVERIFY(upgraded.lookup(u"图书馆"_s).stale.empty());
     }
 
     // What a content scan passes over, and counts (ContentFilter::classify,
@@ -16908,7 +17029,7 @@ private slots:
         QVERIFY(content.add(5, gramsOf(u"English only"_s), false, 4, 0));
 
         const auto lookup = content.lookup(u"报告"_s);
-        QVERIFY(lookup.usable && lookup.decisive);
+        QVERIFY(lookup.usable && !lookup.decisive); // folded grams do not decide a Han phrase
         QCOMPARE(knownOf(content, u"报告"_s), (std::vector<EntryId> {5, 10, 20, 30}));
         QCOMPARE(lookup.large, (std::vector<EntryId> {30}));
         QCOMPARE(matchesOf(content, u"报告"_s), (std::vector<EntryId> {10, 20}));
@@ -16935,7 +17056,7 @@ private slots:
         QCOMPARE(both({u"计划"_s, u"年度"_s}), (std::vector<EntryId> {20}));
         QCOMPARE(both({u"报告"_s, u"english"_s}), (std::vector<EntryId> {}));
         QCOMPARE(both({u"english"_s, u"only"_s}), (std::vector<EntryId> {5}));
-        QVERIFY(content.lookup(QStringList {u"报告"_s, u"计划"_s}).decisive);
+        QVERIFY(!content.lookup(QStringList {u"报告"_s, u"计划"_s}).decisive);
         QVERIFY(!content.lookup(QStringList {u"报告"_s, u"only"_s}).decisive);
 
         // A file written to is not known until it is read again; one written

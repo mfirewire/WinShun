@@ -117,6 +117,7 @@ Plan plan(const FileIndex& index, EntryId root, const ContentFilter& filter, con
         EntryId entry;
         Order order;
         bool document;
+        bool storedCheck;
     };
     std::vector<Found> found;
     std::vector<EntryId> fresh; // read for the first time: what makes a folder crowded
@@ -165,7 +166,7 @@ Plan plan(const FileIndex& index, EntryId root, const ContentFilter& filter, con
                     : (e.flags & EntryFlag::Hidden) ? kHidden
                     : document                      ? kDocument
                                                     : kText,
-                document});
+                document, known && doc->storedCheck});
             if (!known)
                 fresh.push_back(c);
         }
@@ -180,7 +181,7 @@ Plan plan(const FileIndex& index, EntryId root, const ContentFilter& filter, con
     std::stable_sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return a.order < b.order; });
     p.read.reserve(found.size());
     for (const Found& f : found)
-        p.read.push_back({f.entry, f.document, f.order == kAgain});
+        p.read.push_back({f.entry, f.document, f.order == kAgain, f.storedCheck});
     return p;
 }
 
@@ -428,7 +429,8 @@ std::optional<ShareContent::Clock::duration> ShareContent::holdBack(const Source
             later(it->second + m_readAgain - now);
             return true;
         }
-        if (const auto it = m_failed.find(f.entry); it != m_failed.end() && now < it->second.again) {
+        if (const auto it = m_failed.find(f.entry);
+            it != m_failed.end() && !it->second.settled && now < it->second.again) {
             later(it->second.again - now);
             return true;
         }
@@ -437,12 +439,17 @@ std::optional<ShareContent::Clock::duration> ShareContent::holdBack(const Source
     return due;
 }
 
-bool ShareContent::failed(EntryId entry, std::uint32_t stamp)
+bool ShareContent::failed(EntryId entry, std::uint32_t stamp, bool keepStored)
 {
     Failed& f = m_failed[entry];
     if (f.stamp != stamp)
-        f = {stamp, 0, {}}; // written to since: afresh
+        f = {stamp, 0, {}, false}; // written to since: afresh
     if (++f.times >= kTries) {
+        if (keepStored) {
+            f.settled = true; // kept: planOf leaves it out at this stamp (see failed())
+            f.again = {};
+            return true;
+        }
         m_failed.erase(entry);
         return true;
     }
@@ -480,6 +487,30 @@ bool ShareContent::planOf(EntryId root, const Source& s, const ContentIndexer::O
         *rootPath = std::move(path);
     const std::vector<ContentIndex::DocInfo> docs = s.indexer->content()->documents(); // as findWork: under the lock
     todo = plan(index, root, filterOf(options), options.sizeLimits, m_webdav ? webdav::fileSizeLimit() : 0, docs);
+    // A stored-check confirmation that ran out of tries at this listing
+    // stamp is settled there: left out of the plan and counted current, not
+    // retried every slice. The ids are another index's (or renumbered) when
+    // the generation moved: holdBack clears the failures then, and so does
+    // this, before any of them is read. A changed listing stamp, or a
+    // document no longer flagged, ends the settlement.
+    if (m_readAgainIndex.owner_before(s.index) || s.index.owner_before(m_readAgainIndex)
+        || index.generation() != m_readAgainGeneration) {
+        m_readAgainAt.clear();
+        m_failed.clear();
+        m_readAgainIndex = s.index;
+        m_readAgainGeneration = index.generation();
+    }
+    std::erase_if(todo.read, [&](const Plan::File& f) {
+        const auto it = m_failed.find(f.entry);
+        if (it == m_failed.end() || !it->second.settled)
+            return false;
+        if (!f.storedCheck || it->second.stamp != stampOf(index, f.entry)) {
+            m_failed.erase(it);
+            return false;
+        }
+        ++todo.current;
+        return true;
+    });
     m_progress.files = todo.files;
     m_progress.current = todo.current;
     m_progress.indexed = todo.indexed;
@@ -616,6 +647,42 @@ std::optional<ShareContent::Clock::duration> ShareContent::slice(std::stop_token
         const auto maxBytes = static_cast<std::int64_t>(limitOf(options.sizeLimits.of(path), cap, f.document));
         const std::uint64_t since = intake.since();
         const auto fileStarted = Clock::now();
+        if (f.storedCheck) {
+            // The v11 upgrade: confirm from the stored text before fetching
+            // anything. The stamp is the listing's, as the document's was
+            // taken; `since` is from before it was read off the index, and
+            // the intake's beginReads brackets the attempt.
+            const std::uint32_t listingStamp = stampAsListed(listed.size, listed.modified);
+            switch (indexer.content()->refoldStored(f.entry, listingStamp, since)) {
+            case ContentIndex::StoredCheck::Confirmed:
+            case ContentIndex::StoredCheck::Refolded:
+                m_failed.erase(f.entry);
+                ++m_progress.current;
+                tell(s, false);
+                if (Clock::now() - started >= kSliceTime)
+                    return finish(Clock::duration::zero());
+                continue;
+            case ContentIndex::StoredCheck::Failed: {
+                // No room for the folded grams: back off as a failed read
+                // does, but never record it empty over the stored text;
+                // out of tries it stays flagged and searchable (settled).
+                if (!failed(f.entry, listingStamp, true)) {
+                    const Clock::duration left = m_failed[f.entry].again - Clock::now();
+                    due = due ? std::min(*due, left) : left;
+                } else {
+                    ++m_progress.current; // settled at this listing stamp
+                }
+                tell(s, false);
+                if (Clock::now() - started >= kSliceTime)
+                    return finish(Clock::duration::zero());
+                continue;
+            }
+            case ContentIndex::StoredCheck::NeedsRead:
+            case ContentIndex::StoredCheck::Changed:
+            case ContentIndex::StoredCheck::TextLost:
+                break; // fetch it below, as any file read again
+            }
+        }
         Read read = readFile(path, maxBytes, f.document, indexer.documents(), cancelled);
         if (cancelled())
             return finish(Clock::duration::zero());
