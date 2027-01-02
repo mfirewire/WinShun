@@ -469,7 +469,7 @@ struct Sink {
 // The member at `path` (`index` tells apart members of one name) from the
 // archive `open` starts a reader over, into `sink`.
 Taken unpack(const std::function<Opened(Reader& a, Input& in, std::string& why)>& open, const std::string& path, std::size_t index,
-    const TakeLimits& limits, const Sink& sink, std::string* problem, bool partial = false, bool* truncated = nullptr)
+    const TakeLimits& limits, const Sink& sink, std::string* problem, bool partial, bool* truncated, bool allowNameFallback)
 {
     std::string why;
     const auto fail = [&](Taken taken, std::string text) {
@@ -478,8 +478,12 @@ Taken unpack(const std::function<Opened(Reader& a, Input& in, std::string& why)>
         return taken;
     };
     // Two passes at most: the member at `index` when it has this path (the
-    // usual case), else the first of this path.
+    // usual case). Only a take by a saved index retries by name alone; a
+    // preview never substitutes another member of the same name for the
+    // one that was chosen.
     for (const bool byIndex : {true, false}) {
+        if (!byIndex && !allowNameFallback)
+            break;
         Input in;
         in.until = Clock::now() + limits.time;
         in.canceled = limits.canceled;
@@ -592,7 +596,7 @@ Taken take(const std::wstring& file, const std::string& path, std::size_t index,
         return taken;
     };
     return unpack([&](Reader& a, Input& in, std::string& why) { return open(a, in, file, why); }, path, index, limits,
-        sink, problem, false, nullptr); // to a file: whole or nothing, never a head
+        sink, problem, false, nullptr, true); // to a file: whole or nothing, never a head
 }
 
 Taken read(void* file, const std::string& path, std::size_t index, std::string& bytes, const TakeLimits& limits,
@@ -624,7 +628,7 @@ Taken read(void* file, const std::string& path, std::size_t index, std::string& 
         }
         return begin(a, in, why);
     };
-    return unpack(rewound, path, index, limits, sink, problem, partial, truncated);
+    return unpack(rewound, path, index, limits, sink, problem, partial, truncated, false);
 }
 
 Taken read(std::string_view archive, const std::string& path, std::size_t index, std::string& bytes,
@@ -654,7 +658,7 @@ Taken read(std::string_view archive, const std::string& path, std::size_t index,
             in.bytes = archive;
             return begin(a, in, why);
         },
-        path, index, limits, sink, problem, partial, truncated);
+        path, index, limits, sink, problem, partial, truncated, false);
 }
 
 } // namespace wsarchive

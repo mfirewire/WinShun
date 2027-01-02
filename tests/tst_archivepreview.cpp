@@ -718,6 +718,53 @@ private slots:
         QVERIFY(big.bytes.empty());
     }
 
+    // A preview reads the member at its exact place: of two members of one
+    // name each index gives its own bytes, and an index that does not hold
+    // the named member is Broken -- never the same-named other, and never
+    // the named member found elsewhere. The bytes overload (a member of an
+    // archive inside an archive) is held to the same rule.
+    void duplicateNamesRequireExactPosition()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(u"dup.zip"_s);
+        QVERIFY(writeZipFile(path,
+            {{"notes.txt", QByteArrayLiteral("first")}, // 0
+                {"notes.txt", QByteArrayLiteral("second")}, // 1
+                {"other.txt", QByteArrayLiteral("other")}})); // 2
+        const std::wstring native = QDir::toNativeSeparators(path).toStdWString();
+        const DocExtractor::Member first = m_reader->readArchiveMember(native, "notes.txt", 0, 0, false, {});
+        QCOMPARE(first.status, extractproto::Status::Ok);
+        QCOMPARE(first.bytes, std::string("first"));
+        const DocExtractor::Member second = m_reader->readArchiveMember(native, "notes.txt", 1, 0, false, {});
+        QCOMPARE(second.status, extractproto::Status::Ok);
+        QCOMPARE(second.bytes, std::string("second"));
+        // Index 2 holds other.txt: no same-named substitute for notes.txt.
+        QCOMPARE(m_reader->readArchiveMember(native, "notes.txt", 2, 0, false, {}).status,
+            extractproto::Status::Broken);
+        // Index 0 holds notes.txt: other.txt is not fetched from index 2.
+        QCOMPARE(m_reader->readArchiveMember(native, "other.txt", 0, 0, false, {}).status,
+            extractproto::Status::Broken);
+        // The same names one level in, read from the inner archive's bytes.
+        const QByteArray inner = zipBytes({{"notes.txt", QByteArrayLiteral("first")},
+            {"notes.txt", QByteArrayLiteral("second")}, {"other.txt", QByteArrayLiteral("other")}});
+        const QString outerPath = dir.filePath(u"outer.zip"_s);
+        QVERIFY(writeZipFile(outerPath, {{"inner.zip", inner}}));
+        const std::wstring outerNative = QDir::toNativeSeparators(outerPath).toStdWString();
+        const auto chain = [](const char* name, std::uint32_t index) {
+            DocExtractor::MemberChain made;
+            made.refs[0] = {"inner.zip", 0};
+            made.refs[1] = {name, index};
+            made.count = 2;
+            return made;
+        };
+        const DocExtractor::Member innerSecond
+            = m_reader->readArchiveMember(outerNative, chain("notes.txt", 1), 0, false, {});
+        QCOMPARE(innerSecond.status, extractproto::Status::Ok);
+        QCOMPARE(innerSecond.bytes, std::string("second"));
+        QCOMPARE(m_reader->readArchiveMember(outerNative, chain("notes.txt", 2), 0, false, {}).status,
+            extractproto::Status::Broken);
+    }
+
     // Every face the reader makes, of a member: the tail takes it into
     // memory there and the face reads it as it would the file -- a PDF's
     // pages kept open there on the member's bytes, drawn and searched

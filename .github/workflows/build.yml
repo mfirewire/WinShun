@@ -507,7 +507,7 @@ jobs:
       # listsEachKind by data row, minus names-gbk.zip (GBK bytes garble on
       # this English runner; listsOldZipNamesInTheCodePageOfTheirPc covers
       # that on a Chinese PC). Totals are asserted exactly (init/cleanup +
-      # 10 functions + 8 data rows + 8 functions = 28), so a missing Extract (initTestCase
+      # 10 functions + 8 data rows + 9 functions = 29), so a missing Extract (initTestCase
       # QSKIP) fails instead of silently passing fewer. No retry: the subset
       # has no timing functions, so red is probably real.
       - name: Archive preview subset (tst_archivepreview)
@@ -515,36 +515,38 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $env:PATH = "$env:QTDIR\bin;$env:PATH"
-          & build/release/tst_archivepreview.exe -o archivepreview-subset.txt,txt payloadRoundTrips payloadRefusesWhatIsNotOurs treeNestsFoldersTheArchiveHasNoEntryFor treeOrdersAsTheFileListDoes treeCutsRowsButCountsAll treeKeepsEveryTopFolderWhenCutting treeMarksLockedFiles treeSurvivesStrangePaths treeOpensAsDeepAsFits treeCapsNodesButCountsAll listsEachKind:names-utf8.zip listsEachKind:names-utf8-unflagged.zip listsEachKind:files.7z listsEachKind:files.tar listsEachKind:files.tar.gz listsEachKind:files.tar.xz listsEachKind:locked-files.7z listsEachKind:rar5.rar listsSizesTimesAndLocks readsOneMemberIntoMemory memberFacesInSandbox listsNestedMember nestedMemberFaces memberHeadTruncation saysWhatItCannotList listsFolderTreeBoundedWithoutFollowingJunctions
+          & build/release/tst_archivepreview.exe -o archivepreview-subset.txt,txt payloadRoundTrips payloadRefusesWhatIsNotOurs treeNestsFoldersTheArchiveHasNoEntryFor treeOrdersAsTheFileListDoes treeCutsRowsButCountsAll treeKeepsEveryTopFolderWhenCutting treeMarksLockedFiles treeSurvivesStrangePaths treeOpensAsDeepAsFits treeCapsNodesButCountsAll listsEachKind:names-utf8.zip listsEachKind:names-utf8-unflagged.zip listsEachKind:files.7z listsEachKind:files.tar listsEachKind:files.tar.gz listsEachKind:files.tar.xz listsEachKind:locked-files.7z listsEachKind:rar5.rar listsSizesTimesAndLocks readsOneMemberIntoMemory duplicateNamesRequireExactPosition memberFacesInSandbox listsNestedMember nestedMemberFaces memberHeadTruncation saysWhatItCannotList listsFolderTreeBoundedWithoutFollowingJunctions
           $code = $LASTEXITCODE
           $body = Get-Content archivepreview-subset.txt -Raw
           Write-Host $body
           if ($code -ne 0) { throw "tst_archivepreview subset exited $code" }
           if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_archivepreview subset output' }
-          if ([int]$Matches[1] -ne 28 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
-            throw "tst_archivepreview subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 28/0/0"
+          if ([int]$Matches[1] -ne 29 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_archivepreview subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 29/0/0"
           }
-          Write-Host 'archive preview subset ok: 28 passed, 0 failed, 0 skipped'
+          Write-Host 'archive preview subset ok: 29 passed, 0 failed, 0 skipped'
 
       # Archive index subset (B2, upstream c73f938e SIMD folded search):
       # tst_archive is not in the gate (fixture/timing face stays
       # device-side), but the word-splitting and folded-offset functions
-      # run here. Totals are exactly init/cleanup + 2 = 4/0/0.
+      # run here, with takesOneMemberOut pinning take()'s by-name fallback
+      # when a saved index no longer fits. Totals are exactly
+      # init/cleanup + 3 = 5/0/0.
       - name: Archive index subset (tst_archive)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $env:PATH = "$env:QTDIR\bin;$env:PATH"
-          & build/release/tst_archive.exe -o archive-subset.txt,txt words foldedSearchOffsets
+          & build/release/tst_archive.exe -o archive-subset.txt,txt words foldedSearchOffsets takesOneMemberOut
           $code = $LASTEXITCODE
           $body = Get-Content archive-subset.txt -Raw
           Write-Host $body
           if ($code -ne 0) { throw "tst_archive subset exited $code" }
           if ($body -notmatch 'Totals: (\d+) passed, (\d+) failed, (\d+) skipped') { throw 'no Totals line in tst_archive subset output' }
-          if ([int]$Matches[1] -ne 4 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
-            throw "tst_archive subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 4/0/0"
+          if ([int]$Matches[1] -ne 5 -or [int]$Matches[2] -ne 0 -or [int]$Matches[3] -ne 0) {
+            throw "tst_archive subset Totals $($Matches[1]) passed, $($Matches[2]) failed, $($Matches[3]) skipped; want 5/0/0"
           }
-          Write-Host 'archive index subset ok: 4 passed, 0 failed, 0 skipped'
+          Write-Host 'archive index subset ok: 5 passed, 0 failed, 0 skipped'
 
       # Legacy document subset (R2, ba7c1887): tst_contentdetails is not
       # in the gate, but the v9/v10 upgrade, emoji-match and

@@ -95,7 +95,8 @@ struct TakeLimits {
 
 // The member at `path` (as list() gave it) written to `target` (a full path;
 // its folder exists). `index`, its place in list()'s order, tells apart
-// members of one name; the first of that name is taken when it does not fit.
+// members of one name; the first of that name is taken when it does not fit
+// (a saved index may be stale, so search takes that fallback on purpose).
 // Nothing is left at `target` unless Done.
 Taken take(const std::wstring& file, const std::string& path, std::size_t index, const std::wstring& target, const TakeLimits& limits,
     std::string* problem = nullptr);
@@ -106,11 +107,14 @@ Taken take(const std::wstring& file, const std::string& path, std::size_t index,
 // the head up to the limit is Done instead of TooLarge, and `truncated`
 // (when given) says the member went on past it; partial is this call's
 // alone, never TakeLimits', so take() to a file cannot be cut short by it.
+// `index` and `path` must both match the member there; when they do not,
+// the answer is NotFound, never another member of the same name.
 Taken read(void* file, const std::string& path, std::size_t index, std::string& bytes, const TakeLimits& limits,
     std::string* problem = nullptr, bool partial = false, bool* truncated = nullptr);
 
 // ... of an archive already in memory (as list's bytes, which must stay
-// as they are until this returns, both passes of it included).
+// as they are until this returns). As above, `index` and `path` must both
+// match; there is no fallback to another member of the same name.
 Taken read(std::string_view archive, const std::string& path, std::size_t index, std::string& bytes,
     const TakeLimits& limits, std::string* problem = nullptr, bool partial = false, bool* truncated = nullptr);
 
