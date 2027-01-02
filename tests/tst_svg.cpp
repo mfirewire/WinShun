@@ -850,7 +850,7 @@ void SvgTest::fontFallbackRewrite()
     QVERIFY(declares(R"(<text font-family="unset">x</text>)", R"(font-family="unset")"));
     QVERIFY(declares(R"(<text font-family="initial">x</text>)", R"(font-family="Arial")"));
     QVERIFY(declares(R"(<text font-family="revert-layer">x</text>)", R"(font-family="Arial")"));
-    QVERIFY(declares(R"(<text font-family="var(--x)">x</text>)", R"(font-family="var(--x)")"));
+    QVERIFY(declares(R"SVG(<text font-family="var(--x)">x</text>)SVG", R"SVG(font-family="var(--x)")SVG"));
     QVERIFY(declares(R"(<text font-family="inherit, Arial">x</text>)", R"(font-family="Arial")"));
     QVERIFY(declares(R"(<text font-family="'serif'">x</text>)", R"(font-family="Arial")")); // quoted: a family name, not the generic
     QVERIFY(declares(R"(<text style="font-family:'serif'">x</text>)", "font-family:Arial"));
